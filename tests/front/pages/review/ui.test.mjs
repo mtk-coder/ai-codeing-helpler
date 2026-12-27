@@ -26,6 +26,7 @@ test('review page keeps approval disabled when there is no proposal', async t=>{
   t.mock.method(globalThis,'fetch',async()=>Response.json({plan:null,summary:{}}));
   await import(new URL('pages/review/ui.js',root));
   await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(document.querySelector('#projects').getAttribute('href'),'/projects#sample');
   assert.match(document.querySelector('#title').textContent,/まだ計画/);
   assert.equal(document.querySelector('#review').hidden,true);
   assert.equal(document.querySelector('#apply').disabled,true);
@@ -57,6 +58,9 @@ test('proposed diff treats file headers and code lines differently', async t=>{
   t.mock.method(globalThis,'fetch',async()=>Response.json({plan:{title:'計画',steps:[step]},summary:{}}));
   await import(new URL('pages/review/ui.js?japanese-path',root));
   await new Promise(resolve=>setImmediate(resolve));
+  dom.window.location.hash='';
+  await import(new URL('pages/review/ui.js?without-fragment',root));
+  assert.equal(dom.window.document.querySelector('#projects').getAttribute('href'),'/projects');
   const shown=dom.window.document.querySelector('#proposal .diff').textContent.split('\n');
   assert.equal(shown[0],'diff --git "a/設定.txt" "b/設定.txt"');
   assert.equal(shown[2],'+++ "b/設定.txt"');

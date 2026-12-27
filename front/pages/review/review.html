@@ -9,7 +9,28 @@
   <script type="module" src="/ui.js"></script>
 </head>
 <body><main>
-<header><p class="eyebrow">LOCAL CODE REVIEW</p><h1>変更レビュー</h1><p>修正の理由と差分を確認し、工程ごとに適用できます。</p></header>
+<header><p class="eyebrow">LOCAL CODE REVIEW</p><h1>変更レビュー</h1><p>修正の理由と差分を確認し、工程ごとに適用できます。</p><p><a id="projects" href="/projects">プロジェクト管理へ</a></p></header>
+<section id="implementation"><details><summary>実装支援 · 影響分析と AI 差分の承認</summary>
+<button id="load-project">選択中のプロジェクトを読み込む</button>
+<p id="impl-message" role="status"></p>
+<div id="impl-work" hidden>
+<h2 id="project-name"></h2>
+<label>タスクと工程<select id="task"></select></label>
+<h3>1. 影響範囲を確認</h3>
+<label>対象ファイルと関数名（1行に1ファイル、タブ区切り）<textarea rows="3" id="targets" placeholder="src/save.js&#9;save,validate"></textarea></label>
+<button id="analyze">影響を分析</button>
+<pre id="impact"></pre>
+<h3>2. AI の変更案を登録</h3>
+<label>AI 指示<select id="instruction"></select></label>
+<pre id="prompt"></pre>
+<label>実装観点表<select id="checklist"></select></label>
+<label>今回の観点<select id="item"></select></label>
+<label>Codex / Claude が作成した Git 差分（UTF-8）<input id="patch-file" type="file"></label>
+<label>変更内容と理由（差分の順に1ブロック1行）<textarea rows="3" id="reasons"></textarea></label>
+<button id="propose-ai">承認待ちにする</button>
+<h3>3. ブロックを確認して承認</h3>
+<div id="ai-review"></div>
+</div></details></section>
 <div class="actions"><button id="refresh">表示を更新</button><button id="report">サマリーをダウンロード</button></div>
 <p id="message" role="status" aria-live="polite"></p>
 <details id="guide" open hidden><summary>計画の説明</summary><article id="description"></article></details>

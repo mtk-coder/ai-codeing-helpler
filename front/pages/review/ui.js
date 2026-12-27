@@ -89,4 +89,109 @@ for(const kind of ['staged','unstaged']){
     }catch(e){note(e.message,true);}
   });
 }
+$('projects').href='/projects'+location.hash;
+let project;
+const taskId=()=>$('task').value;
+function options(id,rows,label){
+  $(id).replaceChildren(...rows.map(row=>{
+    const option=el('option',label(row));option.value=row.id;return option;
+  }));
+}
+function showImpact(report){
+  $('impact').textContent=report?[
+    '直接変更  '+report.direct.map(t=>t.file+' '+t.symbols.join(', ')).join(' / '),
+    '関連機能候補  '+report.features.join(', '),
+    '見直す資料  '+report.documents.join(', '),
+    'テスト候補  '+report.tests.join(', '),
+    'リスク '+report.risk+'  '+report.reasons.join(' / '),
+    '参照関係（文字列検索による候補）',
+    ...report.edges.map(e=>e.from+':'+e.line+' → '+e.to+'  '+e.reference)
+  ].join('\n'):'未分析';
+}
+async function runImplementation(action){
+  const panel=$('impl-work');
+  panel.inert=true;$('load-project').disabled=true;
+  try{$('impl-message').textContent=await action();}
+  catch(error){$('impl-message').textContent=error.message;}
+  finally{panel.inert=false;$('load-project').disabled=false;}
+}
+function sendImplementation(action,data){
+  return api('/api/implementation/'+action,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({projectId:project.projectId,taskId:taskId(),...data})});
+}
+function showChange(change){
+  const panel=$('ai-review');panel.replaceChildren();
+  if(!change){panel.textContent='提案なし';return;}
+  panel.append(el('p',change.id+' / '+change.status+' / SHA-256 '+change.digest,'hash'),
+    el('p',change.instruction.ai+' · '+change.checklist.title),el('pre',change.instruction.instruction));
+  for(const approval of change.approvals)panel.append(el('p','適用済み '+approval.appliedAt+' '+approval.blocks.map(b=>b.reason).join(' / ')));
+  if(change.blockedReason)panel.append(el('p',change.blockedReason,'danger'));
+  if(change.status!=='proposed')return;
+  const diff=el('pre',undefined,'diff');
+  for(const line of change.patch.split('\n'))diff.append(el('span',line+'\n',({'+':'add','-':'remove','@':'meta'})[line[0]]));
+  panel.append(diff);
+  const button=el('button','選択したブロックを承認してステージ','primary');
+  button.disabled=true;
+  const ids=new Set();
+  for(const block of change.blocks){
+    const label=el('label');
+    const input=el('input');input.type='checkbox';
+    input.onchange=()=>{
+      if(input.checked)ids.add(block.id);else ids.delete(block.id);
+      button.disabled=!ids.size;
+    };
+    const item=change.checklist.items.find(i=>i.id===block.itemId);
+    label.append(input,readablePath(block.file)+' '+block.range+' · '+item.text+' · '+block.reason);
+    panel.append(label);
+  }
+  button.onclick=()=>runImplementation(async()=>{
+    const result=await sendImplementation('apply',{changeId:change.id,digest:change.digest,approved:true,blockIds:[...ids]});
+    project.changes=project.changes.map(r=>r.id===result.id?result:r);
+    showChange(result);await refresh(false);
+    return result.status==='applied'?'すべて適用しました':'選択分を適用しました。残りは承認待ちです。';
+  });
+  panel.append(button);
+}
+function showInstruction(){
+  $('prompt').textContent=project.instructions.find(i=>i.id===$('instruction').value)?.instruction??'指示なし';
+}
+function showChecklist(){
+  options('item',project.checklists.find(c=>c.id===$('checklist').value)?.items??[],i=>i.text);
+}
+function showTask(){
+  const id=taskId();
+  options('instruction',project.instructions.filter(i=>i.taskId===id),i=>i.ai+' '+i.id);
+  showInstruction();
+  $('targets').value='';$('reasons').value='';$('patch-file').value='';
+  showImpact(project.impacts[id]);
+  showChange(project.changes.findLast(r=>r.taskId===id));
+}
+$('load-project').onclick=()=>runImplementation(async()=>{
+  $('impl-work').hidden=true;
+  project=await api('/api/implementation');
+  $('project-name').textContent=project.name;
+  options('task',project.tasks,t=>t.title+' / '+(t.stepId??'手動タスク'));
+  options('checklist',project.checklists,c=>c.title);
+  showChecklist();showTask();$('impl-work').hidden=false;
+  return project.tasks.length?'タスクを選んでください。':'タスクがありません。';
+});
+$('task').onchange=showTask;$('instruction').onchange=showInstruction;$('checklist').onchange=showChecklist;
+$('analyze').onclick=()=>runImplementation(async()=>{
+  const targets=$('targets').value.trim().split('\n').map(line=>{
+    const [file,names='']=line.split('\t');
+    return {file,symbols:names.split(',').map(s=>s.trim()).filter(Boolean)};
+  });
+  const report=await sendImplementation('impact',{targets});
+  project.impacts[taskId()]=report;showImpact(report);
+  return '影響候補を確認してください。';
+});
+$('propose-ai').onclick=()=>runImplementation(async()=>{
+  const file=$('patch-file').files[0];
+  if(!file||file.size>512*1024)throw new Error('512 KiB 以下の差分を選択してください。');
+  const patch=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
+  const annotations=$('reasons').value.trim().split('\n').map(reason=>({reason,itemId:$('item').value}));
+  const change=await sendImplementation('propose',{patch,instructionId:$('instruction').value,checklistId:$('checklist').value,annotations});
+  project.changes.push(change);showChange(change);
+  return '提案を保存しました。変更前（−）と変更後（＋）を確認してください。';
+});
 refresh();
