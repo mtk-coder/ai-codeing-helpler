@@ -32,7 +32,7 @@ test('review page keeps approval disabled when there is no proposal', async t=>{
   assert.equal(document.querySelector('#apply').disabled,true);
 });
 
-test('blocked tasks show predecessor IDs and reanalysis removes stale approval controls',async t=>{
+function implementationPage(t){
   const root=new URL('../../../../front/',import.meta.url);
   const dom=new JSDOM(readFileSync(new URL('pages/review/review.html',root),'utf8'),{url:'http://localhost/#sample'});
   globalThis.document=dom.window.document;
@@ -44,12 +44,16 @@ test('blocked tasks show predecessor IDs and reanalysis removes stale approval c
   const report=file=>({id:file,direct:[{file,symbols:[]}],features:[],documents:[],tests:[],edges:[],reasons:[]});
   const impact=report('a.js');
   const change={taskId:'task',status:'proposed',impact,patch:'diff',instruction:{},checklist:{},approvals:[],blocks:[]};
-  const data={tasks:[{id:'task'}],instructions:[],checklists:[],impacts:{task:impact},changes:[change]};
+  const data={tasks:[{id:'task',blockedBy:[]}],instructions:[],checklists:[],impacts:{task:impact},changes:[change]};
+  return {root,data,report,get:id=>dom.window.document.getElementById(id)};
+}
+
+test('blocked tasks show predecessor IDs and reanalysis removes stale approval controls',async t=>{
+  const {root,data,report,get}=implementationPage(t);
   t.mock.method(globalThis,'fetch',async path=>Response.json(
     path==='/api/implementation'?data:path.endsWith('/impact')?report('b.js'):{plan:null,summary:{}}
   ));
   await import(new URL('pages/review/ui.js?impact',root));
-  const get=id=>dom.window.document.getElementById(id);
   await get('load-project').onclick();
   data.tasks[0].blockedBy=['TASK-early','TASK-next'];
   await get('load-project').onclick();
@@ -64,6 +68,73 @@ test('blocked tasks show predecessor IDs and reanalysis removes stale approval c
   assert.match(get('ai-review').textContent,/a\.js/);
   assert.match(get('ai-review').textContent,/再提案/);
   assert.equal(get('ai-review').querySelector('button'),null);
+});
+
+for(const fails of [false,true])test('409 locks approval until fresh dependencies are available, reload fails: '+fails,async t=>{
+  const {root,data,get}=implementationPage(t);
+  data.projectId='PROJECT-1';
+  data.tasks[0].blockedBy=[];
+  data.tasks.unshift({id:'other',blockedBy:[]});
+  const change=data.changes[0];
+  Object.assign(change,{id:'CHANGE-1',digest:'abc',blocks:[{id:'block',file:'a.js',itemId:'item',reason:'変更'}],
+    checklist:{items:[{id:'item',text:'確認'}]}});
+  const reload=Promise.withResolvers();
+  let reads=0,attempts=0,controlsAtReload;
+  t.mock.method(globalThis,'fetch',async path=>{
+    if(path==='/api/implementation'){
+      reads++;
+      if(reads===2){
+        controlsAtReload=panel.querySelectorAll('button,input').length;
+        return reload.promise;
+      }
+      return Response.json(data);
+    }
+    if(path.endsWith('/apply')){
+      attempts++;
+      return attempts===1?Response.json({error:'先行作業が未完了です'},{status:409})
+        :Response.json({...change,status:'applied'});
+    }
+    return Response.json({plan:null,summary:{}});
+  });
+  await import(new URL('pages/review/ui.js?conflict='+fails,root));
+  const panel=get('ai-review');
+  await get('load-project').onclick();
+  get('task').value='task';
+  get('task').onchange();
+  const button=panel.querySelector('button');
+  const input=panel.querySelector('input');
+  input.click();
+  assert.equal(button.disabled,false);
+  const applying=button.onclick();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(button.disabled,true);
+  assert.equal(reads,2);
+  assert.equal(controlsAtReload,0);
+  assert.equal(panel.querySelector('button'),null);
+  get('task').onchange();
+  assert.equal(panel.querySelector('button'),null);
+  input.click();
+  button.click();
+  assert.equal(attempts,1);
+  data.tasks[1].blockedBy=['TASK-returned'];
+  if(fails)reload.reject(new Error('オフライン'));
+  else reload.resolve(Response.json(data));
+  await applying;
+  if(fails)assert.match(get('impl-message').textContent,/再読込/);
+  else assert.match(panel.textContent,/TASK-returned/);
+  get('task').onchange();
+  assert.equal(panel.querySelector('button'),null);
+  assert.equal(attempts,1);
+  data.tasks[1].blockedBy=[];
+  await get('load-project').onclick();
+  assert.equal(get('task').value,'task');
+  const fresh=panel.querySelector('button');
+  assert.equal(fresh.disabled,true);
+  panel.querySelector('input').click();
+  assert.equal(fresh.disabled,false);
+  await fresh.onclick();
+  assert.equal(attempts,2);
+  assert.match(get('impl-message').textContent,/すべて適用/);
 });
 
 test('proposed diff treats file headers and code lines differently', async t=>{

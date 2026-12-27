@@ -91,6 +91,7 @@ for(const kind of ['staged','unstaged']){
 }
 $('projects').href='/projects'+location.hash;
 let project;
+let approvalLocked=true;
 const taskId=()=>$('task').value;
 function options(id,rows,label){
   $(id).replaceChildren(...rows.map(row=>{
@@ -110,6 +111,7 @@ function impactText(report){
 }
 async function runImplementation(action){
   const panel=$('impl-work');
+  if(panel.inert)return;
   panel.inert=true;$('load-project').disabled=true;
   try{$('impl-message').textContent=await action();}
   catch(error){$('impl-message').textContent=error.message;}
@@ -121,6 +123,10 @@ function sendImplementation(action,data){
 }
 function showChange(change){
   const panel=$('ai-review');panel.replaceChildren();
+  if(approvalLocked){
+    panel.append(el('p','承認するにはプロジェクトを再読込してください。','danger'));
+    return;
+  }
   const blockedBy=project.tasks.find(t=>t.id===taskId())?.blockedBy??[];
   if(blockedBy.length){
     panel.append(el('p','未完了の先行タスク ID: '+blockedBy.join(', ')+'。完了後にプロジェクトを読み込んでください。','danger'));
@@ -148,14 +154,30 @@ function showChange(change){
     const input=el('input');input.type='checkbox';
     input.onchange=()=>{
       if(input.checked)ids.add(block.id);else ids.delete(block.id);
-      button.disabled=!ids.size;
+      button.disabled=approvalLocked||!button.isConnected||!ids.size;
     };
     const item=change.checklist.items.find(i=>i.id===block.itemId);
     label.append(input,readablePath(block.file)+' '+block.range+' · '+item.text+' · '+block.reason);
     panel.append(label);
   }
   button.onclick=()=>runImplementation(async()=>{
-    const result=await sendImplementation('apply',{changeId:change.id,digest:change.digest,approved:true,blockIds:[...ids]});
+    if(approvalLocked||button.disabled||!button.isConnected)return;
+    button.disabled=true;
+    approvalLocked=true;
+    let result;
+    try{
+      result=await sendImplementation('apply',{changeId:change.id,digest:change.digest,approved:true,blockIds:[...ids]});
+    }catch(error){
+      // 409 や通信断の後は古い選択を破棄し、最新の依存状態が届くまで承認を再開しない。
+      panel.replaceChildren();
+      $('impl-message').textContent=error.message+' 最新の状態を確認しています。';
+      try{await loadProject();}
+      catch(reloadError){
+        return error.message+' '+reloadError.message+' プロジェクトを再読込してください。';
+      }
+      return error.message;
+    }
+    approvalLocked=false;
     project.changes=project.changes.map(r=>r.id===result.id?result:r);
     showChange(result);await refresh(false);
     return result.status==='applied'?'すべて適用しました':'選択分を適用しました。残りは承認待ちです。';
@@ -176,13 +198,24 @@ function showTask(){
   $('impact').textContent=impactText(project.impacts[id]);
   showChange(project.changes.findLast(r=>r.taskId===id));
 }
-$('load-project').onclick=()=>runImplementation(async()=>{
+async function loadProject(){
+  const previousProject=project?.projectId;
+  const selected=taskId();
+  approvalLocked=true;
   $('impl-work').hidden=true;
-  project=await api('/api/implementation');
+  const latest=await api('/api/implementation');
+  if(!latest.tasks.every(task=>Array.isArray(task.blockedBy)))throw new Error('先行タスクの状態を確認できません。');
+  project=latest;
   $('project-name').textContent=project.name;
   options('task',project.tasks,t=>t.title+' / '+(t.stepId??'手動タスク'));
+  if(previousProject===project.projectId&&project.tasks.some(t=>t.id===selected))$('task').value=selected;
   options('checklist',project.checklists,c=>c.title);
-  showChecklist();showTask();$('impl-work').hidden=false;
+  showChecklist();
+  approvalLocked=false;
+  showTask();$('impl-work').hidden=false;
+}
+$('load-project').onclick=()=>runImplementation(async()=>{
+  await loadProject();
   return project.tasks.length?'タスクを選んでください。':'タスクがありません。';
 });
 $('task').onchange=showTask;$('instruction').onchange=showInstruction;$('checklist').onchange=showChecklist;
