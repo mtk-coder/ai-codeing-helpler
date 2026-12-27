@@ -1,5 +1,6 @@
 import {execFileSync, spawn} from 'node:child_process';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, writeFileSync} from 'node:fs';
+import {rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -14,7 +15,7 @@ export function setup(t, filename='note.txt', initial='initial\n'){
   const repo=fixture(),aux=fixture();
   // 大きな diff の出力を打ち切った直後は Windows で Git のロックが残ることがある。
   for(const dir of [repo,aux]){
-    t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+    t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
   }
   git(repo,'init','-q');
   git(repo,'config','core.autocrlf','false');
