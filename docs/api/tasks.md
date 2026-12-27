@@ -11,9 +11,11 @@
 | generate | なし | 工程順に不足分を生成。工程の dependsOn をタスク ID に変換。既存タスクの名前・依存・進捗は維持する |
 | create | title、任意の dependsOn | 工程にひも付かないタスクを計画末尾に追加 |
 | update | taskId と変更する title、dependsOn、status | 同じ計画内のタスク ID 配列で依存先を指定。状態は pending（未着手）、in_progress（作業中）、awaiting_approval（承認待ち）、done（完了） |
-| delete | taskId | 他のタスクが依存していない場合だけ削除 |
+| delete | taskId | 他のタスクからの依存と、同じプロジェクト内で対象タスクを参照する未処理の変更案がない場合だけ削除 |
 | pause | taskId、checked、remaining | 作業中のまま確認済み項目と残作業の文字列配列を checkpoint に保存 |
 | resume | taskId | checkpoint を応答の resumed に返して中断を解除。状態変更が可能になる |
+
+変更案が proposed の間は、一部承認済みでも delete は 409 を返す。タスク、指示、変更案、承認履歴と関連付けはそのまま残る。適用済み（applied）や別の提案で置き換え済み（superseded）の変更案だけなら削除を妨げない。
 
 中断中に同じ taskId へ pause を再送すると、checked と remaining の各項目が前後の空白を除いて順序も含めて一致する場合は 200 を返し、記録を維持する。異なる内容は 409 で拒否する。競合後は GET の resume 一覧で元の記録を確認し、resume 操作で再開できる。
 

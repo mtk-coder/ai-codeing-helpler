@@ -22,6 +22,16 @@ export function handle({ c, method, url, body }, services) {
   const trace = services ?? require('../core/trace.mjs');
   return store.updateProjects(c, (db) => {
     const { project, plan, current } = select(db);
+    if (
+      input.action === 'delete' &&
+      project.records.some(
+        (record) =>
+          record.id.startsWith('CHANGE-') &&
+          record.taskId === input.taskId &&
+          record.status === 'proposed',
+      )
+    )
+      throw new Error('未処理の変更案があるタスクは削除できません。');
     const tasks = changeTasks(plan, current, input, trace.createId);
     const previous = new Map(current.map((task) => [task.id, task]));
     if (input.action === 'delete') trace.removeRecord(project, input.taskId);

@@ -67,10 +67,10 @@ function exercise(c, store, services) {
   assert.ok(!project.records.some((row) => row.id === extra.id));
 }
 
-test('タスクAPIは計画と他タスクを保持し、中断内容を再取得できる', () => {
+function memoryStore() {
   let db = { projects: [] },
     n = 0;
-  const services = {
+  return {
     readProjects: () => structuredClone(db),
     updateProjects: (_, fn) => {
       const copy = structuredClone(db);
@@ -88,8 +88,38 @@ test('タスクAPIは計画と他タスクを保持し、中断内容を再取�
       p.records = p.records.filter((r) => r.id !== id);
     },
   };
+}
+
+test('タスクAPIは計画と他タスクを保持し、中断内容を再取得できる', () => {
+  const services = memoryStore();
   assert.equal(handle({ method: 'GET', url: new URL('http://localhost/api/other') }), undefined);
   exercise({}, services, services);
+});
+
+test('同一プロジェクトの未処理の変更案だけが独立タスクの削除を妨げる', () => {
+  const store = memoryStore();
+  store.updateProjects({}, seed);
+  const post = (action, fields) =>
+    handle({ url, method: 'POST', body: { planId: plan.id, action, ...fields } }, store);
+  post('create', { title: '対象' });
+  const [first, second] = post('create', { title: '他' }).tasks;
+  store.updateProjects({}, (db) => {
+    const [project] = db.projects;
+    const proposal = { id: 'CHANGE-a', taskId: first.id, status: 'proposed' };
+    project.records.push(
+      proposal,
+      { id: 'CHANGE-b', taskId: second.id, status: 'applied' },
+      { id: 'CHANGE-c', taskId: second.id, status: 'superseded' },
+    );
+    db.projects.push({ id: 'other', records: [{ ...proposal, taskId: second.id }], links: [] });
+  });
+  const before = store.readProjects();
+  assert.throws(() => post('delete', { taskId: first.id }), /変更案/);
+  assert.deepEqual(store.readProjects(), before);
+  assert.deepEqual(
+    post('delete', { taskId: second.id }).tasks.map((t) => t.id),
+    [first.id],
+  );
 });
 
 const storage = new URL('../../../app/storage/projects.mjs', import.meta.url);
