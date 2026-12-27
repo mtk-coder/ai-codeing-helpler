@@ -1,0 +1,60 @@
+import {execFileSync, spawn} from 'node:child_process';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import readline from 'node:readline';
+const script=fileURLToPath(new URL('../../app/review.mjs',import.meta.url));
+const fixture=()=>{const path=mkdtempSync(join(tmpdir(),'change-review-'));return path;};
+const quiet={encoding:'utf8',stdio:['pipe','pipe','pipe']};
+export const git=(repo,...args)=>execFileSync('git',['-C',repo,...args],quiet);
+export const run=(repo,cmd,...args)=>execFileSync(process.execPath,[script,cmd,repo,...args],quiet);
+
+export function setup(t, filename='note.txt', initial='initial\n'){
+  const repo=fixture(),aux=fixture();
+  t.after(()=>{rmSync(repo,{recursive:true,force:true});rmSync(aux,{recursive:true,force:true});});
+  git(repo,'init','-q');
+  git(repo,'config','core.autocrlf','false');
+  const file=join(repo,filename);
+  writeFileSync(file,initial);
+  git(repo,'add','--',filename);
+  git(repo,'-c','user.name=Test','-c','user.email=test@example.test','commit','-qm','initial');
+  return {repo,aux,file};
+}
+export function planFile(dir, ids=['prepare','finish']){
+  const path=join(dir,'plan.json');
+  const steps=ids.map(id=>({id,title:id,perspective:'観点',reason:'明確な理由',verify:'確認手順'}));
+  writeFileSync(path,JSON.stringify({title:'計画',steps}));
+  return path;
+}
+
+export function patch(dir,repo,from,to,name='patch.diff'){
+  const file=join(repo,'note.txt');
+  const path=join(dir,name);
+  try {
+    writeFileSync(file,to);
+    writeFileSync(path,git(repo,'diff','--','note.txt'));
+    return path;
+  } finally {
+    writeFileSync(file,from);
+  }
+}
+
+export async function launch(t,repo){
+  const p=spawn(process.execPath,[script,'serve',repo],{stdio:['ignore','pipe','pipe']});
+  t.after(()=>{p.kill();});
+  const reader=readline.createInterface({input:p.stdout});
+  const line=await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(new Error('Server could not start')),6000);
+    reader.once('line',l=>{clearTimeout(timer);resolve(l);});
+    p.once('error',err=>{clearTimeout(timer);reject(err);});
+    p.once('exit',code=>{clearTimeout(timer);reject(new Error('Exit '+code));});
+  });
+  const url=new URL(line.split('Dashboard: ')[1]);
+  const headers={Authorization:'Bearer '+url.hash.slice(1)};
+  const request=(path,opts={})=>fetch(new URL(path,url),{...opts,headers:{...headers,...opts.headers}});
+  const apply=(id,hash,opts={})=>request('/api/apply',{method:'POST',
+    headers:{Origin:url.origin,'Content-Type':'application/json',...opts.headers},
+    body:JSON.stringify({id,hash,approved:opts.approved??true})});
+  return {url,request,apply};
+}

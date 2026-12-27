@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>変更レビュー</title>
+  <link rel="stylesheet" href="/shared/base.css">
+  <link rel="stylesheet" href="/ui.css">
+  <script type="module" src="/ui.js"></script>
+</head>
+<body><main>
+<header><p class="eyebrow">LOCAL CODE REVIEW</p><h1>変更レビュー</h1><p>修正の理由と差分を確認し、工程ごとに適用できます。</p></header>
+<div class="actions"><button id="refresh">表示を更新</button><button id="report">サマリーをダウンロード</button></div>
+<p id="message" role="status" aria-live="polite"></p>
+<details id="guide" open hidden><summary>計画の説明</summary><article id="description"></article></details>
+<section aria-labelledby="flow-label"><h2 id="flow-label">工程フロー</h2><h3 id="title"></h3><ol id="flow"></ol></section>
+<section id="review" aria-labelledby="review-label" hidden><h2 id="review-label">次の工程の差分</h2><div id="proposal"></div>
+<label class="gate"><input id="confirmed" type="checkbox"> この差分を作業ツリーと Git インデックスに適用してよい</label>
+<button id="apply" class="primary" disabled>承認してこの工程を適用</button></section>
+<section id="summary" aria-labelledby="summary-label"><h2 id="summary-label">現在の Git 状態</h2><h3>変更ファイル</h3><pre id="status"></pre><h3>ステージ済み</h3><pre id="staged"></pre><h3>未ステージ</h3><pre id="unstaged"></pre>
+<div class="actions"><button id="show-staged">ステージ済み差分を見る</button><button id="show-unstaged">未ステージ差分を見る</button></div><p id="current-diff-label"></p><pre id="current-diff" class="diff" hidden></pre></section>
+<footer>公開しないローカルツールです。適用後も自動コミットは行いません。</footer>
+</main></body></html>

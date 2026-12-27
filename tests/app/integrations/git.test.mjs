@@ -1,0 +1,57 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { context, changed, snapshot, assertBase, git } from '../../../app/integrations/git.mjs';
+import { setup } from '../../helpers/review.mjs';
+
+test('context resolves a nested path and assertBase detects a changed index even with the same status', t => {
+  const {repo,file}=setup(t);
+  const nested=join(repo,'nested');
+  mkdirSync(nested);
+  const c=context(nested);
+  assert.equal(c.root,realpathSync(repo));
+  assert.equal(changed(c),'');
+  writeFileSync(file,'first\n');
+  git(repo,['add','note.txt']);
+  const base=snapshot(c);
+  assertBase(c,{base});
+  writeFileSync(file,'second\n');
+  git(repo,['add','note.txt']);
+  assert.equal(changed(c),base.status);
+  assert.throws(() => assertBase(c,{base}), /変わっています/);
+});
+
+test('status and diff show Japanese file names without octal escapes', t => {
+  const {repo,file}=setup(t,'設定.txt');
+  const c=context(repo);
+  writeFileSync(file,'changed\n');
+  assert.equal(changed(c),' M 設定.txt');
+  assert.match(git(repo,['diff']),/^diff --git a\/設定\.txt b\/設定\.txt$/m);
+});
+
+test('assertBase allows commits of the same content but rejects other content, branches and rewritten history', t => {
+  const {repo,file}=setup(t);
+  const c=context(repo);
+  const commit=(...args)=>git(repo,['-c','user.name=Test','-c','user.email=test@example.test','commit','-qm','work',...args]);
+  writeFileSync(file,'applied\n');
+  writeFileSync(join(repo,'second.txt'),'applied\n');
+  git(repo,['add','.']);
+  const base=snapshot(c);
+  commit('--','note.txt');
+  assertBase(c,{base});
+  commit();
+  assertBase(c,{base});
+
+  const committed=snapshot(c);
+  git(repo,['checkout','-qb','other']);
+  assert.throws(()=>assertBase(c,{base}),/変わっています/);
+  git(repo,['checkout','-q','-']);
+  assertBase(c,{base});
+  commit('--amend','-m','rewritten');
+  assert.throws(()=>assertBase(c,{base:committed}),/変わっています/);
+  writeFileSync(file,'unreviewed\n');
+  assert.throws(()=>assertBase(c,{base}),/変わっています/);
+  commit('-a');
+  assert.throws(()=>assertBase(c,{base}),/変わっています/);
+});

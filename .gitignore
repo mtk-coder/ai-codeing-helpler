@@ -1,0 +1,22 @@
+node_modules/
+coverage/
+playwright-report/
+test-results/
+
+node_modules/
+coverage/
+playwright-report/
+test-results/
+
+# example 配下は起動スクリプトと同梱サンプルだけを共有する
+/example/**
+!/example/demo.mjs
+!/example/demo/
+!/example/demo/demo.json
+!/example/demo/demo.md
+!/example/plan/
+!/example/plan/plan.json
+!/example/plan/plan.md
+!/example/test/
+!/example/test/test.json
+!/example/test/test.md

@@ -1,0 +1,41 @@
+{
+  "name": "ai-codeing-helpler",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lint": "eslint app front tests scripts example/demo.mjs eslint.config.mjs",
+    "format:check": "prettier --check scripts .github/workflows package.json eslint.config.mjs",
+    "check:structure": "node scripts/ci/check-test-files.mjs && node scripts/ci/check-directory.mjs && node scripts/ci/check-imports.mjs && node scripts/ci/check-example.mjs",
+    "check:docs": "node scripts/ci/check-traceability.mjs",
+    "ci": "npm run lint && npm run format:check && npm run check:structure && npm run check:docs && npm test",
+    "lint": "eslint app front tests scripts example/demo.mjs eslint.config.mjs",
+    "format:check": "prettier --check scripts .github/workflows package.json eslint.config.mjs",
+    "check:structure": "node scripts/ci/check-test-files.mjs && node scripts/ci/check-directory.mjs && node scripts/ci/check-imports.mjs && node scripts/ci/check-example.mjs",
+    "check:docs": "node scripts/ci/check-traceability.mjs",
+    "ci": "npm run lint && npm run format:check && npm run check:structure && npm run check:docs && npm test",
+    "test": "node --test",
+    "test:app": "node --test \"tests/app/**/*.test.mjs\"",
+    "test:front": "node --test \"tests/front/**/*.test.mjs\"",
+    "test:integration": "node --test \"tests/integration/**/*.test.mjs\"",
+    "test:e2e": "node --test \"tests/e2e/**/*.e2e.mjs\"",
+    "demo": "node example/demo.mjs",
+    "review": "node app/review.mjs",
+    "start": "node app/review.mjs serve"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "acorn": "^8.19.2",
+    "acorn-walk": "^8.3.5",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "jsdom": "^31.3.0",
+    "markdown-it": "^15.2.2",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "yaml": "^2.9.1"
+  }
+}

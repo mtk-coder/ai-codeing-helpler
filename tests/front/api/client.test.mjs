@@ -1,0 +1,41 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+// client.js は読み込み時にブラウザの URL からトークンを取得する。
+async function loadClient(t, hash) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  globalThis.location = { hash };
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'location', previous);
+    else delete globalThis.location;
+  });
+  const module = new URL('../../../front/api/client.js', import.meta.url);
+  module.hash = hash;
+  return (await import(module.href)).api;
+}
+
+test('client sends the dashboard token and reads JSON', async t => {
+  const api = await loadClient(t, '#sample');
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, '/api/state');
+    assert.equal(options.headers.Authorization, 'Bearer sample');
+    return Response.json({ plan: null });
+  });
+  assert.deepEqual(await api('/api/state'), { plan: null });
+});
+
+test('client reads Markdown reports and propagates API errors', async t => {
+  const api = await loadClient(t, '#sample');
+  t.mock.method(globalThis, 'fetch', async path => path === '/api/report'
+    ? new Response('# 変更サマリー')
+    : Response.json({ error: '差分が更新されました' }, { status: 409 }));
+  assert.equal(await api('/api/report'), '# 変更サマリー');
+  await assert.rejects(api('/api/apply'), /差分が更新されました/);
+});
+
+test('client stops before sending a request when the URL has no token', async t => {
+  const api = await loadClient(t, '');
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  await assert.rejects(api('/api/state'), /URL/);
+  assert.equal(request.mock.callCount(), 0);
+});

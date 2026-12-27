@@ -1,0 +1,20 @@
+#flow{list-style:none;padding:0;display:grid;gap:30px}
+#flow li{position:relative;padding:12px 16px;background:var(--surface);border:1px solid var(--border);border-radius:12px}
+#flow li:not(:last-child)::after{position:absolute;left:24px;top:100%;font-size:20px;content:'↓';color:var(--muted)}
+#flow li.proposed{border-color:var(--accent)} .applied .chip,.proposed .chip{color:var(--accent)}
+.chip{color:var(--muted);font-size:.8em;font-weight:bold}
+dl{margin:.5em 0}dt{font-weight:700;color:var(--muted)}dd{margin:0 0 .4em;overflow-wrap:anywhere}
+pre{font:13px/1.5 ui-monospace,Consolas,monospace;background:#0b121b;padding:12px;overflow:auto;border-radius:8px;tab-size:4}
+.diff{max-height:55vh}.diff span{display:inline-block;min-width:100%}
+.add{color:#b7f1d3;background:#122e23}.remove{color:#ffd1d8;background:#3a1a25}.meta{color:#b1c8f6}
+.hash{font:12px ui-monospace,monospace;overflow-wrap:anywhere;color:var(--muted)}
+.gate{display:flex;align-items:center;gap:.65em;margin:16px 0;color:var(--text)}
+#message{color:var(--accent)}#message.danger{color:#ffb3c1}footer{color:var(--muted);font-size:.85em}
+#guide{padding:16px 20px;border:1px solid #36655e;background:#102327;border-radius:16px;overflow-wrap:anywhere}
+#guide summary{color:var(--accent);font-weight:700;cursor:pointer}
+#description{max-width:48em;line-height:1.8}
+#description h2{font-size:1.3rem}
+#description h3,#description h4{margin:1em 0 .25em;font-size:1rem}
+#description ol,#description ul{padding-left:1.6em;margin:.5em 0}
+#description li::marker,#description strong{color:var(--accent)}
+#description code{background:#09181c;border-radius:4px;padding:2px 5px}
