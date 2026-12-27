@@ -21,11 +21,31 @@ function fingerprint(project, changeId, designId) {
   return createHash('sha256').update(JSON.stringify(sources)).digest('hex');
 }
 
-function current(project, row) {
-  return fingerprint(project, row.changeId, row.designId) === row.sourceHash;
+function scope(project, changeId, designId) {
+  const change = project.records.find((r) => r.id === changeId);
+  const design = project.records.find((r) => r.id === designId);
+  if (!change || !design) return null;
+  const shared = (change.specIds ?? []).filter((id) => design.specIds?.includes(id));
+  if (shared.length) return shared;
+  // 直接の関連だけでは、片方だけの仕様まで検証したとはいえない。
+  const linked = project.links.some(
+    ({ fromId, toId, relation }) =>
+      relation?.trim() &&
+      ((fromId === changeId && toId === designId) || (fromId === designId && toId === changeId)),
+  );
+  return linked ? [] : null;
 }
 
-function generate(project, { selectedItems, changeId, designId, scenarios }, api) {
+function current(project, row) {
+  const shared = scope(project, row.changeId, row.designId);
+  return (
+    shared !== null &&
+    row.specIds.every((id) => shared.includes(id)) &&
+    fingerprint(project, row.changeId, row.designId) === row.sourceHash
+  );
+}
+
+function generate(project, { selectedItems, changeId, designId, scenarios, specIds }, api) {
   if (!Array.isArray(selectedItems) || !selectedItems.length)
     throw new Error('観点を選択してください。');
   const items = selectedItems.map((pair) => {
@@ -41,13 +61,16 @@ function generate(project, { selectedItems, changeId, designId, scenarios }, api
   if (!sourceHash || !changeId.startsWith('CHANGE-') || !designId.startsWith('DESIGN-')) {
     throw new Error('変更案と設計資料を指定してください。');
   }
-  const specIds = [
-    ...new Set(
-      project.records
-        .filter((r) => [changeId, designId].includes(r.id))
-        .flatMap((r) => r.specIds ?? []),
-    ),
-  ];
+  const shared = scope(project, changeId, designId);
+  if (!shared) throw new Error('共通仕様または変更案と設計資料の直接の関連が必要です。');
+  if (specIds === undefined) specIds = shared;
+  if (
+    !Array.isArray(specIds) ||
+    (shared.length && !specIds.length) ||
+    specIds.some((id) => !shared.includes(id))
+  )
+    throw new Error('検証対象は共通仕様から選択してください。');
+  specIds = [...new Set(specIds)];
   if (scenarios === undefined) {
     const content = project.documents?.find((doc) => doc.id === designId)?.content;
     try {
@@ -90,7 +113,14 @@ function saveRun(project, row, result, api) {
   const run = { ...result, id, executedAt: new Date().toISOString() };
   row.runs.push(run);
   row.status = run.status;
-  api.upsertRecord(project, { id, title: row.title + ' / ' + run.status, specIds: row.specIds });
+  // 関連検索は実行履歴への参照のみ。現行の判定は取得時に current で評価する。
+  api.upsertRecord(project, {
+    id,
+    title: row.title + ' / 実行履歴 ' + run.executedAt,
+    caseId: row.id,
+    historical: true,
+    specIds: row.specIds,
+  });
   api.linkRecords(project, { fromId: id, toId: row.id, relation: 'executes' });
   return run;
 }

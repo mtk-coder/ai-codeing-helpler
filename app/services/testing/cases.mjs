@@ -112,10 +112,7 @@ export function buildTest(testCase, implementation) {
   const snapshot = structuredClone(testCase);
   return async () => {
     try {
-      const actual = await implementation(
-        structuredClone(snapshot.input),
-        structuredClone(snapshot),
-      );
+      const actual = await implementation(structuredClone(snapshot.input));
       return evaluate(snapshot, actual);
     } catch (error) {
       return {

@@ -12,7 +12,8 @@ const projectId = 'PROJECT-' + randomUUID(),
   designId = 'DESIGN-' + randomUUID(),
   checklistId = 'CHECKLIST-' + randomUUID(),
   itemId = 'ITEM-' + randomUUID(),
-  specId = 'SPEC-' + randomUUID();
+  specId = 'SPEC-' + randomUUID(),
+  otherId = 'SPEC-' + randomUUID();
 const body = { projectId, changeId, designId, selectedItems: [{ checklistId, itemId }] };
 const scenarios = [
   {
@@ -29,7 +30,12 @@ const scenarios = [
 function fixture(c = {}, api) {
   const project = {
     id: projectId,
-    records: [changeId, designId, checklistId].map((id) => ({ id, title: id, specIds: [specId] })),
+    records: [
+      { id: changeId, title: '変更案', specIds: [specId, otherId] },
+      { id: designId, title: '設計', specIds: [specId] },
+      { id: checklistId, title: '観点表', specIds: [] },
+      ...[specId, otherId].map((id) => ({ id, title: id, specIds: [id] })),
+    ],
     links: [],
     documents: [{ id: designId, content: JSON.stringify({ scenarios }) }],
     checklists: [{ id: checklistId, purpose: 'test', items: [{ id: itemId, text: '保存回数' }] }],
@@ -52,6 +58,48 @@ function fixture(c = {}, api) {
   }
   return { request, project, services };
 }
+
+test('生成版とローカル実行は省略可能な第2引数を渡さない', async () => {
+  const { request, services } = fixture();
+  const row = request('/generate', {
+    ...body,
+    scenarios: [{ ...scenarios[0], input: 1, expected: 1 }],
+  }).cases[0];
+  const add = (n, delta = 0) => n + delta;
+  const { default: verify } = await import(
+    'data:text/javascript;base64,' + Buffer.from(row.source).toString('base64')
+  );
+  assert.equal(await verify(add), 1);
+  const run = await runLocal({}, { projectId, caseId: row.id }, add, services);
+  assert.equal(run.status, 'passed');
+  assert.equal(run.actual, 1);
+});
+
+test('共通仕様のない組は直接の関連が必要で、片側の仕様には結果を付けない', () => {
+  const { request, project } = fixture();
+  project.records[0].specIds = [otherId];
+  project.links.push({ fromId: designId, toId: checklistId, relation: 'uses' });
+  assert.throws(() => request('/generate', body), /直接の関連/);
+  assert.deepEqual(request().cases, []);
+  project.links.push({ fromId: changeId, toId: designId, relation: 'basedOn' });
+  assert.throws(() => request('/generate', { ...body, specIds: [otherId] }), /共通仕様/);
+  const row = request('/generate', body).cases[0];
+  const run = request('/record', { projectId, caseId: row.id, actual: 0 });
+  assert.equal(run.status, 'passed');
+  for (const id of [row.id, run.id])
+    assert.deepEqual(project.records.find((r) => r.id === id).specIds, []);
+  for (const id of [specId, otherId]) assert.deepEqual(request('?specId=' + id).cases, []);
+  project.links = project.links.filter((l) => l.relation !== 'basedOn' || l.fromId !== changeId);
+  assert.equal(request().cases[0].needsReview, true);
+});
+
+test('複数の共通仕様から検証対象だけを指定できる', () => {
+  const { request, project } = fixture();
+  project.records[1].specIds.push(otherId);
+  const row = request('/generate', { ...body, specIds: [specId] }).cases[0];
+  assert.deepEqual(row.specIds, [specId]);
+  assert.deepEqual(request('?specId=' + otherId).cases, []);
+});
 
 test('アクティブなプロジェクトと表・項目の組を検証する', () => {
   const { request, project } = fixture();
@@ -124,10 +172,29 @@ async function workflow(c, api) {
     ['failed', 'passed', 'pending'],
   );
   assert.deepEqual(cases[1].runs, [success]);
+  assert.deepEqual(request('?specId=' + otherId).cases, []);
   if (api) {
     const p = api.readProjects(c).projects[0];
     const ids = api.related(p, success.id).records.map((r) => r.id);
     for (const id of [changeId, designId, checklistId, rows[1].id]) assert.ok(ids.includes(id));
+    assert.ok(
+      !api.related(p, otherId).records.some((r) => [success.id, rows[1].id].includes(r.id)),
+    );
+    api.updateProjects(c, (db) => {
+      db.projects[0].records.find((r) => r.id === changeId).status = 'superseded';
+    });
+    const latest = api.readProjects(c).projects[0];
+    for (const id of [specId, changeId, success.id]) {
+      const entry = api.related(latest, id).records.find((r) => r.id === success.id);
+      assert.equal(entry.historical, true);
+      assert.equal(entry.caseId, rows[1].id);
+      assert.doesNotMatch(entry.title, /passed/);
+      assert.equal(entry.status, undefined);
+    }
+    const invalid = request('?specId=' + specId).cases[1];
+    assert.equal(invalid.status, 'pending');
+    assert.equal(invalid.needsReview, true);
+    assert.deepEqual(invalid.runs, [success]);
   }
 }
 
