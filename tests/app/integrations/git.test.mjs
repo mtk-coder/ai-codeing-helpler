@@ -10,7 +10,8 @@ test('context resolves a nested path and assertBase detects a changed index even
   const nested=join(repo,'nested');
   mkdirSync(nested);
   const c=context(nested);
-  assert.equal(c.root,realpathSync(repo));
+  // Windows の一時ディレクトリは Git が展開する前の 8.3 形式の場合がある。
+  assert.equal(realpathSync.native(c.root),realpathSync.native(repo));
   assert.equal(changed(c),'');
   writeFileSync(file,'first\n');
   git(repo,['add','note.txt']);

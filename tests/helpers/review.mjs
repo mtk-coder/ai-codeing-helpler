@@ -12,7 +12,10 @@ export const run=(repo,cmd,...args)=>execFileSync(process.execPath,[script,cmd,r
 
 export function setup(t, filename='note.txt', initial='initial\n'){
   const repo=fixture(),aux=fixture();
-  t.after(()=>{rmSync(repo,{recursive:true,force:true});rmSync(aux,{recursive:true,force:true});});
+  // 大きな diff の出力を打ち切った直後は Windows で Git のロックが残ることがある。
+  for(const dir of [repo,aux]){
+    t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+  }
   git(repo,'init','-q');
   git(repo,'config','core.autocrlf','false');
   const file=join(repo,filename);

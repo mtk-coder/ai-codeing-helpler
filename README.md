@@ -95,6 +95,8 @@ GitHub Actions で push、プルリクエスト、手動実行時に以下のチ
 | `structure.yml` | 実装とテストの対応、ディレクトリ名、層をまたぐ import、サンプルの JSON と説明の組み合わせ |
 | `docs.yml` | Markdown のローカルリンク先、コードブロックの閉じ忘れ、ID の重複・未定義参照 |
 
-ローカルでは `npm run ci` で品質・構成・文書チェックと通常テストを実行します。E2E とセキュリティ検査は別です。CodeQL の実行にはリポジトリでコードスキャンが利用できる必要があります。
+ローカルでは `npm run ci` で品質・構成・文書チェックと通常テストを実行します。E2E とセキュリティ検査は別です。
+
+`security.yml` は常に npm audit と Gitleaks を実行します。公開リポジトリでは CodeQL も実行します。非公開リポジトリでは既定で CodeQL をスキップします。実行するには、コードスキャンを有効にしたうえで、Settings → Secrets and variables → Actions → Variables でリポジトリ変数 `ENABLE_CODEQL` を `true` に設定してください。
 
 構成と文書の検査は Git の追跡対象と、無視されていない新規ファイルを使います。個人のサンプルは対象外です。ID は見出しの先頭（例「## SPEC-001 保存条件」）または Mermaid のノード（例「S["SPEC-001 保存条件"]」）で定義し、本文で単独のインラインコードとして参照します。対象は SPEC、DESIGN、FLOW、SEQ、CLASS、PLAN、TASK、CHANGE、REVIEW、SEC、TEST にハイフンと数字を続けた形式です。
