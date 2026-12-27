@@ -19,7 +19,10 @@ function seed(db) {
   db.projects.push({
     id: 'p',
     plans: [structuredClone(plan)],
-    records: [{ id: plan.id, title: plan.title }],
+    records: [
+      { id: 'SPEC-a', title: '保存条件', specIds: ['SPEC-a'] },
+      { id: plan.id, title: plan.title, specIds: [...plan.specIds] },
+    ],
     links: [],
     tasks: [{ id: 'other', planId: 'PLAN-b' }],
   });
@@ -60,6 +63,7 @@ function exercise(c, store, services) {
   assert.equal(project.tasks[0].id, 'other');
   assert.deepEqual(project.links, [{ fromId: plan.id, toId: taskId, relation: 'hasTask' }]);
   assert.deepEqual(project.records.find((row) => row.id === taskId).specIds, plan.specIds);
+  assert.deepEqual(project.records.find((row) => row.id === 'SPEC-a').specIds, ['SPEC-a']);
   assert.ok(!project.records.some((row) => row.id === extra.id));
 }
 
