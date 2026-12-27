@@ -168,3 +168,64 @@ test('セキュリティ検査だけJSON本文を5 MiBまで受け付ける', as
     }
   }
 });
+
+import { updateProjects } from '../../../app/storage/projects.mjs';
+test('設計の既存資料の更新だけ4224バイトまで許可する', async (t) => {
+  const { repo, aux } = setup(t);
+  const c = { root: repo, dir: aux };
+  updateProjects(c, (db) =>
+    db.projects.push({
+      id: 'p',
+      records: [],
+      links: [],
+      documents: [{ id: 'SPEC-' + 'a'.repeat(36) }],
+    }),
+  );
+  let base;
+  t.mock.method(console, 'log', (line) => {
+    base = new URL(line.split('Dashboard: ')[1]);
+  });
+  const srv = server(c, 0, new Map([['design', () => ({ ok: true })]]));
+  t.after(() => srv.close());
+  await once(srv, 'listening');
+  const post = (data, size) => {
+    const raw = JSON.stringify(data);
+    const bytes = Buffer.byteLength(raw);
+    return fetch(new URL('/api/design', base), {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + base.hash.slice(1),
+        Origin: base.origin,
+        'Content-Type': 'application/json',
+      },
+      body: raw + ' '.repeat(size - bytes),
+    });
+  };
+  const input = {
+    projectId: 'p',
+    action: 'update',
+    id: 'SPEC-' + 'a'.repeat(36),
+    content: 'あ'.repeat(1320),
+  };
+  const create = {
+    projectId: 'p',
+    action: 'create',
+    type: 'SPEC',
+    title: '仕様',
+    content: input.content,
+  };
+  assert.equal((await post(create, 4077)).status, 200);
+  assert.equal((await post(input, 4100)).status, 200);
+  for (const size of [4223, 4224, 4225])
+    assert.equal((await post(input, size)).status, size > 4224 ? 413 : 200);
+  for (const data of [
+    create,
+    ...['create', 'delete', 'plan'].map((action) => ({ ...input, action })),
+    { ...input, id: '' },
+    { ...input, id: 'SPEC-other' },
+    { ...input, projectId: 'q' },
+  ]) {
+    assert.equal((await post(data, 4096)).status, 200);
+    assert.equal((await post(data, 4097)).status, 413);
+  }
+});

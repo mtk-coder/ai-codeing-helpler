@@ -35,7 +35,22 @@ export function updateProjects(c, fn) {
     const result = fn(db);
     if (typeof result?.then === 'function')
       throw new Error('更新処理は同期関数で指定してください。');
-    save({ ...c, file: join(c.dir, 'projects.json') }, validate(c, db));
+    validate(c, db);
+    // 同一更新内での参照先の後続登録や仕様の自己参照を許すため、確定直前に検証する。
+    for (const project of db.projects) {
+      const ids = new Set(project.records.map((r) => r.id));
+      for (const record of project.records) {
+        if (record.specIds === undefined) continue;
+        if (
+          !Array.isArray(record.specIds) ||
+          !record.specIds.every(
+            (id) => typeof id === 'string' && id.startsWith('SPEC-') && ids.has(id),
+          )
+        )
+          throw new Error('同じプロジェクトの仕様IDを指定してください。');
+      }
+    }
+    save({ ...c, file: join(c.dir, 'projects.json') }, db);
     return result;
   });
 }

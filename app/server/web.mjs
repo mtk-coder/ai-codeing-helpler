@@ -2,13 +2,21 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import {createServer} from 'node:http';
 import { handle as projects } from './projects.mjs';
+import { readProjects } from '../storage/projects.mjs';
 import { parseJSON } from '../core/json.mjs';
 import { reviewState, reviewDiff, summary } from '../services/review/summary.mjs';
 import { apply } from '../services/review/apply.mjs';
 
 const MAX_BODY = 4096;
+const MAX_DESIGN_UPDATE = 4224;
 const MAX_INSPECTION_BODY = 5 * 1024 * 1024;
 const largeInputs=new Set(['/api/implementation/impact','/api/implementation/propose','/api/implementation/apply']);
+
+function existingDocument(c,body){
+  if(body?.action!=='update'||typeof body.id!=='string'||!body.id.trim())return false;
+  const project=readProjects(c).projects.find(p=>p.id===body.projectId);
+  return project?.documents?.some(doc=>doc.id===body.id);
+}
 
 // ルート名は固定し、未導入の機能だけをスキップする。
 const handlers=new Map([['projects',projects],['related',projects]]);
@@ -74,7 +82,11 @@ export function server(c,port,routes=handlers) {
         if(req.headers.origin!==origin || !/^application\/json(?:;|$)/.test(req.headers['content-type']??''))return json(403,{error:'同じローカル画面から操作してください。'});
         // action は JSON の解析後に確定するため、検査以外は下で元の受信バイト数を再確認する。
         const security=url.pathname==='/api/security';
-        const limit=security?MAX_INSPECTION_BODY:largeInputs.has(url.pathname)?2*1024*1024:MAX_BODY;
+        const design=url.pathname==='/api/design';
+        let limit=MAX_BODY;
+        if(security)limit=MAX_INSPECTION_BODY;
+        if(design)limit=MAX_DESIGN_UPDATE;
+        if(largeInputs.has(url.pathname))limit=2*1024*1024;
         let n=0; const chunks=[];
         for await(const x of req){n+=x.length;if(n>limit)return json(413,{error:'リクエストが長すぎます。'});chunks.push(x);}
         try {
@@ -82,7 +94,7 @@ export function server(c,port,routes=handlers) {
         } catch {
           return json(400,{error:'JSONの形式が不正です。'});
         }
-        if(security && body?.action!=='inspect' && n>MAX_BODY){
+        if(n>MAX_BODY && ((security && body?.action!=='inspect') || (design && !existingDocument(c,body)))){
           return json(413,{error:'リクエストが長すぎます。'});
         }
         if(applying){

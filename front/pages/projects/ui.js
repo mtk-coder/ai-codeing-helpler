@@ -77,11 +77,16 @@ function render({ projects, activeProjectId }) {
 
 function submit(data) {
   return run(async () => {
+    const body = JSON.stringify(data);
+    if (new TextEncoder().encode(body).length > 4096)
+      throw new Error(
+        '変更内容が4096バイトを超えています。入力を短くするか、項目を分けて保存してください。',
+      );
     render(
       await api('/api/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
+        body,
       }),
     );
     $('message').textContent = {
@@ -101,6 +106,11 @@ editor.onsubmit = (event) => {
   } catch {
     $('message').textContent = '初期設定のJSONを確認してください。';
     return;
+  }
+  if (active) {
+    for (const key of Object.keys(data)) {
+      if (JSON.stringify(data[key]) === JSON.stringify(active[key])) delete data[key];
+    }
   }
   submit({ ...data, action: active ? 'update' : 'create', id: active?.id });
 };
