@@ -1,0 +1,18 @@
+# タスク管理 API
+
+[基本機能 第7節](../requirements/基本機能.md) に対応。共通サーバーの認証・送信元検証とプロジェクト保存機能を使用する。
+
+`GET /api/tasks?projectId=...&planId=...` で計画を指定する。projectId を省略すると作業中のプロジェクトを使う。応答の tasks は未完了の直接の先行タスク ID を blockedBy に含む。total はタスク数、counts は状態別件数、percent は完了率（小数点以下切り捨て、0 件では 0）、resume は中断中のタスク一覧。
+
+`POST /api/tasks` には同じ projectId、planId と action を JSON で渡す。応答は GET と同形式。存在しない参照、循環、先行作業が未完了のままの着手や完了は保存せず 409 を返す。
+
+| action | 追加フィールド | 動作 |
+| --- | --- | --- |
+| generate | なし | 工程順に不足分を生成。工程の dependsOn をタスク ID に変換。既存タスクの名前・依存・進捗は維持する |
+| create | title、任意の dependsOn | 工程にひも付かないタスクを計画末尾に追加 |
+| update | taskId と変更する title、dependsOn、status | 同じ計画内のタスク ID 配列で依存先を指定。状態は pending（未着手）、in_progress（作業中）、awaiting_approval（承認待ち）、done（完了） |
+| delete | taskId | 他のタスクが依存していない場合だけ削除 |
+| pause | taskId、checked、remaining | 作業中のまま確認済み項目と残作業の文字列配列を checkpoint に保存 |
+| resume | taskId | checkpoint を応答の resumed に返して中断を解除。状態変更が可能になる |
+
+project.tasks に planId、stepId（手動作成時は null）、specIds を含めて保存する。計画は project.plans にあり、共通の records にも登録済みであること。計画からタスクへ hasTask で関連付ける。
