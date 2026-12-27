@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ja">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AIへの指示と規約</title>
+  <link rel="stylesheet" href="/shared/base.css" />
+  <script type="module" src="/ai-rules.js"></script>
+  <main>
+    <header>
+      <p class="eyebrow" id="project"></p>
+      <h1>AIへの指示と規約</h1>
+    </header>
+    <p role="status" id="status"></p>
+    <section>
+      <h2>規約と指示テンプレート</h2>
+      <form id="editor">
+        <label
+          >種類
+          <select id="kind">
+            <option value="RULE">規約</option>
+            <option value="TEMPLATE">指示テンプレート</option>
+          </select></label
+        >
+        <label
+          >編集対象
+          <select id="item"></select
+        ></label>
+        <p>
+          <label>名称 <input id="title" required /></label>
+        </p>
+        <label>本文<br /><textarea id="text" rows="4" cols="32" required></textarea></label>
+        <div class="actions">
+          <button>保存</button><button type="button" id="remove" disabled>削除</button>
+        </div>
+      </form>
+    </section>
+    <section>
+      <h2>指示の作成</h2>
+      <label
+        >タスク
+        <select id="task"></select
+      ></label>
+      <form id="compose">
+        <p>
+          <label
+            >AI
+            <select id="ai">
+              <option>Codex</option>
+              <option>Claude</option>
+            </select></label
+          >
+          <label
+            >雛形
+            <select id="template" required></select
+          ></label>
+        </p>
+        <fieldset id="rules"></fieldset>
+        <p>
+          <label
+            >今回の依頼<br /><textarea id="request" rows="4" cols="32" required></textarea>
+          </label>
+        </p>
+        <p>
+          相対パスを1行ずつ入力してください。ディレクトリは末尾に / を付けます。禁止を優先します。
+        </p>
+        <div class="actions">
+          <label>許可<br /><textarea id="allowed" required placeholder="src/"></textarea></label>
+          <label>禁止<br /><textarea id="denied" placeholder="src/private/"></textarea></label>
+        </div>
+        <p>
+          <label
+            >最大ファイル数 <input type="number" id="files" min="1" required value="3"
+          /></label>
+          <label
+            >最大行数（追加＋削除） <input type="number" id="lines" min="1" required value="100"
+          /></label>
+        </p>
+        <button class="primary">指示を確認</button>
+      </form>
+      <p>
+        外部送信は行いません。秘密情報を含めず、選択したAIに以下の全文を渡してから記録してください。
+      </p>
+      <textarea aria-label="渡す指示" id="preview" readonly rows="9" cols="32"></textarea>
+      <p><button id="record" disabled>渡した指示を記録</button></p>
+      <p id="notice" role="status"></p>
+    </section>
+    <section>
+      <h2>タスクの指示履歴</h2>
+      <div id="history"></div>
+    </section>
+  </main>
+</html>
