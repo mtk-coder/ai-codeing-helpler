@@ -32,7 +32,7 @@ test('review page keeps approval disabled when there is no proposal', async t=>{
   assert.equal(document.querySelector('#apply').disabled,true);
 });
 
-test('reanalysis keeps the proposal impact visible and removes stale approval controls',async t=>{
+test('blocked tasks show predecessor IDs and reanalysis removes stale approval controls',async t=>{
   const root=new URL('../../../../front/',import.meta.url);
   const dom=new JSDOM(readFileSync(new URL('pages/review/review.html',root),'utf8'),{url:'http://localhost/#sample'});
   globalThis.document=dom.window.document;
@@ -50,6 +50,12 @@ test('reanalysis keeps the proposal impact visible and removes stale approval co
   ));
   await import(new URL('pages/review/ui.js?impact',root));
   const get=id=>dom.window.document.getElementById(id);
+  await get('load-project').onclick();
+  data.tasks[0].blockedBy=['TASK-early','TASK-next'];
+  await get('load-project').onclick();
+  assert.match(get('ai-review').textContent,/TASK-early.*TASK-next/);
+  assert.equal(get('ai-review').querySelector('button'),null);
+  data.tasks[0].blockedBy=[];
   await get('load-project').onclick();
   assert.ok(get('ai-review').querySelector('button'));
   get('targets').value='b.js';

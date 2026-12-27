@@ -121,7 +121,11 @@ function sendImplementation(action,data){
 }
 function showChange(change){
   const panel=$('ai-review');panel.replaceChildren();
-  if(!change){panel.textContent='提案なし';return;}
+  const blockedBy=project.tasks.find(t=>t.id===taskId())?.blockedBy??[];
+  if(blockedBy.length){
+    panel.append(el('p','未完了の先行タスク ID: '+blockedBy.join(', ')+'。完了後にプロジェクトを読み込んでください。','danger'));
+  }
+  if(!change){panel.append(el('p','提案なし'));return;}
   panel.append(el('p',change.id+' / '+change.status+' / SHA-256 '+change.digest,'hash'),
     el('p',change.instruction.ai+' · '+change.checklist.title),el('pre',change.instruction.instruction));
   panel.append(el('h4','この提案の影響分析'),el('pre',impactText(change.impact)));
@@ -135,6 +139,7 @@ function showChange(change){
     panel.append(el('p','最新の影響分析で再提案してください。','danger'));
     return;
   }
+  if(blockedBy.length)return;
   const button=el('button','選択したブロックを承認してステージ','primary');
   button.disabled=true;
   const ids=new Set();

@@ -12,6 +12,8 @@ function fixture(t) {
   const task = {
     id: 'TASK-1',
     title: '変更',
+    status: 'pending',
+    dependsOn: [],
     stepId: 'STEP-1',
     planId: 'PLAN-1',
     specIds: ['SPEC-1'],
@@ -72,6 +74,38 @@ function fixture(t) {
   });
   return { project, task, tools, call, impact, propose, approval, repo, file, from, to };
 }
+test('rechecks current dependencies before each approval without changing the worktree or index on rejection', async (t) => {
+  const { project, task, call, impact, propose, approval, repo, file, from, to } = fixture(t);
+  const prior = { id: 'TASK-prior', planId: task.planId, status: 'done', dependsOn: [] };
+  project.tasks.push(prior);
+  task.dependsOn = [prior.id];
+  await impact();
+  const change = await call('propose', propose);
+  const request = { ...approval(change), dependsOn: [], blockedBy: [] };
+  const tree = git(repo, 'write-tree');
+  prior.status = 'awaiting_approval';
+  await assert.rejects(call('apply', request), /先行.*TASK-prior/);
+  assert.deepEqual((await call()).tasks[0].blockedBy, [prior.id]);
+  assert.equal(readFileSync(file, 'utf8'), from);
+  assert.equal(git(repo, 'write-tree'), tree);
+  assert.deepEqual(change.approvals, []);
+  prior.status = 'done';
+  await call('apply', request);
+  const partial = git(repo, 'write-tree');
+  task.dependsOn.push('TASK-added');
+  project.tasks.push({ id: 'TASK-added', planId: 'PLAN-other', status: 'done', dependsOn: [] });
+  await assert.rejects(call('apply', approval(change)), /TASK-added/);
+  assert.equal(readFileSync(file, 'utf8'), 'new\n' + from);
+  assert.equal(git(repo, 'write-tree'), partial);
+  assert.equal(change.approvals.length, 1);
+  project.tasks.at(-1).planId = task.planId;
+  assert.deepEqual((await call()).tasks[0].blockedBy, []);
+  await call('apply', approval(change));
+  assert.equal(readFileSync(file, 'utf8'), to);
+  assert.equal(git(repo, 'show', ':note.txt'), to);
+  assert.equal(change.status, 'applied');
+});
+
 test('partial approval checks actual counts, stages only selected lines and invalidates the old digest', async (t) => {
   const { project, tools, call, impact, propose, approval, repo, file, from, to } = fixture(t);
   await assert.rejects(call('propose', propose), /分析/);

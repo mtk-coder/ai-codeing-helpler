@@ -121,6 +121,13 @@ function proposal(c, project, task, body, tools) {
   return record;
 }
 
+// タスク管理の progress と同じく、同一計画で done の先行タスクだけを完了とする。
+function dependencyCheck(tasks) {
+  const done = new Map(tasks.filter((t) => t.status === 'done').map((t) => [t.id, t.planId]));
+  return (task) =>
+    (task.dependsOn ?? []).filter((id) => !done.has(id) || done.get(id) !== task.planId);
+}
+
 function approve(c, project, task, body, tools) {
   const record = project.records.find((r) => r.id === body.changeId && r.id.startsWith('CHANGE-'));
   if (
@@ -137,6 +144,10 @@ function approve(c, project, task, body, tools) {
     throw new Error('工程・提案・差分を再確認して明示的に承認してください。');
   if (!record.impact.id || record.impact.id !== project.impacts?.[task.id]?.id)
     throw new Error('影響分析が更新されました。最新の分析に基づいて再提案してください。');
+  // updateProjects がロック取得後に読み直したタスクで、部分承認のたびに確認する。
+  const blockedBy = dependencyCheck(project.tasks)(task);
+  if (blockedBy.length)
+    throw new Error('先行作業が未完了です。先行タスク ID: ' + blockedBy.join(', '));
   const { accepted, pending, reasons } = partition(record.patch, record.blocks, body.blockIds);
   const selected = record.blocks.filter((b) => body.blockIds.includes(b.id));
   const remaining = record.blocks.filter((b) => !body.blockIds.includes(b.id));
@@ -187,10 +198,12 @@ export async function handle({ c, method, url, body }, injected) {
     const db = tools.readProjects(c);
     const project = db.projects.find((p) => p.id === db.activeProjectId);
     if (!project) throw new Error('プロジェクトを選択してください。');
+    const tasks = project.tasks ?? [];
+    const blockedBy = dependencyCheck(tasks);
     return {
       projectId: project.id,
       name: project.name,
-      tasks: project.tasks ?? [],
+      tasks: tasks.map((task) => ({ ...task, blockedBy: blockedBy(task) })),
       instructions: project.aiRules?.instructions ?? [],
       checklists: (project.checklists ?? []).filter(
         (c) => c.purpose === 'implementation' && !c.deletedAt && !c.deleted,

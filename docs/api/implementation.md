@@ -24,5 +24,7 @@ GET /api/implementation はアクティブプロジェクトのタスク、指�
 | /api/implementation/propose | instructionId, checklistId, patch, annotations に {itemId, reason} を差分順に指定 | 最大512 KiBのパッチを検査し CHANGE を登録 |
 | /api/implementation/apply | changeId, digest, blockIds, approved が true | 承認した差分のファイル別増減を規約と照合し CHANGE を更新 |
 
+GET の各タスクの `blockedBy` に未完了の先行タスク ID を返す。分析・提案後も、部分承認を含む適用のたびに同一計画の最新の `dependsOn` を照合する。先行タスクが見つからない場合や状態が `done` 以外の場合は HTTP 409 で拒否し、作業ファイルとインデックスを変更しない。先行作業の完了後はプロジェクトを再読み込みして承認できる。
+
 規約違反、指示・観点の変更や参照不能、検証モジュールの欠落時は適用を保留し blockedReason に理由を保存する。
 Git の変更とプロジェクト登録簿の保存は別操作。適用中にディスク障害などが起きた場合は再試行前に Git 状態を確認する。
