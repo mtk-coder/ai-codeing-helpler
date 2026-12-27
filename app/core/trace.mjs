@@ -54,8 +54,49 @@ export function linkRecords(project, { fromId, toId, relation }) {
   return link;
 }
 
+// 旧版のテスト索引は設計・変更の仕様の和集合を持つ。保存履歴には触れず、
+// 検索用に共通仕様と明示的な直接関連だけを採用する。
+export function searchView(project) {
+  if (!project.testCases?.length) return project;
+  const byId = new Map(project.records.map((r) => [r.id, r]));
+  const direct = new Map();
+  for (const { fromId, toId, relation } of project.links) {
+    if (!relation?.trim()) continue;
+    if (!direct.has(fromId)) direct.set(fromId, new Set());
+    direct.get(fromId).add(toId);
+  }
+  const excluded = new Set();
+  const replacements = new Map();
+  for (const row of project.testCases) {
+    const change = byId.get(row.changeId),
+      design = byId.get(row.designId);
+    const shared = (change?.specIds ?? []).filter((id) => design?.specIds?.includes(id));
+    const linked =
+      direct.get(row.changeId)?.has(row.designId) || direct.get(row.designId)?.has(row.changeId);
+    if (!change || !design || (!shared.length && !linked)) {
+      excluded.add(row.id);
+      for (const run of row.runs ?? []) excluded.add(run.id);
+      continue;
+    }
+    const specIds = (row.specIds ?? []).filter((id) => shared.includes(id));
+    const index = byId.get(row.id);
+    if (index) replacements.set(row.id, { ...index, specIds });
+    for (const run of row.runs ?? []) {
+      const title = (row.title ?? index?.title ?? row.id) + ' / 実行履歴 ' + run.executedAt;
+      replacements.set(run.id, { id: run.id, title, caseId: row.id, historical: true, specIds });
+    }
+  }
+  return {
+    records: project.records
+      .filter((r) => !excluded.has(r.id))
+      .map((r) => replacements.get(r.id) ?? r),
+    links: project.links.filter((l) => !excluded.has(l.fromId) && !excluded.has(l.toId)),
+  };
+}
+
 // 起点の上流と下流を別々に探索し、共有タスクから他仕様の別作業へは広げない。
-export function related(project, id) {
+export function related(source, id) {
+  const project = searchView(source);
   find(project, id);
   const forward = new Map(),
     reverse = new Map();

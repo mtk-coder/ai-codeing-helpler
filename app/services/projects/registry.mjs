@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative } from 'node:path';
-import { createId } from '../../core/trace.mjs';
+import { createId, searchView } from '../../core/trace.mjs';
 
 export function projectById(db, id) {
   const project = db.projects.find((p) => p.id === id);
@@ -11,8 +11,9 @@ export function projectById(db, id) {
 export function overview(db) {
   const { activeProjectId } = db;
   // 機能別の保存領域は各 API で扱う。
-  const projects = db.projects.map(
-    ({ id, name, directory, language, framework, defaults, records }) => ({
+  const projects = db.projects.map((project) => {
+    const { id, name, directory, language, framework, defaults } = project;
+    return {
       id,
       name,
       directory,
@@ -21,10 +22,15 @@ export function overview(db) {
       defaults,
       records:
         id === activeProjectId
-          ? records.map(({ id, title, status, specIds }) => ({ id, title, status, specIds }))
+          ? searchView(project).records.map(({ id, title, status, specIds }) => ({
+              id,
+              title,
+              status,
+              specIds,
+            }))
           : [],
-    }),
-  );
+    };
+  });
   return { activeProjectId, projects };
 }
 
