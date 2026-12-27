@@ -21,7 +21,14 @@ test(
         records: [],
         links: [],
         documents: [
-          { id: 's', type: 'SPEC', title: '保存条件', content: '拒否', specIds: [], sourceIds: [] },
+          {
+            id: 's',
+            type: 'SPEC',
+            title: '保存条件',
+            content: '拒否\n\nB',
+            specIds: [],
+            sourceIds: [],
+          },
           {
             id: 'd',
             type: 'DESIGN',
@@ -53,6 +60,25 @@ test(
       ['d', 'f'],
     );
     assert.equal(data.results[0].status, 'different');
+    const rule = { fromId: 's', toId: 'd', toLine: 1 };
+    const mixed = await post({
+      specId: 's',
+      checks: [
+        { ...rule, fromLine: 2, sourceText: 'A', expected: '許可' },
+        { ...rule, fromLine: 3 },
+        { ...rule, fromLine: 7, sourceText: '削除済み' },
+      ],
+    });
+    assert.equal(mixed.status, 200);
+    const { results, uncheckedIds } = await mixed.json();
+    assert.deepEqual(
+      results.map((r) => r.status),
+      ['stale', 'different', 'stale'],
+    );
+    assert.deepEqual(uncheckedIds, ['f']);
+    for (const fromLine of [2, 7]) {
+      assert.equal((await post({ specId: 's', checks: [{ ...rule, fromLine }] })).status, 409);
+    }
     assert.equal((await post({ specId: 'missing' })).status, 409);
     assert.equal((await post({}, '/missing')).status, 404);
     assert.deepEqual(readProjects(c), before);

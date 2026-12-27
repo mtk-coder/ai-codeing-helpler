@@ -22,11 +22,11 @@ function relatedDocuments(documents, specId) {
   return found;
 }
 
-function position(id, content, line) {
+function position(id, content, line, { allowDeleted = false } = {}) {
   if (typeof content !== 'string' || !Number.isSafeInteger(line) || line < 1)
     throw new Error('本文と1始まりの行番号を指定してください。');
   const lines = content.split(/\r\n?|\n/);
-  if (line > lines.length + 1) throw new Error('行番号が本文の範囲外です。');
+  if (!allowDeleted && line > lines.length + 1) throw new Error('行番号が本文の範囲外です。');
   return { id, line, text: lines[line - 1] ?? null };
 }
 
@@ -34,8 +34,11 @@ function compare(docs, rule) {
   const { fromId, fromLine, toId, toLine, code, expected, sourceText } = rule;
   const doc = docs.get(fromId);
   if (!doc) throw new Error('関連する資料を比較元に指定してください。');
-  const source = position(fromId, doc.content, fromLine);
-  if (!nonempty(source.text)) throw new Error('比較元の記述がありません。');
+  const hasSource = sourceText !== undefined;
+  if (hasSource && (!nonempty(sourceText) || /[\r\n]/.test(sourceText)))
+    throw new Error('根拠には変更前の1行を指定してください。');
+  const source = position(fromId, doc.content, fromLine, { allowDeleted: hasSource });
+  if (!hasSource && !nonempty(source.text)) throw new Error('比較元の記述がありません。');
 
   let target;
   if (code !== undefined) {
@@ -54,12 +57,9 @@ function compare(docs, rule) {
   }
 
   // 表現が異なる場合は、期待値を決めた時点の根拠も確認する。
-  if (
-    expected !== undefined &&
-    (!nonempty(expected) || /[\r\n]/.test(expected) || !nonempty(sourceText))
-  )
+  if (expected !== undefined && (!nonempty(expected) || /[\r\n]/.test(expected) || !hasSource))
     throw new Error('期待する1行と根拠の記述を指定してください。');
-  if (sourceText !== undefined && sourceText !== source.text)
+  if (hasSource && sourceText !== source.text)
     return {
       source,
       target,
