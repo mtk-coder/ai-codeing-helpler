@@ -94,6 +94,47 @@ export function searchView(project) {
   };
 }
 
+// 共有表は利用のたびに内容が異なる。保存された出典と利用項目からのみ
+// ナレッジと利用記録の間に検索用の経路を作る。現在の表からは補完しない。
+function checklistPaths(source, project, edge) {
+  const records = new Map(project.records.map((r) => [r.id, r]));
+  const inspections = new Map((source.inspections ?? []).map((run) => [run.id, run]));
+  const tables = new Set();
+  function connect(items, targetId, used) {
+    for (const item of items ?? []) {
+      if (
+        !nonempty(item.id) ||
+        !nonempty(item.sourceKnowledgeId) ||
+        !records.has(item.sourceKnowledgeId)
+      )
+        continue;
+      if (!used || used.has(item.id)) edge(item.sourceKnowledgeId, targetId);
+    }
+  }
+  for (const { fromId, toId, relation } of project.links) {
+    if (relation === 'contributesToChecklist') tables.add(toId);
+    if (relation === 'guides') {
+      tables.add(fromId);
+      const change = records.get(toId);
+      if (change?.checklistId !== fromId || change.checklist?.id !== fromId) continue;
+      const used = new Set((change.blocks ?? []).map((block) => block.itemId));
+      for (const approval of change.approvals ?? []) {
+        if (approval.checklistId !== fromId) continue;
+        for (const block of approval.blocks ?? []) used.add(block.itemId);
+      }
+      connect(change.checklist.items, toId, used);
+    }
+    if (relation === 'uses') {
+      const run = inspections.get(fromId);
+      if (run?.checklistId === toId) {
+        tables.add(toId);
+        connect(run.items, fromId);
+      }
+    }
+  }
+  return tables;
+}
+
 // 起点の上流と下流を別々に探索し、共有タスクから他仕様の別作業へは広げない。
 export function related(source, id) {
   const project = searchView(source);
@@ -106,11 +147,16 @@ export function related(source, id) {
     forward.get(a).push(b);
     reverse.get(b).push(a);
   }
+  const tables = checklistPaths(source, project, edge);
   for (const l of project.links) edge(l.fromId, l.toId);
   for (const r of project.records) for (const spec of r.specIds ?? []) edge(spec, r.id);
   function walk(graph) {
     const seen = new Set([id]);
-    for (const key of seen) for (const next of graph.get(key) ?? []) seen.add(next);
+    for (const key of seen) {
+      // 表自体を開いた場合は、出典と利用先のどちらも直接確認できる。
+      if (key !== id && tables.has(key)) continue;
+      for (const next of graph.get(key) ?? []) seen.add(next);
+    }
     return seen;
   }
   const ids = new Set([...walk(forward), ...walk(reverse)]);
