@@ -25,7 +25,18 @@ function render(doc, request, projectId, entry, lists) {
   section.querySelector('.cause').textContent = entry.cause;
   section.querySelector('.solution').textContent = entry.solution;
   text.value = entry.proposal;
+  const added = section.querySelector('.added');
+  const displayed = new Set();
+  function showItem(list, item) {
+    if (item.sourceKnowledgeId !== entry.id || displayed.has(item.id)) return;
+    displayed.add(item.id);
+    const line = doc.createElement('p');
+    line.textContent =
+      '追加済み：' + list.title + ' (' + list.id + ') / ' + item.id + ' — ' + item.text;
+    added.append(line);
+  }
   for (const list of lists) {
+    for (const item of list.items) showItem(list, item);
     const option = doc.createElement('option');
     option.value = list.id;
     option.textContent = list.purpose + ' · ' + list.title;
@@ -37,17 +48,19 @@ function render(doc, request, projectId, entry, lists) {
     if (button.disabled || !checklistId.value || !text.value.trim()) return;
     button.disabled = true;
     message.textContent = '';
+    const destination = lists.find((list) => list.id === checklistId.value);
     try {
       const { created, item } = await request(
         '/api/inspection',
         post({
           action: 'addItem',
           projectId,
-          checklistId: checklistId.value,
+          checklistId: destination.id,
           text: text.value.trim(),
           sourceKnowledgeId: entry.id,
         }),
       );
+      showItem(destination, item);
       message.textContent =
         (created ? '追加しました。' : '登録済みです。既存の出典を保持しました。') +
         item.id +

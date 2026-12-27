@@ -5,16 +5,48 @@ function required(value, label) {
   return value.trim();
 }
 
+// 共通レコードには判定結果がないため、各機能が保存した出典も照合する。
+function findingCategory(project, id) {
+  if (id.startsWith('INSPECTION-')) {
+    const run = project.inspections?.find((r) => r.id === id);
+    if (
+      ['review', 'security', 'test'].includes(run?.purpose) &&
+      run.items.some((item) => item.status === 'fail')
+    )
+      return run.purpose;
+  }
+  if (
+    id.startsWith('SEC-') &&
+    project.security?.results.some((r) => r.id === id && r.findings.length > 0)
+  )
+    return 'security';
+  if (
+    id.startsWith('TEST-') &&
+    project.testCases?.some((row) => row.id === id && row.status === 'failed')
+  )
+    return 'test';
+  if (
+    id.startsWith('RUN-') &&
+    project.testCases?.some((row) => row.runs.some((r) => r.id === id && r.status === 'failed'))
+  )
+    return 'test';
+}
+
 export function register(project, input, { createId, upsertRecord, linkRecords }) {
   const { category } = input;
   if (!categories.includes(category)) throw new Error('種別が不正です。');
   const title = required(input.title, '現象・指摘');
   const cause = required(input.cause, '原因');
   const solution = required(input.solution, '対策');
-  const manual = ['ai', 'bug'].includes(category) && !String(input.sourceId ?? '').trim();
+  const optional = ['ai', 'bug'].includes(category);
+  const manual = optional && !String(input.sourceId ?? '').trim();
   const sourceId = manual ? null : required(input.sourceId, '出典ID');
   const source = project.records.find((r) => r.id === sourceId);
-  if (!manual && !source) throw new Error('このプロジェクトに出典がありません。');
+  if (!manual) {
+    const kind = source && findingCategory(project, sourceId);
+    if (!kind || (!optional && kind !== category))
+      throw new Error('種別に対応する指摘・失敗の出典 ID を指定してください。');
+  }
   const id = createId('KNOWLEDGE');
   const entry = upsertRecord(project, {
     id,

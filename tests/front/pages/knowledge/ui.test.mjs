@@ -14,9 +14,9 @@ test('登録、検索、提案の編集・確認、重複と別表、追加拒�
   const doc = new JSDOM(html).window.document;
   const posts = [];
   const entries = [];
-  const checklists = ['A', 'B'].map((id) => ({ id, title: id, purpose: 'test' }));
+  const checklists = ['A', 'B'].map((id) => ({ id, title: id, purpose: 'test', items: [] }));
   let failure;
-  await start(doc, async (path, options) => {
+  const request = async (path, options) => {
     if (!options)
       return path.startsWith('/api/knowledge')
         ? { entries, projectId: 'P', name: 'demo' }
@@ -30,8 +30,15 @@ test('登録、検索、提案の編集・確認、重複と別表、追加拒�
     posts.push(body);
     if (failure) throw new Error(failure);
     const created = body.checklistId === 'B';
-    return { created, item: { id: 'I', sourceKnowledgeId: created ? 'K' : 'previous' } };
-  });
+    const item = {
+      id: 'I-' + body.checklistId,
+      text: body.text,
+      sourceKnowledgeId: created ? 'K' : 'previous',
+    };
+    checklists.find((list) => list.id === body.checklistId).items.push(item);
+    return { created, item };
+  };
+  await start(doc, request);
   const record = doc.querySelector('#record');
   record.elements.title.value = '<img>';
   record.elements.sourceId.value = 'R';
@@ -57,10 +64,20 @@ test('登録、検索、提案の編集・確認、重複と別表、追加拒�
     sourceKnowledgeId: 'K',
   });
   assert.match(status.textContent, /登録済み.*previous/);
+  assert.equal(doc.querySelector('.added').textContent, '');
   form.elements.checklistId.value = 'B';
   await submit(form);
   assert.equal(posts[1].checklistId, 'B');
   assert.match(status.textContent, /追加しました.*K/);
+  assert.match(doc.querySelector('.added').textContent, /B.*I-B.*編集済み/);
+  checklists[0].items.push({ id: 'I-C', sourceKnowledgeId: 'K', text: '別の確認事項' });
+  const reloaded = new JSDOM(html).window.document;
+  await start(reloaded, request);
+  const added = reloaded.querySelector('.added');
+  assert.equal(added.children.length, 2);
+  assert.match(added.textContent, /A.*I-C.*別の確認事項/);
+  assert.match(added.textContent, /B.*I-B.*編集済み/);
+  assert.doesNotMatch(added.textContent, /I-A/);
   for (failure of ['プロジェクト切替', '追加先削除']) {
     await submit(form);
     assert.equal(status.textContent, failure);

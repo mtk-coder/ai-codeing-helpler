@@ -14,22 +14,76 @@ const trace = {
 };
 const input = {
   category: 'review',
-  sourceId: 'R',
+  sourceId: 'INSPECTION-review',
   title: ' 入力検証を忘れた ',
   cause: 'API の仕様漏れ',
   solution: '空白を拒否',
 };
+function fixture() {
+  const inspections = ['review', 'security', 'implementation', 'test'].map((purpose) => ({
+    id: 'INSPECTION-' + purpose,
+    purpose,
+    items: [{ status: 'fail' }],
+  }));
+  inspections.push({ id: 'INSPECTION-ok', purpose: 'review', items: [{ status: 'pass' }] });
+  const results = [
+    { id: 'SEC-found', findings: [{}] },
+    { id: 'SEC-none', findings: [] },
+  ];
+  const runs = [
+    { id: 'RUN-fail', status: 'failed' },
+    { id: 'RUN-pass', status: 'passed' },
+  ];
+  const testCases = [
+    { id: 'TEST-fail', status: 'failed', runs: [] },
+    { id: 'TEST-pass', status: 'passed', runs },
+    { id: 'TEST-pending', status: 'pending', runs: [] },
+  ];
+  const records = [...inspections, ...results, ...testCases, ...runs, { id: 'CHECKLIST-impl' }].map(
+    ({ id }) => ({ id, specIds: ['SPEC-a', 'SPEC-b'] }),
+  );
+  return { records, links: [], inspections, security: { results }, testCases };
+}
 test('指摘と失敗から仕様IDを継承し、元の記録から事例をたどれる', () => {
-  for (const category of ['review', 'security', 'test', 'ai', 'bug']) {
-    const project = { records: [{ id: 'R', specIds: ['SPEC-a', 'SPEC-b'] }], links: [] };
-    const entry = register(project, { ...input, category }, trace);
+  for (const [category, sourceId] of [
+    ['review', 'INSPECTION-review'],
+    ['security', 'INSPECTION-security'],
+    ['security', 'SEC-found'],
+    ['test', 'TEST-fail'],
+    ['test', 'RUN-fail'],
+    ['test', 'INSPECTION-test'],
+    ['ai', 'RUN-fail'],
+    ['bug', 'SEC-found'],
+  ]) {
+    const project = fixture();
+    const entry = register(project, { ...input, category, sourceId }, trace);
     assert.equal(entry.title, '入力検証を忘れた');
     assert.deepEqual(entry.specIds, ['SPEC-a', 'SPEC-b']);
     assert.deepEqual(project.links, [
-      { fromId: 'R', toId: entry.id, relation: 'derivedKnowledge' },
+      { fromId: sourceId, toId: entry.id, relation: 'derivedKnowledge' },
     ]);
     assert.match(entry.proposal, /空白を拒否/);
     assert.deepEqual(search(project, 'SPEC-b'), [entry]);
+  }
+});
+test('出典の種別・用途・結果が違う場合はレコードもリンクも変更しない', () => {
+  const project = fixture();
+  const before = structuredClone(project);
+  for (const [category, sourceId] of [
+    ['test', 'CHECKLIST-impl'],
+    ['review', 'INSPECTION-implementation'],
+    ['review', 'INSPECTION-security'],
+    ['review', 'INSPECTION-ok'],
+    ['security', 'SEC-none'],
+    ['security', 'TEST-fail'],
+    ['test', 'TEST-pass'],
+    ['test', 'TEST-pending'],
+    ['test', 'RUN-pass'],
+    ['ai', 'CHECKLIST-impl'],
+    ['bug', 'RUN-pass'],
+  ]) {
+    assert.throws(() => register(project, { ...input, category, sourceId }, trace), /出典/);
+    assert.deepEqual(project, before);
   }
 });
 test('空欄や不明な出典を保存しない。AIの反復ミスは手動でも登録できる', () => {
