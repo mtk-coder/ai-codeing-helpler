@@ -39,7 +39,14 @@ function exercise(c, store, services) {
   assert.throws(() => post('pause', { taskId, checked: [], remaining: [] }), /作業中/);
   post('update', { taskId, status: 'in_progress' });
   const checkpoint = { checked: ['入力'], remaining: ['出力'] };
-  post('pause', { taskId, ...checkpoint });
+  const paused = post('pause', { taskId, ...checkpoint });
+  const saved = store.readProjects(c);
+  assert.deepEqual(post('pause', { taskId, ...checkpoint }), paused);
+  assert.deepEqual(store.readProjects(c), saved);
+  for (const changes of [{ checked: [], remaining: [] }, { checked: ['別'] }, { remaining: [] }]) {
+    assert.throws(() => post('pause', { taskId, ...checkpoint, ...changes }), /中断記録/);
+  }
+  assert.deepEqual(store.readProjects(c), saved);
   assert.deepEqual(get().resume[0].checkpoint, checkpoint);
   assert.throws(() => post('update', { taskId, status: 'done' }), /再開/);
   assert.deepEqual(post('resume', { taskId }).resumed, checkpoint);

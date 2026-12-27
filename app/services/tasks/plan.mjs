@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 const statuses = ['pending', 'in_progress', 'awaiting_approval', 'done'];
 
 function required(value) {
@@ -104,7 +106,10 @@ export function changeTasks(plan, current, input, createId) {
         }
       } else if (input.action === 'pause') {
         if (task.status !== 'in_progress') throw new Error('作業中のタスクを指定してください');
-        task.checkpoint = { checked: list(input.checked), remaining: list(input.remaining) };
+        const checkpoint = { checked: list(input.checked), remaining: list(input.remaining) };
+        if (task.checkpoint && !isDeepStrictEqual(task.checkpoint, checkpoint))
+          throw new Error('中断記録が異なります。保存済みの内容を確認して再開してください');
+        task.checkpoint ??= checkpoint;
       } else {
         if (!task.checkpoint) throw new Error('中断記録がありません');
         task.checkpoint = null;

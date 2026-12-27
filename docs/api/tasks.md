@@ -15,4 +15,6 @@
 | pause | taskId、checked、remaining | 作業中のまま確認済み項目と残作業の文字列配列を checkpoint に保存 |
 | resume | taskId | checkpoint を応答の resumed に返して中断を解除。状態変更が可能になる |
 
+中断中に同じ taskId へ pause を再送すると、checked と remaining の各項目が前後の空白を除いて順序も含めて一致する場合は 200 を返し、記録を維持する。異なる内容は 409 で拒否する。競合後は GET の resume 一覧で元の記録を確認し、resume 操作で再開できる。
+
 project.tasks に planId、stepId（手動作成時は null）、specIds を含めて保存する。計画は project.plans にあり、共通の records にも登録済みであること。計画からタスクへ hasTask で関連付ける。
