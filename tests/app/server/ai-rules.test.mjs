@@ -46,16 +46,52 @@ function setup() {
     policy: { allowedPaths: ['src/'], deniedPaths: [], maxLines: 1, maxFiles: 1 },
   };
   const instruct = (body) => api({ action: 'preview', ...input, ...body }, '/instructions');
-  return { api, rule, template, instruct, project };
+  return { api, rule, template, instruct, project, input };
 }
+
+test('日本語700文字を再送なしで記録し、記録用JSONの上限超過はプレビュー前に拒否', () => {
+  const { api, input } = setup();
+  const path = '/instructions';
+  const preview = { ...input, projectId: 'P', action: 'preview', request: 'あ'.repeat(700) };
+  function post(body) {
+    const json = JSON.stringify(body);
+    assert.ok(Buffer.byteLength(json) <= 4096);
+    return api(JSON.parse(json), path);
+  }
+  const { previewId, instruction } = post(preview);
+  const record = { ...preview, action: 'record', previewId };
+  assert.ok(
+    Buffer.byteLength(JSON.stringify({ ...preview, action: 'record', instruction })) > 4096,
+  );
+  for (const change of [
+    { previewId: 'bad' },
+    { projectId: 'other' },
+    { ai: 'Codex' },
+    { request: '別の依頼' },
+    { taskId: 'TASK-b' },
+  ]) {
+    assert.throws(() => post({ ...record, ...change }), /再確認/);
+  }
+  post(record);
+  const history = api(null, path + '?taskId=TASK-a').instructions;
+  assert.equal(history.length, 1);
+  assert.equal(history[0].instruction, instruction);
+  const request = preview.request + 'x'.repeat(4096 - Buffer.byteLength(JSON.stringify(record)));
+  const boundary = post({ ...preview, request });
+  assert.equal(
+    post({ ...record, request, previewId: boundary.previewId }).instruction,
+    boundary.instruction,
+  );
+  assert.throws(() => post({ ...preview, request: request + 'x' }), /記録できる長さ/);
+});
 
 test('CRUD、プレビュー後の更新、実指示の再読込とタスク分離', () => {
   const { api, rule, template, instruct, project } = setup();
   const history = (id) => api(null, '/instructions?taskId=TASK-' + id).instructions;
-  const { instruction } = instruct();
+  const { instruction, previewId } = instruct();
   assert.match(instruction, /小さく変更.*空欄を拒否.*日本語.*src\//s);
   assert.deepEqual(history('a'), []);
-  const saved = instruct({ action: 'record', instruction });
+  const saved = instruct({ action: 'record', previewId });
   assert.deepEqual(saved.specIds, ['SPEC-a']);
   assert.equal(project.links.length, 3);
   assert.equal(saved.ai, 'Claude');
@@ -69,10 +105,10 @@ test('CRUD、プレビュー後の更新、実指示の再読込とタスク分�
     ['TEMPLATE', template],
   ]) {
     assert.equal(api({ ...item, kind, action: 'update', text: '変更済み' }).id, item.id);
-    assert.throws(() => instruct({ action: 'record', instruction }), /再確認/);
+    assert.throws(() => instruct({ action: 'record', previewId }), /再確認/);
   }
   const next = instruct({ ai: 'Codex' });
-  instruct({ ...next, ai: 'Codex', action: 'record' });
+  instruct({ previewId: next.previewId, ai: 'Codex', action: 'record' });
   api({ action: 'delete', kind: 'RULE', id: rule.id });
   api({ action: 'delete', kind: 'TEMPLATE', id: template.id });
   assert.deepEqual(api().rules, []);

@@ -146,7 +146,7 @@ listen(
     draft = input;
     const result = await api(log, { ...input, action: 'preview' });
     if (draft !== input) return;
-    input.instruction = result.instruction;
+    input.previewId = result.previewId;
     $('preview').value = result.instruction;
     $('record').disabled = false;
   },

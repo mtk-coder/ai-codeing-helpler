@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 import { validatePolicy, checkChanges } from '../core/ai-rules.mjs';
 
 const require = createRequire(import.meta.url);
@@ -53,8 +54,29 @@ function instruct(project, data, task, input, trace) {
     '禁止（許可より優先） ' + JSON.stringify(deniedPaths),
     '上限 ' + maxFiles + ' ファイル、追加と削除の合計 ' + maxLines + ' 行',
   ].join('\n\n');
-  if (action === 'preview') return { instruction };
-  if (action !== 'record' || input.instruction !== instruction)
+  // 本文を二重送信せず、確認した内容と選択先を再生成時に照合する。
+  const previewId = createHash('sha256')
+    .update(
+      JSON.stringify([
+        project.id,
+        task.id,
+        task.specIds,
+        ai,
+        ruleIds,
+        templateId,
+        policy,
+        instruction,
+      ]),
+    )
+    .digest('hex');
+  if (action === 'preview') {
+    const recordBody = { ...input, action: 'record', previewId };
+    // 共通サーバーの通常 POST 上限。AI に渡す前に記録リクエストのサイズを検査する。
+    if (Buffer.byteLength(JSON.stringify(recordBody)) > 4096)
+      throw new Error('記録できる長さを超えています。依頼やパスを短くしてください。');
+    return { instruction, previewId };
+  }
+  if (action !== 'record' || input.previewId !== previewId || 'instruction' in input)
     throw new Error('指示を再確認してください。');
   const id = trace.createId('INSTRUCTION');
   const record = {

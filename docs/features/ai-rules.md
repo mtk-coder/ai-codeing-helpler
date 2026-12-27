@@ -16,7 +16,7 @@
 | /api/ai-rules | プロジェクト名とID、タスク、規約と雛形 | kind は RULE または TEMPLATE。action は create（title, text）、update（id, title, text）、delete（id） |
 | /api/ai-rules/instructions | taskId をクエリで指定して記録順に取得 | preview、record、check |
 
-preview の例です。record は同じ入力の action を record に変え、返された instruction をそのまま追加します。現在の内容から再生成した本文と違う場合は記録できません。
+preview の例です。record は同じ入力の action を record に変え、返された previewId だけを追加します。プレビュー時に記録用 JSON が 4096 バイト以内に収まることを確認します。記録時に本文を再生成し、本文や選択先のダイジェストが一致しない場合は記録を拒否します。
 
 ```json
 {
