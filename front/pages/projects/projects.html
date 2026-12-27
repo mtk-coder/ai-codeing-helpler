@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>プロジェクト管理</title>
+    <link rel="stylesheet" href="/shared/base.css" />
+    <link rel="stylesheet" href="/static/pages/projects/ui.css" />
+    <script type="module" src="/static/pages/projects/ui.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <a id="back">変更レビューに戻る</a>
+        <p class="eyebrow">PROJECTS</p>
+        <h1>プロジェクト管理</h1>
+        <p>設計資料・タスク・設定を切り替えます。変更レビューはサーバーの起動先で行います。</p>
+      </header>
+      <p id="message" role="status"></p>
+      <div class="columns">
+        <aside>
+          <button id="add">＋ 新規登録</button>
+          <div id="list"></div>
+        </aside>
+        <div>
+          <section>
+            <h2 id="heading">新規登録</h2>
+            <p id="identity"></p>
+            <form id="editor">
+              <label>プロジェクト名<input name="name" required /></label>
+              <label>ディレクトリの絶対パス<input name="directory" required /></label>
+              <div class="pair">
+                <label>言語<input name="language" /></label
+                ><label>フレームワーク<input name="framework" /></label>
+              </div>
+              <label
+                >観点表・規約の初期設定（JSON）<textarea name="defaults" rows="4">{}</textarea>
+              </label>
+              <div class="actions">
+                <button class="primary" id="save">登録して切替</button
+                ><button type="button" id="remove" hidden>登録解除</button>
+              </div>
+            </form>
+          </section>
+          <section id="trace" hidden>
+            <h2>設計資料・タスクと関連情報</h2>
+            <p>項目を選ぶと、関連する仕様・作業・検証結果を表示します。</p>
+            <button id="all">全件表示</button>
+            <div id="records"></div>
+            <ul id="links"></ul>
+          </section>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>
