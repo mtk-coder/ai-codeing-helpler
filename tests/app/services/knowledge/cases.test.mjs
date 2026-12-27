@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { register, search } from '../../../../app/services/knowledge/cases.mjs';
 
 const trace = {
+  searchView: (project) => project,
   createId: (prefix) => prefix + '-1',
   upsertRecord(p, r) {
     p.records.push(r);
@@ -42,6 +43,9 @@ function fixture() {
   const records = [...inspections, ...results, ...testCases, ...runs, { id: 'CHECKLIST-impl' }].map(
     ({ id }) => ({ id, specIds: ['SPEC-a', 'SPEC-b'] }),
   );
+  for (const record of records.filter((r) => r.id.startsWith('RUN-'))) {
+    Object.assign(record, { historical: true, caseId: 'TEST-pass' });
+  }
   return { records, links: [], inspections, security: { results }, testCases };
 }
 test('指摘と失敗から仕様IDを継承し、元の記録から事例をたどれる', () => {
@@ -56,7 +60,9 @@ test('指摘と失敗から仕様IDを継承し、元の記録から事例をた
     ['bug', 'SEC-found'],
   ]) {
     const project = fixture();
-    const entry = register(project, { ...input, category, sourceId }, trace);
+    const entry = register(project, { ...input, category, sourceId }, trace, () =>
+      project.testCases.map((row) => ({ ...row, needsReview: false })),
+    );
     assert.equal(entry.title, '入力検証を忘れた');
     assert.deepEqual(entry.specIds, ['SPEC-a', 'SPEC-b']);
     assert.deepEqual(project.links, [

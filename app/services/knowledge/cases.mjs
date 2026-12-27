@@ -6,7 +6,8 @@ function required(value, label) {
 }
 
 // 共通レコードには判定結果がないため、各機能が保存した出典も照合する。
-function findingCategory(project, id) {
+function findingCategory(project, source, currentCases) {
+  const { id } = source;
   if (id.startsWith('INSPECTION-')) {
     const run = project.inspections?.find((r) => r.id === id);
     if (
@@ -22,17 +23,28 @@ function findingCategory(project, id) {
     return 'security';
   if (
     id.startsWith('TEST-') &&
-    project.testCases?.some((row) => row.id === id && row.status === 'failed')
+    currentCases?.().some(
+      (row) => row.id === id && row.needsReview === false && row.status === 'failed',
+    )
   )
     return 'test';
   if (
     id.startsWith('RUN-') &&
-    project.testCases?.some((row) => row.runs.some((r) => r.id === id && r.status === 'failed'))
+    source.historical === true &&
+    project.testCases?.some(
+      (row) =>
+        row.id === source.caseId && row.runs?.some((r) => r.id === id && r.status === 'failed'),
+    )
   )
     return 'test';
 }
 
-export function register(project, input, { createId, upsertRecord, linkRecords }) {
+export function register(
+  project,
+  input,
+  { createId, upsertRecord, linkRecords, searchView },
+  currentCases,
+) {
   const { category } = input;
   if (!categories.includes(category)) throw new Error('種別が不正です。');
   const title = required(input.title, '現象・指摘');
@@ -41,9 +53,11 @@ export function register(project, input, { createId, upsertRecord, linkRecords }
   const optional = ['ai', 'bug'].includes(category);
   const manual = optional && !String(input.sourceId ?? '').trim();
   const sourceId = manual ? null : required(input.sourceId, '出典ID');
-  const source = project.records.find((r) => r.id === sourceId);
+  // テストと履歴は関連検索で追跡できるものだけを許可し、旧版の余分な仕様を引き継がない。
+  const index = /^(TEST|RUN)-/.test(sourceId) ? searchView(project) : project;
+  const source = index.records.find((r) => r.id === sourceId);
   if (!manual) {
-    const kind = source && findingCategory(project, sourceId);
+    const kind = source && findingCategory(project, source, currentCases);
     if (!kind || (!optional && kind !== category))
       throw new Error('種別に対応する指摘・失敗の出典 ID を指定してください。');
   }

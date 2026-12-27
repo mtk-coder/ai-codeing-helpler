@@ -20,5 +20,18 @@ export async function handle({ c, method, url, body }, dependencies) {
     };
   }
   const trace = dependencies ?? (await import(new URL('../core/trace.mjs', import.meta.url)));
-  return storage.updateProjects(c, (db) => register(active(db, body?.projectId), body, trace));
+  const testing =
+    typeof body?.sourceId === 'string' && body.sourceId.trim().startsWith('TEST-')
+      ? (dependencies?.testing ?? (await import(new URL('./testing.mjs', import.meta.url))).handle)
+      : undefined;
+  return storage.updateProjects(c, (db) => {
+    const project = active(db, body?.projectId);
+    // 保存中の同じスナップショットでテスト API の現行判定を使う。再読込はしない。
+    const currentCases = () => {
+      const target = new URL('/api/testing', url);
+      target.searchParams.set('projectId', project.id);
+      return testing({ c, method: 'GET', url: target }, { readProjects: () => db }).cases;
+    };
+    return register(project, body, trace, currentCases);
+  });
 }
