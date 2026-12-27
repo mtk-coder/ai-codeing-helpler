@@ -15,10 +15,12 @@ test('プロジェクト登録簿で観点表と検出記録を再取得でき�
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
   const c = { dir, root: dir, file: join(dir, 'state.json') };
   const projectId = createId('PROJECT');
+  const specId = createId('SPEC');
   const changeId = createId('CHANGE');
   updateProjects(c, (db) => {
     const project = { id: projectId, records: [], links: [] };
-    upsertRecord(project, { id: changeId, title: '設定更新', specIds: [createId('SPEC')] });
+    upsertRecord(project, { id: specId, title: '設定の保存条件' });
+    upsertRecord(project, { id: changeId, title: '設定更新', specIds: [specId] });
     db.projects.push(project);
     db.activeProjectId = projectId;
   });
@@ -44,7 +46,11 @@ test('プロジェクト登録簿で観点表と検出記録を再取得でき�
     [7, 8],
   );
   assert.equal(state.results[0].id, result.id);
-  assert.ok(related(readProjects(c).projects[0], changeId).records.some((r) => r.id === result.id));
+  assert.deepEqual(state.results[0].specIds, [specId]);
+  const project = readProjects(c).projects[0];
+  const indexed = related(project, changeId).records.find((r) => r.id === result.id);
+  assert.deepEqual(indexed?.specIds, [specId]);
+  assert.ok(related(project, specId).records.some((r) => r.id === result.id));
   assert.doesNotMatch(
     await readFile(join(dir, 'projects.json'), 'utf8'),
     /sample-475|updateSettings|console.log/,
