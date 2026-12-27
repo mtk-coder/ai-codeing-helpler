@@ -7,6 +7,7 @@ import { reviewState, reviewDiff, summary } from '../services/review/summary.mjs
 import { apply } from '../services/review/apply.mjs';
 
 const MAX_BODY = 4096;
+const MAX_INSPECTION_BODY = 5 * 1024 * 1024;
 const largeInputs=new Set(['/api/implementation/impact','/api/implementation/propose','/api/implementation/apply']);
 
 // ルート名は固定し、未導入の機能だけをスキップする。
@@ -71,10 +72,19 @@ export function server(c,port,routes=handlers) {
       let body;
       if(method==='POST'&&(applying||handle)){
         if(req.headers.origin!==origin || !/^application\/json(?:;|$)/.test(req.headers['content-type']??''))return json(403,{error:'同じローカル画面から操作してください。'});
-        const limit=largeInputs.has(url.pathname)?2*1024*1024:MAX_BODY;
+        // action は JSON の解析後に確定するため、検査以外は下で元の受信バイト数を再確認する。
+        const security=url.pathname==='/api/security';
+        const limit=security?MAX_INSPECTION_BODY:largeInputs.has(url.pathname)?2*1024*1024:MAX_BODY;
         let n=0; const chunks=[];
         for await(const x of req){n+=x.length;if(n>limit)return json(413,{error:'リクエストが長すぎます。'});chunks.push(x);}
-        body=parseJSON(Buffer.concat(chunks).toString('utf8'));
+        try {
+          body=parseJSON(Buffer.concat(chunks).toString('utf8'));
+        } catch {
+          return json(400,{error:'JSONの形式が不正です。'});
+        }
+        if(security && body?.action!=='inspect' && n>MAX_BODY){
+          return json(413,{error:'リクエストが長すぎます。'});
+        }
         if(applying){
           const {id,hash,approved}=body;
           if(approved!==true||typeof id!=='string'||typeof hash!=='string')return json(400,{error:'明示的な承認が必要です。'});

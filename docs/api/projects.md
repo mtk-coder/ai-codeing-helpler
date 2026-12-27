@@ -4,7 +4,7 @@
 
 ## API
 
-既存の Bearer 認証を利用する。POST は同一 Origin の application/json で最大4096バイト。認証・送信元の違反は403、上限超過は413、入力・保存エラーは409。
+既存の Bearer 認証を利用する。POST は同一 Origin の application/json で原則最大4096バイト。不正な JSON は入力を含まない固定メッセージで400、認証・送信元の違反は403、上限超過は413、入力・保存エラーは409。
 
 - GET /api/projects は `{activeProjectId,projects}` を返す。各項目は id、name、directory、language、framework、defaults、records。records は選択中のみ id、title、status、specIds を含む概要を返す。
 - POST /api/projects は action に create、update、switch、remove を指定し、更新後の一覧を返す。create は name と既存の絶対パス directory が必須。language、framework と初期設定 defaults は任意。defaults は例として `{"checklists":["一覧ID"],"rules":["規約ID"]}` のように保存する JSON オブジェクト。update は id と変更する項目、switch と remove は id を渡す。
@@ -16,4 +16,10 @@
 
 `app/core/trace.mjs` の createId('TASK') 等で種別と UUID から ID を発行する。upsertRecord(project, {id,title,specIds}) で登録・更新し、改名や移動でも ID を維持する。linkRecords(project, {fromId,toId,relation}) は登録済みの両端を結ぶ。removeRecord(project,id) は関連も外して ID を廃止する。関連は同一プロジェクト内に保存し、検索時はプロジェクト ID と対象 ID の組で指定する。
 
-登録済みの機能は app/server/機能名.mjs の handle({c,method,url,body}) で処理する。url は URL オブジェクト。JSON データまたは Promise を返す。未該当は undefined で404、例外は409。実装支援の impact、propose、apply のみ本文を2 MiBまで許可する。
+登録済みの機能は app/server/機能名.mjs の handle({c,method,url,body}) で処理する。url は URL オブジェクト。JSON データまたは Promise を返す。未該当は undefined で404、例外は409。実装支援の impact、propose、apply の本文は2 MiBまで許可する。
+
+### セキュリティ検査の上限
+
+POST /api/security は JSON 本文全体の UTF-8 受信バイト数が5 MiB（5,242,880バイト）を超えた時点で413を返す。解析後、action が文字列 `inspect` と完全一致する場合だけこの上限を使う。それ以外の操作は空白やエスケープを含む受信時の本文が4096バイトを超えると、ハンドラを呼ぶ前に413を返す。
+
+検査側は復号した blocks[].code の合計を UTF-8 で512 KiBまで、ブロック数を1〜1000件、各 path を512 UTF-16コード単位までに制限する。本文上限にはコードの JSON エスケープによる最大6倍の増加、パス約1,536,000バイトとメタデータを見込む。コードが範囲内でも本文の上限を超える場合は分割する。
