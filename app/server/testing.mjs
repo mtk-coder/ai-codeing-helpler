@@ -36,8 +36,7 @@ function scope(project, changeId, designId) {
   return linked ? [] : null;
 }
 
-function current(project, row) {
-  const shared = scope(project, row.changeId, row.designId);
+function current(project, row, shared = scope(project, row.changeId, row.designId)) {
   return (
     shared !== null &&
     row.specIds.every((id) => shared.includes(id)) &&
@@ -140,13 +139,13 @@ export function handle({ c, method, url, body }, services) {
     const api = services ?? dependencies();
     const project = active(api.readProjects(c), url.searchParams.get('projectId'));
     const specId = url.searchParams.get('specId');
-    const cases = (project.testCases ?? [])
-      .filter((row) => !specId || row.specIds.includes(specId))
-      .map((row) =>
-        current(project, row)
-          ? { ...row, needsReview: false }
-          : { ...row, status: 'pending', needsReview: true },
-      );
+    const cases = (project.testCases ?? []).flatMap((row) => {
+      const shared = scope(project, row.changeId, row.designId);
+      const specIds = row.specIds.filter((id) => shared?.includes(id));
+      if (specId && !specIds.includes(specId)) return [];
+      const needsReview = !current(project, row, shared);
+      return [{ ...row, specIds, needsReview, status: needsReview ? 'pending' : row.status }];
+    });
     return { projectId: project.id, cases };
   }
   if (method !== 'POST' || !['/api/testing/generate', '/api/testing/record'].includes(url.pathname))

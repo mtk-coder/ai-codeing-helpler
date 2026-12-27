@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { handle, runLocal } from '../../../app/server/testing.mjs';
 
 const projectId = 'PROJECT-' + randomUUID(),
@@ -201,6 +201,121 @@ async function workflow(c, api) {
 test('設計資料から生成し、手動と自動の結果を仕様で検索する', () => workflow({}));
 
 const storage = new URL('../../../app/storage/projects.mjs', import.meta.url);
+
+// fe6fb94 の和集合索引と合否入りタイトルを、現行の生成処理を通さず再現する。
+function legacyFixture() {
+  const { project, request } = fixture();
+  const design = project.records.find((r) => r.id === designId);
+  const unrelated = project.records.find((r) => r.id === changeId);
+  unrelated.specIds = [otherId];
+  const valid = { id: 'CHANGE-' + randomUUID(), title: '正当な変更', specIds: [specId] };
+  project.records.push(valid);
+  project.testCases = [];
+  function add(change) {
+    const id = 'TEST-' + randomUUID();
+    const title = '保存件数';
+    const specIds = [...new Set([...change.specIds, ...design.specIds])];
+    const sourceHash = createHash('sha256')
+      .update(JSON.stringify([change, design, project.documents[0].content]))
+      .digest('hex');
+    const run = {
+      id: 'RUN-' + randomUUID(),
+      status: 'passed',
+      actual: 0,
+      diff: [],
+      executedAt: '2026-01-01T00:00:00.000Z',
+    };
+    const row = {
+      id,
+      title,
+      changeId: change.id,
+      designId,
+      checklistId,
+      specIds,
+      sourceHash,
+      expected: 0,
+      status: 'passed',
+      runs: [run],
+    };
+    project.testCases.push(row);
+    project.records.push(
+      { id, title, specIds },
+      { id: run.id, title: title + ' / passed', specIds },
+    );
+    project.links.push(
+      { fromId: id, toId: change.id, relation: 'verifies' },
+      { fromId: id, toId: designId, relation: 'basedOn' },
+      { fromId: id, toId: checklistId, relation: 'uses' },
+      { fromId: run.id, toId: id, relation: 'executes' },
+    );
+    return row;
+  }
+  return { project, request, bad: add(unrelated), good: add(valid) };
+}
+
+test('旧版の無関係なケースは仕様別一覧から外し、全件一覧に実測履歴を残す', () => {
+  const { project, request, bad, good } = legacyFixture();
+  const before = structuredClone(project);
+  assert.deepEqual(request('?specId=' + otherId).cases, []);
+  const selected = request('?specId=' + specId).cases;
+  assert.deepEqual(
+    selected.map((row) => row.id),
+    [good.id],
+  );
+  assert.equal(selected[0].status, 'passed');
+  const history = request().cases.find((row) => row.id === bad.id);
+  assert.equal(history.needsReview, true);
+  assert.equal(history.status, 'pending');
+  assert.deepEqual(history.specIds, []);
+  assert.deepEqual(history.runs, before.testCases[0].runs);
+  assert.throws(() => request('/record', { projectId, caseId: bad.id, actual: 0 }), /再生成/);
+  assert.deepEqual(project, before);
+});
+
+test(
+  'テスト画面を開く前の関連検索で旧版の誤った関連を除き、保存履歴を変更しない',
+  { skip: !existsSync(storage) },
+  async (t) => {
+    const { readProjects, updateProjects } = await import(storage);
+    const { related } = await import('../../../app/core/trace.mjs');
+    const { handle: projects } = await import('../../../app/server/projects.mjs');
+    const dir = mkdtempSync(join(tmpdir(), 'legacy-testing-'));
+    t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+    const c = { dir, root: dir, file: join(dir, 'state.json') };
+    const { project, bad, good } = legacyFixture();
+    updateProjects(c, (db) => {
+      db.projects.push(project);
+      db.activeProjectId = projectId;
+    });
+    const file = join(dir, 'projects.json');
+    const original = readFileSync(file);
+    const saved = readProjects(c).projects[0];
+    const before = structuredClone(saved);
+    const url = new URL(
+      '/api/related?projectId=' + projectId + '&id=' + specId,
+      'http://localhost',
+    );
+    const result = projects({ c, method: 'GET', url });
+    assert.deepEqual(result, related(saved, specId));
+    const invalid = new Set([bad.id, bad.runs[0].id, changeId, otherId]);
+    assert.ok(!result.records.some((r) => invalid.has(r.id)));
+    assert.ok(!result.links.some((l) => invalid.has(l.fromId) || invalid.has(l.toId)));
+    for (const id of [good.id, good.runs[0].id, designId, good.changeId])
+      assert.ok(result.records.some((r) => r.id === id));
+    assert.ok(result.links.some((l) => l.fromId === good.id && l.toId === good.changeId));
+    assert.ok(!result.records.some((r) => r.title.includes('passed')));
+    assert.ok(
+      !related(saved, otherId).records.some((r) =>
+        [bad.id, bad.runs[0].id, designId, specId].includes(r.id),
+      ),
+    );
+    assert.deepEqual(saved, before);
+    url.pathname = '/api/testing';
+    const rows = handle({ c, method: 'GET', url }).cases;
+    assert.deepEqual(rows.find((row) => row.id === bad.id).runs, bad.runs);
+    assert.deepEqual(readFileSync(file), original);
+  },
+);
 test('共通基盤での保存・再読込と双方向検索', { skip: !existsSync(storage) }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'testing-'));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));

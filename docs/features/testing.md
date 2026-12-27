@@ -42,3 +42,9 @@ const run = await runLocal(c, { projectId, caseId: row.id }, implementations[row
 - 関連検索の RUN は実行時刻とケース ID を持つ履歴参照（historical が true）。現行の合否は下記の cases で該当する ID を確認する。
 - `GET /api/testing?projectId=…&specId=…` の cases で状態（pending 未実施、passed 成功、failed 失敗）と実行履歴 runs を見る。specId を省くと全件を取得する。該当なしは空配列。差分の path はルートからのキー配列で、missing が欠落、unexpected が余分な項目を表す。cause と suggestion は最初の差に基づく候補。実行例外は error に記録する。
 - 変更案の登録内容や設計本文の更新後は needsReview が true になり、旧ケースへの記録を拒否する。再生成して検証する。過去の結果は履歴に残る。
+
+## 旧形式の実行履歴
+
+以前のバージョンでは設計書と変更案のどちらか一方にだけ付いた仕様も保存していた。仕様別の一覧では現在も両方に付いている仕様だけを表示する。関連の根拠がない旧ケースは仕様別一覧から外れる。履歴を確認するには specId を省略して全件を取得する。再確認が必要なケースでも runs に実行当時の判定と実測値が残る。
+
+共通基盤の関連検索も、テスト画面を開く前に検索対象を絞り込む。旧形式の合否入りタイトルは現行の判定に使わない。これらの読み取り操作で登録簿を書き換えることはない。
