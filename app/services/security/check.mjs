@@ -7,9 +7,52 @@ export const checks = Object.freeze({
 
 const mutation =
   /\b(?:delete|remove|update|save|write|grant|revoke|setRole|changeRole|destroy|unlink|chmod|create)[\w$]*\s*\(/i;
-const logCall = /\b(?:console|logger|log)\s*\.\s*(?:log|trace|debug|info|warn|error|fatal)\s*\(/i;
+const logCall = /\b(?:console|logger|log)\s*\.\s*(?:log|trace|debug|info|warn|error|fatal)\s*\(/iy;
 const sensitive =
   /password|passwd|secret|token|api[-_]?key|authorization|cookie|bearer\s+|private[-_]?key|credentials?/i;
+
+// 同じブロック内で字句の状態を引き継ぎ、引数の範囲だけを検査する。
+function hasSensitiveLog(line, state) {
+  let start = 0;
+  let flagged = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (state.comment) {
+      if (line.startsWith('*/', i)) {
+        state.comment = false;
+        start = i + 2;
+        i++;
+      }
+      continue;
+    }
+    if (state.quote) {
+      if (ch === '\\') i++;
+      else if (ch === state.quote) state.quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      state.quote = ch;
+    } else if (line.startsWith('//', i) || line.startsWith('/*', i)) {
+      if (state.depth && sensitive.test(line.slice(start, i))) flagged = true;
+      if (line[i + 1] === '/') return flagged;
+      state.comment = true;
+      i++;
+    } else if (!state.depth) {
+      logCall.lastIndex = i;
+      if (logCall.test(line)) {
+        state.depth = 1;
+        start = logCall.lastIndex;
+        i = start - 1;
+      }
+    } else if (ch === '(') {
+      state.depth++;
+    } else if (ch === ')') {
+      state.depth--;
+      if (!state.depth && sensitive.test(line.slice(start, i))) flagged = true;
+    }
+  }
+  return flagged || (state.depth > 0 && !state.comment && sensitive.test(line.slice(start)));
+}
 
 function validateBlock({ path, startLine, code }) {
   if (
@@ -38,11 +81,10 @@ export function inspectBlocks(blocks, items) {
     const { path, startLine, code } = block;
     bytes += Buffer.byteLength(code);
     if (bytes > MAX_PATCH) throw new Error('コードを 512 KiB 以下に分割してください。');
-    let logging = false;
+    const state = { depth: 0, quote: null, comment: false };
     for (const [offset, line] of code.split(/\r\n?|\n/).entries()) {
-      if (/^\s*\/\//.test(line)) continue;
       const location = { path, line: startLine + offset };
-      if (items.includes('permission') && mutation.test(line)) {
+      if (items.includes('permission') && !/^\s*\/\//.test(line) && mutation.test(line)) {
         findings.push({
           ...location,
           item: 'permission',
@@ -50,23 +92,13 @@ export function inspectBlocks(blocks, items) {
             'データや権限を変更する操作です。実行者が対象を変更できるか、実行前の認可処理を確認してください。',
         });
       }
-      if (items.includes('secretLog')) {
-        let flagged = false;
-        for (const statement of line.split(';')) {
-          const match = logCall.exec(statement);
-          if (!match && !logging) continue;
-          const args = match ? statement.slice(match.index + match[0].length) : statement;
-          if (sensitive.test(args)) flagged = true;
-          logging = !args.includes(')');
-        }
-        if (flagged) {
-          findings.push({
-            ...location,
-            item: 'secretLog',
-            reason:
-              'ログ引数に認証情報を示す語があります。秘密値が記録される可能性を確認してください。',
-          });
-        }
+      if (items.includes('secretLog') && hasSensitiveLog(line, state)) {
+        findings.push({
+          ...location,
+          item: 'secretLog',
+          reason:
+            'ログ引数に認証情報を示す語があります。秘密値が記録される可能性を確認してください。',
+        });
       }
       if (findings.length > 1000) throw new Error('指摘候補が多いため対象を分割してください。');
     }
