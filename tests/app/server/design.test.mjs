@@ -91,9 +91,12 @@ test(
     const create = { action: 'create', type: 'SPEC', title: 'x', content: 'あ'.repeat(1320) };
     assert.equal(bytes(create), 4077);
     const { id } = await post(create);
+    const readContent = async () => (await list()).documents.find((doc) => doc.id === id).content;
+    assert.equal(await readContent(), create.content);
     const update = { action: 'update', id, content: 'い'.repeat(1320) };
     assert.equal(bytes(update), 4100);
     assert.equal((await post(update)).content, update.content);
+    assert.equal(await readContent(), update.content);
     const max = await post(fill(create, 4096));
     await post({
       action: 'update',
@@ -104,8 +107,10 @@ test(
     });
     const limit = fill(update, 4224);
     assert.equal((await post(limit)).content, limit.content);
+    assert.equal(await readContent(), limit.content);
     const before = await list();
     await post(fill(create, 4097), 413);
+    assert.deepEqual(await list(), before);
     await post(fill(update, 4225), 413);
     assert.deepEqual(await list(), before);
   },
