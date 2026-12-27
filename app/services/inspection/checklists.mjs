@@ -21,8 +21,12 @@ function find(rows, id, label) {
   if (!row) throw new Error(label + 'が見つかりません。');
   return row;
 }
-function fingerprint(record) {
-  return createHash('sha256').update(JSON.stringify(record)).digest('hex');
+function fingerprint(project, record) {
+  // 共通レコードには設計資料の本文が含まれないため、保存された資料全体も照合する。
+  const doc = project.documents?.find((entry) => entry.id === record.id);
+  return createHash('sha256')
+    .update(JSON.stringify(doc ? [record, doc] : record))
+    .digest('hex');
 }
 
 function targets(project) {
@@ -30,25 +34,50 @@ function targets(project) {
     [...(project.checklists ?? []), ...(project.inspections ?? [])].map((x) => x.id),
   );
   for (const id of project.retiredChecklistIds ?? []) internal.add(id);
-  return project.records.filter((x) => !internal.has(x.id));
+  return project.records.filter((x) => !internal.has(x.id) && x.status !== 'superseded');
 }
 
 function needsReview(project, run) {
   const target = project.records.find((x) => x.id === run.targetId);
-  return !target || fingerprint(target) !== run.targetHash;
+  return (
+    !target || target.status === 'superseded' || fingerprint(project, target) !== run.targetHash
+  );
 }
 
 export function overview(project) {
   return {
     projectId: project.id,
     name: project.name,
-    targets: targets(project).map((x) => ({ id: x.id, title: x.title, hash: fingerprint(x) })),
+    targets: targets(project).map((x) => ({
+      id: x.id,
+      title: x.title,
+      hash: fingerprint(project, x),
+    })),
     checklists: project.checklists ?? [],
     inspections: (project.inspections ?? []).map((run) => ({
       ...run,
       needsReview: needsReview(project, run),
     })),
   };
+}
+
+function applyChanges(table, changes) {
+  if (!Array.isArray(changes)) throw new Error('項目の差分が不正です。');
+  const edits = new Map();
+  const additions = [];
+  for (const change of changes) {
+    if (change?.id === undefined && !change?.remove) {
+      additions.push(change);
+      continue;
+    }
+    find(table.items, change.id, '項目');
+    if (edits.has(change.id)) throw new Error('項目IDが重複しています。');
+    edits.set(change.id, change);
+  }
+  return table.items
+    .map((item) => edits.get(item.id) ?? item)
+    .filter((item) => item.remove !== true)
+    .concat(additions);
 }
 
 function edit(project, input, { createId, upsertRecord }, previous) {
@@ -110,7 +139,13 @@ export function applyInspection(project, input, trace) {
     table.items.push(item);
     return { item, created: true };
   }
-  if (input.action === 'update') return edit(project, input, trace, table);
+  if (input.action === 'update') {
+    if (input.changes !== undefined) {
+      if (input.items !== undefined) throw new Error('項目と差分は同時に指定できません。');
+      return edit(project, { ...input, items: applyChanges(table, input.changes) }, trace, table);
+    }
+    return edit(project, input, trace, table);
+  }
   if (input.action === 'delete') {
     // 確認履歴のリンクを残し、現行の項目を示す出典リンクだけを外す。
     pruneKnowledgeLinks(project, table.id, []);
@@ -121,7 +156,7 @@ export function applyInspection(project, input, trace) {
   if (input.action !== 'select') throw new Error('操作が正しくありません。');
   if (table.purpose !== input.purpose) throw new Error('用途が一致しません。');
   const target = find(targets(project), input.targetId, '対象');
-  const targetHash = fingerprint(target);
+  const targetHash = fingerprint(project, target);
   if (input.targetHash !== targetHash)
     throw new Error('対象が変更されました。再読み込みしてください。');
   const run = {

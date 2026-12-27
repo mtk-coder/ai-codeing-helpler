@@ -15,7 +15,7 @@ POST は同じパスに projectId と action を含む JSON を渡す。
 | action | 引数 | 戻り値 |
 | --- | --- | --- |
 | create | title、purpose、items（各要素に text） | 作成した表 |
-| update | checklistId、title、purpose、items（既存項目には id を含める） | 更新した表 |
+| update | checklistId、title、purpose、changes（または全件の items） | 更新した表 |
 | delete | checklistId | 削除した表の id を含むオブジェクト |
 | addItem | checklistId、text、sourceKnowledgeId | item、created |
 | select | checklistId、purpose、targetId、targetHash（targets の hash） | 確認記録 |
@@ -25,4 +25,6 @@ purpose は implementation、review、security、test のいずれか。addItem 
 
 ナレッジから項目を追加すると、ナレッジ → 観点表の関連（contributesToChecklist）を項目と同時に保存する。どちらからも関連検索でき、表の中では sourceKnowledgeId で該当項目を特定できる。同じ出典の最後の項目または表を削除すると、この関連を解除する。重複で追加しなかった場合は関連も作らない。
 
-変更検出は project.records の対象レコード全体を比較する。変更案を管理する側は差分が変わった際に対象レコードの内容ハッシュなども更新する必要がある。作業ファイルの直接監視、自動判定、テストの実行は行わない。
+画面では表の改名時に空の changes を送り、編集時には変更項目だけを送る。追加は text、変更は id と text、削除は id と remove（true）を指定する。送信する JSON が UTF-8 で 4096 バイトを超える場合は送信せず、サイズを表示する。
+
+変更検出は project.records の対象レコードと、同じ ID の project.documents の本文や版を含む資料全体を比較する。superseded の変更案は履歴だけを表示し、選択や判定を受け付けない。作業ファイルの直接監視、自動判定、テストの実行は行わない。

@@ -45,7 +45,14 @@ test('用途ごとに表を絞り、該当箇所と理由を送信し再確認�
         targetId: 'T',
         items: [{ ...table.items[0], status: 'pending' }],
       });
-    else data.inspections[0].needsReview = true;
+    else if (body.action === 'record') {
+      data.inspections[0].needsReview = true;
+      data.targets = [];
+      table.items = Array.from({ length: 70 }, (_, i) => ({
+        id: 'ITEM-' + String(i).padStart(36, '0'),
+        text: '項目' + i,
+      }));
+    } else if (body.action === 'update') table.title = body.title;
     return Response.json({});
   });
   await import(new URL('pages/inspection/ui.js', root));
@@ -79,4 +86,25 @@ test('用途ごとに表を絞り、該当箇所と理由を送信し再確認�
   });
   assert.equal(document.querySelector('#history select').value, 'fail');
   assert.equal(document.querySelector('img'), null);
+  el('title').value = '改名';
+  el('editor').requestSubmit();
+  await tick();
+  assert.equal(el('start').disabled, true);
+  assert.ok(document.querySelector('#history select').disabled);
+  assert.equal(document.querySelector('#history button'), null);
+  assert.equal(document.querySelectorAll('#items input').length, 70);
+  el('title').value = '70項目を改名';
+  el('editor').requestSubmit();
+  await tick();
+  assert.deepEqual(posts[3].changes, []);
+  assert.equal(posts[3].items, undefined);
+  assert.ok(Buffer.byteLength(JSON.stringify(posts[3])) < 4096);
+  const title = '表'.repeat(1350);
+  el('title').value = title;
+  el('editor').requestSubmit();
+  await tick();
+  assert.equal(posts.length, 4);
+  const size = Buffer.byteLength(JSON.stringify({ ...posts[3], title }));
+  assert.ok(size > 4096);
+  assert.ok(el('message').textContent.includes(String(size)));
 });

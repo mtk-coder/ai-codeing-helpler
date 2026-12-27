@@ -10,6 +10,89 @@ const trace = {
   },
   linkRecords: (p, l) => p.links.push(l),
 };
+
+for (const change of ['content', 'version', 'superseded']) {
+  test(change + ' の変更で過去の確認を失効し再保存を拒否する', () => {
+    const target = { id: change === 'superseded' ? 'CHANGE-A' : 'DESIGN-A', title: '保存' };
+    const doc = { ...target, content: '旧', version: 1 };
+    const p = { records: [target], links: [], documents: change === 'superseded' ? [] : [doc] };
+    const apply = (input) => applyInspection(p, input, trace);
+    const table = apply({
+      action: 'create',
+      purpose: 'review',
+      title: '確認',
+      items: [{ text: '必須' }],
+    });
+    const select = {
+      action: 'select',
+      checklistId: table.id,
+      purpose: 'review',
+      targetId: target.id,
+      targetHash: overview(p).targets[0].hash,
+    };
+    const run = apply(select);
+    const result = {
+      action: 'record',
+      inspectionId: run.id,
+      itemId: run.items[0].id,
+      status: 'pass',
+      location: 'a:1',
+      reason: '確認済み',
+    };
+    apply(result);
+    if (change === 'superseded') target.status = 'superseded';
+    else if (change === 'content') doc.content = '新';
+    else doc.version++;
+    const state = overview(p);
+    assert.equal(state.inspections[0].needsReview, true);
+    assert.throws(() => apply({ ...result, status: 'fail' }), /再選択/);
+    assert.equal(run.items[0].status, 'pass');
+    assert.throws(() => apply(select), /変更|見つかりません/);
+    if (change === 'superseded') assert.deepEqual(state.targets, []);
+    else
+      assert.equal(
+        apply({ ...select, targetHash: state.targets[0].hash }).items[0].status,
+        'pending',
+      );
+  });
+}
+
+test('70項目の表を改名し、変更した項目だけを更新する', () => {
+  const p = { records: [], links: [] };
+  const apply = (input) => applyInspection(p, input, trace);
+  const table = apply({
+    action: 'create',
+    purpose: 'test',
+    title: '確認',
+    items: Array.from({ length: 70 }, (_, i) => ({ text: String(i) })),
+  });
+  const before = structuredClone(table.items);
+  const update = {
+    action: 'update',
+    purpose: 'test',
+    title: '改名',
+    checklistId: table.id,
+    changes: [],
+  };
+  apply(update);
+  assert.equal(table.title, '改名');
+  assert.deepEqual(table.items, before);
+  apply({
+    ...update,
+    changes: [
+      { id: before[0].id, remove: true },
+      { id: before[1].id, text: '編集' },
+      { text: '追加' },
+    ],
+  });
+  assert.equal(table.items.length, 70);
+  assert.deepEqual(table.items[0], { id: before[1].id, text: '編集' });
+  assert.equal(table.items.at(-1).text, '追加');
+  assert.throws(
+    () => apply({ ...update, changes: [{ id: before[0].id, remove: true }] }),
+    /見つかりません/,
+  );
+});
 for (const purpose of ['implementation', 'review', 'security', 'test']) {
   test(purpose + ' の表管理、選択、判定、再確認', () => {
     const target = { id: 'CHANGE-A', title: '保存', specIds: ['SPEC-A', 'SPEC-B'], hash: 'v1' };

@@ -115,10 +115,18 @@ function showError(error) {
 }
 async function submit(input) {
   try {
+    const body = JSON.stringify({ ...input, projectId: data.projectId });
+    const bytes = new TextEncoder().encode(body).byteLength;
+    if (bytes > 4096)
+      throw new Error(
+        '送信内容が上限の4096バイトを超えています（' +
+          bytes +
+          'バイト）。入力を短くするか、変更を分けて保存してください。',
+      );
     const result = await api(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...input, projectId: data.projectId }),
+      body,
     });
     // 他の項目に入力途中の内容があるため、判定の保存ではフォームを作り直さない。
     if (input.action === 'record') {
@@ -142,13 +150,14 @@ byId('editor').onsubmit = (e) => {
     id: input.dataset.id,
     text: input.value,
   }));
-  submit({
-    action: table.value ? 'update' : 'create',
-    purpose: purpose.value,
-    checklistId: table.value,
-    title: byId('title').value,
-    items,
-  });
+  const fields = { purpose: purpose.value, title: byId('title').value };
+  if (!table.value) return submit({ action: 'create', ...fields, items });
+  const original = data.checklists.find((x) => x.id === table.value).items;
+  const previous = new Map(original.map((item) => [item.id, item.text]));
+  const changes = items.filter((item) => !item.id || previous.get(item.id) !== item.text);
+  const kept = new Set(items.map((item) => item.id));
+  for (const { id } of original) if (!kept.has(id)) changes.push({ id, remove: true });
+  submit({ action: 'update', ...fields, checklistId: table.value, changes });
 };
 byId('remove').onclick = () => {
   if (confirm('この表を削除しますか？ 確認記録は残ります。'))
