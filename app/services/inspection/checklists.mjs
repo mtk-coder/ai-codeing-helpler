@@ -1,6 +1,16 @@
 import { createHash } from 'node:crypto';
 
 const purposes = ['implementation', 'review', 'security', 'test'];
+const knowledgeRelation = 'contributesToChecklist';
+
+// 同じナレッジから複数の項目が追加されても、表へのリンクは1本だけ共有する。
+function pruneKnowledgeLinks(project, tableId, items) {
+  const sources = new Set(items.map((item) => item.sourceKnowledgeId));
+  project.links = project.links.filter(
+    (link) =>
+      link.toId !== tableId || link.relation !== knowledgeRelation || sources.has(link.fromId),
+  );
+}
 
 function required(value, label) {
   if (typeof value !== 'string' || !value.trim()) throw new Error(label + 'を入力してください。');
@@ -60,6 +70,7 @@ function edit(project, input, { createId, upsertRecord }, previous) {
   });
   const table = previous ?? { id: createId('CHECKLIST') };
   Object.assign(table, { title, purpose: input.purpose, items });
+  if (previous) pruneKnowledgeLinks(project, table.id, items);
   if (!previous) project.checklists.push(table);
   upsertRecord(project, { id: table.id, title, specIds: [] });
   return table;
@@ -91,12 +102,18 @@ export function applyInspection(project, input, trace) {
     const existing = table.items.find((x) => x.text.trim() === text);
     if (existing) return { item: existing, created: false };
     const item = { id: createId('ITEM'), text, sourceKnowledgeId };
+    linkRecords(project, {
+      fromId: sourceKnowledgeId,
+      toId: table.id,
+      relation: knowledgeRelation,
+    });
     table.items.push(item);
     return { item, created: true };
   }
   if (input.action === 'update') return edit(project, input, trace, table);
   if (input.action === 'delete') {
-    // 関連リンクと確認時の項目を残し、以降の選択から外す。
+    // 確認履歴のリンクを残し、現行の項目を示す出典リンクだけを外す。
+    pruneKnowledgeLinks(project, table.id, []);
     project.checklists.splice(project.checklists.indexOf(table), 1);
     (project.retiredChecklistIds ??= []).push(table.id);
     return { id: table.id };

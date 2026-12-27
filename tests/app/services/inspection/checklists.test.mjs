@@ -81,7 +81,7 @@ for (const purpose of ['implementation', 'review', 'security', 'test']) {
 }
 
 test('ナレッジの出典を保持し、同一表内だけ重複を防ぐ', () => {
-  const p = { records: ['K1', 'K2'].map((id) => ({ id, type: 'knowledge' })) };
+  const p = { links: [], records: ['K1', 'K2'].map((id) => ({ id, type: 'knowledge' })) };
   const apply = (input) => applyInspection(p, input, trace);
   const create = () =>
     apply({ action: 'create', purpose: 'test', title: '確認', items: [{ text: '必須' }] });
@@ -95,5 +95,18 @@ test('ナレッジの出典を保持し、同一表内だけ重複を防ぐ', ()
     created: false,
   });
   assert.equal(item.sourceKnowledgeId, 'K1');
+  const link = { fromId: 'K1', toId: table.id, relation: 'contributesToChecklist' };
+  assert.deepEqual(p.links, [link]);
+  assert.equal(apply({ ...add, text: '必須', sourceKnowledgeId: 'K2' }).created, false);
+  assert.deepEqual(p.links, [link]);
   assert.equal(apply({ ...add, checklistId: create().id }).created, true);
+  const otherLink = p.links[1];
+  const another = apply({ ...add, sourceKnowledgeId: 'K2', text: '文字数' }).item;
+  const update = { action: 'update', checklistId: table.id, purpose: 'test', title: '確認' };
+  apply({ ...update, items: [item, another] });
+  assert.equal(p.links.length, 3);
+  apply({ ...update, items: [item] });
+  assert.deepEqual(p.links, [link, otherLink]);
+  apply({ action: 'delete', checklistId: table.id });
+  assert.deepEqual(p.links, [otherLink]);
 });

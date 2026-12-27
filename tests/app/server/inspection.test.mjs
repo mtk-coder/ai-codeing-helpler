@@ -17,6 +17,7 @@ function database() {
         records: [
           { id: 'K', type: 'knowledge' },
           { id: 'X', type: 'other' },
+          { id: 'C', title: '確認' },
         ],
         links: [],
         checklists: [{ id: 'C', items: [{ id: 'I', text: '旧' }] }],
@@ -59,7 +60,15 @@ test('別プロジェクト、異種、未知の出典を拒否する', () => {
       return result;
     },
   };
-  check((req) => handle(req, storage, { createId: () => 'ITEM-A' }));
+  check((req) =>
+    handle(req, storage, {
+      createId: () => 'ITEM-A',
+      linkRecords: (project, link) => project.links.push(link),
+    }),
+  );
+  assert.deepEqual(db.projects[0].links, [
+    { fromId: 'K', toId: 'C', relation: 'contributesToChecklist' },
+  ]);
 });
 const require = createRequire(import.meta.url);
 test(
@@ -102,10 +111,56 @@ test(
       reason: '空欄を拒否',
     });
     assert.equal(get().inspections[0].items[0].status, 'pass');
-    const project = require('../../../app/storage/projects.mjs').readProjects(c).projects[0];
+    const read = () => require('../../../app/storage/projects.mjs').readProjects(c).projects[0];
+    const { related } = require('../../../app/core/trace.mjs');
+    const project = read();
     assert.deepEqual(
-      project.links.map((link) => link.toId),
+      project.links.filter((link) => link.fromId === run.id).map((link) => link.toId),
       [target.id, table.id],
     );
+    const add = { action: 'addItem', checklistId: table.id, sourceKnowledgeId: 'K' };
+    const before = read();
+    const trace = require('../../../app/core/trace.mjs');
+    assert.throws(
+      () =>
+        handle(
+          { method: 'POST', c, url, body: { ...add, projectId: 'p', text: '未保存' } },
+          undefined,
+          {
+            ...trace,
+            linkRecords(project, link) {
+              trace.linkRecords(project, link);
+              throw new Error('関連登録失敗');
+            },
+          },
+        ),
+      /関連登録失敗/,
+    );
+    assert.deepEqual(read(), before);
+    const first = post({ ...add, text: '空白' }).item;
+    const second = post({ ...add, text: '改行' }).item;
+    const linksFrom = (id) =>
+      related(read(), id).links.filter(
+        (link) => link.relation === 'contributesToChecklist' && link.toId === table.id,
+      );
+    const expected = [{ fromId: 'K', toId: table.id, relation: 'contributesToChecklist' }];
+    assert.deepEqual(linksFrom('K'), expected);
+    assert.deepEqual(linksFrom(table.id), expected);
+    const update = { action: 'update', checklistId: table.id, purpose: 'review', title: '改名' };
+    post({ ...update, items: [table.items[0], { id: second.id, text: '改行を拒否' }] });
+    assert.deepEqual(linksFrom('K'), expected);
+    const remaining = get().checklists.find((t) => t.id === table.id).items;
+    assert.equal(
+      remaining.some((item) => item.id === first.id),
+      false,
+    );
+    assert.equal(remaining[1].sourceKnowledgeId, 'K');
+    post({ ...update, items: [table.items[0]] });
+    assert.deepEqual(linksFrom(table.id), []);
+    post({ ...add, text: '再追加' });
+    post({ action: 'delete', checklistId: table.id });
+    assert.deepEqual(linksFrom('K'), []);
+    assert.ok(read().links.some((link) => link.toId === table.id && link.relation === 'uses'));
+    assert.ok(read().links.some((link) => link.toId === 'C' && link.fromId === 'K'));
   },
 );

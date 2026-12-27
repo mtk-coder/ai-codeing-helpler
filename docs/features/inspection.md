@@ -23,4 +23,6 @@ POST は同じパスに projectId と action を含む JSON を渡す。
 
 purpose は implementation、review、security、test のいずれか。addItem は同じプロジェクトの type が knowledge の出典を照合する。前後の空白を除いた本文が同じ表にあれば出典を変更せず created を false にする。
 
+ナレッジから項目を追加すると、ナレッジ → 観点表の関連（contributesToChecklist）を項目と同時に保存する。どちらからも関連検索でき、表の中では sourceKnowledgeId で該当項目を特定できる。同じ出典の最後の項目または表を削除すると、この関連を解除する。重複で追加しなかった場合は関連も作らない。
+
 変更検出は project.records の対象レコード全体を比較する。変更案を管理する側は差分が変わった際に対象レコードの内容ハッシュなども更新する必要がある。作業ファイルの直接監視、自動判定、テストの実行は行わない。
