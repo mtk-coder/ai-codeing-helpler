@@ -126,18 +126,25 @@ export function applyInspection(project, input, trace) {
   if (input.action === 'addItem') {
     const text = required(input.text, '観点');
     const sourceKnowledgeId = required(input.sourceKnowledgeId, '出典ID');
-    if (!project.records.some((r) => r.id === sourceKnowledgeId && r.type === 'knowledge'))
+    const isKnowledge = (id) =>
+      typeof id === 'string' &&
+      id.trim() &&
+      project.records.some((r) => r.id === id && r.type === 'knowledge');
+    if (!isKnowledge(sourceKnowledgeId))
       throw new Error('このプロジェクトのナレッジを指定してください。');
     const existing = table.items.find((x) => x.text.trim() === text);
-    if (existing) return { item: existing, created: false };
-    const item = { id: createId('ITEM'), text, sourceKnowledgeId };
-    linkRecords(project, {
-      fromId: sourceKnowledgeId,
-      toId: table.id,
-      relation: knowledgeRelation,
-    });
-    table.items.push(item);
-    return { item, created: true };
+    // 旧形式の項目は出典IDだけを保持している。再追加時の出典で置き換えない。
+    const item = existing ?? { id: createId('ITEM'), text, sourceKnowledgeId };
+    const fromId = item.sourceKnowledgeId;
+    const linked = project.links.some(
+      (link) =>
+        link.fromId === fromId && link.toId === table.id && link.relation === knowledgeRelation,
+    );
+    if (!linked && isKnowledge(fromId)) {
+      linkRecords(project, { fromId, toId: table.id, relation: knowledgeRelation });
+    }
+    if (!existing) table.items.push(item);
+    return { item, created: !existing };
   }
   if (input.action === 'update') {
     if (input.changes !== undefined) {

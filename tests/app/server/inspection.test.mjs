@@ -71,13 +71,95 @@ test('別プロジェクト、異種、未知の出典を拒否する', () => {
   ]);
 });
 const require = createRequire(import.meta.url);
+const needsProjects =
+  !existsSync(new URL('../../../app/storage/projects.mjs', import.meta.url)) &&
+  '共通基盤の統合後に実行';
+
+function legacyDatabase() {
+  const db = database();
+  const project = db.projects[0];
+  project.records.push({ id: 'new', type: 'knowledge' }, { id: 'untouched', type: 'knowledge' });
+  project.checklists[0].items = [
+    { id: 'original', text: ' 元の観点 ', sourceKnowledgeId: 'K' },
+    { id: 'other', text: '別の観点', sourceKnowledgeId: 'untouched' },
+    { id: 'outside', text: '別プロジェクト', sourceKnowledgeId: 'Q' },
+    { id: 'wrong', text: '異種', sourceKnowledgeId: 'X' },
+    { id: 'missing', text: '不明', sourceKnowledgeId: 'unknown' },
+    { id: 'manual', text: '手動' },
+  ];
+  return db;
+}
+
+function checkLegacy(post, read, firstSource) {
+  const before = structuredClone(read());
+  const items = before.checklists[0].items;
+  const add = (item, sourceKnowledgeId = 'new') =>
+    post({
+      projectId: 'p',
+      action: 'addItem',
+      checklistId: 'C',
+      text: item.text.trim(),
+      sourceKnowledgeId,
+    });
+  for (const source of ['Q', 'X', 'unknown']) {
+    assert.throws(() => add(items[0], source), /ナレッジ/);
+  }
+  for (const item of items.slice(2)) {
+    assert.deepEqual(add(item), { item, created: false });
+  }
+  assert.deepEqual(read().links, before.links);
+  const expected = [
+    ...before.links,
+    { fromId: 'K', toId: 'C', relation: 'contributesToChecklist' },
+  ];
+  for (const source of [firstSource, 'K', 'new']) {
+    assert.deepEqual(add(items[0], source), { item: items[0], created: false });
+    assert.deepEqual(read().links, expected);
+    assert.deepEqual(read().checklists, before.checklists);
+  }
+}
+
+test('旧項目と同文の追加では元の有効な出典だけを補完する', () => {
+  const db = legacyDatabase();
+  db.projects[0].links.push({ fromId: 'K', toId: 'C', relation: 'other' });
+  const storage = { updateProjects: (_, fn) => fn(db) };
+  const trace = { linkRecords: (project, link) => project.links.push(link) };
+  checkLegacy(
+    (body) => handle({ method: 'POST', url, body }, storage, trace),
+    () => db.projects[0],
+    'K',
+  );
+});
+
 test(
-  '共通登録簿に保存し、再読込で出典を確認する',
-  {
-    skip:
-      !existsSync(new URL('../../../app/storage/projects.mjs', import.meta.url)) &&
-      '共通基盤の統合後に実行',
+  '旧項目の関連を同一保存処理で補い、再読込後も双方向に検索できる',
+  { skip: needsProjects },
+  (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'inspection-legacy-'));
+    t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+    const c = { dir, root: dir };
+    const { readProjects, updateProjects } = require('../../../app/storage/projects.mjs');
+    const { related } = require('../../../app/core/trace.mjs');
+    updateProjects(c, (db) => Object.assign(db, legacyDatabase()));
+    const read = () => readProjects(c).projects[0];
+    assert.deepEqual(
+      related(read(), 'K').records.map((r) => r.id),
+      ['K'],
+    );
+    checkLegacy((body) => handle({ method: 'POST', url, body, c }), read, 'new');
+    for (const id of ['K', 'C']) {
+      const result = related(read(), id);
+      assert.deepEqual(result.records.map((r) => r.id).sort(), ['C', 'K']);
+      assert.equal(result.links.filter((l) => l.relation === 'contributesToChecklist').length, 1);
+    }
+    assert.deepEqual(related(read(), 'new').links, []);
+    assert.deepEqual(readProjects(c).projects[1], legacyDatabase().projects[1]);
   },
+);
+
+test(
+  '共通登録簿に保存し、再読込で出典の関連と項目削除後の履歴を確認する',
+  { skip: needsProjects },
   (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'inspection-'));
     t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
