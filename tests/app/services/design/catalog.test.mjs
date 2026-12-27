@@ -59,6 +59,20 @@ test('出典を変更して古い関連を外し、複数の仕様を計画と�
   assert.throws(() => edit({ action: 'update', id: design.id, sourceIds: [] }), /参照中/);
 });
 
+test('仕様未関連の資料を含む計画は登録せず、仕様を関連付けてから確定できる', () => {
+  const { project, edit, add, plan } = fixture();
+  const spec = add('SPEC');
+  const design = add('DESIGN');
+  const steps = [{ title: '保存' }];
+  const before = structuredClone(project);
+  assert.throws(() => plan([design.id], steps), /仕様/);
+  assert.throws(() => plan([spec.id, design.id], steps), /仕様/);
+  assert.deepEqual(project, before);
+  edit({ action: 'update', id: design.id, sourceIds: [spec.id] });
+  assert.deepEqual(plan([design.id], steps).specIds, [spec.id]);
+  assert.deepEqual(project.records.at(-1).specIds, [spec.id]);
+});
+
 test('種別違い、未知の出典、空欄、自己依存、重複、後続工程への依存は登録しない', () => {
   const { project, edit, add, plan } = fixture();
   const spec = add('SPEC');

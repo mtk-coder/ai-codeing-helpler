@@ -27,6 +27,8 @@ function sources(project, type, ids = []) {
   });
   if (!docs.length && (type === 'PLAN' || diagrams.includes(type)))
     throw new Error('元の資料が必要です。');
+  if (type === 'PLAN' && docs.some((doc) => !doc.specIds?.length))
+    throw new Error('計画の出典には仕様と関連付けた資料を指定してください。');
   return { sourceIds: ids, specIds: [...new Set(docs.flatMap((d) => d.specIds))] };
 }
 
