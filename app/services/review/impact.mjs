@@ -6,16 +6,21 @@ export function impact(c, targets) {
   if (!Array.isArray(targets) || !targets.length || targets.length > 25)
     throw new Error('対象は1〜25件です。');
   const tracked = new Set(git(c.root, ['ls-files', '-z']).split('\0').filter(Boolean));
-  const direct = targets.map(({ file, symbols = [] }) => {
+  const direct = targets.map(({ file, symbols = [], newFile = false }) => {
     if (
-      !tracked.has(file) ||
+      typeof file !== 'string' ||
+      (newFile === true
+        ? tracked.has(file) ||
+          /[\\:\0]/.test(file) ||
+          file.split('/').some((s) => !s || s === '.' || s === '..')
+        : !tracked.has(file)) ||
       /[\r\n]/.test(file) ||
       !Array.isArray(symbols) ||
       symbols.length > 25 ||
       symbols.some((name) => typeof name !== 'string' || !/^[$\w]{1,100}$/.test(name))
     )
       throw new Error('追跡ファイルと関数名を確認してください。');
-    return { file, symbols };
+    return newFile === true ? { file, symbols, newFile: true } : { file, symbols };
   });
   const paths = new Set(direct.map((t) => t.file));
   const edges = [],
@@ -23,7 +28,7 @@ export function impact(c, targets) {
     documents = new Set(),
     tests = new Set();
   let truncated = false;
-  for (const { file, symbols } of direct) {
+  for (const { file, symbols, newFile } of direct) {
     const terms = [posix.parse(file).name, ...symbols].filter(Boolean);
     let result;
     try {
@@ -33,8 +38,9 @@ export function impact(c, targets) {
         512 * 1024,
       );
     } catch (error) {
-      if (error.cause?.status === 1) continue;
-      throw error;
+      if (error.cause?.status !== 1) throw error;
+      // 逆参照がなくても対象自身の依存と呼出を調べる。
+      result = { text: '', truncated: false };
     }
     truncated ||= result.truncated;
     for (const line of result.text.split('\n')) {
@@ -57,6 +63,7 @@ export function impact(c, targets) {
         reference: terms.find((t) => source.includes(t)),
       });
     }
+    if (newFile) continue;
     const content = gitHead(c.root, ['show', ':' + file], 256 * 1024);
     truncated ||= content.truncated;
     for (const [i, line] of content.text.split('\n').entries()) {

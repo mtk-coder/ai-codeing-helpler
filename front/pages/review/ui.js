@@ -97,9 +97,9 @@ function options(id,rows,label){
     const option=el('option',label(row));option.value=row.id;return option;
   }));
 }
-function showImpact(report){
-  $('impact').textContent=report?[
-    '直接変更  '+report.direct.map(t=>t.file+' '+t.symbols.join(', ')).join(' / '),
+function impactText(report){
+  return report?[
+    '直接変更  '+report.direct.map(t=>(t.newFile?'新規 ':'')+t.file+' '+t.symbols.join(', ')).join(' / '),
     '関連機能候補  '+report.features.join(', '),
     '見直す資料  '+report.documents.join(', '),
     'テスト候補  '+report.tests.join(', '),
@@ -124,12 +124,17 @@ function showChange(change){
   if(!change){panel.textContent='提案なし';return;}
   panel.append(el('p',change.id+' / '+change.status+' / SHA-256 '+change.digest,'hash'),
     el('p',change.instruction.ai+' · '+change.checklist.title),el('pre',change.instruction.instruction));
+  panel.append(el('h4','この提案の影響分析'),el('pre',impactText(change.impact)));
   for(const approval of change.approvals)panel.append(el('p','適用済み '+approval.appliedAt+' '+approval.blocks.map(b=>b.reason).join(' / ')));
   if(change.blockedReason)panel.append(el('p',change.blockedReason,'danger'));
   if(change.status!=='proposed')return;
   const diff=el('pre',undefined,'diff');
   for(const line of change.patch.split('\n'))diff.append(el('span',line+'\n',({'+':'add','-':'remove','@':'meta'})[line[0]]));
   panel.append(diff);
+  if(!change.impact?.id||change.impact.id!==project.impacts[taskId()]?.id){
+    panel.append(el('p','最新の影響分析で再提案してください。','danger'));
+    return;
+  }
   const button=el('button','選択したブロックを承認してステージ','primary');
   button.disabled=true;
   const ids=new Set();
@@ -163,7 +168,7 @@ function showTask(){
   options('instruction',project.instructions.filter(i=>i.taskId===id),i=>i.ai+' '+i.id);
   showInstruction();
   $('targets').value='';$('reasons').value='';$('patch-file').value='';
-  showImpact(project.impacts[id]);
+  $('impact').textContent=impactText(project.impacts[id]);
   showChange(project.changes.findLast(r=>r.taskId===id));
 }
 $('load-project').onclick=()=>runImplementation(async()=>{
@@ -179,10 +184,12 @@ $('task').onchange=showTask;$('instruction').onchange=showInstruction;$('checkli
 $('analyze').onclick=()=>runImplementation(async()=>{
   const targets=$('targets').value.trim().split('\n').map(line=>{
     const [file,names='']=line.split('\t');
-    return {file,symbols:names.split(',').map(s=>s.trim()).filter(Boolean)};
+    const newFile=file.startsWith('+ ');
+    return {file:newFile?file.slice(2):file,newFile,symbols:names.split(',').map(s=>s.trim()).filter(Boolean)};
   });
   const report=await sendImplementation('impact',{targets});
-  project.impacts[taskId()]=report;showImpact(report);
+  project.impacts[taskId()]=report;$('impact').textContent=impactText(report);
+  showChange(project.changes.findLast(r=>r.taskId===taskId()));
   return '影響候補を確認してください。';
 });
 $('propose-ai').onclick=()=>runImplementation(async()=>{

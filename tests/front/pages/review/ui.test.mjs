@@ -32,6 +32,34 @@ test('review page keeps approval disabled when there is no proposal', async t=>{
   assert.equal(document.querySelector('#apply').disabled,true);
 });
 
+test('reanalysis keeps the proposal impact visible and removes stale approval controls',async t=>{
+  const root=new URL('../../../../front/',import.meta.url);
+  const dom=new JSDOM(readFileSync(new URL('pages/review/review.html',root),'utf8'),{url:'http://localhost/#sample'});
+  globalThis.document=dom.window.document;
+  globalThis.location=dom.window.location;
+  const hooks=registerHooks({resolve(spec,context,next){
+    return next(spec.startsWith('/static/')?new URL(spec.slice(8),root).href:spec,context);
+  }});
+  t.after(()=>{hooks.deregister();dom.window.close();delete globalThis.location;delete globalThis.document;});
+  const report=file=>({id:file,direct:[{file,symbols:[]}],features:[],documents:[],tests:[],edges:[],reasons:[]});
+  const impact=report('a.js');
+  const change={taskId:'task',status:'proposed',impact,patch:'diff',instruction:{},checklist:{},approvals:[],blocks:[]};
+  const data={tasks:[{id:'task'}],instructions:[],checklists:[],impacts:{task:impact},changes:[change]};
+  t.mock.method(globalThis,'fetch',async path=>Response.json(
+    path==='/api/implementation'?data:path.endsWith('/impact')?report('b.js'):{plan:null,summary:{}}
+  ));
+  await import(new URL('pages/review/ui.js?impact',root));
+  const get=id=>dom.window.document.getElementById(id);
+  await get('load-project').onclick();
+  assert.ok(get('ai-review').querySelector('button'));
+  get('targets').value='b.js';
+  await get('analyze').onclick();
+  assert.match(get('impact').textContent,/b\.js/);
+  assert.match(get('ai-review').textContent,/a\.js/);
+  assert.match(get('ai-review').textContent,/再提案/);
+  assert.equal(get('ai-review').querySelector('button'),null);
+});
+
 test('proposed diff treats file headers and code lines differently', async t=>{
   const root=new URL('../../../../front/',import.meta.url);
   const html=readFileSync(new URL('pages/review/review.html',root),'utf8');

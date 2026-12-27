@@ -20,3 +20,19 @@ test('separates tracked callers, dependencies, documents and regression tests', 
   for (const targets of [[], [{ file: '../x' }], [{ file: 'save.js', symbols: ['*'] }]])
     assert.throws(() => impact(c, targets));
 });
+
+test('analyzes outgoing imports and calls when git grep finds no references', (t) => {
+  const { repo } = setup(t, 'isolated.js', "import f from './helper.js';\nf();\n");
+  const result = impact({ root: repo }, [{ file: 'isolated.js', symbols: [] }]);
+  assert.deepEqual(result.features, []);
+  const planned = impact({ root: repo }, [{ file: 'new/helper.js', newFile: true }]);
+  assert.equal(planned.direct[0].newFile, true);
+  assert.throws(() => impact({ root: repo }, [{ file: '../bad.js', newFile: true }]));
+  assert.deepEqual(
+    result.edges.map((e) => [e.to, e.line]),
+    [
+      ['./helper.js', 1],
+      ['f', 2],
+    ],
+  );
+});

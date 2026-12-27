@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { setup, git, patch } from '../../helpers/review.mjs';
 import { handle } from '../../../app/server/implementation.mjs';
 
@@ -128,4 +129,32 @@ test('refuses invalid tasks, missing references, superseded proposals, unchecked
   await assert.rejects(call('apply', a), /指示/);
   assert.equal(git(repo, 'status', '--porcelain'), '');
   assert.equal(await call('unknown'), undefined);
+});
+
+test('requires the proposal and its actual files to match the current analysis', async (t) => {
+  const { call, impact, propose, approval, repo, from, file } = fixture(t);
+  writeFileSync(join(repo, 'other.js'), 'other');
+  git(repo, 'add', 'other.js');
+  await impact();
+  const r = await call('propose', propose);
+  const other = await call('impact', { targets: [{ file: 'other.js' }] });
+  assert.notEqual(other.id, r.impact.id);
+  await assert.rejects(call('apply', approval(r)), /分析/);
+  await assert.rejects(call('propose', propose), /note.txt/);
+  assert.equal(readFileSync(file, 'utf8'), from);
+  assert.equal(git(repo, 'show', ':note.txt'), from);
+  await impact();
+  await assert.rejects(call('apply', approval(r)), /分析/);
+  const fresh = await call('propose', propose);
+  await call('apply', approval(fresh));
+  assert.equal(git(repo, 'show', ':note.txt'), 'new\n' + from);
+});
+
+test('accepts the Git root with Windows case aliases but rejects nested directories', async (t) => {
+  const { project, repo, impact } = fixture(t);
+  if (process.platform === 'win32') project.directory = repo.toUpperCase();
+  await impact();
+  project.directory = join(repo, 'subdir');
+  mkdirSync(project.directory);
+  await assert.rejects(impact(), /Git ルート/);
 });

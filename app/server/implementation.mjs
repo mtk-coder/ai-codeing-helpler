@@ -1,4 +1,4 @@
-import { realpathSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { context, assertBase, git, snapshot } from '../integrations/git.mjs';
 import { digest, normalizePatch } from '../core/patch.mjs';
@@ -49,11 +49,20 @@ function gitStats(c, patch) {
     });
 }
 
+function assertAnalyzed(analysis, files) {
+  const targets = new Set(analysis.direct.map((t) => t.file));
+  const missing = files.filter((f) => !targets.has(f.path));
+  if (missing.length)
+    throw new Error(
+      '変更対象を追加して再分析してください。対象外: ' + missing.map((f) => f.path).join(', '),
+    );
+}
+
 function proposal(c, project, task, body, tools) {
   const { instructionId, checklistId, annotations } = body;
   const refs = references(project, task.id, body);
   const analysis = project.impacts?.[task.id];
-  if (!analysis || analysis.stepId !== task.stepId || analysis.root !== c.root)
+  if (!analysis?.id || analysis.stepId !== task.stepId || analysis.root !== c.root)
     throw new Error('先に影響範囲を分析してください。');
   assertBase(c, analysis);
   if (typeof body.patch !== 'string' || !Array.isArray(annotations))
@@ -61,6 +70,7 @@ function proposal(c, project, task, body, tools) {
   const patch = normalizePatch(Buffer.from(body.patch));
   const files = changes(c, patch);
   if (!files.length) throw new Error('変更ファイルがありません。');
+  assertAnalyzed(analysis, files);
   const blocks = describe(
     patch,
     annotations.map((a) => a.reason),
@@ -125,6 +135,8 @@ function approve(c, project, task, body, tools) {
     digest(record.patch) !== body.digest
   )
     throw new Error('工程・提案・差分を再確認して明示的に承認してください。');
+  if (!record.impact.id || record.impact.id !== project.impacts?.[task.id]?.id)
+    throw new Error('影響分析が更新されました。最新の分析に基づいて再提案してください。');
   const { accepted, pending, reasons } = partition(record.patch, record.blocks, body.blockIds);
   const selected = record.blocks.filter((b) => body.blockIds.includes(b.id));
   const remaining = record.blocks.filter((b) => !body.blockIds.includes(b.id));
@@ -134,6 +146,7 @@ function approve(c, project, task, body, tools) {
   assertBase(c, record);
   const files = changes(c, accepted);
   const pendingFiles = pending ? gitStats(c, pending) : [];
+  assertAnalyzed(record.impact, [...files, ...pendingFiles]);
   try {
     const refs = references(project, task.id, record);
     if (
@@ -200,10 +213,13 @@ export async function handle({ c, method, url, body }, injected) {
     )
       throw new Error('計画の工程が見つかりません。');
     const repo = context(project.directory);
-    if (realpathSync(project.directory) !== repo.root)
+    // Windows の短縮名・大文字小文字の違いを許し、サブディレクトリは拒否する。
+    const directory = statSync(project.directory, { bigint: true });
+    const root = statSync(repo.root, { bigint: true });
+    if (directory.dev !== root.dev || directory.ino !== root.ino)
       throw new Error('プロジェクトには Git ルートを指定してください。');
     if (url.pathname.endsWith('/impact')) {
-      const report = impact(repo, body.targets);
+      const report = { ...impact(repo, body.targets), id: tools.createId('IMPACT') };
       (project.impacts ??= {})[task.id] = {
         ...report,
         stepId: task.stepId,
