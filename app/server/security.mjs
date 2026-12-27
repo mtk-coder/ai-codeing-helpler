@@ -52,6 +52,8 @@ function update(project, body, { createId, upsertRecord, linkRecords }) {
   if (body.action !== 'inspect') throw new Error('操作を確認してください。');
   const change = project.records.find((r) => r.id === body.changeId && r.id.startsWith('CHANGE-'));
   if (!change) throw new Error('対象の変更案が見つかりません。');
+  if (change.status === 'superseded')
+    throw new Error('再提案前の変更案は検査できません。最新の変更案を選択してください。');
   const findings = inspectBlocks(body.blocks, table.items);
   const result = {
     id: createId('SEC'),
@@ -80,11 +82,16 @@ export async function handle({ c, method, url, body }, load = dependencies) {
       projectId: project.id,
       checks,
       tables,
-      results: results.map((result) => ({
-        ...result,
-        needsRecheck:
-          !result.changeDigest || records.get(result.changeId)?.digest !== result.changeDigest,
-      })),
+      results: results.map((result) => {
+        const change = records.get(result.changeId);
+        return {
+          ...result,
+          needsRecheck:
+            !result.changeDigest ||
+            change?.status === 'superseded' ||
+            change?.digest !== result.changeDigest,
+        };
+      }),
     };
   }
   if (!body || typeof body !== 'object') throw new Error('操作を指定してください。');

@@ -76,6 +76,30 @@ test('観点表を選んで検出し、編集・削除後も実行時の観点�
   await assert.rejects(post(create), /プロジェクト/);
 });
 
+test('同じ差分を再提案しても旧案の履歴だけを再確認対象とし、新規検査を拒否する', async () => {
+  const { get, post, project } = setup();
+  const { id: tableId } = await post(create);
+  const original = { ...change, status: 'proposed' };
+  project.records[0] = original;
+  const first = await post({ ...inspect, tableId });
+  assert.deepEqual((await get()).results, [{ ...first, needsRecheck: false }]);
+
+  const current = { ...original, id: 'CHANGE-2' };
+  original.status = 'superseded';
+  project.records.push(current);
+  const before = structuredClone(project);
+  await assert.rejects(post({ ...inspect, tableId }), /再提案/);
+  assert.deepEqual(project, before);
+
+  const second = await post({ ...inspect, tableId, changeId: current.id });
+  assert.equal(second.changeId, current.id);
+  assert.deepEqual(second.findings, first.findings);
+  assert.deepEqual((await get()).results, [
+    { ...first, needsRecheck: true },
+    { ...second, needsRecheck: false },
+  ]);
+});
+
 test('無効な入力には元の値を含めず、未実施と候補ゼロを区別する', async () => {
   const { post, get } = setup();
   const { id: tableId } = await post(create);
