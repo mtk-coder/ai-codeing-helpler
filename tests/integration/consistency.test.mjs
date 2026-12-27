@@ -14,19 +14,19 @@ test(
     const { readProjects, updateProjects } = await import(storage);
     const { repo } = setup(t);
     const c = context(repo);
+    const specId = 'SPEC-s';
+    const spec = { id: specId, title: '保存条件', specIds: [specId] };
     updateProjects(c, (db) => {
       db.activeProjectId = 'p';
       db.projects.push({
         id: 'p',
-        records: [],
+        records: [spec],
         links: [],
         documents: [
           {
-            id: 's',
+            ...spec,
             type: 'SPEC',
-            title: '保存条件',
             content: '拒否\n\nB',
-            specIds: [],
             sourceIds: [],
           },
           {
@@ -34,8 +34,8 @@ test(
             type: 'DESIGN',
             title: '保存',
             content: '許可',
-            specIds: ['s'],
-            sourceIds: [],
+            specIds: [specId],
+            sourceIds: [specId],
           },
           { id: 'f', type: 'FLOW', title: '分岐', content: '許可', specIds: [], sourceIds: ['d'] },
         ],
@@ -50,8 +50,8 @@ test(
         body: JSON.stringify(body),
       });
     const res = await post({
-      specId: 's',
-      checks: [{ fromId: 's', fromLine: 1, toId: 'd', toLine: 1 }],
+      specId,
+      checks: [{ fromId: specId, fromLine: 1, toId: 'd', toLine: 1 }],
     });
     assert.equal(res.status, 200);
     const data = await res.json();
@@ -60,9 +60,9 @@ test(
       ['d', 'f'],
     );
     assert.equal(data.results[0].status, 'different');
-    const rule = { fromId: 's', toId: 'd', toLine: 1 };
+    const rule = { fromId: specId, toId: 'd', toLine: 1 };
     const mixed = await post({
-      specId: 's',
+      specId,
       checks: [
         { ...rule, fromLine: 2, sourceText: 'A', expected: '許可' },
         { ...rule, fromLine: 3 },
@@ -77,7 +77,7 @@ test(
     );
     assert.deepEqual(uncheckedIds, ['f']);
     for (const fromLine of [2, 7]) {
-      assert.equal((await post({ specId: 's', checks: [{ ...rule, fromLine }] })).status, 409);
+      assert.equal((await post({ specId, checks: [{ ...rule, fromLine }] })).status, 409);
     }
     assert.equal((await post({ specId: 'missing' })).status, 409);
     assert.equal((await post({}, '/missing')).status, 404);
