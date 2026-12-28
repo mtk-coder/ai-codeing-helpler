@@ -14,7 +14,11 @@ async function api(path = '', body) {
     ...(body && { method: 'POST', body: JSON.stringify({ ...body, projectId: data.projectId }) }),
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
+  if (!response.ok) {
+    const error = new Error(result.error);
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 
@@ -106,15 +110,31 @@ async function load() {
 }
 
 async function save(action) {
-  await api('', {
-    action,
-    id: $('item').value,
-    kind: $('kind').value,
-    title: $('title').value,
-    text: $('text').value,
-  });
-  $('item').value = '';
-  await load();
+  const editor = $('editor');
+  if (editor.inert || !data) return;
+  editor.inert = true;
+  let saved = false;
+  try {
+    await api('', {
+      action,
+      id: $('item').value,
+      kind: $('kind').value,
+      title: $('title').value,
+      text: $('text').value,
+    });
+    saved = true;
+    $('item').value = '';
+    await load();
+  } catch (error) {
+    if (saved || !error.status)
+      throw new Error(
+        error.message + (saved ? ' 保存済みです。' : '') + ' 再読込して保存結果を確認してください。',
+        { cause: error },
+      );
+    editor.inert = false;
+    throw error;
+  }
+  editor.inert = false;
   $('status').textContent = '変更を保存しました。';
 }
 

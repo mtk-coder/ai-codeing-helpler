@@ -101,7 +101,10 @@ function render(id) {
   if (!history.children.length) history.textContent = 'この用途の記録はありません。';
 }
 async function load(id) {
-  data = await api(endpoint);
+  const next = await api(endpoint);
+  if (data && data.projectId !== next.projectId)
+    throw new Error('作業対象が変わりました。');
+  data = next;
   byId('project').textContent = data.name;
   const previous = target.value;
   target.replaceChildren(...data.targets.map((x) => option(x.id, x.title + ' · ' + x.id)));
@@ -114,6 +117,11 @@ function showError(error) {
   byId('message').textContent = error.message;
 }
 async function submit(input) {
+  const workspace = byId('workspace');
+  if (workspace.inert) return;
+  workspace.inert = true;
+  let sent = false;
+  let saved = false;
   try {
     const body = JSON.stringify({ ...input, projectId: data.projectId });
     const bytes = new TextEncoder().encode(body).byteLength;
@@ -123,11 +131,13 @@ async function submit(input) {
           bytes +
           'バイト）。入力を短くするか、変更を分けて保存してください。',
       );
+    sent = true;
     const result = await api(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
     });
+    saved = true;
     // 他の項目に入力途中の内容があるため、判定の保存ではフォームを作り直さない。
     if (input.action === 'record') {
       const run = data.inspections.find((x) => x.id === input.inspectionId);
@@ -138,8 +148,14 @@ async function submit(input) {
     } else await load(input.action === 'create' ? result.id : table.value);
     byId('message').textContent = '保存しました。';
   } catch (error) {
+    if (saved || (sent && !error.status)) {
+      byId('message').textContent =
+        error.message + (saved ? ' 保存済みです。' : '') + ' 再読込して保存結果を確認してください。';
+      return;
+    }
     showError(error);
   }
+  workspace.inert = false;
 }
 purpose.onchange = () => render();
 table.onchange = edit;
