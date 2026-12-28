@@ -1,14 +1,42 @@
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import {createServer} from 'node:http';
+import { handle as projects } from './projects.mjs';
+import { readProjects } from '../storage/projects.mjs';
 import { parseJSON } from '../core/json.mjs';
 import { reviewState, reviewDiff, summary } from '../services/review/summary.mjs';
 import { apply } from '../services/review/apply.mjs';
 
 const MAX_BODY = 4096;
+const MAX_DESIGN_UPDATE = 4224;
+const MAX_INSPECTION_BODY = 5 * 1024 * 1024;
+const largeInputs=new Set(['/api/implementation/impact','/api/implementation/propose','/api/implementation/apply']);
+
+function existingDocument(c,body){
+  if(body?.action!=='update'||typeof body.id!=='string'||!body.id.trim())return false;
+  const project=readProjects(c).projects.find(p=>p.id===body.projectId);
+  return project?.documents?.some(doc=>doc.id===body.id);
+}
+
+// ルート名は固定し、未導入の機能だけをスキップする。
+const handlers=new Map([['projects',projects],['related',projects]]);
+for(const name of ['security','inspection','tasks','design','implementation','knowledge','ai-rules','consistency','testing']){
+ const file=new URL('./'+name+'.mjs',import.meta.url);
+ if(existsSync(file))handlers.set(name,async args=>(await import(file.href)).handle(args));
+}
 const front = new URL('../../front/', import.meta.url);
 // 公開するファイルだけを登録し、画面の URL と保存場所を分ける。
 const pages = new Map([
+  ['/projects', ['pages/projects/projects.html', 'text/html']],
+  ['/static/pages/projects/ui.js', ['pages/projects/ui.js', 'text/javascript']],
+  ['/static/pages/projects/ui.css', ['pages/projects/ui.css', 'text/css']],
+  ['/inspection', ['pages/inspection/inspection.html', 'text/html']],
+  ['/static/pages/inspection/ui.js', ['pages/inspection/ui.js', 'text/javascript']],
+  ['/knowledge', ['pages/knowledge/knowledge.html', 'text/html']],
+  ['/static/pages/knowledge/ui.js', ['pages/knowledge/ui.js', 'text/javascript']],
+  ['/static/pages/knowledge/ui.css', ['pages/knowledge/ui.css', 'text/css']],
+  ['/ai-rules.html', ['../app/public/ai-rules.html', 'text/html']],
+  ['/ai-rules.js', ['../app/public/ai-rules.js', 'text/javascript']],
   ['/', ['pages/review/review.html', 'text/html']],
   ['/ui.js', ['pages/review/ui.js', 'text/javascript']],
   ['/ui.css', ['pages/review/ui.css', 'text/css']],
@@ -19,7 +47,7 @@ const pages = new Map([
 ]);
 
 // serve の処理。自分の PC から接続するための URL を発行し、リクエストを待ち続ける。
-export function server(c,port) {
+export function server(c,port,routes=handlers) {
   if(!Number.isInteger(port)||port<0||port>65535)throw new Error('ポート番号は 0〜65535 の整数で指定してください。');
   const token=randomBytes(32).toString('hex');
   const host='127.0.0.1';
@@ -33,7 +61,7 @@ export function server(c,port) {
     const json=(status,data)=>send(status,'application/json; charset=utf-8',JSON.stringify(data));
     if(req.headers.host!==host+':'+srv.address().port || req.headers['sec-fetch-site']==='cross-site')return json(403,{error:'許可されていない接続です。'});
     try {
-      if(req.method==='GET' && pages.has(req.url)){
+      if(req.method==='GET' && pages.has(req.url)&&existsSync(new URL(pages.get(req.url)[0],front))){
         const [file,type]=pages.get(req.url);
         return send(200,type+'; charset=utf-8',readFileSync(new URL(file,front)));
       }
@@ -44,15 +72,40 @@ export function server(c,port) {
         return json(200,reviewDiff(c,req.url.endsWith('/staged')));
       }
       if(req.method==='GET'&&req.url==='/api/report')return send(200,'text/markdown; charset=utf-8',summary(c));
-      if(req.method==='POST'&&req.url==='/api/apply'){
-        // 画面から変更を適用する唯一の入口。送信元、データ形式、明示的な承認を確認して apply() に渡す。
+      const method=req.method;
+      const url=new URL(req.url,origin);
+      const name=/^\/api\/([^/]+)(?:\/|$)/.exec(url.pathname)?.[1];
+      const handle=routes.get(name);
+      const applying=req.url==='/api/apply';
+      let body;
+      if(method==='POST'&&(applying||handle)){
         if(req.headers.origin!==origin || !/^application\/json(?:;|$)/.test(req.headers['content-type']??''))return json(403,{error:'同じローカル画面から操作してください。'});
+        // action は JSON の解析後に確定するため、検査以外は下で元の受信バイト数を再確認する。
+        const security=url.pathname==='/api/security';
+        const design=url.pathname==='/api/design';
+        let limit=MAX_BODY;
+        if(security)limit=MAX_INSPECTION_BODY;
+        if(design)limit=MAX_DESIGN_UPDATE;
+        if(largeInputs.has(url.pathname))limit=2*1024*1024;
         let n=0; const chunks=[];
-        for await(const x of req){n+=x.length;if(n>MAX_BODY)break;chunks.push(x);}
-        if(n>MAX_BODY)return json(413,{error:'リクエストが長すぎます。'});
-        const {id,hash,approved}=parseJSON(Buffer.concat(chunks).toString('utf8'));
-        if(approved!==true||typeof id!=='string'||typeof hash!=='string')return json(400,{error:'明示的な承認が必要です。'});
-        return json(200,{applied:apply(c,id,hash)});
+        for await(const x of req){n+=x.length;if(n>limit)return json(413,{error:'リクエストが長すぎます。'});chunks.push(x);}
+        try {
+          body=parseJSON(Buffer.concat(chunks).toString('utf8'));
+        } catch {
+          return json(400,{error:'JSONの形式が不正です。'});
+        }
+        if(n>MAX_BODY && ((security && body?.action!=='inspect') || (design && !existingDocument(c,body)))){
+          return json(413,{error:'リクエストが長すぎます。'});
+        }
+        if(applying){
+          const {id,hash,approved}=body;
+          if(approved!==true||typeof id!=='string'||typeof hash!=='string')return json(400,{error:'明示的な承認が必要です。'});
+          return json(200,{applied:apply(c,id,hash)});
+        }
+      }
+      if(handle&&(method==='GET'||method==='POST')){
+        const result=await handle({c,method,url,body});
+        if(result!==undefined)return json(200,result);
       }
       return json(404,{error:'見つかりません。'});
     } catch(e){return json(409,{error:e.message});}
@@ -63,4 +116,5 @@ export function server(c,port) {
     process.exitCode=1;
   });
   srv.listen(port,host,()=>console.log('Dashboard: http://'+host+':'+srv.address().port+'/#'+token));
+  return srv;
 }
