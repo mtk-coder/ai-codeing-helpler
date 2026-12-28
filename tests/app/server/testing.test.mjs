@@ -152,6 +152,58 @@ test('実行中の変更を検出し、過去の結果を残して再確認を�
   assert.throws(() => request('/generate', body));
 });
 
+test('提案から全承認への進行だけでは合否を失わず、条件変更・失効では再確認する', () => {
+  const { request, project } = fixture();
+  const change = project.records[0];
+  const patch = 'diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b\n';
+  const digest = createHash('sha256').update(patch).digest('hex');
+  const base = { tree: 'original' };
+  const blocks = [
+    {
+      id: digest,
+      file: 'diff --git a/a b/a',
+      range: '@@ -1 +1 @@',
+      reason: '修正',
+      itemId: 'ITEM-1',
+    },
+  ];
+  Object.assign(change, {
+    patch,
+    digest,
+    blocks,
+    base,
+    impact: { base },
+    files: [{ path: 'a' }],
+    approvals: [],
+    status: 'proposed',
+  });
+  const [pass, fail] = request('/generate', body).cases;
+  const runs = [pass, fail].map((row, actual) =>
+    request('/record', { projectId, caseId: row.id, actual }),
+  );
+  change.status = 'applied';
+  assert.ok(request().cases.every((row) => row.needsReview));
+  change.approvals.push({ changeId, digest, blocks });
+  const verified = request().cases;
+  assert.deepEqual(
+    verified.map((r) => r.status),
+    ['passed', 'failed', 'pending'],
+  );
+  assert.deepEqual(
+    verified.flatMap((r) => r.runs),
+    runs,
+  );
+  project.testCases[0].input = '別の入力';
+  assert.equal(request().cases[0].needsReview, true);
+  assert.throws(() => request('/record', { projectId, caseId: pass.id, actual: 0 }), /再生成/);
+  project.checklists[0].items[0].text = '別の条件';
+  assert.equal(request().cases[1].needsReview, true);
+  project.checklists[0].items[0].text = '保存回数';
+  change.status = 'superseded';
+  assert.equal(request().cases[1].status, 'pending');
+  assert.deepEqual(request().cases[1].runs, [runs[1]]);
+});
+
 async function workflow(c, api) {
   const { request, services } = fixture(c, api);
   const rows = request('/generate', body).cases;
