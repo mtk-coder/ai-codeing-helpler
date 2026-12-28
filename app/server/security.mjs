@@ -1,0 +1,105 @@
+import { checks, inspectBlocks } from '../services/security/check.mjs';
+import { inspectable, inspectionContext, needsRecheck } from '../services/security/recheck.mjs';
+import { existsSync } from 'node:fs';
+
+// 共通モジュールの読み込みは該当ルートだけに限定する。
+async function dependencies() {
+  const projectsUrl = new URL('../storage/projects.mjs', import.meta.url);
+  const traceUrl = new URL('../core/trace.mjs', import.meta.url);
+  if (!existsSync(projectsUrl) || !existsSync(traceUrl))
+    throw new Error('プロジェクト管理基盤が必要です。');
+  const storage = await import(projectsUrl);
+  const trace = await import(traceUrl);
+  return { ...storage, ...trace };
+}
+
+function active(db) {
+  const project = db.projects.find((p) => p.id === db.activeProjectId);
+  if (!project) throw new Error('プロジェクトを選択してください。');
+  return project;
+}
+
+function editTable(body, id) {
+  const { name, items } = body;
+  if (
+    typeof name !== 'string' ||
+    !name.trim() ||
+    name.length > 100 ||
+    !Array.isArray(items) ||
+    !items.length ||
+    items.length > Object.keys(checks).length ||
+    items.some((item) => typeof item !== 'string' || !Object.hasOwn(checks, item)) ||
+    new Set(items).size !== items.length
+  )
+    throw new Error('観点表名と確認項目を確認してください。');
+  return { id, name: name.trim(), items: [...items] };
+}
+
+function update(project, body, { createId, upsertRecord, linkRecords }) {
+  const data = (project.security ??= { tables: [], results: [] });
+  if (body.action === 'create') {
+    const table = editTable(body, createId('SECTABLE'));
+    data.tables.push(table);
+    return table;
+  }
+  const index = data.tables.findIndex((t) => t.id === body.tableId);
+  if (index < 0) throw new Error('セキュリティ観点表が見つかりません。');
+  const table = data.tables[index];
+  if (body.action === 'update') return (data.tables[index] = editTable(body, table.id));
+  if (body.action === 'delete') {
+    data.tables.splice(index, 1);
+    return { id: table.id };
+  }
+  if (body.action !== 'inspect') throw new Error('操作を確認してください。');
+  const change = project.records.find((r) => r.id === body.changeId && r.id.startsWith('CHANGE-'));
+  if (!change) throw new Error('対象の変更案が見つかりません。');
+  if (change.status === 'superseded')
+    throw new Error('再提案前の変更案は検査できません。最新の変更案を選択してください。');
+  if (!inspectable(change)) throw new Error('検査できない変更案です。状態を確認してください。');
+  const findings = inspectBlocks(body.blocks, table.items);
+  const result = {
+    id: createId('SEC'),
+    changeId: change.id,
+    specIds: [...change.specIds],
+    table: structuredClone(table),
+    context: inspectionContext(change),
+    checkedAt: new Date().toISOString(),
+    findings,
+  };
+  if (typeof change.digest === 'string' && /^[a-f0-9]{64}$/.test(change.digest))
+    result.changeDigest = change.digest;
+  upsertRecord(project, { id: result.id, title: 'セキュリティ検知', specIds: result.specIds });
+  linkRecords(project, { fromId: change.id, toId: result.id, relation: 'security' });
+  data.results.push(result);
+  return result;
+}
+
+export async function handle({ c, method, url, body }, load = dependencies) {
+  if (url.pathname !== '/api/security' || !['GET', 'POST'].includes(method)) return;
+  const api = await load();
+  if (method === 'GET') {
+    const project = active(api.readProjects(c));
+    const { tables = [], results = [] } = project.security ?? {};
+    const records = new Map(project.records.map((record) => [record.id, record]));
+    const byId = new Map(tables.map((table) => [table.id, table]));
+    const contexts = new Map();
+    return {
+      projectId: project.id,
+      checks,
+      tables,
+      results: results.map((result) => {
+        const change = records.get(result.changeId);
+        return {
+          ...result,
+          needsRecheck: needsRecheck(result, change, byId.get(result.table.id), contexts),
+        };
+      }),
+    };
+  }
+  if (!body || typeof body !== 'object') throw new Error('操作を指定してください。');
+  return api.updateProjects(c, (db) => {
+    const project = active(db);
+    if (body.projectId !== project.id) throw new Error('対象プロジェクトを再確認してください。');
+    return update(project, body, api);
+  });
+}
