@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { digest } from '../../../../app/core/patch.mjs';
 import { applyInspection, overview } from '../../../../app/services/inspection/checklists.mjs';
 
 let n = 0;
@@ -10,6 +11,75 @@ const trace = {
   },
   linkRecords: (p, l) => p.links.push(l),
 };
+
+test('レビューの承認進行だけを許容し、未承認分や検証条件の変更では再確認する', () => {
+  const parts = ['a', 'b'].map(
+    (name) => 'diff --git a/' + name + ' b/' + name + '\n@@ -1 +1 @@\n-old\n+' + name + '\n',
+  );
+  const patch = parts.join('');
+  const blocks = parts.map((part, index) => ({
+    id: digest(part),
+    reason: '修正' + index,
+    file: part.split('\n')[0],
+  }));
+  const files = ['a', 'b'].map((path) => ({ path, added: 1, removed: 1 }));
+  const change = {
+    id: 'CHANGE-1',
+    status: 'proposed',
+    approvals: [],
+    patch,
+    digest: digest(patch),
+    blocks,
+    files,
+    checklist: { id: 'C' },
+    impact: { id: 'A' },
+  };
+  const p = { records: [change], links: [] };
+  const apply = (input) => applyInspection(p, input, trace);
+  for (const purpose of ['review', 'test']) {
+    const table = apply({ action: 'create', purpose, title: '確認', items: [{ text: '入力' }] });
+    apply({
+      action: 'select',
+      purpose,
+      checklistId: table.id,
+      targetId: change.id,
+      targetHash: overview(p).targets[0].hash,
+    });
+  }
+  const first = {
+    changeId: change.id,
+    digest: change.digest,
+    blocks: [blocks[0]],
+    files: [files[0]],
+  };
+  const partial = {
+    ...change,
+    approvals: [first],
+    patch: parts[1],
+    digest: digest(parts[1]),
+    blocks: [blocks[1]],
+    files: [files[1]],
+  };
+  p.records[0] = partial;
+  assert.deepEqual(
+    overview(p).inspections.map((x) => x.needsReview),
+    [false, true],
+  );
+  const modified = parts[1].replace('+b', '+z');
+  for (const changes of [
+    { patch: modified, digest: digest(modified) },
+    { digest: 'changed' },
+    { impact: { id: 'B' } },
+    { checklist: { id: 'D' } },
+    { status: 'invalidated' },
+    { status: 'superseded' },
+    { approvals: [] },
+    { blocks: [{ ...blocks[1], reason: '別の根拠' }] },
+  ]) {
+    p.records[0] = { ...partial, ...changes };
+    assert.equal(overview(p).inspections[0].needsReview, true);
+  }
+});
 
 for (const change of ['content', 'version', 'superseded']) {
   test(change + ' の変更で過去の確認を失効し再保存を拒否する', () => {

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { digest } from '../../core/patch.mjs';
 
 const purposes = ['implementation', 'review', 'security', 'test'];
 const knowledgeRelation = 'contributesToChecklist';
@@ -24,9 +24,7 @@ function find(rows, id, label) {
 function fingerprint(project, record) {
   // 共通レコードには設計資料の本文が含まれないため、保存された資料全体も照合する。
   const doc = project.documents?.find((entry) => entry.id === record.id);
-  return createHash('sha256')
-    .update(JSON.stringify(doc ? [record, doc] : record))
-    .digest('hex');
+  return digest(JSON.stringify(doc ? [record, doc] : record));
 }
 
 function targets(project) {
@@ -37,10 +35,141 @@ function targets(project) {
   return project.records.filter((x) => !internal.has(x.id) && x.status !== 'superseded');
 }
 
+// 部分承認で行番号がずれ、同じファイルの index 行が消える。本文と出力位置は変わらない。
+function hunkHashes({ patch, blocks }) {
+  const wholeFiles = new Set(
+    blocks.filter((block) => block.range === 'ファイル全体').map((block) => block.file),
+  );
+  const hunks = patch.split(/(?=^diff --git )/m).flatMap((file) => {
+    if (wholeFiles.has(file.split('\n', 1)[0])) return [digest(file)];
+    const [header, ...parts] = file.split(/(?=^@@ -)/m);
+    const prefix = header.replace(/^index .*\n/m, '');
+    return parts.length
+      ? parts.map((part) => digest(prefix + part.replace(/^@@ -\d+/, '@@ -')))
+      : [digest(file)];
+  });
+  if (hunks.length !== blocks.length) return [];
+  return hunks.map((hash, i) => digest(JSON.stringify([hash, annotation(blocks[i])])));
+}
+
+function annotation(block) {
+  return [block.file, block.range?.replace(/^@@ -\d+/, '@@ -'), block.itemId, block.reason];
+}
+
+// 承認前後のブロックの説明、観点、ファイル別の増減を合算して照合する。
+function reviewConditions(project, target, count) {
+  const {
+    status,
+    approvals,
+    base,
+    patch,
+    blocks,
+    files,
+    digest: patchDigest,
+    ...conditions
+  } = target;
+  const added = approvals.slice(count);
+  const pending = status === 'proposed' ? [{ blocks, files }] : [];
+  const annotations = [],
+    totals = new Map();
+  for (const part of [...added, ...pending]) {
+    for (const block of part.blocks) annotations.push(JSON.stringify(annotation(block)));
+    for (const file of part.files) {
+      const sum = totals.get(file.path) ?? [0, 0];
+      sum[0] += file.added;
+      sum[1] += file.removed;
+      totals.set(file.path, sum);
+    }
+  }
+  if (digest(patch) !== patchDigest) return null;
+  return fingerprint(project, {
+    ...conditions,
+    approvals: approvals.slice(0, count),
+    ref: base?.ref,
+    digest: added[0]?.digest ?? patchDigest,
+    annotations: annotations.sort(),
+    totals: [...totals].sort(),
+  });
+}
+
+function reviewBasis(project, target) {
+  if (
+    !target.id.startsWith('CHANGE-') ||
+    target.status !== 'proposed' ||
+    !Array.isArray(target.approvals) ||
+    !Array.isArray(target.blocks) ||
+    !Array.isArray(target.files) ||
+    typeof target.patch !== 'string'
+  )
+    return;
+  const count = target.approvals.length;
+  const conditions = reviewConditions(project, target, count);
+  if (conditions) return { count, conditions, hunks: hunkHashes(target) };
+}
+
+function approvalOnly(project, target, run) {
+  if (
+    run.purpose !== 'review' ||
+    !target.id.startsWith('CHANGE-') ||
+    !['proposed', 'applied'].includes(target.status) ||
+    !Array.isArray(target.approvals) ||
+    !target.approvals.length ||
+    !Array.isArray(target.blocks) ||
+    !Array.isArray(target.files) ||
+    typeof target.patch !== 'string'
+  )
+    return false;
+  const last = target.approvals.at(-1);
+  if (last?.changeId !== target.id) return false;
+  if (
+    target.status === 'applied' &&
+    (last.digest !== target.digest ||
+      JSON.stringify(last.blocks) !== JSON.stringify(target.blocks) ||
+      JSON.stringify(last.files) !== JSON.stringify(target.files))
+  )
+    return false;
+  const basis = run.reviewBasis;
+  if (!basis || (target.status === 'applied' && target.approvals.length === basis.count + 1)) {
+    // 一括承認は旧形式でも直前のレコードを復元できる。部分承認前の旧記録は推測しない。
+    return (
+      target.status === 'applied' &&
+      fingerprint(project, {
+        ...target,
+        status: 'proposed',
+        approvals: target.approvals.slice(0, -1),
+      }) === run.targetHash
+    );
+  }
+  const added = target.approvals.slice(basis.count);
+  if (
+    !added.length ||
+    added.some(
+      (a) =>
+        a?.changeId !== target.id ||
+        a.stepId !== target.stepId ||
+        a.checklistId !== target.checklistId ||
+        !Array.isArray(a.blocks) ||
+        !a.blocks.length ||
+        !Array.isArray(a.files) ||
+        !a.files.length,
+    )
+  )
+    return false;
+  const hunks = new Set(basis.hunks);
+  const current = hunkHashes(target);
+  return (
+    current.length > 0 &&
+    current.every((hash) => hunks.delete(hash)) &&
+    reviewConditions(project, target, basis.count) === basis.conditions
+  );
+}
+
 function needsReview(project, run) {
   const target = project.records.find((x) => x.id === run.targetId);
   return (
-    !target || target.status === 'superseded' || fingerprint(project, target) !== run.targetHash
+    !target ||
+    target.status === 'superseded' ||
+    (fingerprint(project, target) !== run.targetHash && !approvalOnly(project, target, run))
   );
 }
 
@@ -177,6 +306,10 @@ export function applyInspection(project, input, trace) {
     purpose: table.purpose,
     items: table.items.map((item) => ({ ...item, status: 'pending' })),
   };
+  if (table.purpose === 'review') {
+    const basis = reviewBasis(project, target);
+    if (basis) run.reviewBasis = basis;
+  }
   project.inspections.push(run);
   upsertRecord(project, { id: run.id, title: run.title, specIds: run.specIds });
   linkRecords(project, { fromId: run.id, toId: target.id, relation: 'inspects' });
