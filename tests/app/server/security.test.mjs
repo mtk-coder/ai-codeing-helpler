@@ -54,6 +54,7 @@ test('観点表を選んで検出し、編集・削除後も実行時の観点�
   assert.equal(project.records[1].id, first.id);
   assert.deepEqual(project.links, [{ fromId: change.id, toId: first.id, relation: 'security' }]);
   await post({ action: 'update', name: '権限', items: ['permission'], tableId });
+  assert.equal((await get()).results[0].needsRecheck, true);
   const second = await post({ ...inspect, tableId });
   assert.deepEqual(
     second.findings.map((f) => f.line),
@@ -63,6 +64,7 @@ test('観点表を選んで検出し、編集・削除後も実行時の観点�
   await post({ action: 'delete', tableId });
   const state = await get();
   assert.deepEqual(state.tables, []);
+  assert.ok(state.results.every((r) => r.needsRecheck));
   assert.deepEqual(
     state.results.map((r) => r.table.items),
     [['secretLog'], ['permission']],

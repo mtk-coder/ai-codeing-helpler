@@ -1,4 +1,5 @@
 import { checks, inspectBlocks } from '../services/security/check.mjs';
+import { inspectable, inspectionContext, needsRecheck } from '../services/security/recheck.mjs';
 import { existsSync } from 'node:fs';
 
 // 共通モジュールの読み込みは該当ルートだけに限定する。
@@ -54,12 +55,14 @@ function update(project, body, { createId, upsertRecord, linkRecords }) {
   if (!change) throw new Error('対象の変更案が見つかりません。');
   if (change.status === 'superseded')
     throw new Error('再提案前の変更案は検査できません。最新の変更案を選択してください。');
+  if (!inspectable(change)) throw new Error('検査できない変更案です。状態を確認してください。');
   const findings = inspectBlocks(body.blocks, table.items);
   const result = {
     id: createId('SEC'),
     changeId: change.id,
     specIds: [...change.specIds],
     table: structuredClone(table),
+    context: inspectionContext(change),
     checkedAt: new Date().toISOString(),
     findings,
   };
@@ -78,6 +81,8 @@ export async function handle({ c, method, url, body }, load = dependencies) {
     const project = active(api.readProjects(c));
     const { tables = [], results = [] } = project.security ?? {};
     const records = new Map(project.records.map((record) => [record.id, record]));
+    const byId = new Map(tables.map((table) => [table.id, table]));
+    const contexts = new Map();
     return {
       projectId: project.id,
       checks,
@@ -86,10 +91,7 @@ export async function handle({ c, method, url, body }, load = dependencies) {
         const change = records.get(result.changeId);
         return {
           ...result,
-          needsRecheck:
-            !result.changeDigest ||
-            change?.status === 'superseded' ||
-            change?.digest !== result.changeDigest,
+          needsRecheck: needsRecheck(result, change, byId.get(result.table.id), contexts),
         };
       }),
     };
