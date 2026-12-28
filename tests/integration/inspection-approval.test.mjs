@@ -1,0 +1,148 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { setup, patch } from '../helpers/review.mjs';
+import { handle as inspection } from '../../app/server/inspection.mjs';
+
+const app = new URL('../../app/', import.meta.url);
+const skip =
+  ['core/ai-rules.mjs', 'core/trace.mjs', 'storage/projects.mjs', 'server/implementation.mjs'].some(
+    (path) => !existsSync(new URL(path, app)),
+  ) && '実装支援・共通基盤・AI規約の統合後に実行';
+
+for (const partial of [true, false]) {
+  test(
+    (partial ? '部分承認後の全承認' : '一括承認') + 'でレビュー結果と履歴を維持する',
+    { skip },
+    async (t) => {
+      const { handle } = await import(new URL('server/implementation.mjs', app));
+      const { updateProjects, readProjects } = await import(new URL('storage/projects.mjs', app));
+      const from = Array.from({ length: 24 }, (_, i) => i + '\n').join('');
+      const to = 'new\n' + from.replace('23\n', 'end\n');
+      const { repo, aux } = setup(t, 'note.txt', from);
+      const c = { dir: aux, root: repo };
+      const task = { id: 'TASK-A', title: '編集', stepId: null, planId: null, specIds: [] };
+      const projectId = 'PROJECT-A',
+        checklistId = 'CHECKLIST-A',
+        instructionId = 'INSTRUCTION-A';
+      updateProjects(c, (db) => {
+        db.activeProjectId = projectId;
+        db.projects.push({
+          id: projectId,
+          directory: repo,
+          records: [task],
+          tasks: [task],
+          links: [],
+          checklists: [
+            { id: checklistId, purpose: 'implementation', items: [{ id: 'ITEM-A', text: '範囲' }] },
+          ],
+          aiRules: {
+            instructions: [
+              {
+                id: instructionId,
+                taskId: task.id,
+                ai: 'Codex',
+                instruction: '変更',
+                policy: { allowedPaths: ['note.txt'], deniedPaths: [], maxFiles: 1, maxLines: 3 },
+              },
+            ],
+          },
+        });
+      });
+      const implement = (path, body) =>
+        handle({
+          c,
+          method: 'POST',
+          url: new URL('http://localhost/api/implementation/' + path),
+          body: { projectId, taskId: task.id, ...body },
+        });
+      const inspect = (body) =>
+        inspection({
+          c,
+          method: body ? 'POST' : 'GET',
+          url: new URL('http://localhost/api/inspection'),
+          body: { projectId, ...body },
+        });
+      await implement('impact', { targets: [{ file: 'note.txt' }] });
+      const proposal = {
+        patch: readFileSync(patch(aux, repo, from, to), 'utf8'),
+        instructionId,
+        checklistId,
+        annotations: ['先頭', '末尾'].map((reason) => ({ reason, itemId: 'ITEM-A' })),
+      };
+      const table = inspect({
+        action: 'create',
+        purpose: 'review',
+        title: '確認',
+        items: [{ text: '先頭' }, { text: '末尾' }],
+      });
+      const start = (id) =>
+        inspect({
+          action: 'select',
+          purpose: 'review',
+          checklistId: table.id,
+          targetId: id,
+          targetHash: inspect().targets.find((x) => x.id === id).hash,
+        });
+      const previous = await implement('propose', proposal);
+      start(previous.id);
+      const change = await implement('propose', proposal);
+      const run = start(change.id);
+      const results = ['pass', 'fail'].map((status, i) => ({
+        action: 'record',
+        inspectionId: run.id,
+        itemId: run.items[i].id,
+        status,
+        location: 'note.txt:' + i,
+        reason: status,
+      }));
+      for (const result of results) inspect(result);
+      const legacy = start(change.id);
+      updateProjects(c, (db) => {
+        delete db.projects[0].inspections.at(-1).reviewBasis;
+      });
+      inspect({ ...results[1], inspectionId: legacy.id });
+      const history = inspect().inspections;
+      const approve = (record, blocks) =>
+        implement('apply', {
+          changeId: record.id,
+          digest: record.digest,
+          approved: true,
+          blockIds: blocks.map((b) => b.id),
+        });
+      function verify() {
+        const rows = inspect().inspections;
+        assert.equal(rows[0].needsReview, true);
+        assert.equal(rows[1].needsReview, false);
+        assert.equal(rows[2].needsReview, partial);
+        assert.deepEqual(
+          rows.map((x) => x.items),
+          history.map((x) => x.items),
+        );
+        inspect(results[1]);
+      }
+      let current = change;
+      if (partial) {
+        current = await approve(change, [change.blocks[0]]);
+        assert.notEqual(current.digest, change.digest);
+        verify();
+      }
+      const applied = await approve(current, current.blocks);
+      assert.equal(applied.status, 'applied');
+      verify();
+      const before = readProjects(c).projects[0].records.find((r) => r.id === change.id);
+      for (const changes of [
+        { status: 'superseded' },
+        { patch: 'changed' },
+        { instruction: { ...before.instruction, instruction: '別の条件' } },
+      ]) {
+        updateProjects(c, (db) => {
+          const records = db.projects[0].records;
+          records[records.findIndex((r) => r.id === change.id)] = { ...before, ...changes };
+        });
+        assert.equal(inspect().inspections[1].needsReview, true);
+        assert.throws(() => inspect(results[0]), /再選択/);
+      }
+    },
+  );
+}
