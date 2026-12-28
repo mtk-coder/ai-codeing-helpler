@@ -137,6 +137,33 @@ for(const fails of [false,true])test('409 locks approval until fresh dependencie
   assert.match(get('impl-message').textContent,/すべて適用/);
 });
 
+test('実装承認の応答喪失時に再送せず適用履歴とGit状態を更新する',async t=>{
+  const {root,data,get}=implementationPage(t);
+  const change=data.changes[0];
+  Object.assign(change,{id:'CHANGE-1',digest:'abc',blocks:[{id:'block',file:'a.js',itemId:'item',reason:'変更'}],
+    checklist:{items:[{id:'item',text:'確認'}]}});
+  let attempts=0;
+  t.mock.method(globalThis,'fetch',async path=>{
+    if(path==='/api/implementation')return Response.json(data);
+    if(path.endsWith('/apply')){
+      attempts++;
+      change.status='applied';
+      change.approvals.push({appliedAt:'now',blocks:change.blocks});
+      throw new TypeError('通信断');
+    }
+    return Response.json({plan:null,summary:{staged:attempts?'a.js':''}});
+  });
+  await import(new URL('pages/review/ui.js?lost',root));
+  await get('load-project').onclick();
+  const panel=get('ai-review');
+  panel.querySelector('input').click();
+  await panel.querySelector('button').onclick();
+  assert.equal(attempts,1);
+  assert.equal(panel.querySelector('button'),null);
+  assert.match(panel.textContent,/適用済み/);
+  assert.equal(get('staged').textContent,'a.js');
+});
+
 test('proposed diff treats file headers and code lines differently', async t=>{
   const root=new URL('../../../../front/',import.meta.url);
   const html=readFileSync(new URL('pages/review/review.html',root),'utf8');

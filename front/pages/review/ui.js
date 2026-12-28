@@ -174,6 +174,9 @@ function showChange(change){
       try{await loadProject();}
       catch(reloadError){
         return error.message+' '+reloadError.message+' プロジェクトを再読込してください。';
+      }finally{
+        // 応答だけが失われ、Git には既に適用されている場合がある。
+        await refresh(false);
       }
       return error.message;
     }
