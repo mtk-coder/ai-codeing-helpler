@@ -137,6 +137,81 @@ for(const fails of [false,true])test('409 locks approval until fresh dependencie
   assert.match(get('impl-message').textContent,/すべて適用/);
 });
 
+test('実装承認の応答喪失時に再送せず適用履歴とGit状態を更新する',async t=>{
+  const {root,data,get}=implementationPage(t);
+  const change=data.changes[0];
+  Object.assign(change,{id:'CHANGE-1',digest:'abc',blocks:[{id:'block',file:'a.js',itemId:'item',reason:'変更'}],
+    checklist:{items:[{id:'item',text:'確認'}]}});
+  let attempts=0;
+  t.mock.method(globalThis,'fetch',async path=>{
+    if(path==='/api/implementation')return Response.json(data);
+    if(path.endsWith('/apply')){
+      attempts++;
+      change.status='applied';
+      change.approvals.push({appliedAt:'now',blocks:change.blocks});
+      throw new TypeError('通信断');
+    }
+    return Response.json({plan:null,summary:{staged:attempts?'a.js':''}});
+  });
+  await import(new URL('pages/review/ui.js?lost',root));
+  await get('load-project').onclick();
+  const panel=get('ai-review');
+  panel.querySelector('input').click();
+  await panel.querySelector('button').onclick();
+  assert.equal(attempts,1);
+  assert.equal(panel.querySelector('button'),null);
+  assert.match(panel.textContent,/適用済み/);
+  assert.equal(get('staged').textContent,'a.js');
+});
+
+for(const lost of [true,false])test('部分承認後はGit状態の復旧と再選択まで承認不可、応答喪失: '+lost,async t=>{
+  const {root,data,get}=implementationPage(t);
+  const change=data.changes[0];
+  const blocks=['first','last'].map(id=>({id,file:'a.js',itemId:'item',reason:id}));
+  Object.assign(change,{id:'CHANGE-1',digest:'abc',blocks,checklist:{items:[{id:'item',text:'確認'}]}});
+  const sent=[];
+  let offline=false;
+  t.mock.method(globalThis,'fetch',async (path,options)=>{
+    if(path==='/api/implementation')return Response.json(data);
+    if(path.endsWith('/apply')){
+      const {blockIds}=JSON.parse(options.body);
+      sent.push(blockIds);
+      change.approvals.push({appliedAt:'now',blocks:[change.blocks[0]]});
+      if(sent.length===1){
+        change.blocks=blocks.slice(1);
+        change.digest='def';
+        offline=true;
+        if(lost)throw new TypeError('応答喪失');
+      }else change.status='applied';
+      return Response.json(change);
+    }
+    if(offline)throw new TypeError('Git取得失敗');
+    return Response.json({plan:null,summary:{staged:sent.length?'a.js':''}});
+  });
+  await import(new URL('pages/review/ui.js?partial='+lost,root));
+  const panel=get('ai-review');
+  await get('load-project').onclick();
+  panel.querySelector('input').click();
+  const old=panel.querySelector('button');
+  await old.onclick();
+  assert.equal(get('staged').textContent,'未確認');
+  assert.match(get('impl-message').textContent,/未確認/);
+  get('task').onchange();
+  assert.equal(panel.querySelector('button'),null);
+  await get('load-project').onclick();
+  assert.equal(panel.querySelector('button'),null);
+  assert.deepEqual(sent,[['first']]);
+  offline=false;
+  await get('load-project').onclick();
+  assert.equal(get('staged').textContent,'a.js');
+  assert.equal(panel.querySelector('input').checked,false);
+  assert.equal(panel.querySelector('button').disabled,true);
+  old.click();
+  panel.querySelector('input').click();
+  await panel.querySelector('button').onclick();
+  assert.deepEqual(sent,[['first'],['last']]);
+});
+
 test('proposed diff treats file headers and code lines differently', async t=>{
   const root=new URL('../../../../front/',import.meta.url);
   const html=readFileSync(new URL('pages/review/review.html',root),'utf8');

@@ -58,8 +58,25 @@ function render(model){
   $('current-diff-label').textContent='';
   for(const id of ['status','staged','unstaged'])$(id).textContent=model.summary[id]||'なし';
 }
+let stateRequest=0;
 async function refresh(clear=true){
-  try{render(await api('/api/state'));if(clear)note('');}catch(e){proposed=null;$('apply').disabled=true;note(e.message,true);}
+  const request=++stateRequest;
+  try{
+    const model=await api('/api/state');
+    if(request!==stateRequest)return false;
+    render(model);
+    if(clear)note('');
+    return true;
+  }catch(e){
+    if(request!==stateRequest)return false;
+    proposed=null;$('apply').disabled=true;
+    for(const id of ['status','staged','unstaged'])$(id).textContent='未確認';
+    $('current-diff').hidden=true;$('current-diff-label').textContent='';
+    approvalLocked=true;
+    if(project)showChange();
+    note('Git 状態は未確認です。'+e.message,true);
+    return false;
+  }
 }
 $('refresh').addEventListener('click',()=>{if(!busy)refresh();});
 $('confirmed').addEventListener('change',()=>{$('apply').disabled=busy||!proposed||!$('confirmed').checked;});
@@ -173,13 +190,14 @@ function showChange(change){
       $('impl-message').textContent=error.message+' 最新の状態を確認しています。';
       try{await loadProject();}
       catch(reloadError){
-        return error.message+' '+reloadError.message+' プロジェクトを再読込してください。';
+        return error.message+' '+reloadError.message;
       }
       return error.message;
     }
-    approvalLocked=false;
     project.changes=project.changes.map(r=>r.id===result.id?result:r);
-    showChange(result);await refresh(false);
+    if(!await refresh(false))return '適用済みですが Git 状態は未確認です。プロジェクトを再読込してください。';
+    approvalLocked=false;
+    showChange(result);
     return result.status==='applied'?'すべて適用しました':'選択分を適用しました。残りは承認待ちです。';
   });
   panel.append(button);
@@ -203,7 +221,15 @@ async function loadProject(){
   const selected=taskId();
   approvalLocked=true;
   $('impl-work').hidden=true;
-  const latest=await api('/api/implementation');
+  // 適用応答だけが失われた場合も、履歴と Git の両方を確認してから選択を作り直す。
+  const state=refresh();
+  const request=stateRequest;
+  const [implementation,confirmed]=await Promise.allSettled([api('/api/implementation'),state]);
+  if(implementation.status==='rejected')
+    throw new Error(implementation.reason.message+' プロジェクトを再読込してください。');
+  if(!confirmed.value||request!==stateRequest)
+    throw new Error('Git 状態は未確認です。プロジェクトを再読込してください。');
+  const latest=implementation.value;
   if(!latest.tasks.every(task=>Array.isArray(task.blockedBy)))throw new Error('先行タスクの状態を確認できません。');
   project=latest;
   $('project-name').textContent=project.name;
