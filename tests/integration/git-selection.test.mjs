@@ -21,6 +21,10 @@ test('同じ工程・同じ差分でも案件とルートを照合し、選択�
     });
   const open = async (directory) =>
     (await post('/api/projects', { action: 'create', name: '同名', directory })).json();
+  const initial = await (await request('/api/state')).json();
+  assert.equal(initial.selectionRevision, 0);
+  const legacy = { id: 'prepare', hash: initial.plan.steps[0].digest, approved: true };
+  assert.equal((await post('/api/apply', legacy)).status, 409);
   const { activeProjectId: idA } = await open(a.repo);
   const { activeProjectId: idB } = await open(b.repo);
   const state = await (await request('/api/state')).json();
@@ -28,6 +32,11 @@ test('同じ工程・同じ差分でも案件とルートを照合し、選択�
     root = context(b.repo).root;
   assert.equal(state.activeProjectId, idB);
   assert.equal(state.gitRoot, root);
+  assert.equal(state.selectionRevision, 2);
+  assert.equal(
+    Object.hasOwn(await (await request('/api/projects')).json(), 'selectionRevision'),
+    false,
+  );
   assert.equal(state.plan.root, root);
   const body = {
     id: 'prepare',
@@ -35,8 +44,22 @@ test('同じ工程・同じ差分でも案件とルートを照合し、選択�
     approved: true,
     activeProjectId: idB,
     gitRoot: root,
+    selectionRevision: state.selectionRevision,
   };
   const approve = (fields) => post('/api/apply', { ...body, ...fields });
+  for (const selectionRevision of [
+    undefined,
+    null,
+    false,
+    '2',
+    -1,
+    1.5,
+    3,
+    Number.MAX_SAFE_INTEGER + 1,
+  ]) {
+    assert.equal((await approve({ selectionRevision })).status, 409);
+    assert.throws(() => apply(c, body.id, body.hash, { ...body, selectionRevision }), /作業対象/);
+  }
   assert.equal((await approve({ gitRoot: c.root })).status, 409);
   assert.equal((await approve({ activeProjectId: idA })).status, 409);
   assert.equal((await approve({ activeProjectId: undefined, gitRoot: undefined })).status, 409);
@@ -46,15 +69,12 @@ test('同じ工程・同じ差分でも案件とルートを照合し、選択�
   assert.equal(git(a.repo, 'status', '--porcelain'), '');
   assert.equal(git(b.repo, 'status', '--porcelain'), '');
   await post('/api/projects', { action: 'switch', id: idB });
-  const shared = await fetch(new URL('/static/pages/projects/git-selection.js', url));
-  if (shared.ok) {
-    assert.match(await shared.text(), /confirmSelection/);
-    assert.equal((await approve()).status, 200);
-  } else {
-    // 共通サーバー導入前は第4引数が渡らないため安全側で停止する。
-    assert.equal((await approve()).status, 409);
-    apply(c, body.id, body.hash, body);
-  }
+  assert.equal((await approve()).status, 409);
+  assert.equal((await post('/api/apply', legacy)).status, 409);
+  assert.equal(git(b.repo, 'status', '--porcelain'), '');
+  const fresh = await (await request('/api/state')).json();
+  assert.equal(fresh.selectionRevision, 4);
+  assert.equal((await approve({ selectionRevision: fresh.selectionRevision })).status, 200);
   assert.equal(readFileSync(a.file, 'utf8'), 'initial\n');
   assert.equal(git(b.repo, 'show', ':note.txt'), 'edit\n');
   writeFileSync(b.file, 'unstaged\n');

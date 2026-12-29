@@ -55,7 +55,7 @@ function availablePages() {
 
 
 // serve の処理。自分の PC から接続するための URL を発行し、リクエストを待ち続ける。
-export function server(c,port,routes=handlers,applyChange=apply) {
+export function server(c,port,routes=handlers) {
   if(!Number.isInteger(port)||port<0||port>65535)throw new Error('ポート番号は 0〜65535 の整数で指定してください。');
   const token=randomBytes(32).toString('hex');
   const host='127.0.0.1';
@@ -109,7 +109,7 @@ export function server(c,port,routes=handlers,applyChange=apply) {
         if(applying){
           const {id,hash,approved}=body;
           if(approved!==true||typeof id!=='string'||typeof hash!=='string')return json(400,{error:'明示的な承認が必要です。'});
-          return json(200,{applied:applyChange(c,id,hash,body)});
+          return json(200,{applied:apply(c,id,hash,body)});
         }
       }
       if(handle&&(method==='GET'||method==='POST')){
