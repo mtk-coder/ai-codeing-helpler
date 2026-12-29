@@ -54,7 +54,7 @@ test('blocked tasks show predecessor IDs and reanalysis removes stale approval c
     path==='/api/implementation'?data:path.endsWith('/impact')?report('b.js'):{plan:null,summary:{}}
   ));
   await import(new URL('pages/review/ui.js?impact',root));
-  await get('load-project').onclick();
+  await new Promise(resolve=>setImmediate(resolve));
   data.tasks[0].blockedBy=['TASK-early','TASK-next'];
   await get('load-project').onclick();
   assert.match(get('ai-review').textContent,/TASK-early.*TASK-next/);
@@ -98,7 +98,7 @@ for(const fails of [false,true])test('409 locks approval until fresh dependencie
   });
   await import(new URL('pages/review/ui.js?conflict='+fails,root));
   const panel=get('ai-review');
-  await get('load-project').onclick();
+  await new Promise(resolve=>setImmediate(resolve));
   get('task').value='task';
   get('task').onchange();
   const button=panel.querySelector('button');
@@ -154,7 +154,7 @@ test('実装承認の応答喪失時に再送せず適用履歴とGit状態を�
     return Response.json({plan:null,summary:{staged:attempts?'a.js':''}});
   });
   await import(new URL('pages/review/ui.js?lost',root));
-  await get('load-project').onclick();
+  await new Promise(resolve=>setImmediate(resolve));
   const panel=get('ai-review');
   panel.querySelector('input').click();
   await panel.querySelector('button').onclick();
@@ -190,7 +190,7 @@ for(const lost of [true,false])test('部分承認後はGit状態の復旧と再�
   });
   await import(new URL('pages/review/ui.js?partial='+lost,root));
   const panel=get('ai-review');
-  await get('load-project').onclick();
+  await new Promise(resolve=>setImmediate(resolve));
   panel.querySelector('input').click();
   const old=panel.querySelector('button');
   await old.onclick();
@@ -210,6 +210,38 @@ for(const lost of [true,false])test('部分承認後はGit状態の復旧と再�
   panel.querySelector('input').click();
   await panel.querySelector('button').onclick();
   assert.deepEqual(sent,[['first'],['last']]);
+});
+
+test('未選択、プロジェクト切替、タスクなし、再読込失敗時に旧入力や承認操作を残さない',async t=>{
+  const {root,data,get}=implementationPage(t);
+  let active=null;
+  t.mock.method(globalThis,'fetch',async path=>{
+    if(path==='/api/state')return Response.json({plan:null,summary:{}});
+    assert.equal(path,'/api/implementation');
+    if(!active)return Response.json({error:'プロジェクトを選択してください。'},{status:409});
+    return Response.json(active);
+  });
+  await import(new URL('pages/review/ui.js?switch',root));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(get('impl-message').textContent,/選択してください/);
+  assert.equal(get('impl-work').hidden,true);
+  active={...data,projectId:'A',name:'初期'};
+  await get('load-project').onclick();
+  assert.equal(get('propose-ai').disabled,true);
+  assert.match(get('missing').textContent,/AI 指示.*観点表/);
+  get('targets').value='old.js';
+  get('reasons').value='旧理由';
+  active={...data,projectId:'B',name:'次',tasks:[],changes:[]};
+  await get('load-project').onclick();
+  assert.match(get('project-name').textContent,/次/);
+  assert.match(get('impl-message').textContent,/タスクがありません/);
+  assert.equal(get('impl-work').hidden,true);
+  assert.equal(get('targets').value+get('reasons').value,'');
+  assert.equal(get('ai-review').querySelector('button'),null);
+  active=null;
+  await get('load-project').onclick();
+  assert.equal(get('project-name').textContent,'');
+  assert.equal(get('ai-review').textContent,'');
 });
 
 test('proposed diff treats file headers and code lines differently', async t=>{
