@@ -226,7 +226,10 @@ test('4060バイトの既存登録を差分だけで編集し、送信前にUTF-
     Buffer.byteLength(JSON.stringify({ action: 'update', framework: 'あ' })),
   );
   await save();
-  await page.getByText(/16 MiB/).waitFor();
+  await page
+    .locator('#message')
+    .filter({ hasText: /変更内容が16 MiB/ })
+    .waitFor();
   assert.equal(bodies.length, 2);
   const unchanged = await (await request('/api/projects')).json();
   assert.equal(unchanged.projects[0].framework, '');
