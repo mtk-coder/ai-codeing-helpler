@@ -6,6 +6,13 @@ let api;
 let data;
 let draft;
 let historyVersion = 0;
+const nav = $('app-nav').dataset;
+let revision = 0;
+let stopped = false;
+let suspended = true;
+let instruction = '';
+// コピー済みの入力と照合用IDだけを保持し、復帰時に本文を再生成する。
+let copied;
 
 // 既存の配信パスと CSP を維持し、この画面だけにスタイルを適用する。
 if (CSSStyleSheet?.prototype.replaceSync) {
@@ -38,11 +45,15 @@ if (CSSStyleSheet?.prototype.replaceSync) {
 
 function invalidate() {
   draft = null;
+  copied = null;
+  instruction = '';
   $('record').disabled = $('copy').disabled = true;
   $('preview').value = $('feedback').textContent = $('notice').textContent = '';
 }
 
 function stop(message) {
+  stopped = true;
+  revision++;
   invalidate();
   historyVersion++;
   data = null;
@@ -53,12 +64,50 @@ function stop(message) {
   $('projects').hidden = false;
 }
 
-async function post(path, body) {
+function mismatch() {
+  stop('作業対象が変わりました。再読込してください。');
+  document.dispatchEvent(new globalThis.Event('ach:project-resync'));
+}
+
+// タブ復帰やナビの変更より前に開始した照合結果は採用しない。
+async function verify(version) {
+  if (stopped || version !== revision || nav.projectState !== 'ready') return false;
+  let activeProjectId;
+  try {
+    ({ activeProjectId } = await api('/api/projects', { cache: 'no-store' }));
+  } catch {
+    if (version === revision) stop('作業対象を確認できません。再読込してください。');
+    return false;
+  }
+  if (version !== revision || nav.projectState !== 'ready') return false;
+  if (
+    (activeProjectId || '') !== nav.activeProjectId ||
+    (data && data.projectId !== activeProjectId)
+  ) {
+    mismatch();
+    return false;
+  }
+  if (!activeProjectId) {
+    stop('プロジェクトを選択してください。');
+    return false;
+  }
+  return true;
+}
+
+function send(path, body) {
   return api(base + path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...body, projectId: data.projectId }),
   });
+}
+
+async function post(path, body) {
+  const current = draft;
+  const version = revision;
+  if (suspended || !(await verify(version)) || version !== revision || current !== draft) return;
+  const result = await send(path, body);
+  if ((await verify(version)) && version === revision) return result;
 }
 
 function report(error, output) {
@@ -102,8 +151,10 @@ async function history() {
   try {
     const result = await api(base + log + '?taskId=' + encodeURIComponent(taskId));
     if (version !== historyVersion) return;
-    if (result.projectId !== data.projectId)
-      return stop('作業対象が変わりました。再読込してください。');
+    const generation = revision;
+    if (!(await verify(generation)) || generation !== revision || version !== historyVersion)
+      return;
+    if (result.projectId !== data.projectId) return mismatch();
     list.textContent = 'このタスクの記録はありません。';
     if (result.instructions.length)
       list.replaceChildren(
@@ -128,9 +179,10 @@ async function history() {
 
 const selectedRules = () => Array.from($('rules').querySelectorAll(':checked'), (box) => box.value);
 
-async function load(projectId) {
+async function load(projectId, version = revision) {
   const next = await api(base);
-  if (projectId !== next.projectId) return stop('作業対象が変わりました。再読込してください。');
+  if (!(await verify(version)) || version !== revision) return;
+  if (projectId !== next.projectId) return mismatch();
   if (data && $('task').value && !next.tasks.some((task) => task.id === $('task').value))
     return stop('タスクが削除されました。再読込してください。');
   data = next;
@@ -157,7 +209,7 @@ async function load(projectId) {
   $('compose').hidden = missing.length > 0;
   $('workspace').hidden = false;
   $('state').textContent = '';
-  await history();
+  history();
 }
 
 function lock(busy) {
@@ -165,7 +217,7 @@ function lock(busy) {
 }
 
 async function save(action) {
-  if ($('editor').inert || !data) return;
+  if (suspended || $('editor').inert || !data) return;
   invalidate();
   lock(true);
   $('status').textContent = '保存中…';
@@ -174,7 +226,7 @@ async function save(action) {
     const target = { action, id: $('item').value, kind: $('kind').value };
     if (action !== 'delete')
       Object.assign(target, { title: $('title').value, text: $('text').value });
-    await post('', target);
+    if (!(await post('', target))) return;
     saved = true;
     $('item').value = '';
     await load(data.projectId);
@@ -194,7 +246,7 @@ async function save(action) {
 const paths = (id) => $(id).value.split('\n').filter(Boolean);
 async function preview(event) {
   event.preventDefault();
-  if (!data || $('compose').inert || $('compose').hidden) return;
+  if (suspended || !data || $('compose').inert || $('compose').hidden) return;
   invalidate();
   const input = {
     taskId: $('task').value,
@@ -218,9 +270,9 @@ async function preview(event) {
   $('feedback').textContent = '指示を作成中…';
   try {
     const result = await post(log, { ...input, action: 'preview' });
-    if (draft !== input) return;
+    if (!result || draft !== input) return;
     input.previewId = result.previewId;
-    $('preview').value = result.instruction;
+    $('preview').value = instruction = result.instruction;
     $('record').disabled = $('copy').disabled = false;
     $('feedback').textContent = input.ai + ' に渡す指示を作成しました。';
     $('preview').focus();
@@ -232,12 +284,12 @@ async function preview(event) {
 }
 
 async function record() {
-  if (!draft?.previewId || $('record').disabled) return;
+  if (suspended || !draft?.previewId || $('record').disabled) return;
   lock(true);
   $('record').disabled = $('copy').disabled = true;
   $('notice').textContent = '記録中…';
   try {
-    await post(log, { ...draft, action: 'record' });
+    if (!(await post(log, { ...draft, action: 'record' }))) return;
     invalidate();
     $('notice').textContent = '指示を記録しました。';
   } catch (error) {
@@ -254,14 +306,27 @@ async function record() {
 }
 
 $('copy').onclick = async () => {
+  if (suspended || $('copy').disabled || !draft?.previewId) return;
   const current = draft;
+  const version = revision;
+  $('copy').disabled = $('record').disabled = true;
+  $('preview').value = '';
+  $('notice').textContent = '作業対象を確認中…';
+  if (!(await verify(version)) || version !== revision || current !== draft) return;
+  $('preview').value = instruction;
+  $('record').disabled = false;
   try {
-    await navigator.clipboard.writeText($('preview').value);
-    if (draft === current) $('notice').textContent = '全文をコピーしました。';
+    await navigator.clipboard.writeText(instruction);
+    if (version === revision && draft === current) {
+      copied = current;
+      $('notice').textContent = '全文をコピーしました。';
+    }
   } catch {
-    if (draft !== current) return;
+    if (version !== revision || draft !== current) return;
     $('preview').select();
     $('notice').textContent = '全文を選択しました。手動でコピーしてください。';
+  } finally {
+    if (version === revision && draft === current) $('copy').disabled = false;
   }
 };
 $('kind').onchange = $('item').onchange = edit;
@@ -282,11 +347,84 @@ $('record').onclick = record;
 $('reload').onclick = () => location.reload();
 $('projects').href = '/projects' + location.hash;
 
+function suspend() {
+  if (stopped) return;
+  if ($('editor').inert) {
+    stop('再読込して保存・記録の結果を確認してください。');
+    return;
+  }
+  revision++;
+  suspended = true;
+  $('workspace').inert = true;
+  const previous = copied;
+  invalidate();
+  if (nav.projectState === 'ready' || nav.projectState === 'loading') copied = previous;
+}
+
+async function recheckCopy(version) {
+  const { previewId, ...input } = copied;
+  try {
+    const result = await send(log, { ...input, action: 'preview' });
+    if (!(await verify(version)) || version !== revision || !copied) return;
+    if (result.previewId === previewId) {
+      draft = copied;
+      $('preview').value = instruction = result.instruction;
+      $('record').disabled = $('copy').disabled = false;
+      $('notice').textContent = 'コピーした指示と同じ内容であることを再確認しました。';
+      return;
+    }
+    invalidate();
+    $('notice').textContent = '指示の内容が変わりました。再読込して確認してください。';
+  } catch (error) {
+    if (version !== revision) return;
+    invalidate();
+    report(error, 'notice');
+  }
+}
+
+async function resume() {
+  if (stopped) return;
+  suspend();
+  if (stopped) return;
+  const version = revision;
+  $('state').textContent = '作業対象を確認中…';
+  if (nav.projectState !== 'ready') {
+    if (nav.projectState === 'error' || !nav.projectState) {
+      $('state').textContent = 'ナビで作業対象を確認できません。再読込してください。';
+      $('reload').hidden = false;
+    }
+    return;
+  }
+  if (!(await verify(version)) || version !== revision) return;
+  if (!data) {
+    try {
+      await load(nav.activeProjectId, version);
+    } catch (error) {
+      if (version === revision) {
+        stop('読込に失敗しました。再読込してください。');
+        report(error, 'state');
+      }
+      return;
+    }
+  }
+  if (version !== revision) return;
+  if (copied) await recheckCopy(version);
+  if (version !== revision) return;
+  suspended = $('workspace').inert = false;
+  $('reload').hidden = true;
+  $('state').textContent = '';
+}
+
 async function start() {
   ({ api } = await import($('client').href));
-  const { activeProjectId } = await api('/api/projects');
-  if (!activeProjectId) return stop('プロジェクトを選択してください。');
-  await load(activeProjectId);
+  document.addEventListener('ach:project-state', resume);
+  globalThis.addEventListener('focus', resume);
+  globalThis.addEventListener('blur', suspend);
+  document.addEventListener('visibilitychange', () => (document.hidden ? suspend() : resume()));
+  globalThis.addEventListener('pageshow', (event) => {
+    if (event.persisted) resume();
+  });
+  await resume();
 }
 start().catch((error) => {
   stop('読込に失敗しました。再読込してください。');

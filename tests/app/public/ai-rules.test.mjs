@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import { JSDOM } from 'jsdom';
 
-test('画面でAIと規約を選択し確認した本文だけを記録する', async (t) => {
+async function setup(t, state = 'ready') {
   const read = (ext) =>
     readFileSync(new URL('../../../app/public/ai-rules.' + ext, import.meta.url), 'utf8');
   const { window } = new JSDOM(read('html'), {
@@ -13,14 +13,22 @@ test('画面でAIと規約を選択し確認した本文だけを記録する', 
   });
   t.after(() => window.close());
   const $ = (id) => window.document.getElementById(id);
+  const nav = $('app-nav').dataset;
+  nav.projectState = state;
+  nav.activeProjectId = state === 'ready' ? 'P' : '';
+  const copies = [];
+  Object.defineProperty(window.navigator, 'clipboard', {
+    value: { writeText: async (value) => copies.push(value) },
+  });
   const posts = [];
-  let rejectPreview = false,
-    loseRecord = false;
+  const flags = { rejectPreview: false, loseRecord: false };
   window.fetch = async (path, options) => {
-    if (rejectPreview) return { ok: false, status: 409, json: () => ({ error: '記録不能' }) };
+    if (flags.rejectPreview && path.endsWith('instructions'))
+      return { ok: false, status: 409, json: () => ({ error: '記録不能' }) };
     assert.equal(options.headers.Authorization, 'Bearer token');
     if (options.body) posts.push(JSON.parse(options.body));
-    if (loseRecord && posts.at(-1)?.action === 'record') throw new Error('network');
+    if (flags.loseRecord && options.body && posts.at(-1)?.action === 'record')
+      throw new Error('network');
     return {
       ok: true,
       json: () => ({
@@ -40,6 +48,11 @@ test('画面でAIと規約を選択し確認した本文だけを記録する', 
   window.clientModule = window.eval(client.replace('export ', '') + '\n;({api})');
   window.eval(read('js').replace("import($('client').href)", 'window.clientModule'));
   await setImmediate();
+  return { window, $, posts, flags, copies, nav };
+}
+
+test('画面でAIと規約を選択し確認した本文だけを記録する', async (t) => {
+  const { window, $, posts, flags } = await setup(t);
   assert.equal($('project').textContent, '<img>');
   $('ai').value = 'Claude';
   $('rules').querySelector('input').click();
@@ -66,14 +79,14 @@ test('画面でAIと規約を選択し確認した本文だけを記録する', 
   await setImmediate();
   assert.equal($('preview').value, '');
   assert.ok($('record').disabled);
-  rejectPreview = true;
+  flags.rejectPreview = true;
   $('compose').requestSubmit();
   await setImmediate();
   assert.equal($('preview').value, '');
   assert.ok($('record').disabled);
   assert.equal($('feedback').textContent, '記録不能');
-  rejectPreview = false;
-  loseRecord = true;
+  flags.rejectPreview = false;
+  flags.loseRecord = true;
   $('compose').requestSubmit();
   await setImmediate();
   $('record').click();
@@ -83,3 +96,151 @@ test('画面でAIと規約を選択し確認した本文だけを記録する', 
   assert.ok($('compose').inert);
   assert.equal(posts.filter((p) => p.action === 'record').length, 2);
 });
+
+async function prepared(t) {
+  const ui = await setup(t);
+  const { $ } = ui;
+  $('rules').querySelector('input').click();
+  $('request').value = '確認する';
+  $('allowed').value = 'src/';
+  $('compose').requestSubmit();
+  await setImmediate();
+  assert.equal($('preview').value, '確認本文');
+  return ui;
+}
+
+test('ナビ未確認の間は操作できない', async (t) => {
+  const { $, copies } = await setup(t, 'loading');
+  assert.ok($('workspace').hidden);
+  $('copy').click();
+  assert.deepEqual(copies, []);
+});
+
+for (const mode of ['未選択', '別プロジェクト', '通信失敗']) {
+  test('コピー直前に再照合し、旧指示を破棄する ' + mode, async (t) => {
+    const { window, $, copies } = await prepared(t);
+    let resync = 0;
+    window.document.addEventListener('ach:project-resync', () => resync++);
+    window.fetch = async (path, options) => {
+      assert.equal(path, '/api/projects');
+      assert.equal(options.cache, 'no-store');
+      if (mode === '通信失敗') throw new Error('network');
+      return Response.json({ activeProjectId: mode === '未選択' ? null : 'B' });
+    };
+    $('copy').click();
+    await setImmediate();
+    assert.equal($('preview').value, '');
+    assert.ok($('copy').disabled);
+    assert.deepEqual(copies, []);
+    assert.equal(resync, mode === '通信失敗' ? 0 : 1);
+  });
+}
+
+test('コピー照合中にナビが切り替わると古い成功応答で復活しない', async (t) => {
+  const { window, $, copies, nav } = await prepared(t);
+  const request = Promise.withResolvers();
+  window.fetch = () => request.promise;
+  $('copy').click();
+  assert.ok($('copy').disabled);
+  assert.equal($('preview').value, '');
+  nav.projectState = 'switching';
+  nav.activeProjectId = '';
+  window.document.dispatchEvent(new window.Event('ach:project-state'));
+  request.resolve(Response.json({ activeProjectId: 'P' }));
+  await setImmediate();
+  assert.ok($('copy').disabled);
+  assert.equal($('preview').value, '');
+  assert.deepEqual(copies, []);
+});
+
+test('復帰照合中は操作不可、遅い旧照合は反映せず同じ指示だけ記録できる', async (t) => {
+  const { window, $, copies } = await prepared(t);
+  $('copy').click();
+  await setImmediate();
+  const request = Promise.withResolvers();
+  const fetch = window.fetch;
+  window.fetch = () => request.promise;
+  window.dispatchEvent(new window.Event('focus'));
+  assert.ok($('copy').disabled);
+  assert.equal($('preview').value, '');
+  $('copy').click();
+  window.fetch = fetch;
+  window.dispatchEvent(new window.Event('focus'));
+  await setImmediate();
+  request.resolve(Response.json({ activeProjectId: 'B' }));
+  await setImmediate();
+  assert.ok(!$('record').disabled);
+  assert.deepEqual(copies, ['確認本文']);
+});
+test('遅いプレビュー応答は復帰後の画面に表示しない', async (t) => {
+  const { window, $, copies } = await prepared(t);
+  const response = Promise.withResolvers();
+  const fetch = window.fetch;
+  window.fetch = (path, options) => (options.body ? response.promise : fetch(path, options));
+  $('compose').requestSubmit();
+  await setImmediate();
+  window.dispatchEvent(new window.Event('focus'));
+  await setImmediate();
+  response.resolve(Response.json({ previewId: 'old', instruction: '古い指示' }));
+  await setImmediate();
+  assert.equal($('preview').value, '');
+  assert.ok($('copy').disabled);
+  assert.deepEqual(copies, []);
+});
+
+test('コピー直前の照合中に入力が変われば同一プロジェクトでもコピーしない', async (t) => {
+  const { window, $, copies } = await prepared(t);
+  const response = Promise.withResolvers();
+  window.fetch = () => response.promise;
+  $('copy').click();
+  $('request').dispatchEvent(new window.Event('input', { bubbles: true }));
+  response.resolve(Response.json({ activeProjectId: 'P' }));
+  await setImmediate();
+  assert.deepEqual(copies, []);
+  assert.ok($('copy').disabled);
+  assert.equal($('preview').value, '');
+});
+
+test('同じ対象でも再生成した指示が異なる場合、再記録を許可しない', async (t) => {
+  const { window, $, copies } = await prepared(t);
+  $('copy').click();
+  await setImmediate();
+  const fetch = window.fetch;
+  window.fetch = (path, options) =>
+    options.body
+      ? Response.json({ previewId: 'changed', instruction: '新しい本文' })
+      : fetch(path, options);
+  window.dispatchEvent(new window.Event('focus'));
+  await setImmediate();
+  assert.match($('notice').textContent, /内容が変わりました/);
+  assert.ok($('record').disabled);
+  assert.equal($('preview').value, '');
+  assert.deepEqual(copies, ['確認本文']);
+});
+
+for (const state of ['switching', 'error']) {
+  test('再生成中の' + state + 'で照合用IDも破棄する', async (t) => {
+    const { window, $, copies, nav } = await prepared(t);
+    $('copy').click();
+    await setImmediate();
+    const request = Promise.withResolvers();
+    const fetch = window.fetch;
+    window.fetch = (path, options) => (options.body ? request.promise : fetch(path, options));
+    window.dispatchEvent(new window.Event('focus'));
+    await setImmediate();
+    const publish = (state, id) => {
+      nav.projectState = state;
+      nav.activeProjectId = id;
+      window.document.dispatchEvent(new window.Event('ach:project-state'));
+    };
+    publish(state, '');
+    window.fetch = fetch;
+    publish('ready', 'P');
+    request.resolve(Response.json({ previewId: 'preview-id', instruction: '確認本文' }));
+    await setImmediate();
+    assert.ok($('record').disabled);
+    assert.ok($('copy').disabled);
+    assert.equal($('preview').value, '');
+    assert.deepEqual(copies, ['確認本文']);
+  });
+}

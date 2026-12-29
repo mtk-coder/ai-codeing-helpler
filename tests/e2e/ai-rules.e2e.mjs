@@ -1,4 +1,5 @@
-﻿import { test } from 'node:test';
+﻿import { setupAiNavigation } from '../helpers/ai-navigation.mjs';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { setup, launch } from '../helpers/review.mjs';
@@ -12,6 +13,7 @@ test('AI指示を狭幅で編集・確認・記録し、タスクやプロジェ
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
+  await setupAiNavigation(page);
   page.setDefaultTimeout(7000);
   const $ = (id) => page.locator('#' + id);
   const leaks = [];
@@ -120,4 +122,133 @@ test('AI指示を狭幅で編集・確認・記録し、タスクやプロジェ
   await $('project').getByText('別の作業先').waitFor();
   assert.equal(await $('title').inputValue(), '');
   assert.deepEqual(leaks, []);
+});
+
+test('別タブのプロジェクト切替とコピー直前の通信失敗で旧指示を渡さない', async (t) => {
+  const { repo, aux } = setup(t);
+  updateProjects(context(repo), (db) => {
+    db.activeProjectId = 'PROJECT-A';
+    db.projects.push(
+      {
+        id: 'PROJECT-A',
+        name: '対象A',
+        directory: repo,
+        links: [],
+        records: [
+          { id: 'TASK-a', title: '作業', specIds: [] },
+          { id: 'RULE-a', title: '規約', specIds: [] },
+          { id: 'TEMPLATE-a', title: '雛形', specIds: [] },
+        ],
+        aiRules: {
+          rules: [{ id: 'RULE-a', title: '規約', text: '規約本文' }],
+          templates: [{ id: 'TEMPLATE-a', title: '雛形', text: '雛形本文' }],
+          instructions: [],
+        },
+      },
+      { id: 'PROJECT-B', name: '対象B', directory: aux, records: [], links: [] },
+    );
+  });
+  const { url } = await launch(t, repo);
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const ctx = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+  ctx.setDefaultTimeout(7000);
+  const other = await ctx.newPage();
+
+  await other.goto(url.origin + '/projects' + url.hash);
+  const page = await ctx.newPage();
+
+  const standalone = await setupAiNavigation(page);
+  const $ = (id) => page.locator('#' + id);
+  async function prepare() {
+    await page.goto(url.origin + '/ai-rules.html' + url.hash);
+    await page.locator('#rules input').check();
+    await $('request').fill('Aだけの指示');
+    await $('allowed').fill('src/');
+    await $('generate').click();
+    await $('feedback').getByText(/Codex/).waitFor();
+  }
+  await prepare();
+  await $('copy').click();
+  await $('notice').getByText('全文をコピーしました。').waitFor();
+  assert.equal(
+    (await page.evaluate(() => globalThis.navigator.clipboard.readText())).replaceAll('\r\n', '\n'),
+    await $('preview').inputValue(),
+  );
+  await page.evaluate(() => globalThis.navigator.clipboard.writeText('変更前'));
+  const resume = () => page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+  await resume();
+  await $('notice')
+    .getByText(/再確認しました/)
+    .waitFor();
+  assert.equal(await page.evaluate(() => globalThis.navigator.clipboard.readText()), '変更前');
+  await $('record').click();
+  await $('notice')
+    .getByText(/記録しました/)
+    .waitFor();
+  await $('generate').click();
+  await $('feedback').getByText(/Codex/).waitFor();
+  await $('copy').click();
+  await $('notice').getByText('全文をコピーしました。').waitFor();
+  updateProjects(context(repo), (db) => {
+    db.projects[0].aiRules.rules[0].text = '変更された規約';
+  });
+  await resume();
+  await $('notice')
+    .getByText(/内容が変わりました/)
+    .waitFor();
+  assert.ok(await $('record').isDisabled());
+  assert.equal(await $('preview').inputValue(), '');
+  await $('generate').click();
+  await $('feedback').getByText(/Codex/).waitFor();
+  await page.evaluate(() => globalThis.navigator.clipboard.writeText('変更前'));
+  await page.route('**/api/projects', (route) => route.abort(), { times: 1 });
+  await $('copy').click();
+  await $('state')
+    .getByText(/確認できません/)
+    .waitFor();
+  assert.equal(await $('preview').inputValue(), '');
+  assert.equal(await page.evaluate(() => globalThis.navigator.clipboard.readText()), '変更前');
+  await page.goto('about:blank');
+  await prepare();
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  await page.route(
+    '**/api/projects',
+    async (route) => {
+      const response = await route.fetch();
+      started.resolve();
+      await gate.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await $('copy').click();
+  await started.promise;
+  assert.ok(await $('copy').isDisabled());
+  assert.equal(await $('preview').inputValue(), '');
+  await other.bringToFront();
+  await other.locator('#list').getByRole('button', { name: '対象B' }).click();
+  await other
+    .locator('#message')
+    .getByText(/切り替えました/)
+    .waitFor();
+  if (standalone) {
+    await page.bringToFront();
+    await resume();
+    await $('state')
+      .getByText(/作業対象が変わりました/)
+      .waitFor();
+  } else {
+    // 実ナビは別タブの通知だけで作業対象を再取得する。
+    await $('project').getByText('対象B').waitFor();
+    await other.locator('#list').getByRole('button', { name: '対象A' }).click();
+    await $('project').getByText('対象A').waitFor();
+    await page.bringToFront();
+  }
+  gate.resolve();
+  await page.waitForLoadState('networkidle');
+  assert.ok(await $('copy').isDisabled());
+  assert.equal(await $('preview').inputValue(), '');
+  assert.equal(await page.evaluate(() => globalThis.navigator.clipboard.readText()), '変更前');
 });
