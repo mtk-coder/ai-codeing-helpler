@@ -19,10 +19,12 @@ const columns = document.querySelector('.columns');
 let revision = 0;
 let rendered;
 let failure = '';
+let editorVersion = 0;
 
 function synchronize() {
   revision++;
   const state = nav.dataset.projectState;
+  if (state === 'switching' || state === 'error') clearFolder();
   columns.inert = busy || state !== 'ready';
   $('retry').hidden = state !== 'error';
   if (state !== 'ready') {
@@ -105,7 +107,66 @@ function renderTrace({ records, links = [] }) {
   );
 }
 
+function clearFolder() {
+  editorVersion++;
+  $('folder').textContent = $('picker-status').textContent = '';
+}
+
+editor.elements.namedItem('directory').oninput = clearFolder;
+$('pick').onclick = (event) => {
+  if (!event.isTrusted) return;
+  const version = editorVersion;
+  return run(async (_, expected) => {
+    const status = $('picker-status');
+    status.textContent = 'Windows でフォルダを選択してください。';
+    try {
+      const result = await api('/api/projects/pick-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedProjectId: expected }),
+        signal: AbortSignal.timeout(130000),
+      });
+      // OS ダイアログからの復帰でもナビが再照合する。同じフォームの場合だけ待つ。
+      while (version === editorVersion) {
+        if (nav.dataset.projectState === 'loading') {
+          await new Promise((resolve) =>
+            nav.addEventListener('ach:project-state', resolve, { once: true }),
+          );
+          continue;
+        }
+        if (nav.dataset.projectState !== 'ready' || nav.dataset.activeProjectId !== expected)
+          return;
+        const current = revision;
+        const data = await verify(current, expected);
+        if (current !== revision) continue;
+        if (!data || version !== editorVersion) return;
+        if (result.cancelled) {
+          status.textContent = '選択をキャンセルしました。';
+          return;
+        }
+        const { directory, gitRoot } = result;
+        editor.elements.namedItem('directory').value = directory;
+        $('folder').textContent = [
+          '選択先（登録候補） ' + directory,
+          'Git ルート ' + (gitRoot ?? '確認できません（非 Git など）'),
+          gitRoot === directory ? '' : '実装支援を使う場合は Git ルートを選択してください。',
+        ]
+          .filter(Boolean)
+          .join('\n');
+        status.textContent = '';
+        return;
+      }
+    } catch (error) {
+      if (version !== editorVersion) return;
+      status.textContent =
+        error.status === 409 ? error.message : '選択できません。絶対パスを手入力してください。';
+      resync();
+    }
+  });
+};
+
 function edit(project) {
+  clearFolder();
   active = project;
   $('heading').textContent = project ? '作業中のプロジェクト' : '新規登録';
   $('identity').textContent = project?.id ?? '';

@@ -5,6 +5,49 @@ import { setup, launch } from '../../helpers/review.mjs';
 import { context } from '../../../app/integrations/git.mjs';
 import { updateProjects, readProjects } from '../../../app/storage/projects.mjs';
 import { related, upsertRecord } from '../../../app/core/trace.mjs';
+import { handle } from '../../../app/server/projects.mjs';
+
+test('フォルダ選択は認証・同一Origin・本文・作業対象を確認し重複と古い応答を拒否する', async (t) => {
+  const { repo, aux } = setup(t);
+  const c = context(repo);
+  const { url, request } = await launch(t, repo);
+  const path = '/api/projects/pick-folder';
+  const body = { expectedProjectId: '' };
+  const headers = { Origin: url.origin, 'Content-Type': 'application/json' };
+  const post = { method: 'POST', headers, body: JSON.stringify(body) };
+  assert.equal((await fetch(new URL(path, url), post)).status, 403);
+  assert.equal(
+    (await request(path, { ...post, headers: { ...headers, Origin: 'https://example.test' } }))
+      .status,
+    403,
+  );
+  assert.equal((await request(path)).status, 404);
+  assert.equal(
+    (await request(path, { ...post, body: JSON.stringify({ ...body, command: 'x' }) })).status,
+    409,
+  );
+  const args = { c, method: 'POST', url: new URL(path, url), body };
+  const delayed = Promise.withResolvers();
+  const first = handle(args, () => delayed.promise);
+  await assert.rejects(
+    handle(args, () => null),
+    /進行中/,
+  );
+  handle({
+    ...args,
+    url: new URL('/api/projects', url),
+    body: { action: 'create', name: 'A', directory: repo },
+  });
+  delayed.resolve(aux);
+  await assert.rejects(first, /作業対象/);
+  await assert.rejects(
+    handle(args, () => null),
+    /作業対象/,
+  );
+  body.expectedProjectId = readProjects(c).activeProjectId;
+  assert.deepEqual(await handle(args, () => null), { cancelled: true });
+  assert.deepEqual(await handle(args, () => repo), { directory: c.root, gitRoot: c.root });
+});
 
 test('HTTPで登録・切替・関連検索し、解除後もソースを維持する', async (t) => {
   const { repo, aux, file } = setup(t);
