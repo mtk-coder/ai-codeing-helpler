@@ -39,6 +39,11 @@ async function setup(t) {
   const paths = [];
   t.mock.method(globalThis, 'fetch', async (path, options) => {
     paths.push([path, options.headers.Authorization]);
+    if (path === '/api/inspection?projectId=p%261') {
+      assert.equal(options.cache, 'no-store');
+      assert.equal(options.headers.Authorization, 'Bearer sample');
+      return state.inspection();
+    }
     if (path === '/api/projects') {
       assert.equal(options.cache, 'no-store');
       if (state.projects) return state.projects();
@@ -259,4 +264,160 @@ test('保存直後にプロジェクトを照合できなければ停止し、�
   assert.equal(get('recovery').hidden, false);
   assert.match(get('target').textContent, /試作/);
   assert.equal(state.posts.length, 1);
+});
+
+function sampleTasks(state) {
+  state.result.tasks = ['t&1', 't2'].map((id) => ({
+    id,
+    title: '同名',
+    specIds: [],
+    status: 'pending',
+    blockedBy: [],
+    dependsOn: [],
+  }));
+  state.result.total = 2;
+}
+function inspection(taskId, title) {
+  return Response.json({
+    projectId: 'p&1',
+    taskChecklists: [
+      {
+        taskId: 'other',
+        title: '対象外',
+        purpose: 'implementation',
+        source: 'auto',
+        checklistId: 'x',
+        reason: '対象外',
+      },
+      {
+        taskId,
+        title,
+        purpose: 'implementation',
+        source: 'auto',
+        checklistId: 'i',
+        reason: '<img>案件の既定',
+      },
+      {
+        taskId,
+        title: '確認項目',
+        purpose: 'review',
+        source: 'manual',
+        checklistId: 'r',
+        reason: '個別に指定',
+      },
+      {
+        taskId,
+        title: null,
+        purpose: 'security',
+        source: 'missing',
+        checklistId: null,
+        reason: '指定先が無効',
+        settingsUrl: '//outside.invalid',
+      },
+      {
+        taskId,
+        title: null,
+        purpose: 'test',
+        source: 'missing',
+        checklistId: null,
+        reason: '表がありません',
+      },
+    ],
+  });
+}
+
+test('生成と再生成、既存タスクの再取得で判定を更新し、同一オリジンにだけ対象を渡す', async (t) => {
+  const { state, get, publish, window } = await setup(t);
+  assert.ok(get('implement').hidden);
+  assert.match(get('checklists').textContent, /保存/);
+  sampleTasks(state);
+  let reads = 0;
+  state.inspection = () => inspection('t&1', '入力検証' + ++reads);
+  get('generate').click();
+  await tick();
+  const list = get('checklists');
+  assert.match(list.textContent, /実装：自動選択.*入力検証1.*案件の既定/);
+  assert.match(list.textContent, /レビュー：手動指定.*確認項目.*個別に指定/);
+  assert.match(list.textContent, /セキュリティ：未設定.*指定先が無効/);
+  assert.match(list.textContent, /テスト：未設定.*表がありません/);
+  assert.doesNotMatch(list.textContent, /対象外/);
+  assert.equal(list.querySelector('img'), null);
+  assert.equal(
+    list.querySelectorAll('a')[2].href,
+    'http://localhost/inspection?taskId=t%261&purpose=security#sample',
+  );
+  assert.equal(get('implement').href, 'http://localhost/?taskId=t%261#sample');
+  get('generate').click();
+  await tick();
+  assert.match(list.textContent, /入力検証2/);
+  get('title').value = '下書き';
+  get('title').dispatchEvent(new window.Event('input', { bubbles: true }));
+  publish('ready', state.active);
+  await tick();
+  assert.match(list.textContent, /入力検証3/);
+  assert.equal(get('title').value, '下書き');
+  globalThis.confirm = () => false;
+  t.after(() => {
+    delete globalThis.confirm;
+  });
+  assert.equal(
+    get('implement').dispatchEvent(new window.MouseEvent('click', { cancelable: true })),
+    false,
+  );
+});
+
+test('タスク・計画・プロジェクトの切替前の応答は成功も失敗も反映しない', async (t) => {
+  const { state, get, publish } = await setup(t);
+  sampleTasks(state);
+  const reads = [];
+  state.inspection = () => {
+    const next = Promise.withResolvers();
+    reads.push(next);
+    return next.promise;
+  };
+  publish('ready', state.active);
+  await tick();
+  get('list').lastElementChild.click();
+  reads[1].resolve(inspection('t2', '後のタスク'));
+  await tick();
+  reads[0].resolve(inspection('t&1', '古いタスク'));
+  await tick();
+  assert.match(get('checklists').textContent, /後のタスク/);
+  assert.equal(get('implement').search, '?taskId=t2');
+  get('list').firstElementChild.click();
+  get('plan').value = 'b';
+  get('plan').onchange();
+  await tick();
+  reads[3].resolve(inspection('t&1', '別計画'));
+  await tick();
+  reads[2].reject(new Error());
+  await tick();
+  assert.match(get('checklists').textContent, /別計画/);
+  publish('ready', state.active);
+  await tick();
+  publish('switching');
+  reads[4].resolve(inspection('t&1', '前の案件'));
+  await tick();
+  assert.equal(get('checklists').textContent, '');
+  assert.ok(!get('implement').hasAttribute('href'));
+  assert.equal(state.posts.length, 0);
+});
+
+test('未対応・取得失敗・別案件・判定欠落を未設定扱いせず編集を維持する', async (t) => {
+  const { state, get, publish } = await setup(t);
+  sampleTasks(state);
+  for (const [response, expected] of [
+    [{ projectId: 'p&1' }, /対応状況/],
+    [null, /取得できません/],
+    [{ projectId: 'p2', taskChecklists: [] }, /プロジェクト/],
+    [{ projectId: 'p&1', taskChecklists: [] }, /判定結果を確認できません/],
+  ]) {
+    state.inspection = () => Response.json(response ?? {}, { status: response ? 200 : 500 });
+    publish('ready', state.active);
+    await tick();
+    assert.match(get('checklists').textContent, expected);
+    assert.doesNotMatch(get('checklists').textContent, /未設定/);
+    assert.equal(get('checklists').querySelectorAll('a').length, 0);
+    assert.equal(get('workspace').inert, false);
+  }
 });
