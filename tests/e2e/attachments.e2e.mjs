@@ -24,6 +24,10 @@ test('日本語の添付、原本の再取得、確認後の下書きと保存�
     external = true;
     return route.abort();
   });
+  const top = url.origin + '/?taskId=TASK-00000000-0000-4000-8000-000000000001' + url.hash;
+  assert.equal((await page.goto(top)).status(), 200);
+  assert.equal(page.url(), top);
+  assert.match(await page.locator('body').textContent(), /承認してこの工程を適用/);
   const deepLink = url.origin + '/inspection?taskId=TASK-A&purpose=test' + url.hash;
   const loaded = await page.goto(deepLink);
   assert.equal(loaded.status(), 200);

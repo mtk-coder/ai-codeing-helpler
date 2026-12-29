@@ -179,6 +179,20 @@ test('登録画面だけクエリ付きで開き、専用JSは導入時だけ公
   const { repo } = setup(t);
   const { url } = await launch(t, repo);
   const get = (path) => fetch(new URL(path, url));
+  const task = 'TASK-00000000-0000-4000-8000-000000000001';
+  const top = await get('/?taskId=' + task);
+  assert.equal(top.status, 200);
+  assert.equal(await top.text(), await (await get('/')).text());
+  for (const query of [
+    'taskId=',
+    'taskId=TASK-A',
+    'taskId=' + task + '&taskId=' + task,
+    'x=1',
+    'x=1&taskId=' + task,
+    'taskId=' + task + '&x=1',
+    'taskId=' + task + '%0a',
+  ])
+    assert.equal((await get('/?' + query)).status, 403);
   const res = await get('/inspection?taskId=TASK-A&purpose=test');
   assert.equal(res.status, 200);
   assert.equal(await res.text(), await (await get('/inspection')).text());

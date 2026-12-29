@@ -1,3 +1,4 @@
+import { taskUuid } from '../core/ai-results.mjs';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import {createServer} from 'node:http';
@@ -77,7 +78,10 @@ export function server(c,port,routes=handlers,applyChange=apply) {
       // URLの正規化で未登録の経路を公開しない。クエリはHTML画面だけで許可。
       const pathname=req.url.split('?',1)[0];
       const page=pages.get(pathname);
-      if(req.method==='GET' && page && (page[1]==='text/html'||pathname===req.url)){
+      const allowQuery=pathname==='/'
+        ? req.url.startsWith('/?taskId=')&&taskUuid.test(req.url.slice('/?taskId='.length))
+        : page?.[1]==='text/html';
+      if(req.method==='GET' && page && (allowQuery||pathname===req.url)){
         const [file,type]=page;
         if(!existsSync(new URL(file,front)))return json(404,{error:'見つかりません。'});
         return send(200,type+'; charset=utf-8',readFileSync(new URL(file,front)));
