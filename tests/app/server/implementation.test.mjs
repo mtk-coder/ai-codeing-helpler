@@ -6,6 +6,7 @@ import { context, snapshot } from '../../../app/integrations/git.mjs';
 import { readProjects, updateProjects } from '../../../app/storage/projects.mjs';
 import { launch, setup, git, patch } from '../../helpers/review.mjs';
 import { handle } from '../../../app/server/implementation.mjs';
+import * as aiResults from '../../../app/core/ai-results.mjs';
 
 function fixture(t) {
   const from = Array.from({ length: 24 }, (_, i) => i + '\n').join('');
@@ -338,6 +339,43 @@ test('AI 取込は参照不一致、対象外、規模超過、規約違反、�
   assert.equal(project.links.length, 0);
   assert.equal(readFileSync(file, 'utf8'), from);
   assert.equal(git(repo, 'write-tree'), tree);
+});
+
+test('Codex の保存結果は同じ案件・選択範囲・対象版・指示版で一度だけ取り込める', async (t) => {
+  const { project, task, policy, tools, result, save, repo, file, other } = await aiFixture(t);
+  Object.assign(tools, aiResults);
+  const [instruction] = project.aiRules.instructions;
+  Object.assign(instruction, { ruleIds: ['RULE-1'], templateId: 'TEMPLATE-1' });
+  project.aiRules.rules = [{ id: 'RULE-1', text: '規約' }];
+  project.aiRules.templates = [{ id: 'TEMPLATE-1', text: '雛形' }];
+  const selected = (path) => {
+    const { targetPaths, targetVersion } = aiResults.snapshotTargets(project, task.id, policy, [path]);
+    return { targetPaths, targetVersion };
+  };
+  const row = {
+    ...result,
+    ...selected('note.txt'),
+    status: 'success',
+    instructionVersion: aiResults.instructionVersion(project, instruction),
+  };
+  const state = () => [snapshot(context(repo)), readFileSync(file), readFileSync(other)];
+  const base = state();
+  for (const [override, error] of [
+    [{ projectId: 'PROJECT-2' }, /AI 結果/],
+    [selected('second.txt'), /送信対象外/],
+    [{ targetVersion: 'old' }, /版/],
+    [{ instructionVersion: 'old' }, /版/],
+  ]) {
+    project.aiResults = [{ ...row, ...override }];
+    const before = structuredClone(project);
+    await assert.rejects(save(), error);
+    assert.deepEqual(project, before);
+  }
+  project.aiResults = [row];
+  const change = await save();
+  assert.equal(change.resultId, row.resultId);
+  await assert.rejects(save(), /取込済み/);
+  assert.deepEqual(state(), base);
 });
 
 test('AI 指示版の照合不能・変更は初回も部分適用後も提案を変更せず拒否する', async (t) => {

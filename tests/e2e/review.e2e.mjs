@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { git, run, setup, launch, patch } from '../helpers/review.mjs';
-import { context } from '../../app/integrations/git.mjs';
+import { context, snapshot } from '../../app/integrations/git.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 
 test('Chromium renders the review and requires the approval checkbox', async t=>{
@@ -171,50 +171,49 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   assert.equal(await page.locator('html').evaluate(el=>el.scrollWidth),320);
 });
 
-test('AI 成功結果を明示選択し、理由と差分を確認して部分承認する',async t=>{
+test('履歴から Codex 成功結果を明示選択し、理由と差分を確認して部分承認する',async t=>{
   const {chromium}=createRequire(import.meta.url)('playwright');
   const {handle}=await import('../../app/server/implementation.mjs');
-  const trace=await import('../../app/core/trace.mjs');
-  const {checkChanges}=await import('../../app/core/ai-rules.mjs');
+  const {snapshotTargets,instructionVersion}=await import('../../app/core/ai-results.mjs');
   const before=Array.from({length:24},(_,i)=>i+'\n').join('');
   const {repo,aux,file}=setup(t,'note.txt',before);
   const diff=readFileSync(patch(aux,repo,before,'first\n'+before.replace('23\n','last\n')),'utf8');
   const c=context(repo);
-  const task={id:'TASK-1',title:'合成データ',stepId:null,planId:null};
+  const task={id:'TASK-1',title:'合成データ',dependsOn:[],specIds:[],stepId:null,planId:null};
   const ids={projectId:'PROJECT-1',taskId:task.id,instructionId:'INSTRUCTION-1',resultId:'RESULT-1'};
   updateProjects(c,db=>{
     db.activeProjectId=ids.projectId;
     db.projects.push({id:ids.projectId,name:'試験',directory:repo,tasks:[task],records:[task],links:[],
-      aiRules:{instructions:[{id:ids.instructionId,taskId:task.id,ai:'Claude',instruction:'先頭と末尾',
+      aiRules:{rules:[{id:'RULE-1',title:'規約'}],templates:[{id:'TEMPLATE-1',title:'雛形'}],
+        instructions:[{id:ids.instructionId,taskId:task.id,ai:'Codex',instruction:'先頭と末尾',
+        ruleIds:['RULE-1'],templateId:'TEMPLATE-1',createdAt:new Date().toISOString(),
         policy:{allowedPaths:['note.txt'],deniedPaths:[],maxFiles:1,maxLines:3}}]},
       checklists:[{id:'CHECKLIST-1',purpose:'implementation',title:'確認',items:[{id:'ITEM-1',text:'範囲'}]}]});
   });
   const {url}=await launch(t,repo);
   const {id:analysisId}=await handle({c,url:new URL('/api/implementation/impact',url),method:'POST',
     body:{projectId:ids.projectId,taskId:task.id,targets:[{file:'note.txt'}]}});
-  const row={...ids,ai:'Claude',analysisId,targetVersion:'v1'};
-  const tools={...trace,readProjects,updateProjects,checkChanges,assertStoredPolicySafe:()=>{},assertStoredInstructionSafe:()=>{},
-    safeStoredInstructionForDisplay:structuredClone,listAiResults:()=>[row],
-    getAiResult:()=>({...row,targetPaths:['note.txt'],text:JSON.stringify({patch:diff,
-      blocks:[{reason:'先頭 <img src=x>'},{reason:'末尾'}]})}),assertAiResultCurrent:()=>{},assertAiInstructionCurrent:()=>{}};
+  updateProjects(c,db=>{
+    const project=db.projects[0];
+    const [instruction]=project.aiRules.instructions;
+    const {targetPaths,targetVersion}=snapshotTargets(project,task.id,instruction.policy,['note.txt']);
+    project.aiResults=[{...ids,ai:'Codex',analysisId,targetVersion,targetPaths,status:'success',
+      instructionVersion:instructionVersion(project,instruction),
+      text:JSON.stringify({patch:diff,blocks:[{reason:'先頭 <img src=x>'},{reason:'末尾'}]})}];
+  });
+  const base=snapshot(c);
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true});
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:320,height:720}});
   page.setDefaultTimeout(8000);
-  // HTTP の実装支援ルートだけに成功結果のローカル代役を注入する。
   let sent;
-  await page.route('**/api/implementation**',async route=>{
-    const request=route.request();
-    const body=request.postDataJSON();
-    if(request.url().endsWith('/propose'))sent=body;
-    const json=await handle({c,url:new URL(request.url()),method:request.method(),body},tools);
-    await route.fulfill({json});
+  page.on('request',request=>{
+    if(request.url().endsWith('/implementation/propose'))sent=request.postDataJSON();
   });
-  await page.goto(url.href);
-  if(!existsSync(new URL('../../front/layouts/nav.js',import.meta.url)))await page.locator('#app-nav').evaluate(nav=>{
-    Object.assign(nav.dataset,{projectState:'ready',activeProjectId:'PROJECT-1'});
-    nav.dispatchEvent(new globalThis.CustomEvent('ach:project-state',{bubbles:true}));
-  });
+  await page.goto(url.origin+'/ai-rules.html'+url.hash);
+  await page.locator('#history summary').filter({hasText:/Codex.*成功/}).click();
+  assert.match(await page.locator('#history details').textContent(),/RESULT-1/);
+  await page.locator('#review').click();
   const button=page.locator('#import-result');
   await button.waitFor();
   assert.ok(await button.isDisabled());
@@ -225,12 +224,23 @@ test('AI 成功結果を明示選択し、理由と差分を確認して部分�
   await checks.nth(1).waitFor();
   assert.deepEqual(sent,{...ids,checklistId:'CHECKLIST-1',itemId:'ITEM-1'});
   assert.equal(await page.locator('#ai-review img').count(),0);
-  assert.match(await page.locator('#ai-review').textContent(),/先頭 <img src=x>/);
+  const pairs=page.locator('#ai-review .diff + label');
+  assert.deepEqual(await pairs.evaluateAll(labels=>labels.map(label=>[
+    label.previousElementSibling.textContent.includes('+first'),
+    label.previousElementSibling.textContent.includes('-23\n+last'),
+    label.textContent.split(' · ').at(-1),
+  ])),[[true,false,'先頭 <img src=x>'],[false,true,'末尾']]);
+  assert.deepEqual(snapshot(c),base);
+  assert.ok(await page.locator('#ai-review button').isDisabled());
   assert.equal(readFileSync(file,'utf8'),before);
   assert.ok(await button.isDisabled());
   await checks.first().check();
   await page.locator('#ai-review button').click();
   await page.getByText('選択分を適用しました。残りは承認待ちです。').waitFor();
   assert.equal(git(repo,'show',':note.txt'),'first\n'+before);
+  assert.equal(readFileSync(file,'utf8'),'first\n'+before);
+  assert.equal(snapshot(c).head,base.head);
+  assert.equal(await pairs.count(),1);
+  assert.match(await pairs.textContent(),/末尾/);
   assert.ok(await page.locator('#ai-review button').isDisabled());
 });

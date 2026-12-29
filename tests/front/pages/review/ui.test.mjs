@@ -55,6 +55,33 @@ function implementationPage(t){
   return {root,data,report,get,notify};
 }
 
+test('保存結果のファイル境界で差分と承認欄を分け、件数不一致なら承認を止める',async t=>{
+  const {root,data,get}=implementationPage(t);
+  const change=data.changes[0];
+  const files=['a.js','b.js'];
+  change.resultId='RESULT-1';
+  change.checklist.items=[{id:'item',text:'確認'}];
+  change.patch=files.map(f=>'diff --git a/'+f+' b/'+f+'\n--- a/'+f+'\n+++ b/'+f+'\n@@ -1 +1 @@\n-old\n+new\n').join('');
+  change.blocks=files.map(file=>({id:file,file,range:'@@ -1 +1 @@',itemId:'item',reason:'更新 '+file}));
+  t.mock.method(globalThis,'fetch',async path=>Response.json(
+    path==='/api/projects'?{activeProjectId:data.projectId}:path==='/api/implementation'?data:{plan:null,summary:{}}
+  ));
+  await import(new URL('pages/review/ui.js?results',root));
+  await new Promise(resolve=>setImmediate(resolve));
+  const panel=get('ai-review');
+  const diffs=[...panel.querySelectorAll('.diff')];
+  assert.equal(diffs.length,2);
+  for(const [index,diff] of diffs.entries()){
+    assert.ok(diff.textContent.startsWith('diff --git a/'+files[index]));
+    assert.ok(!diff.textContent.includes(files[1-index]));
+    assert.ok(diff.nextElementSibling.textContent.endsWith('更新 '+files[index]));
+  }
+  change.blocks.pop();
+  await get('load-project').onclick();
+  assert.match(panel.textContent,/件数が一致しません/);
+  assert.equal(panel.querySelector('input,button'),null);
+});
+
 test('blocked tasks show predecessor IDs and reanalysis removes stale approval controls',async t=>{
   const {root,data,report,get}=implementationPage(t);
   t.mock.method(globalThis,'fetch',async path=>Response.json(
