@@ -32,4 +32,12 @@ test('現在地と導入済み画面のリンクだけを表示する', async (t
     ['/projects#sample', '/tasks#sample'],
   );
   assert.ok(document.querySelector('select').disabled);
+  const button = document.querySelector('[aria-controls=app-guide]');
+  const guide = document.querySelector('#app-guide');
+  assert.equal(button.getAttribute('aria-expanded'), 'true');
+  assert.equal(guide.hidden, false);
+  button.click();
+  assert.equal(guide.hidden, true);
+  assert.equal(button.getAttribute('aria-expanded'), 'false');
+  assert.equal(document.querySelector('details'), null);
 });

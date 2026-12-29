@@ -36,8 +36,9 @@ function synchronize() {
   failure = '';
   // フォーカス復帰時、同じ登録情報なら入力中の内容を維持する。
   if (JSON.stringify(rendered) !== JSON.stringify(snapshot)) {
+    const refreshing = !!rendered;
     rendered = snapshot;
-    render(snapshot);
+    render(snapshot, refreshing);
   }
 }
 
@@ -63,7 +64,8 @@ async function run(fn) {
   busy = columns.inert = true;
   $('message').textContent = '';
   try {
-    if ((await verify(current, expected)) && current === revision) await fn(current, expected);
+    const latest = await verify(current, expected);
+    if (latest && current === revision) await fn(current, expected, latest);
   } catch (e) {
     if (current === revision) {
       failure = e.message;
@@ -106,6 +108,63 @@ function renderTrace({ records, links = [] }) {
     }),
   );
 }
+
+let setup;
+let setupVersion = 0;
+let setupKey;
+function settingsKey(project) {
+  return JSON.stringify([project?.id, project?.defaults ?? {}]);
+}
+
+async function configure(project) {
+  const key = settingsKey(project);
+  if (key === setupKey) return;
+  setupKey = key;
+  const version = ++setupVersion;
+  setup?.dispose();
+  setup = undefined;
+  $('setup').replaceChildren();
+  const hint = $('setup-hint');
+  if (!project) {
+    hint.textContent = '登録して切り替えると、仕様書・観点表・規約を設定できます。';
+    return;
+  }
+  hint.textContent = '資料を読み込み中…';
+  try {
+    const { mountSetup } = await import('./setup.js');
+    if (version !== setupVersion) return;
+    hint.textContent =
+      '既存の資料を選ぶか、新しい資料を作成してください。最後に「初期設定を保存」を押します。';
+    setup = mountSetup($('setup'), project, (operation) =>
+      run(async (current, expected, latest) => {
+        if (expected !== project.id || version !== setupVersion) return;
+        const fresh = latest.projects.find((p) => p.id === expected);
+        if (settingsKey(fresh) !== setupKey)
+          throw new Error('初期設定が変更されました。内容を確認してください。');
+        if (Array.from(editor.elements).some((el) => el.name && el.value !== el.defaultValue))
+          throw new Error('先に登録情報の変更を保存してください。');
+        const check = async () => !!(await verify(current, expected)) && current === revision;
+        const saved = await operation(check, (data) =>
+          postProject(data, expected, project.defaults, current),
+        );
+        if (saved && version === setupVersion) {
+          project = { ...project, defaults: saved };
+          setupKey = settingsKey(project);
+        }
+        changes?.postMessage('refresh');
+        resync();
+      }),
+    );
+  } catch {
+    if (version !== setupVersion) return;
+    hint.textContent =
+      '初期設定フォームを読み込めません。各画面で資料を作成し、詳細設定で指定できます。';
+  }
+}
+
+$('reload-defaults').onclick = () => {
+  if (confirm('下書きと未保存の選択を破棄して最新の設定を読み込みますか？')) location.reload();
+};
 
 function clearFolder() {
   editorVersion++;
@@ -205,6 +264,7 @@ $('select-git').onclick = (event) => {
 };
 
 function edit(project) {
+  $('defaults-conflict').hidden = true;
   clearFolder();
   active = project;
   $('heading').textContent = project ? '作業中のプロジェクト' : '新規登録';
@@ -212,13 +272,15 @@ function edit(project) {
   for (const key of ['name', 'directory', 'language', 'framework'])
     editor.elements.namedItem(key).value = project?.[key] ?? '';
   editor.elements.namedItem('defaults').value = JSON.stringify(project?.defaults ?? {}, null, 2);
+  for (const el of editor.elements) if (el.name) el.defaultValue = el.value;
+  configure(project);
   $('save').textContent = project ? '変更を保存' : '登録して切替';
   $('remove').hidden = $('trace').hidden = !project;
   $('cancel').hidden = !!project || !selected;
   renderTrace(project ?? { records: [] });
 }
 
-function render({ projects, activeProjectId }) {
+function render({ projects, activeProjectId }, refreshing) {
   selected = projects.find((p) => p.id === activeProjectId);
 
   $('hint').textContent = !projects.length
@@ -237,23 +299,57 @@ function render({ projects, activeProjectId }) {
       return item;
     }),
   );
+  // 自動再取得で下書きの基準を新しい設定に付け替えない。保存後の明示的な再描画は除く。
+  if (refreshing && active && active.id === selected?.id) {
+    const json = editor.elements.namedItem('defaults');
+    const changed = setupKey !== settingsKey(selected);
+    if (json.value !== json.defaultValue || (changed && setup?.hasDraft())) {
+      $('defaults-conflict').hidden = !changed;
+      return;
+    }
+  }
   edit(selected);
+}
+
+// 登録情報と初期設定で同じUTF-8上限を使う。更新時のID欄は両端の波括弧を除き、区切りのカンマを含める。
+export function projectBody(data) {
+  const body = JSON.stringify(data);
+  const encoder = new TextEncoder();
+  const extra =
+    data.action === 'update' && typeof data.id === 'string' && data.id
+      ? encoder.encode(JSON.stringify({ id: data.id })).length - 1
+      : 0;
+  if (encoder.encode(body).length > 16777216 + extra)
+    throw new Error(
+      '変更内容が16 MiB（16777216バイト、更新時の発行ID欄を除く）を超えています。入力を短くするか、項目を分けて保存してください。',
+    );
+  return body;
+}
+
+async function postProject(data, expected, baseline, current) {
+  const body = projectBody(data);
+  const query = new URLSearchParams({ expectedProjectId: expected });
+  if (data.action === 'update' && Object.hasOwn(data, 'defaults')) {
+    const bytes = new TextEncoder().encode(JSON.stringify(baseline ?? {}));
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    query.set(
+      'expectedDefaultsHash',
+      Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+    );
+    if (current !== revision) throw new Error('作業対象を再確認してください。');
+  }
+  return api('/api/projects?' + query, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body,
+  });
 }
 
 function submit(data) {
   return run(async (current, expected) => {
-    const body = JSON.stringify(data);
-    if (new TextEncoder().encode(body).length > 4096)
-      throw new Error(
-        '変更内容が4096バイトを超えています。入力を短くするか、項目を分けて保存してください。',
-      );
     let result;
     try {
-      result = await api('/api/projects?' + new URLSearchParams({ expectedProjectId: expected }), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-      });
+      result = await postProject(data, expected, active?.defaults, current);
     } finally {
       changes?.postMessage('refresh');
     }

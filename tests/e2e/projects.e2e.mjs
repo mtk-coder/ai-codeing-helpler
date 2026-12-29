@@ -205,7 +205,8 @@ test('4060バイトの既存登録を差分だけで編集し、送信前にUTF-
   data.defaults.rules[0] += 'x'.repeat(4060 - Buffer.byteLength(JSON.stringify(data)));
   for (const key of ['name', 'directory', 'language'])
     await page.locator('[name=' + key + ']').fill(data[key]);
-  await page.locator('textarea').fill(JSON.stringify(data.defaults));
+  await page.locator('#advanced summary').click();
+  await page.locator('[name=defaults]').fill(JSON.stringify(data.defaults));
   await save();
   await page.getByText('登録しました。', { exact: true }).waitFor();
   const id = await page.locator('#identity').textContent();
@@ -217,10 +218,22 @@ test('4060バイトの既存登録を差分だけで編集し、送信前にUTF-
   assert.deepEqual(JSON.parse(bodies[1]), { action: 'update', id, name: '新' });
   const size = Buffer.byteLength(JSON.stringify({ action: 'update', id, framework: 'あ' }));
   const value = 'あ' + 'x'.repeat(4096 - size);
-  await page.getByLabel('フレームワーク').fill(value + 'x');
+  // 画面から巨大な文字列を転送せず、ブラウザ内でUTF-8上限の1バイト超を生成。
+  await page.locator('[name=framework]').evaluate(
+    (input, size) => {
+      input.value = 'あ' + 'x'.repeat(16777217 - size);
+    },
+    Buffer.byteLength(JSON.stringify({ action: 'update', framework: 'あ' })),
+  );
   await save();
-  await page.getByText(/4096バイト/).waitFor();
+  await page
+    .locator('#message')
+    .filter({ hasText: /変更内容が16 MiB/ })
+    .waitFor();
   assert.equal(bodies.length, 2);
+  const unchanged = await (await request('/api/projects')).json();
+  assert.equal(unchanged.projects[0].framework, '');
+  assert.deepEqual(unchanged.projects[0].defaults, data.defaults);
   await page.getByLabel('フレームワーク').fill(value);
   await save();
   await page.getByText('保存しました。', { exact: true }).waitFor();

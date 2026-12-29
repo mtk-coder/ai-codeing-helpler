@@ -36,7 +36,7 @@ test('切替先の資料・設定を文字列として表示する', async (t) =
     Response.json(path === '/api/pages' ? ['/projects'] : { projects, activeProjectId: 'a' }),
   );
   await import(new URL('layouts/nav.js', root));
-  await import(new URL('pages/projects/ui.js', root));
+  const { projectBody } = await import(new URL('pages/projects/ui.js', root));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(document.querySelector('img'), null);
   assert.match(document.querySelector('#records').textContent, /完了/);
@@ -45,4 +45,21 @@ test('切替先の資料・設定を文字列として表示する', async (t) =
   document.querySelector('#add').click();
   assert.equal(document.querySelector('#trace').hidden, true);
   assert.equal(document.querySelector('textarea').value, '{}');
+
+  await t.test('作成時のUTF-8上限と同長更新のみを許可し、1バイト超では送信しない', () => {
+    const create = { action: 'create', name: '甲', directory: '/repo', defaults: { text: 'あ' } };
+    create.defaults.text += 'x'.repeat(16777216 - Buffer.byteLength(JSON.stringify(create)));
+    const id = 'PROJECT-00000000-0000-4000-8000-000000000001';
+    const update = { ...create, action: 'update', id, name: '乙' };
+    assert.equal(Buffer.byteLength(projectBody(create)), 16777216);
+    assert.equal(Buffer.byteLength(projectBody(update)), 16777216 + 52);
+    const short = { ...update, id: '短' };
+    assert.equal(
+      Buffer.byteLength(projectBody(short)),
+      16777216 + Buffer.byteLength(JSON.stringify({ id: '短' })) - 1,
+    );
+    for (const data of [create, update, short]) {
+      assert.throws(() => projectBody({ ...data, name: data.name + 'x' }), /16 MiB/);
+    }
+  });
 });

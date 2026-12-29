@@ -58,9 +58,15 @@ POST /api/projects/pick-folder は下記の認証・Origin・本文制限を適�
 
 - GET /api/pages は配信許可リストのうち HTML が存在する画面のパスを配列で返す。共通ナビはこの一覧にある画面のみ表示する。
 - GET /api/projects は `{activeProjectId,projects}` を返す。各項目は id、name、directory、language、framework、defaults、records。records は選択中のみ id、title、status、specIds を含む概要を返す。
-- POST /api/projects は action に create、update、switch、remove を指定し、更新後の一覧を返す。create は name と既存の絶対パス directory が必須。language、framework と初期設定 defaults は任意。defaults は例として `{"checklists":["一覧ID"],"rules":["規約ID"]}` のように保存する JSON オブジェクト。update は id と変更する項目、switch と remove は id を渡す。
+- POST /api/projects は action に create、update、switch、remove を指定し、更新後の一覧を返す。create は name と既存の絶対パス directory が必須。language、framework と初期設定 defaults は任意。defaults は例として `{"specIds":["仕様ID"],"checklistIds":{"implementation":"表ID","review":null},"ruleIds":["規約ID"]}` のように保存する JSON オブジェクト。update は id と変更する項目、switch と remove は id を渡す。
 - 管理画面の POST /api/projects は任意クエリ expectedProjectId に操作前の選択 ID（未選択は空文字）を指定する。保存ロック内で不一致なら409で拒否する。省略した既存クライアントは従来どおり動作する。
 - GET /api/related?projectId=対象プロジェクトID&id=対象ID は起点を含む上流・下流の records と意味付きの links を返す。specIds も仕様から対象への辺として探索する。別仕様の無関係な作業に広がらないよう探索途中で向きを反転しない。
+
+### 初期設定の競合検出
+
+フォームと詳細 JSON で defaults を更新するときは、POST /api/projects のクエリに expectedProjectId と `expectedDefaultsHash` を指定する。照合値の基準は編集開始時に読み込んだ対象案件の defaults 全体で、独自キーも含める。`JSON.stringify(defaults ?? {})` をキーの並べ替えや整形なしで UTF-8 に変換し、SHA-256 の小文字16進64桁を送る。欠落時と null は空オブジェクトとして扱う。照合値は本文のバイト数に含めない。
+
+保存ロック内で action が update のとき、本文の id に対応する現在の設定を同じ方法で直列化し、照合値が一致した場合だけ更新する。値の不一致、空値、不正形式、重複指定、update 以外への指定は409で拒否し、ほかの項目も変更しない。照合値を省略した既存クライアントは従来どおり更新できるため、同時編集の保護には照合値を指定する。
 
 ## 機能を追加するとき
 
@@ -78,7 +84,7 @@ POST /api/security は JSON 本文全体の UTF-8 受信バイト数が5 MiB（5
 
 ### プロジェクトと設計資料の更新
 
-プロジェクト画面では変更した項目だけを送る。UTF-8 の JSON 本文が4096バイトを超える場合は送信せず、項目を分けて保存するよう案内する。初期設定はオブジェクト全体で1項目として扱う。
+プロジェクト画面では変更した項目だけを送る。POST /api/projects の UTF-8 の JSON 本文は作成時16 MiB（16777216バイト）までで、作成時には発行ID欄を含めない。更新（`action: "update"`）だけは保存先と照合した案件IDの欄の実増分、すなわち `JSON.stringify({id})` の UTF-8 バイト数から1を引いた値を上限に加える。通常の PROJECT-UUID では52バイト増える。上限を超える場合は送信せず、項目を分けて保存するよう案内する。初期設定はオブジェクト全体で1項目として扱う。16 MiB の受信とフォーム配信には共通配信の更新（#58）が必要。旧サーバーの上限は4096バイト。[初期設定の操作と再試行](../screens/project-setup.md) を参照。
 
 POST /api/design は作成時 16 MiB までとし、更新時は発行済み ID などの増分を加算する。[用途別の受信上限](design.md)を参照。
 

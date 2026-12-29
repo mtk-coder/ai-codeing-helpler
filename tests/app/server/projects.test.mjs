@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -225,4 +226,43 @@ test('旧TESTとRUNの検索範囲を直接検索とHTTPで揃え、実行履歴
   assert.deepEqual(result.records.find((r) => r.id === row.id).specIds, ['SPEC-A']);
   assert.ok(result.links.some((l) => l.relation === 'executes'));
   assert.ok(!(await check('SPEC-B')).records.some((r) => r.id === row.id || r.id === 'RUN-R'));
+});
+
+test('初期設定の照合を省略した旧APIと、正しい照合値だけを許可する更新を区別する', async (t) => {
+  const { repo } = setup(t);
+  const { url, request } = await launch(t, repo);
+  const send = async (data, query = '', status = 200) => {
+    const r = await request('/api/projects' + query, {
+      method: 'POST',
+      headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    assert.equal(r.status, status);
+    return r.json();
+  };
+  const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const { activeProjectId: id } = await send({ action: 'create', name: '合成', directory: repo });
+  const q = '?expectedProjectId=' + id + '&expectedDefaultsHash=';
+  const original = { 既存: ['日本語'], nested: { value: 1 }, ruleIds: [] };
+  const update = { action: 'update', id, defaults: original };
+  await send(update, q + hash({}));
+  const h = hash(original);
+  for (const invalid of [
+    '',
+    h.slice(1),
+    h.toUpperCase(),
+    'g'.repeat(64),
+    h + '&expectedDefaultsHash=' + h,
+    hash({}),
+  ]) {
+    await send({ ...update, name: '変更不可', defaults: {} }, q + invalid, 409);
+  }
+  const {
+    projects: [p],
+  } = await (await request('/api/projects')).json();
+  assert.equal(p.name, '合成');
+  assert.deepEqual(p.defaults, original);
+  await send({ ...update, defaults: { next: 1 } }, q + h);
+  await send(update, q + h, 409);
+  await send(update);
 });

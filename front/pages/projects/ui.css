@@ -120,3 +120,52 @@ p {
     float: none;
   }
 }
+main summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding: 0.75rem 0;
+}
+#setup > div > details {
+  border-top: 1px solid var(--border);
+  padding-block: 0.4rem;
+}
+#setup form {
+  margin-top: 1rem;
+  padding: 1rem;
+  background: var(--surface);
+  border-radius: 0.5rem;
+}
+#setup label:has([type='checkbox']) {
+  display: flex;
+  gap: 0.6rem;
+  align-items: start;
+}
+#setup input[type='checkbox'] {
+  order: -1;
+  flex: none;
+  width: 1.2rem;
+  height: 1.2rem;
+}
+#setup select {
+  display: block;
+  width: 100%;
+  font: inherit;
+  padding: 0.4rem;
+}
+#setup fieldset,
+#setup input {
+  min-width: 0;
+  max-width: 100%;
+}
+#setup fieldset,
+#setup pre,
+#setup table {
+  overflow: auto;
+}
+#setup button {
+  margin: 0.3rem 0.3rem 0.3rem 0;
+}
+#advanced,
+#next {
+  margin-bottom: 0.8rem;
+}

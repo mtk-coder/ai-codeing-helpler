@@ -57,3 +57,16 @@
   outline: 2px solid #aae7d4;
   outline-offset: 2px;
 }
+
+#app-nav button[aria-controls='app-guide'] {
+  background: transparent;
+  border: 1px solid #637691;
+  border-radius: 0.5rem;
+  padding: 0.5rem;
+  font: inherit;
+  cursor: pointer;
+  color: #aae7d4;
+}
+#app-nav #app-guide {
+  width: 100%;
+}
