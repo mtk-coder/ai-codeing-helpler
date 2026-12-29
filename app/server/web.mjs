@@ -6,7 +6,7 @@ import { handle as projects } from './projects.mjs';
 import { attachments } from './attachments.mjs';
 import { parseJSON } from '../core/json.mjs';
 import { reviewState, reviewDiff, summary } from '../services/review/summary.mjs';
-import { apply } from '../services/review/apply.mjs';
+import { apply as applyStep } from '../services/review/apply.mjs';
 
 import {streamLimit,jsonLimit} from './request-size.mjs';
 
@@ -55,7 +55,7 @@ export function availablePages(exists=existsSync) {
 
 
 // serve の処理。自分の PC から接続するための URL を発行し、リクエストを待ち続ける。
-export function server(c,port,routes=handlers,applyChange=apply) {
+export function server(c,port,routes=handlers,apply=applyStep) {
   if(!Number.isInteger(port)||port<0||port>65535)throw new Error('ポート番号は 0〜65535 の整数で指定してください。');
   const token=randomBytes(32).toString('hex');
   const host='127.0.0.1';
@@ -124,9 +124,7 @@ export function server(c,port,routes=handlers,applyChange=apply) {
 
         const allowed=jsonLimit(c,path,body,n);
         if(n>allowed)return tooLarge(allowed);
-        if(applying){
-          const {id,hash,approved}=body??{};
-          if(approved!==true||typeof id!=='string'||typeof hash!=='string')return json(400,{error:'明示的な承認が必要です。'});
+        if(applying && body?.approved===true && typeof body.id==='string' && typeof body.hash==='string'){
           // 表示時の選択情報は一組で渡す。送信時点の値で補完しない。
           const {activeProjectId,gitRoot,selectionRevision}=body;
           if(['activeProjectId','gitRoot','selectionRevision'].some(key=>Object.hasOwn(body,key))&&(
@@ -134,7 +132,11 @@ export function server(c,port,routes=handlers,applyChange=apply) {
             typeof gitRoot!=='string'||!gitRoot.trim()||
             !Number.isSafeInteger(selectionRevision)||selectionRevision<0
           ))return json(409,{error:'作業対象を再確認してください。'});
-          return json(200,{applied:applyChange(c,id,hash,body)});
+        }
+        if(applying){
+          const {id,hash,approved}=body??{};
+          if(approved!==true||typeof id!=='string'||typeof hash!=='string')return json(400,{error:'明示的な承認が必要です。'});
+          return json(200,{applied:apply(c,id,hash,body)});
         }
       }
       if(handle&&(method==='GET'||method==='POST')){

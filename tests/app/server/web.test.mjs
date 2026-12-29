@@ -281,6 +281,12 @@ test('適用は検証後に照合用の本文を第4引数として渡す', asyn
     assert.equal((await send({ ...displayed, ...invalid })).status, 409);
   }
   assert.equal(args, undefined);
+  assert.equal(
+    (await send({ ...displayed, activeProjectId: null, selectionRevision: 0 })).status,
+    200,
+  );
+  assert.equal(args[3].selectionRevision, 0);
+  assert.equal((await send({ ...displayed, approved: false, selectionRevision: -1 })).status, 400);
   assert.equal((await send(displayed)).status, 200);
   assert.deepEqual(args, [c, body.id, body.hash, displayed]);
 });
