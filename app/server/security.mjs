@@ -4,14 +4,19 @@ import { existsSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { digest } from '../core/patch.mjs';
 
-// 入力復元用。本文は返さず、承認・仕様・検査条件を含む案の変更も区別する。
+// 復元と保存に同じ版を使う。本文は返さず、承認・仕様・検査条件の変更も区別する。
+function changeVersion(row) {
+  if (typeof row.digest !== 'string' || !/^[a-f0-9]{64}$/.test(row.digest)) return;
+  if (typeof row.patch === 'string' && digest(row.patch) !== row.digest) return;
+  return digest(JSON.stringify(row));
+}
+
 function changeVersions(records) {
   const versions = {};
   for (const row of records) {
     if (!row.id.startsWith('CHANGE-') || !inspectable(row)) continue;
-    if (typeof row.digest !== 'string' || !/^[a-f0-9]{64}$/.test(row.digest)) continue;
-    if (typeof row.patch === 'string' && digest(row.patch) !== row.digest) continue;
-    versions[row.id] = digest(JSON.stringify(row));
+    const version = changeVersion(row);
+    if (version) versions[row.id] = version;
   }
   return versions;
 }
@@ -73,6 +78,12 @@ function update(project, body, { createId, upsertRecord, linkRecords }) {
   if (change.status === 'superseded')
     throw new Error('再提案前の変更案は検査できません。最新の変更案を選択してください。');
   if (!inspectable(change)) throw new Error('検査できない変更案です。状態を確認してください。');
+  if (
+    Object.hasOwn(body, 'expectedChangeVersion') &&
+    (typeof body.expectedChangeVersion !== 'string' ||
+      body.expectedChangeVersion !== changeVersion(change))
+  )
+    throw new Error('変更案の版が一致しません。最新の変更案を確認して再検査してください。');
   const findings = inspectBlocks(body.blocks, table.items);
   const result = {
     id: createId('SEC'),

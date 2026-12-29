@@ -45,7 +45,9 @@ function availability() {
       ? '表の変更を保存してから検査してください。'
       : !target.value
         ? '対象の変更案を選択してください。'
-        : '';
+        : !state.changeVersions?.[target.value]
+          ? '変更案の版を確認できません。最新の変更案を選択してください。'
+          : '';
   byId('condition').textContent = reason;
   byId('inspect').disabled = !!reason;
   byId('save').disabled = !items.length || !byId('name').value.trim() || (!!row && !dirty);
@@ -229,6 +231,16 @@ async function checkProject(version, id) {
   return project;
 }
 
+function matchesDraft(data) {
+  const row = data.tables.find((item) => item.id === draft.table.id);
+  return (
+    draft.projectId === data.projectId &&
+    data.changeVersions?.[draft.changeId] === draft.version &&
+    row?.name === draft.table.name &&
+    JSON.stringify(row.items) === JSON.stringify(draft.table.items)
+  );
+}
+
 async function refresh(body) {
   if (busy || suspended || (body && !state)) return;
   const version = ++revision;
@@ -242,6 +254,22 @@ async function refresh(body) {
     let tableId = table.value;
     if (body?.action === 'inspect') resetBlocks();
     if (!(await checkProject(version, id)) || !current(version, id)) return;
+    if (body?.action === 'inspect') {
+      const latest = await api(endpoint, { cache: 'no-store' });
+      if (!current(version, id)) return;
+      if (latest.projectId !== id) return mismatch();
+      if (
+        !body.expectedChangeVersion ||
+        latest.changeVersions?.[body.changeId] !== body.expectedChangeVersion
+      ) {
+        clear();
+        message.textContent =
+          '変更案の版が変わったか、確認できません。再読み込みして最新の変更案を確認してください。';
+        byId('retry').hidden = false;
+        message.focus();
+        return;
+      }
+    }
     if (body) {
       const result = await api(endpoint, {
         method: 'POST',
@@ -251,26 +279,27 @@ async function refresh(body) {
       if (!current(version, id)) return;
       if (body.action === 'create') tableId = result.id;
     }
-    const data = await api(endpoint, { cache: 'no-store' });
+    let data = await api(endpoint, { cache: 'no-store' });
     if (!current(version, id)) return;
     if (data.projectId !== id) return mismatch();
     const project = await checkProject(version, id);
     if (!project || !current(version, id)) return;
-    if (draft) {
-      const row = data.tables.find((item) => item.id === draft.table.id);
-      if (
-        draft.projectId === id &&
-        data.changeVersions?.[draft.changeId] === draft.version &&
-        row?.name === draft.table.name &&
-        JSON.stringify(row.items) === JSON.stringify(draft.table.items)
-      ) {
-        tableId = row.id;
+    // /api/projects には案の版がない。保留されていた最初の応答だけでは復元しない。
+    if (draft && matchesDraft(data)) {
+      data = await api(endpoint, { cache: 'no-store' });
+      if (!current(version, id)) return;
+      if (data.projectId !== id) return mismatch();
+      if (matchesDraft(data)) {
+        tableId = draft.table.id;
         changeId = draft.changeId;
         blocks.replaceChildren(...draft.blocks);
         numberBlocks();
       }
-      draft = undefined;
     }
+    draft = undefined;
+    // 表の保存などで版を再取得した際も、旧版の入力を新版に引き継がない。
+    if (state && changeId && state.changeVersions?.[changeId] !== data.changeVersions?.[changeId])
+      changeId = '';
     state = data;
     byId('project').textContent = project.name + ' ／ ' + project.id;
     table.replaceChildren(option('', '＋ 新しい観点表'));
@@ -376,6 +405,7 @@ byId('inspect').onclick = () => {
     action: 'inspect',
     tableId: table.value,
     expectedItems: selected().items,
+    expectedChangeVersion: state.changeVersions?.[target.value],
     changeId: target.value,
     blocks: input,
   });

@@ -49,6 +49,24 @@ test('入力復元用の版は変更案の本文を返さず、同じ ID でも�
   assert.deepEqual((await get()).changeVersions, {});
 });
 
+test('表示後に同一 ID の変更案が変わると履歴・関連を変更せず最新の版だけ保存する', async () => {
+  const { get, post, project } = setup();
+  const { id: tableId } = await post(create);
+  const version = (await get()).changeVersions[change.id];
+  await post({ ...inspect, tableId, expectedChangeVersion: version });
+  project.records[0] = { ...change, digest: 'b'.repeat(64) };
+  const before = structuredClone(project);
+  for (const expectedChangeVersion of [version, null, '', false]) {
+    await assert.rejects(post({ ...inspect, tableId, expectedChangeVersion }), /版が一致しません/);
+    assert.deepEqual(project, before);
+  }
+  const updated = (await get()).changeVersions[change.id];
+  const result = await post({ ...inspect, tableId, expectedChangeVersion: updated });
+  assert.equal(result.changeDigest, project.records[0].digest);
+  assert.equal(project.security.results.length, 2);
+  assert.doesNotMatch(JSON.stringify(project), /expectedChangeVersion|fake-marker|saveUser/);
+});
+
 test('同じ表の項目が変わったら検査履歴と関連を変更せず、再確認後だけ保存する', async () => {
   const { post, project } = setup();
   const { id: tableId, items } = await post(create);

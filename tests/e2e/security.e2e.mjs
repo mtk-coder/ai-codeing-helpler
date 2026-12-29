@@ -146,30 +146,29 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
   const tableId = await field('table').inputValue();
   const before = await (await request('/api/security')).json();
   const changed = Promise.withResolvers();
-  await page.route(
-    '**/api/security',
-    async (route) => {
-      const response = await request('/api/security', {
-        method: 'POST',
-        headers: { Origin: url.origin, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          projectId: before.projectId,
-          action: 'update',
-          tableId,
-          name: '設定の点検',
-          items: ['permission'],
-        }),
-      });
-      changed.resolve(response.status);
-      await route.continue();
-    },
-    { times: 1 },
-  );
+  const editBeforeSave = async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await request('/api/security', {
+      method: 'POST',
+      headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId: before.projectId,
+        action: 'update',
+        tableId,
+        name: '設定の点検',
+        items: ['permission'],
+      }),
+    });
+    changed.resolve(response.status);
+    await route.continue();
+  };
+  await page.route('**/api/security', editBeforeSave);
   await page.locator('.path').fill('log.js');
   await page.locator('textarea').fill('console.log({token:"' + marker + '"});');
   await field('inspect').click();
   await page.getByText(/確認項目と変更案を確認して再検査/).waitFor();
   assert.equal(await changed.promise, 200);
+  await page.unroute('**/api/security', editBeforeSave);
   const after = await (await request('/api/security')).json();
   assert.deepEqual(
     after.results.map((r) => r.id),
@@ -187,6 +186,7 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
   await page.getByText(/再確認不要.*候補 1 件/).waitFor();
   assert.equal(inspections, 3);
   assert.equal(await page.locator('details').count(), 2);
+  await verifyChangeRace(page, c, marker, tableId, () => inspections);
   // 同じ ID の案の内容変更、表の項目変更、照合失敗のいずれでも復元しない。
   for (const reason of ['change', 'table', 'error']) {
     await field('table').selectOption(tableId);
@@ -214,7 +214,7 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
     await field('workspace').waitFor();
     assert.equal(await page.locator('textarea').inputValue(), '');
     assert.equal(await page.locator('.path').inputValue(), '');
-    assert.equal(inspections, 3);
+    assert.equal(inspections, 4);
   }
   await field('table').selectOption(tableId);
   await field('remove').click();
@@ -287,8 +287,73 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
   await page.getByText('検査履歴はありません。').waitFor();
   if (integrated) await verifyNavigation(page, url, marker);
   assert.equal(leaked, false);
-  assert.equal(inspections, 3);
+  assert.equal(inspections, 4);
 });
+
+async function verifyChangeRace(page, c, marker, tableId, count) {
+  const file = join(c.dir, 'projects.json');
+  const field = (id) => page.locator('#' + id);
+  const contents = () => readFileSync(file);
+  for (const phase of ['restore', 'before', 'saving']) {
+    await field('table').selectOption(tableId);
+    await field('target').selectOption('CHANGE-demo');
+    await page.locator('.path').fill('sample.js');
+    await page.locator('textarea').fill(marker);
+    let snapshot;
+    const changeVersion = (digit) => {
+      updateProjects(c, (db) => {
+        db.projects[1].records.find((row) => row.id === 'CHANGE-demo').digest = digit.repeat(64);
+      });
+      snapshot = contents();
+    };
+    if (phase === 'restore') {
+      const session = await page.context().newCDPSession(page);
+      await session.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+      const blank = await page.context().newPage();
+      await blank.bringToFront();
+      await page.route(
+        '**/api/security',
+        async (route) => {
+          const response = await route.fetch();
+          changeVersion('c');
+          await route.fulfill({ response });
+        },
+        { times: 1 },
+      );
+      const received = page.waitForResponse((response) => response.url().endsWith('/api/security'));
+      await page.bringToFront();
+      await received;
+      await field('workspace').waitFor();
+      await blank.close();
+      await session.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+      await session.detach();
+    } else if (phase === 'before') {
+      changeVersion('d');
+      await field('inspect').click();
+      await page.getByText(/変更案の版が変わった/).waitFor();
+      await field('retry').click();
+    } else {
+      const race = async (route) => {
+        if (route.request().method() === 'POST') changeVersion('e');
+        await route.continue();
+      };
+      await page.route('**/api/security', race);
+      const response = page.waitForResponse(
+        (r) => r.request().method() === 'POST' && r.url().endsWith('/api/security'),
+      );
+      await field('inspect').click();
+      assert.equal((await response).status(), 409);
+      await page.unroute('**/api/security', race);
+      await field('retry').click();
+    }
+    await field('workspace').waitFor();
+    assert.ok(snapshot && contents().equals(snapshot));
+    assert.equal(await page.locator('details').count(), 2);
+    assert.equal(count(), phase === 'saving' ? 4 : 3);
+    assert.ok(!(await page.locator('textarea').inputValue()));
+    assert.equal(await page.locator('.path').inputValue(), '');
+  }
+}
 
 async function verifyNavigation(page, url, marker) {
   const nav = page.locator('#app-project');

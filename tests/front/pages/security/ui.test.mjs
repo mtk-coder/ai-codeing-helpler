@@ -101,17 +101,18 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
   id('inspect').click();
   assert.equal(document.querySelector('textarea').value, '');
   await tick();
-  assert.equal(requests.length, 5);
+  assert.equal(requests.length, 6);
   for (const { path, options } of requests) {
     assert.ok(['/api/projects', '/api/security'].includes(path));
     assert.equal(options.headers.Authorization, 'Bearer fixture-auth');
     if (!options.body) assert.equal(options.cache, 'no-store');
   }
-  assert.deepEqual(JSON.parse(requests[4].options.body), {
+  assert.deepEqual(JSON.parse(requests[5].options.body), {
     projectId: 'A',
     action: 'inspect',
     tableId: 'T',
     expectedItems: ['permission'],
+    expectedChangeVersion: 'a'.repeat(64),
     changeId: 'CHANGE-1',
     blocks: [{ path: 'sample.js', startLine: 1, code: marker }],
   });
@@ -254,5 +255,8 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
   publish('ready');
   await tick();
   assert.equal(document.querySelector('textarea').value, '');
+  enterDraft();
+  assert.equal(id('inspect').disabled, true);
+  id('inspect').click();
   assert.equal(requests.filter((r) => r.options.body).length, 1);
 });
