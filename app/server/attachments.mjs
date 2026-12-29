@@ -41,16 +41,19 @@ async function preview(name, bytes) {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
       if (!text.includes('\0')) return { text };
     } catch {
-      
+      /* UTF-8の復号失敗も同じ入力エラーにする。 */
     }
     throw new Error('UTF-8 の Markdown を指定してください。');
   }
   try {
     return { sheets: await workbook(bytes) };
   } catch (e) {
-    throw new Error(e.message.startsWith('Excel') ? e.message : 'Excel の形式または展開量を確認してください。', {
-      cause: e,
-    });
+    throw new Error(
+      e.message.startsWith('Excel') ? e.message : 'Excel の形式または展開量を確認してください。',
+      {
+        cause: e,
+      },
+    );
   }
 }
 
@@ -77,7 +80,10 @@ export async function attachments(c, url, bytes) {
   function verify() {
     const db = readProjects(c);
     const project = db.projects.find((p) => p.id === projectId);
-    requireValid(project && db.activeProjectId === projectId, '作業中のプロジェクトを再確認してください。');
+    requireValid(
+      project && db.activeProjectId === projectId,
+      '作業中のプロジェクトを再確認してください。',
+    );
     const owners =
       kind === 'spec'
         ? project.documents

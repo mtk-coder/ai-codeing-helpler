@@ -118,7 +118,7 @@ test(
 for (const guarded of [false, true])
   test(
     (guarded ? '期待対象あり' : '旧API') +
-      'で同長の日本語本文を更新し、作成4096・更新4224バイトの境界を守る',
+      'で同長の日本語本文を更新し、16 MiBの境界を守る',
     integration,
     async (t) => {
       const { projectId, send, list } = await api(t);
@@ -138,7 +138,7 @@ for (const guarded of [false, true])
       assert.equal(bytes(update), 4100);
       assert.equal((await post(update)).content, update.content);
       assert.equal(await readContent(), update.content);
-      const max = await post(fill(create, 4096));
+      const max = await post(fill(create, 64000));
       await post({
         action: 'update',
         id: max.id,
@@ -146,13 +146,13 @@ for (const guarded of [false, true])
         content: max.content,
         sourceIds: max.sourceIds,
       });
-      const limit = fill(update, 4224);
+      const limit = fill(update, 65536);
       assert.equal((await post(limit)).content, limit.content);
       assert.equal(await readContent(), limit.content);
       const before = await list();
-      await post(fill(create, 4097), 413);
+      await post(fill(create, 16777217), 413);
       assert.deepEqual(await list(), before);
-      await post(fill(update, 4225), 413);
+      await post(fill(update, 16777217), 413);
       assert.deepEqual(await list(), before);
     },
   );
@@ -168,9 +168,7 @@ test('共通登録簿から計画を再読込し、仕様と工程を双方向�
   );
   const post = (body) => handle({ c, method: 'POST', url, body: { projectId: 'p', ...body } });
   const create = { action: 'create', title: '保存', content: '必須' };
-  const before = readProjects(c);
-  assert.throws(() => post({ ...create, type: 'SPEC', content: 'あ'.repeat(1400) }), /4224/);
-  assert.deepEqual(readProjects(c), before);
+
   const spec = post({ ...create, type: 'SPEC' });
   const design = post({ ...create, type: 'DESIGN', sourceIds: [spec.id] });
   assert.throws(

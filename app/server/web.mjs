@@ -60,7 +60,7 @@ function availablePages() {
 
 
 // serve の処理。自分の PC から接続するための URL を発行し、リクエストを待ち続ける。
-export function server(c,port,routes=handlers) {
+export function server(c,port,routes=handlers,applyChange=apply) {
   if(!Number.isInteger(port)||port<0||port>65535)throw new Error('ポート番号は 0〜65535 の整数で指定してください。');
   const token=randomBytes(32).toString('hex');
   const host='127.0.0.1';
@@ -74,9 +74,12 @@ export function server(c,port,routes=handlers) {
     const json=(status,data)=>send(status,'application/json; charset=utf-8',JSON.stringify(data));
     if(req.headers.host!==host+':'+srv.address().port || req.headers['sec-fetch-site']==='cross-site')return json(403,{error:'許可されていない接続です。'});
     try {
-      if(req.method==='GET' && pages.has(req.url)&&!existsSync(new URL(pages.get(req.url)[0],front)))return json(404,{error:'見つかりません。'});
-      if(req.method==='GET' && pages.has(req.url)&&existsSync(new URL(pages.get(req.url)[0],front))){
-        const [file,type]=pages.get(req.url);
+      // URLの正規化で未登録の経路を公開しない。クエリはHTML画面だけで許可。
+      const pathname=req.url.split('?',1)[0];
+      const page=pages.get(pathname);
+      if(req.method==='GET' && page && (page[1]==='text/html'||pathname===req.url)){
+        const [file,type]=page;
+        if(!existsSync(new URL(file,front)))return json(404,{error:'見つかりません。'});
         return send(200,type+'; charset=utf-8',readFileSync(new URL(file,front)));
       }
       // 各 API では、URL の # 以降から client.js が取得したトークンを確認する。
@@ -118,7 +121,7 @@ export function server(c,port,routes=handlers) {
         } catch {
           return json(400,{error:'JSONの形式が不正です。'});
         }
-        
+
         if(n>MAX_BODY && (
           (path==='/api/security' && body?.action!=='inspect') ||
           (path==='/api/ai-rules' && !(['RULE','TEMPLATE'].includes(body?.kind)&&['create','update'].includes(body?.action)))
@@ -126,7 +129,7 @@ export function server(c,port,routes=handlers) {
         if(applying){
           const {id,hash,approved}=body;
           if(approved!==true||typeof id!=='string'||typeof hash!=='string')return json(400,{error:'明示的な承認が必要です。'});
-          return json(200,{applied:apply(c,id,hash,body)});
+          return json(200,{applied:applyChange(c,id,hash,body)});
         }
       }
       if(handle&&(method==='GET'||method==='POST')){

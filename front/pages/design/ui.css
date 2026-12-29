@@ -117,3 +117,23 @@ main input {
     padding: 6px;
   }
 }
+
+#attachments,
+#markdown {
+  overflow: auto;
+  max-height: 32rem;
+}
+#attachments td {
+  border: 1px solid var(--border);
+  padding: 5px;
+  white-space: pre;
+}
+#attachments button {
+  margin: 4px;
+}
+#preview {
+  margin: 12px 0;
+}
+#preview summary {
+  cursor: pointer;
+}

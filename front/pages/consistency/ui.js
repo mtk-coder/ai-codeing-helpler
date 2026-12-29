@@ -188,7 +188,7 @@ function errorText(error) {
   if (error.status === 403 || !location.hash)
     return '認証できません。サーバーが表示した URL を末尾まで含めて開いてください。';
   if (error.status === 413)
-    return '送信上限は4096バイトです。抜粋を短くするか比較を分けてください。';
+    return '送信上限は16 MiBです。抜粋を短くするか比較を分けてください。';
   if (error.status === 409)
     return '資料や指定行を確認できません。行番号を見直すか資料を再取得してください。';
   return '読み込めませんでした。接続を確認して再試行してください。';

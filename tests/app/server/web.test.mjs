@@ -68,7 +68,12 @@ test('非同期APIの応答と個別の本文上限', async (t) => {
     'implementation/other',
     'apply',
   ]) {
-    const max = ['apply', 'tasks', 'implementation/other'].includes(path) ? 4096 : 2 * 1024 * 1024;
+    const max =
+      path === 'tasks'
+        ? 16777216
+        : ['apply', 'implementation/other'].includes(path)
+          ? 4096
+          : 2 * 1024 * 1024;
     assert.equal((await post(path, max)).status, path === 'apply' ? 400 : 200);
     assert.equal((await post(path, max + 1)).status, 413);
   }
@@ -169,70 +174,55 @@ test('セキュリティ検査だけJSON本文を5 MiBまで受け付ける', as
   }
 });
 
-import { updateProjects } from '../../../app/storage/projects.mjs';
-test('設計の既存資料の更新だけ4224バイトまで許可する', async (t) => {
-  const { repo, aux } = setup(t);
-  const c = { root: repo, dir: aux };
-  updateProjects(c, (db) =>
-    db.projects.push({
-      id: 'p',
-      records: [],
-      links: [],
-      documents: [{ id: 'SPEC-' + 'a'.repeat(36) }],
-    }),
-  );
-  let base;
+import { existsSync } from 'node:fs';
+test('登録画面だけクエリ付きで開き、専用JSは導入時だけ公開する', async (t) => {
+  const { repo } = setup(t);
+  const { url } = await launch(t, repo);
+  const get = (path) => fetch(new URL(path, url));
+  const res = await get('/inspection?taskId=TASK-A&purpose=test');
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), await (await get('/inspection')).text());
+  for (const path of [
+    '/api/inspection?taskId=A',
+    '/unregistered?purpose=test',
+    '/shared/nav.js?test',
+    '/static/pages/projects/unknown.js',
+  ])
+    assert.equal((await get(path)).status, 403);
+  for (const file of ['setup.js', 'git-selection.js']) {
+    const response = await get('/static/pages/projects/' + file);
+    const installed = existsSync(new URL('../../../front/pages/projects/' + file, import.meta.url));
+    assert.equal(response.status, installed ? 200 : 404);
+    if (installed) assert.match(response.headers.get('content-type'), /javascript/);
+  }
+});
+test('適用は検証後に照合用の本文を第4引数として渡す', async (t) => {
+  let base, args;
   t.mock.method(console, 'log', (line) => {
     base = new URL(line.split('Dashboard: ')[1]);
   });
-  const srv = server(c, 0, new Map([['design', () => ({ ok: true })]]));
+  const c = {};
+  const srv = server(c, 0, new Map(), (...values) => {
+    args = values;
+    return true;
+  });
   t.after(() => srv.close());
   await once(srv, 'listening');
-  const post = (data, size, query = '') => {
-    const raw = JSON.stringify(data);
-    const bytes = Buffer.byteLength(raw);
-    return fetch(new URL('/api/design' + query, base), {
+  const send = (body) =>
+    fetch(new URL('/api/apply', base), {
       method: 'POST',
       headers: {
         Authorization: 'Bearer ' + base.hash.slice(1),
         Origin: base.origin,
         'Content-Type': 'application/json',
       },
-      body: raw + ' '.repeat(size - bytes),
+      body: JSON.stringify(body),
     });
-  };
-  const input = {
-    projectId: 'p',
-    action: 'update',
-    id: 'SPEC-' + 'a'.repeat(36),
-    content: 'あ'.repeat(1320),
-  };
-  const create = {
-    projectId: 'p',
-    action: 'create',
-    type: 'SPEC',
-    title: '仕様',
-    content: input.content,
-  };
-  assert.equal((await post(create, 4077)).status, 200);
-  assert.equal((await post(input, 4100)).status, 200);
-  for (const [data, limit] of [
-    [create, 4096],
-    [input, 4224],
-  ]) {
-    assert.equal((await post(data, limit, '?expectedProjectId=p')).status, 200);
-    assert.equal((await post(data, limit + 1, '?expectedProjectId=p')).status, 413);
-  }
-  for (const size of [4223, 4224, 4225])
-    assert.equal((await post(input, size)).status, size > 4224 ? 413 : 200);
-  for (const data of [
-    create,
-    ...['create', 'delete', 'plan'].map((action) => ({ ...input, action })),
-    { ...input, id: '' },
-    { ...input, id: 'SPEC-other' },
-    { ...input, projectId: 'q' },
-  ]) {
-    assert.equal((await post(data, 4096)).status, 200);
-    assert.equal((await post(data, 4097)).status, 413);
-  }
+  const body = { id: 'step', hash: 'hash', approved: true, expectedProjectId: 'project' };
+  assert.equal((await send({ ...body, approved: false })).status, 400);
+  assert.equal((await send({ ...body, id: 42 })).status, 400);
+  assert.equal((await send({ ...body, hash: 'a'.repeat(4096) })).status, 413);
+  assert.equal(args, undefined);
+  assert.equal((await send(body)).status, 200);
+  assert.deepEqual(args, [c, body.id, body.hash, body]);
 });
