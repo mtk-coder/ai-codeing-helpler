@@ -109,6 +109,67 @@ async function prepared(t) {
   return ui;
 }
 
+for (const changeProject of [false, true]) {
+  test(
+    '記録後の履歴照合中に復帰し、' +
+      (changeProject ? '別対象なら停止する' : '同じ対象なら履歴だけ再取得する'),
+    async (t) => {
+      const { window, $, posts, nav } = await prepared(t);
+      const fetch = window.fetch;
+      const delayed = Promise.withResolvers();
+      let reads = 0;
+      let hold = false;
+      window.fetch = (path, options) => {
+        if (path.includes('/instructions?')) {
+          reads++;
+          hold = reads === 1;
+          return Response.json({
+            projectId: 'P',
+            instructions: [
+              {
+                id: 'I',
+                ai: 'Codex',
+                createdAt: '2026-12-29T00:00:00Z',
+                instruction: hold ? '遅延した履歴' : '確認本文',
+              },
+            ],
+          });
+        }
+        if (path === '/api/projects' && hold) {
+          hold = false;
+          return delayed.promise;
+        }
+        if (path === '/api/projects' && changeProject && reads)
+          return Response.json({ activeProjectId: 'B' });
+        return fetch(path, options);
+      };
+      $('record').click();
+      await setImmediate();
+      assert.match($('history').textContent, /読込中/);
+      window.dispatchEvent(new window.Event('blur'));
+      if (changeProject) nav.activeProjectId = 'B';
+      window.dispatchEvent(new window.Event('focus'));
+      await setImmediate();
+      assert.equal(reads, changeProject ? 1 : 2);
+      delayed.resolve(Response.json({ activeProjectId: 'P' }));
+      await setImmediate();
+      assert.equal(posts.filter((p) => p.action === 'record').length, 1);
+      if (changeProject) {
+        assert.ok($('workspace').hidden);
+        assert.equal($('notice').textContent, '');
+        assert.equal($('history').textContent, '');
+      } else {
+        assert.equal($('history').querySelectorAll('details').length, 1);
+        assert.equal($('history').querySelector('textarea').value, '確認本文');
+        assert.equal($('notice').textContent, '指示を記録しました。');
+        window.dispatchEvent(new window.Event('focus'));
+        await setImmediate();
+        assert.equal(reads, 2);
+      }
+    },
+  );
+}
+
 test('ナビ未確認の間は操作できない', async (t) => {
   const { $, copies } = await setup(t, 'loading');
   assert.ok($('workspace').hidden);

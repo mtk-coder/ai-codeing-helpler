@@ -13,7 +13,7 @@ test('AI指示を狭幅で編集・確認・記録し、タスクやプロジェ
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
-  await setupAiNavigation(page);
+  const standalone = await setupAiNavigation(page);
   page.setDefaultTimeout(7000);
   const $ = (id) => page.locator('#' + id);
   const leaks = [];
@@ -113,13 +113,19 @@ test('AI指示を狭幅で編集・確認・記録し、タスクやプロジェ
   await $('title').fill('別の対象には保存しない');
   await $('text').fill('本文');
   await $('save').click();
-  await $('state')
-    .getByText(/作業対象/)
-    .waitFor();
-  assert.equal(await $('workspace').isVisible(), false);
-  assert.deepEqual((await (await request('/api/ai-rules')).json()).templates, []);
-  await page.reload();
+  if (standalone) {
+    await $('state')
+      .getByText(/作業対象が変わりました/)
+      .waitFor();
+    assert.equal(await $('workspace').isVisible(), false);
+    await page.reload();
+  }
   await $('project').getByText('別の作業先').waitFor();
+  if (!standalone) assert.equal(await $('app-project').inputValue(), 'PROJECT-B');
+  const active = await (await request('/api/ai-rules')).json();
+  assert.equal(active.projectId, 'PROJECT-B');
+  assert.deepEqual(active.templates, []);
+  assert.deepEqual(active.rules, []);
   assert.equal(await $('title').inputValue(), '');
   assert.deepEqual(leaks, []);
 });
@@ -182,10 +188,51 @@ test('別タブのプロジェクト切替とコピー直前の通信失敗で�
     .getByText(/再確認しました/)
     .waitFor();
   assert.equal(await page.evaluate(() => globalThis.navigator.clipboard.readText()), '変更前');
+  // 記録後、履歴GETに続く照合だけを止めて同じ対象へ復帰する。
+  const release = Promise.withResolvers();
+  const held = Promise.withResolvers();
+  let records = 0;
+  page.on('request', (req) => {
+    if (
+      req.method() === 'POST' &&
+      req.url().endsWith('/api/ai-rules/instructions') &&
+      req.postDataJSON().action === 'record'
+    )
+      records++;
+  });
+  await page.route(
+    '**/api/ai-rules/instructions?taskId=*',
+    async (route) => {
+      await page.route(
+        '**/api/projects',
+        async (check) => {
+          const response = await check.fetch();
+          held.resolve();
+          await release.promise;
+          await check.fulfill({ response });
+        },
+        { times: 1 },
+      );
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await $('record').click();
   await $('notice')
     .getByText(/記録しました/)
     .waitFor();
+  await held.promise;
+  await other.bringToFront();
+  await page.bringToFront();
+  await resume();
+  await page.waitForFunction(() => !globalThis.document.getElementById('workspace').inert);
+  release.resolve();
+  await page.locator('#history summary').waitFor();
+  await page.waitForLoadState('networkidle');
+  assert.equal(records, 1);
+  assert.equal(await page.locator('#history summary').count(), 1);
+  assert.match(await page.locator('#history textarea').inputValue(), /Aだけの指示/);
+  assert.match(await $('notice').textContent(), /記録しました/);
   await $('generate').click();
   await $('feedback').getByText(/Codex/).waitFor();
   await $('copy').click();

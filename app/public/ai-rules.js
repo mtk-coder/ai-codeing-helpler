@@ -6,6 +6,8 @@ let api;
 let data;
 let draft;
 let historyVersion = 0;
+let historyPending = false;
+let recordedTask;
 const nav = $('app-nav').dataset;
 let revision = 0;
 let stopped = false;
@@ -44,6 +46,7 @@ if (CSSStyleSheet?.prototype.replaceSync) {
 }
 
 function invalidate() {
+  recordedTask = null;
   draft = null;
   copied = null;
   instruction = '';
@@ -144,14 +147,15 @@ function edit() {
 
 async function history() {
   const version = ++historyVersion;
+  const generation = revision;
   const taskId = $('task').value;
+  historyPending = Boolean(taskId);
   const list = $('history');
   list.textContent = taskId ? '履歴を読込中…' : '先にタスクを登録してください。';
   if (!taskId) return;
   try {
     const result = await api(base + log + '?taskId=' + encodeURIComponent(taskId));
     if (version !== historyVersion) return;
-    const generation = revision;
     if (!(await verify(generation)) || generation !== revision || version !== historyVersion)
       return;
     if (result.projectId !== data.projectId) return mismatch();
@@ -174,6 +178,8 @@ async function history() {
       );
   } catch (error) {
     if (version === historyVersion) report(error, 'history');
+  } finally {
+    if (version === historyVersion) historyPending = false;
   }
 }
 
@@ -283,6 +289,10 @@ async function preview(event) {
   }
 }
 
+function showRecorded() {
+  $('notice').textContent = '指示を記録しました。';
+}
+
 async function record() {
   if (suspended || !draft?.previewId || $('record').disabled) return;
   lock(true);
@@ -291,7 +301,8 @@ async function record() {
   try {
     if (!(await post(log, { ...draft, action: 'record' }))) return;
     invalidate();
-    $('notice').textContent = '指示を記録しました。';
+    recordedTask = $('task').value;
+    showRecorded();
   } catch (error) {
     invalidate();
     if (!error.status) {
@@ -354,11 +365,17 @@ function suspend() {
     return;
   }
   revision++;
+  // 復帰後にGETだけを再開できるよう、未完了の印を残して旧応答を無効化する。
+  historyVersion++;
   suspended = true;
   $('workspace').inert = true;
   const previous = copied;
+  const recorded = recordedTask;
   invalidate();
-  if (nav.projectState === 'ready' || nav.projectState === 'loading') copied = previous;
+  if (nav.projectState === 'ready' || nav.projectState === 'loading') {
+    copied = previous;
+    recordedTask = recorded;
+  }
 }
 
 async function recheckCopy(version) {
@@ -406,10 +423,13 @@ async function resume() {
       }
       return;
     }
+  } else if (historyPending) {
+    history();
   }
   if (version !== revision) return;
   if (copied) await recheckCopy(version);
   if (version !== revision) return;
+  if (recordedTask === $('task').value) showRecorded();
   suspended = $('workspace').inert = false;
   $('reload').hidden = true;
   $('state').textContent = '';
