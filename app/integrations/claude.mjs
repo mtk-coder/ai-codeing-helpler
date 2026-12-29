@@ -48,13 +48,32 @@ async function resultText(response, key) {
     typeof content[0].text !== 'string'
   )
     throw new Error();
-  const { patch, blocks } = JSON.parse(content[0].text);
+  const raw = content[0].text;
+  // 固定スキーマのキー数は patch、blocks と各 reason の合計。
+  // JSON.parse が同名キーを上書きする前に、文字列外の区切りだけ数える。
+  let members = 0;
+  let quoted = false;
+  for (let i = 0; i < raw.length; i++) {
+    if (quoted && raw[i] === '\\') i++;
+    else if (raw[i] === '"') quoted = !quoted;
+    else if (!quoted && raw[i] === ':') members++;
+  }
+  const data = JSON.parse(raw);
+  const { patch, blocks } = data;
   if (
+    Object.keys(data).length !== 2 ||
     typeof patch !== 'string' ||
+    !patch.isWellFormed() ||
     !Array.isArray(blocks) ||
+    members !== 2 + blocks.length ||
     blocks.length !== (patch.match(/^@@ -/gm) ?? []).length ||
     !blocks.every(
-      (b) => typeof b?.reason === 'string' && b.reason.trim() && b.reason.length <= 1200,
+      (b) =>
+        typeof b?.reason === 'string' &&
+        Object.keys(b).length === 1 &&
+        b.reason.isWellFormed() &&
+        b.reason.trim() &&
+        b.reason.length <= 1200,
     )
   )
     throw new Error();
@@ -62,7 +81,7 @@ async function resultText(response, key) {
   for (const b of blocks) checkPublic(b.reason, key);
   return JSON.stringify({
     patch: normalizePatch(Buffer.from(patch)),
-    blocks: blocks.map(({ reason }) => ({ reason })),
+    blocks,
   });
 }
 

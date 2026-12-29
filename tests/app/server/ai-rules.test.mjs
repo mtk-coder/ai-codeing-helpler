@@ -1,9 +1,11 @@
 import test from 'node:test';
+import { writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { fixture, reply, answer } from '../../helpers/ai-provider.mjs';
 import { readProjects, updateProjects } from '../../../app/storage/projects.mjs';
 import {
   assertAiResultCurrent,
+  assertAiInstructionCurrent,
   getAiResult,
   listAiResults,
 } from '../../../app/core/ai-results.mjs';
@@ -228,4 +230,94 @@ test('送信予約と応答は元の作業先に固定し、多重送信・古�
   assert.throws(() => api(retry), /手続き済み/);
   assert.equal(getAiResult(project(), failure.resultId), undefined);
   assert.ok(!JSON.stringify(project()).includes(key));
+});
+
+function sendingFixture(t, request) {
+  const { c, input, file } = fixture(t);
+  const original = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'synthetic-value';
+  t.after(() => {
+    if (original === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = original;
+  });
+  const url = new URL('http://local/api/ai-rules/instructions?taskId=TASK-a');
+  const api = (body) =>
+    handle({ c, url, method: body ? 'POST' : 'GET', body }, undefined, undefined, request);
+  function prepare(allowedPaths, request = '変更') {
+    const body = { ...input, request, policy: { ...input.policy, allowedPaths } };
+    const { previewId } = api({ ...body, action: 'preview' });
+    const draft = { ...body, previewId, targetPaths: ['note.txt'], action: 'providerPreview' };
+    const { confirmation } = api(draft);
+    return { ...draft, action: 'send', approved: true, confirmation };
+  }
+  return { api, prepare, file, c, project: () => readProjects(c).projects[0] };
+}
+
+test('未選択パスの削除・並べ替えでも通信中と受信後切断時に同一本文を再送しない', async (t) => {
+  const received = [];
+  const disconnect = Promise.withResolvers();
+  const { api, prepare, c } = sendingFixture(t, async (_, init) => {
+    received.push(init.body);
+    return disconnect.promise;
+  });
+  const paths = ['note.txt', 'local.txt'];
+  const first = prepare(paths);
+  const reversed = prepare([...paths].reverse());
+  const reduced = prepare(['note.txt']);
+  assert.notEqual(first.confirmation, reversed.confirmation);
+  assert.throws(() => api({ ...reversed, confirmation: first.confirmation }), /再確認/);
+  const pending = api(first);
+  const concurrent = Promise.allSettled([Promise.resolve().then(() => api(reversed))]);
+  await Promise.resolve();
+  disconnect.reject(new Error('connection closed'));
+  assert.equal((await pending).status, 'unknown');
+  assert.equal((await concurrent)[0].status, 'rejected');
+  assert.throws(() => prepare(['note.txt']), /手続き済み/);
+  assert.throws(() => api(reduced), /手続き済み/);
+  updateProjects(c, (db) => {
+    delete db.projects[0].aiResults[0].deliveryId;
+  });
+  assert.throws(() => api(reversed), /手続き済み/);
+  assert.equal(received.length, 1);
+});
+
+test('余剰キーがあれば応答を保存せず、結果参照と取込を拒否', async (t) => {
+  const { api, prepare, project } = sendingFixture(t, async () =>
+    reply({
+      patch: answer.patch + '@@ -4 +4 @@\n-a\n+b\n',
+      blocks: [{ reason: '変更' }, { reason: '変更', command: 'unexpected' }],
+    }),
+  );
+  const { resultId, status } = await api(prepare(['note.txt']));
+  assert.equal(status, 'invalid');
+  assert.ok(!('text' in project().aiResults[0]));
+  assert.equal(api().results[0].text, undefined);
+  assert.equal(getAiResult(project(), resultId), undefined);
+  assert.deepEqual(listAiResults(project(), 'TASK-a'), []);
+  assert.throws(() => assertAiResultCurrent(project(), resultId));
+});
+
+test('部分適用後も指示の照合だけは可能で規約・雛形・タスクの更新や削除は拒否', async (t) => {
+  const { api, prepare, project, file } = sendingFixture(t, async () => reply());
+  const { resultId } = await api(prepare(['note.txt']));
+  assertAiResultCurrent(project(), resultId);
+  writeFileSync(file, '部分適用');
+  assert.throws(() => assertAiResultCurrent(project(), resultId));
+  assertAiInstructionCurrent(project(), resultId);
+  for (const change of [
+    (p) => p.aiRules.rules.pop(),
+    (p) => (p.aiRules.rules[0].text = '変更'),
+    (p) => p.aiRules.templates.pop(),
+    (p) => (p.aiRules.templates[0].text = '変更'),
+    (p) => p.aiRules.instructions.pop(),
+    (p) => p.aiRules.instructions[0].policy.maxLines++,
+    (p) => (p.records[0].title = '変更'),
+    (p) => p.tasks.pop(),
+    (p) => (p.id = '別件'),
+    (p) => (p.aiResults[0].status = 'invalid'),
+  ]) {
+    const copy = project();
+    change(copy);
+    assert.throws(() => assertAiInstructionCurrent(copy, resultId));
+  }
 });

@@ -61,3 +61,34 @@ test('Claude Messages ヘッダーと生成結果。異常応答・秘密・タ�
   ])
     assert.throws(() => checkPublic(text, key));
 });
+
+test('生の生成JSONの余剰・重複キーと不正型を拒否し、文字列中の記号を許可', async () => {
+  const patch = answer.patch + '@@ -4 +4 @@\n-x\n+y\n';
+  const blocks = [{ reason: '理由: "a": \\b' }, { reason: '確認' }];
+  const raw = JSON.stringify({ patch, blocks });
+  const send = (text) =>
+    callClaude({}, 'synthetic', async () =>
+      Response.json({
+        type: 'message',
+        role: 'assistant',
+        stop_reason: 'end_turn',
+        content: [{ type: 'text', text }],
+      }),
+    );
+  assert.deepEqual(await send(raw), { status: 'success', text: raw });
+  for (const bad of [
+    raw.replace('{', '{"command":"x",'),
+    raw.replace('{', '{"patch":null,'),
+    raw.replace('{', '{"p\\u0061tch":null,'),
+    raw.replace('{', '{"blocks":[],'),
+    raw.replace('"確認"', '"確認","command":"x"'),
+    raw.replace('"確認"', '"確認","reason":"x"'),
+    raw.replace('"確認"', '"確認","re\\u0061son":"x"'),
+    raw.replace('"確認"', '"\\ud800"'),
+    raw.replace('"確認"', 'false'),
+    JSON.stringify({ patch: [], blocks }),
+    JSON.stringify({ patch, blocks: [blocks[0], null] }),
+    JSON.stringify({ patch, blocks: {} }),
+  ])
+    assert.deepEqual(await send(bad), { status: 'invalid' });
+});

@@ -103,9 +103,9 @@ export function instructionVersion(project, record) {
   );
 }
 
-export function assertAiResultCurrent(project, resultId) {
+function currentInstruction(project, resultId) {
   const result = getAiResult(project, resultId);
-  if (!result) stale();
+  if (!result || !resultId || !project.tasks?.some((t) => t.id === result.taskId)) stale();
   const row = project.aiResults.find((r) => r.resultId === resultId);
   const record = project.aiRules?.instructions.find((r) => r.id === row.instructionId);
   if (
@@ -115,6 +115,16 @@ export function assertAiResultCurrent(project, resultId) {
     instructionVersion(project, record) !== row.instructionVersion
   )
     stale();
+  return { record, row };
+}
+
+// 部分承認後は取込側が適用済み差分を加味して Git の版を検査する。
+export function assertAiInstructionCurrent(project, resultId) {
+  currentInstruction(project, resultId);
+}
+
+export function assertAiResultCurrent(project, resultId) {
+  const { record, row } = currentInstruction(project, resultId);
   const now = snapshotTargets(project, row.taskId, record.policy, row.targetPaths);
   if (now.analysisId !== row.analysisId || now.targetVersion !== row.targetVersion) stale();
 }

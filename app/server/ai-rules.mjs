@@ -84,7 +84,25 @@ function instruct(project, data, task, input, trace) {
     checkPublic(actual);
     const payload = message(actual, files);
     const confirmation = digest(JSON.stringify([previewId, target, endpoint, payload]));
-    if (project.aiResults?.some((r) => r.confirmation === confirmation))
+    // 確認は規約全体に結び付ける。予約は未選択パスなど送信されない入力に依存させない。
+    const deliveryId = digest(
+      JSON.stringify([project.id, task.id, target.targetVersion, endpoint, payload]),
+    );
+    if (
+      project.aiResults?.some((r) => {
+        if (r.deliveryId) return r.deliveryId === deliveryId;
+        // 旧予約には送信IDがないため、保存した実指示と同じファイル版で照合する。
+        return (
+          r.confirmation === confirmation ||
+          (r.projectId === project.id &&
+            r.taskId === task.id &&
+            r.targetVersion === target.targetVersion &&
+            r.endpoint === endpoint &&
+            r.model === payload.model &&
+            data.instructions.find((i) => i.id === r.instructionId)?.instruction === actual)
+        );
+      })
+    )
       throw new Error('同じ依頼は送信手続き済みです。履歴を確認してください。');
     if (action === 'providerPreview') {
       if (
@@ -109,6 +127,7 @@ function instruct(project, data, task, input, trace) {
       ...target,
       endpoint,
       model: payload.model,
+      deliveryId,
       confirmation,
       instructionVersion: instructionVersion(project, record),
       status: 'pending',
