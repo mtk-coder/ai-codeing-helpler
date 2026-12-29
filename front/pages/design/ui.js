@@ -2,8 +2,7 @@ import { api } from '/static/api/client.js';
 
 const $ = (id) => document.getElementById(id);
 const types = new Map([...$('type').options].map((o) => [o.value, o.text]));
-let project,
-  documents = [],
+let documents = [],
   plans = [],
   editing,
   planning = false,
@@ -241,7 +240,8 @@ const nav = $('app-nav').dataset;
 const changed = '作業中のプロジェクトが変わりました。再読み込みしてください。';
 let target;
 let stopped = false;
-let checking = 0;
+let revision = 0;
+let loaded = false;
 
 function stop(message) {
   if (stopped) return;
@@ -254,16 +254,21 @@ function stop(message) {
   $('status').focus();
 }
 
-function matchesNav() {
-  return !stopped && nav.projectState === 'ready' && nav.activeProjectId === target;
+function matchesNav(version = revision) {
+  return (
+    !stopped &&
+    version === revision &&
+    nav.projectState === 'ready' &&
+    nav.activeProjectId === target
+  );
 }
 
 // 表示開始時の対象を固定し、切替で停止した画面には以後どの応答も反映しない。
-async function verifyProject() {
-  if (!matchesNav()) return false;
+async function verifyProject(version = revision) {
+  if (!matchesNav(version)) return false;
   try {
     const { projects, activeProjectId } = await api('/api/projects', { cache: 'no-store' });
-    if (!matchesNav()) return false;
+    if (!matchesNav(version)) return false;
     if ((activeProjectId ?? '') !== target) {
       stop(changed);
       document.dispatchEvent(new document.defaultView.Event('ach:project-resync'));
@@ -274,13 +279,13 @@ async function verifyProject() {
       stop(target ? 'プロジェクトを確認できません。' : 'プロジェクトを選択してください。');
     return current;
   } catch {
-    stop('プロジェクトを確認できません。再読み込みしてください。');
+    if (matchesNav(version)) stop('プロジェクトを確認できません。再読み込みしてください。');
     return false;
   }
 }
 
 async function save(remove = false) {
-  if (busy || checking || $('workspace').hidden || !matchesNav()) return;
+  if (busy || $('workspace').hidden || !matchesNav()) return;
   let data;
   try {
     data = remove ? { action: 'delete', id: editing.id } : payload();
@@ -289,7 +294,7 @@ async function save(remove = false) {
     $('error').focus();
     return;
   }
-  const body = JSON.stringify({ projectId: project.id, ...data });
+  const body = JSON.stringify({ projectId: target, ...data });
   const limit = data.action === 'update' ? 4224 : 4096;
   if (new TextEncoder().encode(body).length > limit) {
     $('error').textContent = '送信内容が' + limit + 'バイトを超えます。入力を短くしてください。';
@@ -302,7 +307,7 @@ async function save(remove = false) {
   $('status').textContent = '保存中…';
   try {
     if (!(await verifyProject()) || !matchesNav()) return;
-    const query = new URLSearchParams({ expectedProjectId: project.id });
+    const query = new URLSearchParams({ expectedProjectId: target });
     const result = await api('/api/design?' + query, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -330,7 +335,7 @@ async function save(remove = false) {
     $('error').textContent = error.message;
   } finally {
     busy = false;
-    $('workspace').inert = checking > 0;
+    $('workspace').inert = false;
     if ($('error').textContent) $('error').focus();
   }
 }
@@ -359,19 +364,23 @@ $('remove').onclick = () => {
   if (editing && confirm('「' + editing.title + '」を削除しますか？')) save(true);
 };
 
-async function load() {
+async function load(version) {
   try {
-    project = await verifyProject();
-    if (!project || !matchesNav()) return;
-    const data = await api('/api/design?' + new URLSearchParams({ projectId: project.id }), {
-      cache: 'no-store',
-    });
-    if (!(await verifyProject()) || !matchesNav()) return;
-    ({ documents, plans } = data);
+    const project = await verifyProject(version);
+    if (!project || !matchesNav(version)) return;
+    if (!loaded) {
+      const data = await api('/api/design?' + new URLSearchParams({ projectId: target }), {
+        cache: 'no-store',
+      });
+      if (!(await verifyProject(version)) || !matchesNav(version)) return;
+      ({ documents, plans } = data);
+      openItem(documents[0], false);
+      loaded = true;
+    }
     $('project').textContent = project.name;
-    openItem(documents[0], false);
     $('workspace').hidden = false;
   } catch {
+    if (!matchesNav(version)) return;
     stop(
       location.hash
         ? '読み込みに失敗しました。接続を確認してください。'
@@ -381,8 +390,11 @@ async function load() {
 }
 function syncNavigation() {
   if (stopped) return;
-  if (target !== undefined) {
-    if (!matchesNav()) stop(changed);
+  // 同じ作業対象への復帰時は、確認が終わるまで入力を隠して保持する。
+  revision++;
+  $('workspace').hidden = true;
+  if (busy) {
+    stop('保存結果を確認できません。再読み込みして登録状況を確認してください。');
     return;
   }
   if (nav.projectState === 'loading') return;
@@ -394,16 +406,12 @@ function syncNavigation() {
     );
     return;
   }
-  target = nav.activeProjectId;
-  load();
+  target ??= nav.activeProjectId;
+  if (!matchesNav()) return stop(changed);
+  load(revision);
 }
-async function resume() {
-  if ($('workspace').hidden) return;
-  checking++;
-  $('workspace').inert = true;
-  await verifyProject();
-  checking--;
-  $('workspace').inert = busy || checking > 0;
+function resume() {
+  if (!$('workspace').hidden) syncNavigation();
 }
 document.addEventListener('ach:project-state', syncNavigation);
 document.defaultView.addEventListener('focus', resume);

@@ -111,6 +111,19 @@ test('ナビ確認前は取得せず、切替後の遅延一覧を表示しな�
   assert.equal(get('list').childElementCount, 0);
 });
 
+test('ナビが同じ対象を再確認したら編集中の入力を復元する', async (t) => {
+  const { get, publish, state } = await page(t, { documents: [spec] });
+  get('title').value = '下書き';
+  publish('loading');
+  get('editor').requestSubmit();
+  assert.equal(get('workspace').hidden, true);
+  publish('ready', 'a');
+  await settle();
+  assert.equal(get('workspace').hidden, false);
+  assert.equal(get('title').value, '下書き');
+  assert.equal(state.posts.length, 0);
+});
+
 test('保存中の切替で操作を停止し、遅れて届いた成功を反映しない', async (t) => {
   const response = Promise.withResolvers();
   const { get, state, publish } = await page(t, {
@@ -126,6 +139,19 @@ test('保存中の切替で操作を停止し、遅れて届いた成功を反�
   await settle();
   assert.doesNotMatch(get('list').textContent, /遅延/);
   assert.doesNotMatch(get('status').textContent, /保存しました/);
+});
+
+test('ナビ通知より先に切替を検出したら保存応答を反映しない', async (t) => {
+  const response = Promise.withResolvers();
+  const { get, state } = await page(t, { documents: [spec], post: () => response.promise });
+  get('save').click();
+  await settle();
+  state.active = 'b';
+  response.resolve(Response.json({ ...spec, title: '別の対象' }));
+  await settle();
+  assert.equal(get('workspace').hidden, true);
+  assert.equal(state.resync, 1);
+  assert.doesNotMatch(get('list').textContent, /別の対象/);
 });
 
 test('復帰時に作業対象の不一致を検出して再同期を一度だけ求める', async (t) => {
