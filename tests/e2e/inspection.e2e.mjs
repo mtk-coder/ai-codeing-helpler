@@ -79,12 +79,14 @@ test('観点表の判定、変更後の再確認、別プロジェクトへの�
   }
   updateProjects(c, (db) => change(db, { action: 'create', name: '別の作業', directory: aux }));
   await el('#start').click();
-  await el('#reload').waitFor();
-  assert.equal(await el('#workspace').textContent(), '');
-  assert.equal(readProjects(c).projects[1].inspections, undefined);
-  await el('#reload').click();
+  if (!integrated) {
+    await el('#reload').waitFor();
+    assert.equal(await el('#workspace').textContent(), '');
+    await el('#reload').click();
+  }
   await page.locator('#project').filter({ hasText: '別の作業' }).waitFor();
   assert.equal(await el('#history details').count(), 0);
+  assert.equal(readProjects(c).projects[1].inspections, undefined);
   if (integrated) {
     const id = readProjects(c).projects[0].id;
     await el('#app-project').selectOption(id);
@@ -167,6 +169,16 @@ test(
     await page.locator('#history button').click();
     const { route, response } = await held.promise;
     assert.equal(response.status(), 200);
+    // 別タブ通知後のナビの GET を保留し、ページが再読込される前に旧 POST を届ける。
+    const refresh = Promise.withResolvers();
+    if (nav)
+      await page.route(
+        '**/api/projects',
+        (request) => {
+          refresh.resolve(request);
+        },
+        { times: 1 },
+      );
     const switched = second.waitForResponse(
       (r) => r.request().method() === 'POST' && r.url().endsWith('/api/projects'),
     );
@@ -174,6 +186,11 @@ test(
     else await second.getByRole('button', { name: '切替先', exact: true }).click();
     assert.equal((await switched).status(), 200);
     assert.equal(readProjects(c).activeProjectId, otherId);
+    if (nav) {
+      await refresh.promise;
+      assert.ok(await page.locator('#workspace').evaluate((node) => node.inert && node.hidden));
+      assert.equal(await page.locator('#project').textContent(), '');
+    }
     const delivered = page.waitForResponse(
       (r) => r.request().method() === 'POST' && r.url().endsWith('/api/inspection'),
     );
@@ -183,6 +200,12 @@ test(
     assert.equal(await page.locator('#workspace').textContent(), '');
     assert.equal(await page.locator('#project').textContent(), '');
     assert.doesNotMatch(await page.locator('#message').textContent(), /保存しました/);
+    if (nav) {
+      await (await refresh.promise).continue();
+      await page.locator('#project').filter({ hasText: '切替先' }).waitFor();
+      assert.equal(await page.locator('#history details').count(), 0);
+      assert.equal(await page.locator('#title').inputValue(), '');
+    }
     const db = readProjects(c);
     assert.equal(db.projects[1].inspections[0].items[0].status, 'pass');
     assert.equal(db.projects[0].inspections, undefined);

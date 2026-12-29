@@ -249,13 +249,19 @@ async function resume() {
   workspace.inert = true;
   await verifyProject(data.projectId);
   checking--;
-  if (!stopped && !saving && !checking) workspace.inert = false;
+  if (!stopped && !checking && nav.dataset.projectState !== 'loading') {
+    byId('project').textContent = data.name;
+    workspace.hidden = false;
+    workspace.inert = saving;
+  }
 }
 function navigationChanged() {
   if (stopped) return;
   const { projectState, activeProjectId } = nav.dataset;
   if (projectState === 'loading') {
     workspace.inert = true;
+    workspace.hidden = true;
+    byId('project').textContent = '';
     return;
   }
   if (projectState && projectState !== 'ready') {
