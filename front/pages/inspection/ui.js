@@ -456,7 +456,50 @@ function stop(error) {
   byId('reload').hidden = false;
   showError(error);
 }
-async function submit(input, afterSave) {
+const encoder = new TextEncoder();
+const jsonBytes = (value) => encoder.encode(JSON.stringify(value)).byteLength;
+const maxUpdate = 32 * 1024 * 1024;
+
+// 共通受信側と同じ形式で保存済みIDを照合する。旧形式のIDは加算しない。
+function issued(id, type) {
+  return (
+    typeof id === 'string' &&
+    id.startsWith(type + '-') &&
+    /^[A-Z]+-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)
+  );
+}
+
+function requestLimit(input) {
+  const base = 16 * 1024 * 1024;
+  if (input.action === 'create') return base;
+  if (input.action !== 'update') return 4096;
+  const table = data.checklists.find((t) => t.id === input.checklistId);
+  if (!table || !issued(table.id, 'CHECKLIST')) return base;
+  const ids = new Set(table.items.map((item) => item.id));
+  let limit = base + jsonBytes({ checklistId: table.id }) - 1 + (input.changes ? 2 : 0);
+  for (const { id } of input.changes ?? input.items) {
+    if (id === undefined) continue;
+    if (!issued(id, 'ITEM') || !ids.delete(id)) return base;
+    limit += jsonBytes({ id }) - 1;
+  }
+  return Math.min(limit, maxUpdate);
+}
+
+function checkGrowth({ title, purpose }, items) {
+  const create = {
+    action: 'create',
+    projectId: data.projectId,
+    title: title.trim(),
+    purpose,
+    items: items.map(({ text }) => ({ text: text.trim() })),
+  };
+  if (jsonBytes(create) + 65 + 49 * items.length > maxUpdate)
+    throw new Error(
+      '全項目の再編集に32 MiBを超えるため保存できません。項目を複数の表に分けて保存してください。下書きを保持しています。',
+    );
+}
+
+async function submit(input, afterSave, growingItems) {
   if (workspace.inert || workspace.hidden || invalidTask) return;
   if (input.action === 'select' && (!input.targetHash || !input.checklistId)) return;
   if (
@@ -471,16 +514,18 @@ async function submit(input, afterSave) {
   let saved = false;
   try {
     const body = JSON.stringify({ ...input, projectId: data.projectId });
-    const bytes = new TextEncoder().encode(body).byteLength;
-    const limit = ['create', 'update'].includes(input.action) ? 16 * 1024 * 1024 : 4096;
+    const bytes = encoder.encode(body).byteLength;
+    const limit = requestLimit(input);
     if (bytes > limit)
       throw new Error(
         '送信内容が上限の' +
           limit +
           'バイトを超えています（' +
           bytes +
-          'バイト）。入力を短くするか、変更を分けて保存してください。',
+          'バイト）。下書きを保持しています。入力を短くするか、変更を分けて保存してください。',
       );
+    if (input.action === 'create') checkGrowth(input, input.items);
+    if (growingItems) checkGrowth(input, growingItems);
     if (!(await verifyProject(data.projectId)) || stopped) return;
     sent = true;
     const result = await api(endpoint, {
@@ -554,7 +599,20 @@ byId('editor').onsubmit = (e) => {
   const changes = items.filter((item) => !item.id || previous.get(item.id) !== item.text);
   const kept = new Set(items.map((item) => item.id));
   for (const { id } of original) if (!kept.has(id)) changes.push({ id, remove: true });
-  submit({ action: 'update', ...fields, checklistId: table.value, changes });
+  let growingItems;
+  if (items.length > original.length) {
+    // 未変更の行は保存済みの改行コードで再編集容量を見積もる。
+    const edits = new Map(changes.map((row) => [row.id, row]));
+    growingItems = original
+      .filter((row) => kept.has(row.id))
+      .map((row) => edits.get(row.id) ?? row)
+      .concat(items.filter((row) => !row.id));
+  }
+  submit(
+    { action: 'update', ...fields, checklistId: table.value, changes },
+    undefined,
+    growingItems,
+  );
 };
 byId('remove').onclick = () => {
   if (confirm('この表を削除しますか？ 確認記録は残ります。'))

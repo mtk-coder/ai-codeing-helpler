@@ -112,17 +112,19 @@ test('用途ごとに表を絞り、該当箇所と理由を送信し再確認�
   const base = Buffer.byteLength(
     JSON.stringify({ ...posts[3], changes: [{ id: area.dataset.id, text: '日本語\n' }] }),
   );
-  const exact = '日本語\n' + 'x'.repeat(16777216 - base);
+  // 旧形式のIDには発行ID分を加算しない。
+  const limit = 16777216;
+  const exact = '日本語\n' + 'x'.repeat(limit - base);
   area.value = exact + '1';
   el('editor').requestSubmit();
   await tick();
   assert.equal(posts.length, 4);
-  assert.match(el('message').textContent, /16777217/);
+  assert.ok(el('message').textContent.includes(String(limit + 1)));
   assert.equal(area.value, exact + '1');
   area.value = exact;
   el('editor').requestSubmit();
   await tick();
-  assert.equal(Buffer.byteLength(JSON.stringify(posts[4])), 16777216);
+  assert.equal(Buffer.byteLength(JSON.stringify(posts[4])), limit);
   assert.match(el('message').textContent, /下書き/);
   assert.equal(area.value, exact);
   area.value = '項目0';

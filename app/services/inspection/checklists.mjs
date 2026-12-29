@@ -283,7 +283,17 @@ export function overview(project) {
   };
 }
 
-function applyChanges(table, changes) {
+// 次回すべての行を同時に変更するときの標準ID欄と changes のキー差を含める。
+function checkGrowth(projectId, { title, purpose }, items) {
+  const create = { action: 'create', projectId, title, purpose, items };
+  const bytes = Buffer.byteLength(JSON.stringify(create)) + 65 + 49 * items.length;
+  if (bytes > 32 * 1024 * 1024)
+    throw new Error(
+      '全項目の再編集に32 MiBを超えるため保存できません。項目を複数の表に分けて保存してください。',
+    );
+}
+
+function applyChanges(table, changes, originals) {
   if (!Array.isArray(changes)) throw new Error('項目の差分が不正です。');
   const edits = new Map();
   const additions = [];
@@ -292,7 +302,7 @@ function applyChanges(table, changes) {
       additions.push(change);
       continue;
     }
-    find(table.items, change.id, '項目');
+    if (!originals.has(change?.id)) throw new Error('項目が見つかりません。');
     if (edits.has(change.id)) throw new Error('項目IDが重複しています。');
     edits.set(change.id, change);
   }
@@ -306,14 +316,25 @@ function edit(project, input, { createId, upsertRecord }, previous) {
   const title = required(input.title, '表名');
   if (!purposes.includes(input.purpose) || (previous && previous.purpose !== input.purpose))
     throw new Error('用途が正しくありません。');
-  if (!Array.isArray(input.items) || !input.items.length) throw new Error('項目が必要です。');
+  const originals = new Map();
+  for (const item of previous?.items ?? []) originals.set(item.id, item);
+  let rows = input.items;
+  if (previous && input.changes !== undefined) {
+    if (rows !== undefined) throw new Error('項目と差分は同時に指定できません。');
+    rows = applyChanges(previous, input.changes, originals);
+  }
+  if (!Array.isArray(rows) || !rows.length) throw new Error('項目が必要です。');
+  if (rows.length > (previous?.items.length ?? 0))
+    checkGrowth(
+      project.id,
+      { title, purpose: input.purpose },
+      rows.map((row) => ({ text: required(row?.text, '観点') })),
+    );
   const seen = new Set();
-  const items = input.items.map((item) => {
+  const items = rows.map((item) => {
     const text = required(item?.text, '観点');
-    const original =
-      item.id === undefined
-        ? { id: createId('ITEM') }
-        : find(previous?.items ?? [], item.id, '項目');
+    const original = item.id === undefined ? { id: createId('ITEM') } : originals.get(item.id);
+    if (!original) throw new Error('項目が見つかりません。');
     const id = original.id;
     if (seen.has(id)) throw new Error('項目IDが重複しています。');
     seen.add(id);
@@ -356,6 +377,8 @@ export function applyInspection(project, input, trace) {
     if (!isKnowledge(sourceKnowledgeId))
       throw new Error('このプロジェクトのナレッジを指定してください。');
     const existing = table.items.find((x) => x.text.trim() === text);
+    if (!existing)
+      checkGrowth(project.id, table, [...table.items.map(({ text }) => ({ text })), { text }]);
     // 旧形式の項目は出典IDだけを保持している。再追加時の出典で置き換えない。
     const item = existing ?? { id: createId('ITEM'), text, sourceKnowledgeId };
     const fromId = item.sourceKnowledgeId;
@@ -369,13 +392,7 @@ export function applyInspection(project, input, trace) {
     if (!existing) table.items.push(item);
     return { item, created: !existing };
   }
-  if (input.action === 'update') {
-    if (input.changes !== undefined) {
-      if (input.items !== undefined) throw new Error('項目と差分は同時に指定できません。');
-      return edit(project, { ...input, items: applyChanges(table, input.changes) }, trace, table);
-    }
-    return edit(project, input, trace, table);
-  }
+  if (input.action === 'update') return edit(project, input, trace, table);
   if (input.action === 'delete') {
     // 確認履歴のリンクを残し、現行の項目を示す出典リンクだけを外す。
     pruneKnowledgeLinks(project, table.id, []);

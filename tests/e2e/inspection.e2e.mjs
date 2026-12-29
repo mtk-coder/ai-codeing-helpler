@@ -362,3 +362,75 @@ test('無効なタスク指定では別対象の選択・履歴保存を拒否�
     ['TASK-B', 'TASK-B'],
   );
 });
+
+test(
+  '16 MiBちょうどで作成し同長変更の発行ID分を許可して超過時に下書きを保持する',
+  {
+    skip:
+      !existsSync(new URL('../../app/server/request-size.mjs', import.meta.url)) &&
+      '共通受信上限の導入後に実行',
+  },
+  async (t) => {
+    const { page, c } = await fixture(t);
+    page.setDefaultTimeout(90000);
+    const projectId = readProjects(c).projects[1].id;
+    const title = '上限の表';
+    const base = Buffer.byteLength(
+      JSON.stringify({
+        action: 'create',
+        purpose: 'implementation',
+        title,
+        items: [{ text: '旧\n' }],
+        projectId,
+      }),
+    );
+    const n = 16777216 - base;
+    await page.locator('#table').selectOption('');
+    await page.locator('#title').fill(title);
+    const area = page.locator('#items textarea');
+    const message = page.locator('#message');
+    let posts = 0;
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().endsWith('/api/inspection')) posts++;
+    });
+    const send = async (prefix, extra) => {
+      await area.evaluate(
+        (a, { prefix, n, extra }) => {
+          a.value = prefix + '\n' + '検'.repeat(Math.floor(n / 3)) + 'x'.repeat((n % 3) + extra);
+          a.form.requestSubmit();
+        },
+        { prefix, n, extra },
+      );
+      await message.filter({ hasText: /保存しました|上限/ }).waitFor();
+      assert.ok(
+        await area.evaluate(
+          (a, { prefix, n, extra }) =>
+            a.value ===
+            prefix + '\n' + '検'.repeat(Math.floor(n / 3)) + 'x'.repeat((n % 3) + extra),
+          { prefix, n, extra },
+        ),
+      );
+    };
+    await send('旧', 1);
+    assert.equal(posts, 0);
+    await send('旧', 0);
+    assert.equal(posts, 1);
+    assert.match(await message.innerText(), /保存しました/);
+    await send('新', 1);
+    assert.equal(posts, 1);
+    assert.match(await message.innerText(), /16777330.*16777331.*下書き/);
+    assert.ok(readProjects(c).projects[1].checklists.at(-1).items[0].text.startsWith('旧'));
+    await send('新', 0);
+    assert.equal(posts, 2);
+    assert.match(await message.innerText(), /保存しました/);
+    const id = await page.locator('#table').inputValue();
+    await page.reload();
+    await page.locator('#table').selectOption(id);
+    assert.ok(
+      await area.evaluate(
+        (a, n) => a.value === '新\n' + '検'.repeat(Math.floor(n / 3)) + 'x'.repeat(n % 3),
+        n,
+      ),
+    );
+  },
+);
