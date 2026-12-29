@@ -6,6 +6,12 @@ const html = readFileSync(
   new URL('../../../../front/pages/knowledge/knowledge.html', import.meta.url),
   'utf8',
 );
+function navigation(doc, id = 'P', state = 'ready') {
+  const nav = doc.getElementById('app-nav');
+  nav.dataset.projectState = state;
+  nav.dataset.activeProjectId = id;
+  nav.dispatchEvent(new doc.defaultView.Event('ach:project-state', { bubbles: true }));
+}
 const submit = (form) => form.onsubmit({ target: form, preventDefault() {} });
 test('登録、検索、提案の編集・確認、重複と別表、追加拒否を区別する', async (t) => {
   globalThis.location = { hash: '#token' };
@@ -49,6 +55,7 @@ test('登録、検索、提案の編集・確認、重複と別表、追加拒�
     checklists.find((list) => list.id === body.checklistId).items.push(item);
     return { created, item };
   };
+  navigation(doc);
   await start(doc, request);
   const record = doc.querySelector('#record');
   record.elements.title.value = '<img>';
@@ -92,6 +99,7 @@ test('登録、検索、提案の編集・確認、重複と別表、追加拒�
   assert.match(doc.querySelector('.added').textContent, /B.*I-B.*編集済み/);
   checklists[0].items.push({ id: 'I-C', sourceKnowledgeId: 'K', text: '別の確認事項' });
   const reloaded = new JSDOM(html).window.document;
+  navigation(reloaded);
   await start(reloaded, request);
   const added = reloaded.querySelector('.added');
   assert.equal(added.children.length, 2);
@@ -121,21 +129,26 @@ function projects() {
   };
 }
 
-async function mount(t, request) {
+async function mount(t, request, initialize = (doc) => navigation(doc)) {
   globalThis.location = { hash: '#token' };
   t.after(() => delete globalThis.location);
   const { start } = await import('../../../../front/pages/knowledge/ui.js');
   const doc = new JSDOM(html, { url: 'http://localhost/knowledge#token' }).window.document;
+  initialize(doc);
   await start(doc, request);
   return doc;
 }
 
 test('未選択なら登録を閉じてプロジェクト管理へ案内する', async (t) => {
   const calls = [];
-  const doc = await mount(t, async (path) => {
-    calls.push(path);
-    return { activeProjectId: null, projects: [] };
-  });
+  const doc = await mount(
+    t,
+    async (path) => {
+      calls.push(path);
+      return { activeProjectId: null, projects: [] };
+    },
+    (doc) => navigation(doc, ''),
+  );
   assert.deepEqual(calls, ['/api/projects']);
   assert.equal(doc.querySelector('#workspace').hidden, true);
   assert.equal(doc.querySelector('#projects').pathname, '/projects');
@@ -198,7 +211,7 @@ test('検索中に選択先が変われば旧応答と入力を破棄し、旧�
   let delay = false;
   const writes = [];
   const doc = await mount(t, async (path, options) => {
-    if (options) writes.push(path);
+    if (options?.method === 'POST') writes.push(path);
     if (path === '/api/projects') return data;
     if (delay && path.startsWith('/api/knowledge')) {
       ready.resolve();
@@ -220,4 +233,135 @@ test('検索中に選択先が変われば旧応答と入力を破棄し、旧�
   assert.match(doc.querySelector('#status').textContent, /切り替わり/);
   await submit(form);
   assert.deepEqual(writes, []);
+});
+test('ナビがQで本文取得時にPへ切替済みなら入力を開かず同期を一度だけ要求する', async (t) => {
+  const calls = [];
+  let sync = 0;
+  const doc = await mount(
+    t,
+    async (path, options) => {
+      calls.push([path, options?.cache]);
+      if (path === '/api/projects') return projects();
+      return { projectId: 'P', entries: [], checklists: [] };
+    },
+    (doc) => {
+      navigation(doc, 'Q');
+      doc.addEventListener('ach:project-resync', () => {
+        sync++;
+        navigation(doc, 'Q');
+      });
+    },
+  );
+  await submit(doc.querySelector('#record'));
+  assert.equal(doc.querySelector('#workspace').hidden, true);
+  assert.equal(sync, 1);
+  assert.deepEqual(calls, [['/api/projects', 'no-store']]);
+});
+
+test('ナビが本文より遅い場合はreadyまで待ち、失敗時は入力と結果を捨てる', async (t) => {
+  const calls = [];
+  const doc = await mount(
+    t,
+    async (path) => {
+      calls.push(path);
+      return path === '/api/projects'
+        ? projects()
+        : { projectId: 'P', entries: [], checklists: [] };
+    },
+    (doc) => navigation(doc, '', 'loading'),
+  );
+  assert.equal(doc.querySelector('#workspace').hidden, true);
+  await submit(doc.querySelector('#record'));
+  assert.deepEqual(calls, []);
+  navigation(doc);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(doc.querySelector('#workspace').hidden, false);
+  const record = doc.querySelector('#record');
+  record.elements.title.value = '旧入力';
+  navigation(doc, '', 'error');
+  assert.equal(record.elements.title.value, '');
+  assert.equal(doc.querySelector('#workspace').hidden, true);
+  assert.equal(doc.querySelector('#retry').hidden, false);
+});
+
+test('保存前の照合中にswitchingになれば旧応答を破棄し、事例も観点も送信しない', async (t) => {
+  for (const kind of ['record', 'item']) {
+    const writes = [];
+    const pending = Promise.withResolvers();
+    let delay = false;
+    const doc = await mount(t, async (path, options) => {
+      if (options?.method === 'POST') writes.push(path);
+      if (path === '/api/projects') return delay ? pending.promise : projects();
+      return {
+        projectId: 'P',
+        entries: [{ id: 'K', title: '旧事例', category: 'bug', proposal: '確認', specIds: [] }],
+        checklists: [{ id: 'L', title: '表', purpose: 'test', items: [] }],
+      };
+    });
+    const dialog = doc.querySelector('dialog');
+    dialog.showModal = () => (dialog.open = true);
+    dialog.close = () => (dialog.open = false);
+    const proposal = doc.querySelector('section form');
+    proposal.elements.checklistId.value = 'L';
+    if (kind === 'item') await submit(proposal);
+    delay = true;
+    const sending =
+      kind === 'record'
+        ? submit(doc.querySelector('#record'))
+        : dialog.querySelector('.primary').onclick();
+    navigation(doc, '', 'switching');
+    navigation(doc, 'Q');
+    pending.resolve(projects());
+    await sending;
+    assert.deepEqual(writes, []);
+    assert.equal(doc.querySelector('#workspace').hidden, true);
+    assert.equal(doc.querySelector('#results').textContent, '');
+    assert.equal(dialog.open, false);
+  }
+});
+
+test('復帰時の照合中は送信できず、通信障害で入力を破棄して同期の再帰を避ける', async (t) => {
+  let checking = false;
+  const pending = Promise.withResolvers();
+  const writes = [];
+  let sync = 0;
+  const doc = await mount(t, async (path, options) => {
+    if (options?.method === 'POST') writes.push(path);
+    if (path === '/api/projects') return checking ? pending.promise : projects();
+    return { projectId: 'P', entries: [], checklists: [] };
+  });
+  doc.addEventListener('ach:project-resync', () => sync++);
+  const form = doc.getElementById('record');
+  form.elements.title.value = '確認前の入力';
+  checking = true;
+  doc.defaultView.dispatchEvent(new doc.defaultView.Event('focus'));
+  assert.equal(doc.getElementById('workspace').inert, true);
+  await submit(form);
+  pending.reject(new Error('失敗'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(form.elements.title.value, '');
+  assert.equal(doc.getElementById('workspace').hidden, true);
+  assert.equal(sync, 0);
+  assert.deepEqual(writes, []);
+});
+
+test('登録応答を待つ間に別タブが切り替わっても送信先を変更せず旧結果を反映しない', async (t) => {
+  const data = projects();
+  const writes = [];
+  const doc = await mount(t, async (path, options) => {
+    if (path === '/api/projects') return data;
+    if (options?.method === 'POST') {
+      writes.push(JSON.parse(options.body).projectId);
+      data.activeProjectId = 'Q';
+    }
+    return { projectId: 'P', entries: [], checklists: [] };
+  });
+  const form = doc.getElementById('record');
+  form.elements.title.value = 'Pの入力';
+  await submit(form);
+  await submit(form);
+  assert.deepEqual(writes, ['P']);
+  assert.equal(doc.getElementById('workspace').hidden, true);
+  assert.equal(form.elements.title.value, '');
+  assert.doesNotMatch(doc.getElementById('status').textContent, /登録しました/);
 });

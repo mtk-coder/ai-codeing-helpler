@@ -117,13 +117,17 @@ export async function start(doc, request) {
     results = get('results');
   const dialog = doc.querySelector('main dialog');
   const { category, sourceId } = record.elements;
+  const nav = get('app-nav').dataset;
   let projectId,
+    verifying = 0,
     busy = false,
     retired = false;
   function stop(message) {
+    if (retired) return;
     retired = true;
     if (dialog.open) dialog.close();
     workspace.hidden = true;
+    workspace.inert = true;
     results.replaceChildren();
     record.reset();
     record.querySelector('[role=alert]').textContent = '';
@@ -141,59 +145,85 @@ export async function start(doc, request) {
   doc.defaultView.addEventListener('pageshow', (event) => {
     if (event.persisted) doc.defaultView.location.reload();
   });
+  // このページの対象は最初の ready で固定し、別 ID へ入力を引き継がない。
+  function mismatch() {
+    if (retired) return;
+    stop('プロジェクトが切り替わりました。再読み込みしてください。');
+    doc.dispatchEvent(new doc.defaultView.Event('ach:project-resync'));
+  }
+  function aligned() {
+    if (retired || projectId === undefined) return false;
+    if (nav.projectState !== 'ready') {
+      stop('作業対象が未確定です。再読み込みしてください。');
+      return false;
+    }
+    if (nav.activeProjectId !== projectId) {
+      mismatch();
+      return false;
+    }
+    return true;
+  }
   async function current() {
-    if (retired) return;
-    const data = await request('/api/projects');
-    if (retired) return;
-    if (projectId && data.activeProjectId !== projectId) {
-      stop('プロジェクトが切り替わりました。再読み込みしてください。');
+    if (!aligned()) return;
+    let data;
+    try {
+      data = await request('/api/projects', { cache: 'no-store' });
+    } catch {
+      stop('プロジェクトを確認できません。再読み込みしてください。');
       return;
     }
-    const project = data.projects.find((p) => p.id === data.activeProjectId);
+    if (!aligned()) return;
+    if ((data.activeProjectId ?? '') !== projectId) {
+      mismatch();
+      return;
+    }
+    const project = data.projects.find((p) => p.id === projectId);
     if (!project) {
       stop('プロジェクトを選択してください。');
       get('projects').hidden = false;
-      return;
     }
-    projectId = project.id;
     return project;
   }
-  doc.addEventListener('visibilitychange', async () => {
-    if (!retired && projectId && doc.visibilityState === 'visible') {
-      try {
-        await current();
-      } catch {
-        stop('プロジェクトを確認できません。');
-      }
+  function lock() {
+    workspace.inert = retired || busy || verifying > 0;
+    dialog.inert = retired || verifying > 0;
+  }
+  async function verify() {
+    if (!aligned()) return;
+    verifying++;
+    lock();
+    try {
+      await current();
+    } finally {
+      verifying--;
+      lock();
     }
+  }
+  doc.addEventListener('visibilitychange', () => {
+    if (doc.visibilityState === 'visible') verify();
   });
+  doc.defaultView.addEventListener('focus', verify);
   // ナビによる切替は再読み込みを伴う。旧ページの処理は再開しない。
   async function run(work, message = status) {
-    if (busy || retired) return;
+    if (busy || verifying || !aligned()) return;
     busy = true;
     const previousFocus = doc.activeElement;
-    workspace.inert = true;
+    lock();
     status.textContent = '読み込み中…';
     try {
       const project = await current();
-      if (project) {
+      if (project && aligned()) {
         status.textContent = '';
-        await work(project);
+        await work();
       }
     } catch (error) {
       if (retired) return;
       status.textContent = '';
       if (workspace.hidden || error.status === 403) stop(error.message);
-      else {
-        try {
-          if (await current()) message.textContent = error.message;
-        } catch {
-          stop('プロジェクトを確認できません。再読み込みしてください。');
-        }
-      }
+      else if (await current()) message.textContent = error.message;
     } finally {
       busy = false;
-      workspace.inert = false;
+      lock();
       if (!retired && doc.activeElement === doc.body && workspace.contains(previousFocus)) {
         if (record.contains(previousFocus) && !get('create').open)
           get('create').querySelector('summary').focus();
@@ -202,7 +232,7 @@ export async function start(doc, request) {
     }
   }
   function confirm(entry, list, value, message, showItem) {
-    if (retired || busy || dialog.open) return;
+    if (busy || verifying || dialog.open || !aligned()) return;
     dialog.querySelector('p').textContent = [
       entry.title,
       entry.id,
@@ -296,7 +326,7 @@ export async function start(doc, request) {
     const project = await current();
     if (!project) return;
     if ([data, inspection, security, testing].some((row) => row && row.projectId !== projectId)) {
-      stop('プロジェクトが一致しません。再読み込みしてください。');
+      mismatch();
       return;
     }
     const { records } = project;
@@ -339,7 +369,7 @@ export async function start(doc, request) {
     return run(async () => {
       const input = Object.fromEntries(new doc.defaultView.FormData(record));
       await request('/api/knowledge', post({ ...input, projectId }));
-      if (retired) return;
+      if (!(await current())) return;
       record.reset();
       category.onchange();
       search.reset();
@@ -352,6 +382,25 @@ export async function start(doc, request) {
       }
     }, error);
   };
-  await run(() => refresh());
+  function synchronize() {
+    if (retired) return;
+    if (projectId !== undefined) {
+      return verify();
+    }
+    if (!nav.projectState || nav.projectState === 'loading') {
+      status.textContent = '作業プロジェクトの確定を待っています。';
+      get('retry').hidden = !!nav.projectState;
+      return;
+    }
+    if (nav.projectState !== 'ready' || nav.activeProjectId === undefined) {
+      stop('作業対象が未確定です。再読み込みしてください。');
+      return;
+    }
+    get('retry').hidden = true;
+    projectId = nav.activeProjectId;
+    return run(() => refresh());
+  }
+  doc.addEventListener('ach:project-state', synchronize);
+  await synchronize();
 }
 if (typeof document !== 'undefined') start(document, api);
