@@ -1,4 +1,5 @@
-﻿import { test } from 'node:test';
+﻿import { setupAiNavigation } from '../helpers/ai-navigation.mjs';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { setup, launch } from '../helpers/review.mjs';
@@ -21,6 +22,7 @@ for (const [path, endpoint, field, key] of [
     });
     t.after(() => browser.close());
     const page = await browser.newPage();
+    if (path === '/ai-rules.html') await setupAiNavigation(page);
     page.setDefaultTimeout(5000);
     await page.goto(url.origin + path + url.hash);
     await page.getByText('検証', { exact: true }).waitFor();

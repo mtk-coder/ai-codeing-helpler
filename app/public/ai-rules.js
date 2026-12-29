@@ -1,37 +1,124 @@
-const { document, location, fetch, confirm } = globalThis;
+﻿const { document, location, confirm, navigator, CSSStyleSheet } = globalThis;
 const $ = (id) => document.getElementById(id);
 const base = '/api/ai-rules';
 const log = '/instructions';
+let api;
 let data;
 let draft;
+let historyVersion = 0;
+let historyPending = false;
+let recordedTask;
+const nav = $('app-nav').dataset;
+let revision = 0;
+let stopped = false;
+let suspended = true;
+let instruction = '';
+// コピー済みの入力と照合用IDだけを保持し、復帰時に本文を再生成する。
+let copied;
 
-async function api(path = '', body) {
-  const response = await fetch(base + path, {
-    headers: {
-      Authorization: 'Bearer ' + location.hash.slice(1),
-      'Content-Type': 'application/json',
-    },
-    ...(body && { method: 'POST', body: JSON.stringify({ ...body, projectId: data.projectId }) }),
-  });
-  const result = await response.json();
-  if (!response.ok) {
-    const error = new Error(result.error);
-    error.status = response.status;
-    throw error;
-  }
-  return result;
+// 既存の配信パスと CSP を維持し、この画面だけにスタイルを適用する。
+if (CSSStyleSheet?.prototype.replaceSync) {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(`
+    #instructions {overflow-wrap:anywhere}
+    #instructions .pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
+    #instructions label {display:block;margin:10px 0;min-width:0}
+    #instructions :is(input:not([type=checkbox]),textarea,select) {
+      display:block;width:100%;margin:4px 0 10px;padding:9px 12px;
+      font:inherit;color:var(--text);background:var(--surface);
+      border:1px solid var(--border);border-radius:8px;resize:vertical
+    }
+    #instructions fieldset {min-width:0;border:1px solid var(--border);border-radius:8px}
+    #instructions input[type=checkbox] {width:18px;height:18px;vertical-align:middle;margin-right:10px;accent-color:var(--accent)}
+    #instructions summary {padding:10px 0;cursor:pointer;border-top:1px solid var(--border)}
+    #instructions :focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+    #instructions :is(a,[role=status],#missing) {color:var(--accent)}
+    #instructions #remove {color:#ffb8ad}
+    #instructions h3 {margin-top:20px}
+    #instructions p {color:var(--muted)}
+    @media(max-width:600px){
+      #instructions {padding:20px 12px}
+      #instructions section {padding:14px}
+      #instructions .pair {grid-template-columns:minmax(0,1fr)}
+    }
+  `);
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 }
 
-function listen(id, type, fn, output = 'status') {
-  $(id).addEventListener(type, async (event) => {
-    if (type === 'submit') event.preventDefault();
-    $(output).textContent = '';
-    try {
-      await fn();
-    } catch (error) {
-      $(output).textContent = error.message;
-    }
+function invalidate() {
+  recordedTask = null;
+  draft = null;
+  copied = null;
+  instruction = '';
+  $('record').disabled = $('copy').disabled = true;
+  $('preview').value = $('feedback').textContent = $('notice').textContent = '';
+}
+
+function stop(message) {
+  stopped = true;
+  revision++;
+  invalidate();
+  historyVersion++;
+  data = null;
+  $('workspace').hidden = true;
+  $('project').textContent = $('history').textContent = '';
+  $('state').textContent = message;
+  $('reload').hidden = false;
+  $('projects').hidden = false;
+}
+
+function mismatch() {
+  stop('作業対象が変わりました。再読込してください。');
+  document.dispatchEvent(new globalThis.Event('ach:project-resync'));
+}
+
+// タブ復帰やナビの変更より前に開始した照合結果は採用しない。
+async function verify(version) {
+  if (stopped || version !== revision || nav.projectState !== 'ready') return false;
+  let activeProjectId;
+  try {
+    ({ activeProjectId } = await api('/api/projects', { cache: 'no-store' }));
+  } catch {
+    if (version === revision) stop('作業対象を確認できません。再読込してください。');
+    return false;
+  }
+  if (version !== revision || nav.projectState !== 'ready') return false;
+  if (
+    (activeProjectId || '') !== nav.activeProjectId ||
+    (data && data.projectId !== activeProjectId)
+  ) {
+    mismatch();
+    return false;
+  }
+  if (!activeProjectId) {
+    stop('プロジェクトを選択してください。');
+    return false;
+  }
+  return true;
+}
+
+function send(path, body) {
+  return api(base + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...body, projectId: data.projectId }),
   });
+}
+
+async function post(path, body) {
+  const current = draft;
+  const version = revision;
+  if (suspended || !(await verify(version)) || version !== revision || current !== draft) return;
+  const result = await send(path, body);
+  if ((await verify(version)) && version === revision) return result;
+}
+
+function report(error, output) {
+  if (error.status === 403 || error.message.includes('作業対象') || error.message.includes('URL')) {
+    stop(error.message);
+    return;
+  }
+  $(output).textContent = error.status ? error.message : '通信に失敗しました。再度お試しください。';
 }
 
 function options(id, items) {
@@ -54,135 +141,312 @@ function edit() {
   $('title').value = item?.title ?? '';
   $('text').value = item?.text ?? '';
   $('remove').disabled = !item;
-}
-
-function invalidate() {
-  draft = null;
-  $('record').disabled = true;
-  $('preview').value = '';
+  $('save').textContent = item ? '更新' : '新規保存';
+  $('status').textContent = '';
 }
 
 async function history() {
-  invalidate();
+  const version = ++historyVersion;
+  const generation = revision;
   const taskId = $('task').value;
+  historyPending = Boolean(taskId);
   const list = $('history');
-  list.textContent = taskId ? '履歴なし' : '先にタスクを登録してください。';
+  list.textContent = taskId ? '履歴を読込中…' : '先にタスクを登録してください。';
   if (!taskId) return;
-  const result = await api(log + '?taskId=' + encodeURIComponent(taskId));
-  if (taskId !== $('task').value) return;
-  if (result.projectId !== data.projectId)
-    throw new Error('作業対象が変わりました。再読込してください。');
-  if (result.instructions.length)
-    list.replaceChildren(
-      ...result.instructions.reverse().map((item) => {
-        const details = document.createElement('details');
-        const summary = document.createElement('summary');
-        summary.textContent = item.createdAt + ' · ' + item.ai + ' · ' + item.id;
-        const text = document.createElement('textarea');
-        text.readOnly = true;
-        text.rows = 8;
-        text.value = item.instruction;
-        details.append(summary, text);
-        return details;
-      }),
-    );
+  try {
+    const result = await api(base + log + '?taskId=' + encodeURIComponent(taskId));
+    if (version !== historyVersion) return;
+    if (!(await verify(generation)) || generation !== revision || version !== historyVersion)
+      return;
+    if (result.projectId !== data.projectId) return mismatch();
+    list.textContent = 'このタスクの記録はありません。';
+    if (result.instructions.length)
+      list.replaceChildren(
+        ...result.instructions.reverse().map((item) => {
+          const details = document.createElement('details');
+          const summary = document.createElement('summary');
+          summary.textContent =
+            new Date(item.createdAt).toLocaleString('ja-JP') + ' · ' + item.ai + ' · ' + item.id;
+          const text = document.createElement('textarea');
+          text.readOnly = true;
+          text.rows = 8;
+          text.setAttribute('aria-label', '記録した指示 ' + item.id);
+          text.value = item.instruction;
+          details.append(summary, text);
+          return details;
+        }),
+      );
+  } catch (error) {
+    if (version === historyVersion) report(error, 'history');
+  } finally {
+    if (version === historyVersion) historyPending = false;
+  }
 }
 
-async function load() {
-  const next = await api();
-  if (data && data.projectId !== next.projectId)
-    throw new Error('作業対象が変わりました。再読込してください。');
+const selectedRules = () => Array.from($('rules').querySelectorAll(':checked'), (box) => box.value);
+
+async function load(projectId, version = revision) {
+  const next = await api(base);
+  if (!(await verify(version)) || version !== revision) return;
+  if (projectId !== next.projectId) return mismatch();
+  if (data && $('task').value && !next.tasks.some((task) => task.id === $('task').value))
+    return stop('タスクが削除されました。再読込してください。');
   data = next;
   $('project').textContent = data.name;
   edit();
   options('task', data.tasks);
   options('template', data.templates);
-  $('rules').replaceChildren('適用する規約 ');
+  const selected = selectedRules();
+  $('rules').replaceChildren();
   for (const rule of data.rules) {
     const label = document.createElement('label');
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.value = rule.id;
+    box.checked = selected.includes(rule.id);
     label.append(box, rule.title);
     $('rules').append(label);
   }
-  await history();
+  const missing = [];
+  if (!data.tasks.length) missing.push('タスク');
+  if (!data.templates.length) missing.push('雛形');
+  if (!data.rules.length) missing.push('規約');
+  $('missing').textContent = missing.length ? missing.join('・') + 'を先に登録してください。' : '';
+  $('compose').hidden = missing.length > 0;
+  $('workspace').hidden = false;
+  $('state').textContent = '';
+  history();
+}
+
+function lock(busy) {
+  $('editor').inert = $('compose').inert = $('task').disabled = busy;
 }
 
 async function save(action) {
-  const editor = $('editor');
-  if (editor.inert || !data) return;
-  editor.inert = true;
+  if (suspended || $('editor').inert || !data) return;
+  invalidate();
+  lock(true);
+  $('status').textContent = '保存中…';
   let saved = false;
   try {
-    await api('', {
-      action,
-      id: $('item').value,
-      kind: $('kind').value,
-      title: $('title').value,
-      text: $('text').value,
-    });
+    const target = { action, id: $('item').value, kind: $('kind').value };
+    if (action !== 'delete')
+      Object.assign(target, { title: $('title').value, text: $('text').value });
+    if (!(await post('', target))) return;
     saved = true;
     $('item').value = '';
-    await load();
+    await load(data.projectId);
+    $('status').textContent = action === 'delete' ? '削除しました。' : '変更を保存しました。';
   } catch (error) {
-    if (saved || !error.status)
-      throw new Error(
-        error.message + (saved ? ' 保存済みです。' : '') + ' 再読込して保存結果を確認してください。',
-        { cause: error },
-      );
-    editor.inert = false;
-    throw error;
+    if (saved || !error.status) {
+      $('status').textContent =
+        (saved ? '保存済みです。' : '') + '再読込して保存結果を確認してください。';
+      $('reload').hidden = false;
+      return;
+    }
+    report(error, 'status');
   }
-  editor.inert = false;
-  $('status').textContent = '変更を保存しました。';
+  lock(false);
 }
 
-listen('kind', 'change', edit);
-listen('item', 'change', edit);
-listen('editor', 'submit', () => save($('item').value ? 'update' : 'create'));
-listen('remove', 'click', () => confirm('選択した項目を削除しますか？') && save('delete'));
-listen('task', 'change', history, 'notice');
-listen('compose', 'input', invalidate, 'notice');
 const paths = (id) => $(id).value.split('\n').filter(Boolean);
-listen(
-  'compose',
-  'submit',
-  async () => {
-    invalidate();
-    const input = {
-      taskId: $('task').value,
-      ai: $('ai').value,
-      templateId: $('template').value,
-      ruleIds: Array.from($('rules').querySelectorAll(':checked'), (box) => box.value),
-      request: $('request').value,
-      policy: {
-        allowedPaths: paths('allowed'),
-        deniedPaths: paths('denied'),
-        maxFiles: $('files').valueAsNumber,
-        maxLines: $('lines').valueAsNumber,
-      },
-    };
-    draft = input;
-    const result = await api(log, { ...input, action: 'preview' });
-    if (draft !== input) return;
+async function preview(event) {
+  event.preventDefault();
+  if (suspended || !data || $('compose').inert || $('compose').hidden) return;
+  invalidate();
+  const input = {
+    taskId: $('task').value,
+    ai: $('ai').value,
+    templateId: $('template').value,
+    ruleIds: selectedRules(),
+    request: $('request').value,
+    policy: {
+      allowedPaths: paths('allowed'),
+      deniedPaths: paths('denied'),
+      maxFiles: $('files').valueAsNumber,
+      maxLines: $('lines').valueAsNumber,
+    },
+  };
+  if (!input.ruleIds.length) {
+    $('feedback').textContent = '適用する規約を選択してください。';
+    $('rules').querySelector('input').focus();
+    return;
+  }
+  draft = input;
+  $('feedback').textContent = '指示を作成中…';
+  try {
+    const result = await post(log, { ...input, action: 'preview' });
+    if (!result || draft !== input) return;
     input.previewId = result.previewId;
-    $('preview').value = result.instruction;
-    $('record').disabled = false;
-  },
-  'notice',
-);
-listen(
-  'record',
-  'click',
-  async () => {
-    $('record').disabled = true;
-    await api(log, { ...draft, action: 'record' });
-    await history();
-    $('notice').textContent = '指示を記録しました。';
-  },
-  'notice',
-);
-load().catch((error) => {
-  $('status').textContent = error.message;
+    $('preview').value = instruction = result.instruction;
+    $('record').disabled = $('copy').disabled = false;
+    $('feedback').textContent = input.ai + ' に渡す指示を作成しました。';
+    $('preview').focus();
+  } catch (error) {
+    if (draft !== input) return;
+    invalidate();
+    report(error, 'feedback');
+  }
+}
+
+function showRecorded() {
+  $('notice').textContent = '指示を記録しました。';
+}
+
+async function record() {
+  if (suspended || !draft?.previewId || $('record').disabled) return;
+  lock(true);
+  $('record').disabled = $('copy').disabled = true;
+  $('notice').textContent = '記録中…';
+  try {
+    if (!(await post(log, { ...draft, action: 'record' }))) return;
+    invalidate();
+    recordedTask = $('task').value;
+    showRecorded();
+  } catch (error) {
+    invalidate();
+    if (!error.status) {
+      $('notice').textContent = '記録の成否が不明です。再読込して履歴を確認してください。';
+      $('reload').hidden = false;
+      return;
+    }
+    report(error, 'notice');
+  }
+  lock(false);
+  if (data) await history();
+}
+
+$('copy').onclick = async () => {
+  if (suspended || $('copy').disabled || !draft?.previewId) return;
+  const current = draft;
+  const version = revision;
+  $('copy').disabled = $('record').disabled = true;
+  $('preview').value = '';
+  $('notice').textContent = '作業対象を確認中…';
+  if (!(await verify(version)) || version !== revision || current !== draft) return;
+  $('preview').value = instruction;
+  $('record').disabled = false;
+  try {
+    await navigator.clipboard.writeText(instruction);
+    if (version === revision && draft === current) {
+      copied = current;
+      $('notice').textContent = '全文をコピーしました。';
+    }
+  } catch {
+    if (version !== revision || draft !== current) return;
+    $('preview').select();
+    $('notice').textContent = '全文を選択しました。手動でコピーしてください。';
+  } finally {
+    if (version === revision && draft === current) $('copy').disabled = false;
+  }
+};
+$('kind').onchange = $('item').onchange = edit;
+$('editor').onsubmit = (event) => {
+  event.preventDefault();
+  save($('item').value ? 'update' : 'create');
+};
+$('remove').onclick = () =>
+  confirm('「' + $('item').selectedOptions[0].textContent + '」を削除しますか？') && save('delete');
+$('task').onchange = () => {
+  invalidate();
+  $('compose').reset();
+  history();
+};
+$('compose').oninput = invalidate;
+$('compose').onsubmit = preview;
+$('record').onclick = record;
+$('reload').onclick = () => location.reload();
+$('projects').href = '/projects' + location.hash;
+
+function suspend() {
+  if (stopped) return;
+  if ($('editor').inert) {
+    stop('再読込して保存・記録の結果を確認してください。');
+    return;
+  }
+  revision++;
+  // 復帰後にGETだけを再開できるよう、未完了の印を残して旧応答を無効化する。
+  historyVersion++;
+  suspended = true;
+  $('workspace').inert = true;
+  const previous = copied;
+  const recorded = recordedTask;
+  invalidate();
+  if (nav.projectState === 'ready' || nav.projectState === 'loading') {
+    copied = previous;
+    recordedTask = recorded;
+  }
+}
+
+async function recheckCopy(version) {
+  const { previewId, ...input } = copied;
+  try {
+    const result = await send(log, { ...input, action: 'preview' });
+    if (!(await verify(version)) || version !== revision || !copied) return;
+    if (result.previewId === previewId) {
+      draft = copied;
+      $('preview').value = instruction = result.instruction;
+      $('record').disabled = $('copy').disabled = false;
+      $('notice').textContent = 'コピーした指示と同じ内容であることを再確認しました。';
+      return;
+    }
+    invalidate();
+    $('notice').textContent = '指示の内容が変わりました。再読込して確認してください。';
+  } catch (error) {
+    if (version !== revision) return;
+    invalidate();
+    report(error, 'notice');
+  }
+}
+
+async function resume() {
+  if (stopped) return;
+  suspend();
+  if (stopped) return;
+  const version = revision;
+  $('state').textContent = '作業対象を確認中…';
+  if (nav.projectState !== 'ready') {
+    if (nav.projectState === 'error' || !nav.projectState) {
+      $('state').textContent = 'ナビで作業対象を確認できません。再読込してください。';
+      $('reload').hidden = false;
+    }
+    return;
+  }
+  if (!(await verify(version)) || version !== revision) return;
+  if (!data) {
+    try {
+      await load(nav.activeProjectId, version);
+    } catch (error) {
+      if (version === revision) {
+        stop('読込に失敗しました。再読込してください。');
+        report(error, 'state');
+      }
+      return;
+    }
+  } else if (historyPending) {
+    history();
+  }
+  if (version !== revision) return;
+  if (copied) await recheckCopy(version);
+  if (version !== revision) return;
+  if (recordedTask === $('task').value) showRecorded();
+  suspended = $('workspace').inert = false;
+  $('reload').hidden = true;
+  $('state').textContent = '';
+}
+
+async function start() {
+  ({ api } = await import($('client').href));
+  document.addEventListener('ach:project-state', resume);
+  globalThis.addEventListener('focus', resume);
+  globalThis.addEventListener('blur', suspend);
+  document.addEventListener('visibilitychange', () => (document.hidden ? suspend() : resume()));
+  globalThis.addEventListener('pageshow', (event) => {
+    if (event.persisted) resume();
+  });
+  await resume();
+}
+start().catch((error) => {
+  stop('読込に失敗しました。再読込してください。');
+  report(error, 'state');
 });
