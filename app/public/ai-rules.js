@@ -23,9 +23,12 @@ function clearDelivery() {
   $('destination').textContent = $('payload').value = $('delivery').textContent = '';
 }
 
-function chooseTargets() {
+function chooseTargets(codexReady) {
   clearDelivery();
-  $('external').disabled = draft?.ai !== 'Claude';
+  $('external').disabled = draft?.ai !== 'Claude' && !(draft?.ai === 'Codex' && codexReady);
+  if (draft?.ai === 'Codex' && !codexReady)
+    $('delivery').textContent = '直接送信には AI接続設定 でログインし、指示を再確認してください。';
+  if (draft) $('deliver').textContent = '確認した内容を ' + draft.ai + ' に送信';
   $('targets').replaceChildren();
   if ($('external').disabled) return;
   const { allowedPaths, deniedPaths } = draft.policy;
@@ -358,7 +361,7 @@ async function preview(event) {
     const result = await post(log, { ...input, action: 'preview' });
     if (!result || draft !== input) return;
     input.previewId = result.previewId;
-    chooseTargets();
+    chooseTargets(result.codexReady);
     $('preview').value = instruction = result.instruction;
     $('record').disabled = $('copy').disabled = false;
     $('feedback').textContent = input.ai + ' に渡す指示を作成しました。';
@@ -520,7 +523,7 @@ async function recheckCopy(version) {
     if (!(await verify(version)) || version !== revision || !copied) return;
     if (result.previewId === previewId) {
       draft = copied;
-      chooseTargets();
+      chooseTargets(result.codexReady);
       $('preview').value = instruction = result.instruction;
       $('record').disabled = $('copy').disabled = false;
       $('notice').textContent = 'コピーした指示と同じ内容であることを再確認しました。';

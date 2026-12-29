@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>AI接続設定</title>
+    <link rel="stylesheet" href="/shared/base.css" />
+    <link rel="stylesheet" href="/shared/nav.css" />
+    <link rel="stylesheet" href="/static/pages/ai-settings/ui.css" />
+    <script type="module" src="/shared/nav.js"></script>
+    <script type="module" src="/static/pages/ai-settings/ui.js"></script>
+  </head>
+  <body>
+    <div id="app-nav"></div>
+    <main>
+      <header>
+        <h1>AI接続設定</h1>
+        <p>
+          このサーバーの全プロジェクトで接続を共有します。外部送信は「AI指示・規約」で内容を確認したときだけ行えます。
+        </p>
+      </header>
+      <section>
+        <h2>Codex</h2>
+        <p>
+          ChatGPT の公式ログイン画面が別タブで開きます。認証はサーバー終了まで有効です。普段の CLI
+          のログインは使いません。
+        </p>
+        <p role="status" id="state">接続を確認中…</p>
+        <div class="actions">
+          <button id="login" class="primary" disabled>ChatGPT でログイン</button>
+          <button id="cancel" hidden>ログインを取り消す</button>
+          <button id="logout" hidden>ログアウト</button>
+          <button id="refresh">状態を更新</button>
+        </div>
+      </section>
+      <section>
+        <h2>Claude</h2>
+        <p id="claude">設定を確認中…</p>
+        <p>API キーはサーバー起動時の環境変数 ANTHROPIC_API_KEY で設定します。</p>
+      </section>
+      <a id="instructions">AI指示・規約へ</a>
+      <p>接続しなくても指示のコピーと記録は利用できます。</p>
+    </main>
+  </body>
+</html>

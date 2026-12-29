@@ -2,7 +2,7 @@
 
 [基本機能の第6節](../requirements/基本機能.md)に対応します。共通サーバーの認証済み画面からナビで「AI指示・規約」を開きます。直接開く場合はサーバーが表示した URL の `/#` を `/ai-rules.html#` に変えます。認証用の URL は共有しないでください。
 
-**手渡しと Claude への直接送信を選べます。** 「確認した内容を Claude に送信」以外の操作で外部に依頼を送ることはありません。生成結果を自動実行・適用しません。 規約、雛形、記録した指示はローカルの projects.json に残ります。認証情報や秘密情報を入力しないでください。
+**手渡しと Codex・Claude への直接送信を選べます。** 「確認した内容を … に送信」でのみ外部に依頼します。生成結果を自動実行・適用しません。規約、雛形、記録した指示はローカルの projects.json に残ります。認証情報や秘密情報を入力しないでください。
 
 1. プロジェクト名を確認します。未選択の場合は「プロジェクト管理を開く」から対象を選びます。タスクが未登録でも規約と雛形は管理できます。
 2. 種類ごとに「新規作成」で名称・本文を保存します。編集対象を選ぶと参照・更新・削除できます。
@@ -12,11 +12,25 @@
 
 共通ナビでプロジェクトを切り替えると再読込されます。タブに戻ったときとコピー・送信の直前に、画面、ナビ、サーバーの作業対象を照合します。確認中はプレビューを消し、コピーと記録を停止します。「全文をコピー」の成功後に同じ対象へ戻った場合は指示を再生成し、コピー時の previewId と一致した場合だけ再び記録できます。自動でコピーはしません。別画面での切替や通信失敗で対象を確認できない場合は古い指示を破棄します。再読込して対象を確認し、指示を作り直してください。保存・記録の成否が不明な場合は再送を止めるため、再読込して編集対象や履歴を確認してください。
 
+## AI接続設定と Codex への直接送信
+
+1. Windows x64 で [OpenAI の公式版 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0) の `codex-app-server-x86_64-pc-windows-msvc.exe` を用意し、サーバー起動前に環境変数 `ACH_CODEX_APP_SERVER` に絶対パスを設定します。公式配布ファイルの SHA-256 と一致する場合だけ使用します。システムの OpenAI/Codex 設定ディレクトリがある端末、他の OS・バージョンは対象外です。
+2. 起動時の URL から「AI接続設定」(`/ai-settings`) を開き、ChatGPT でログインします。ポップアップを許可し、公式ページで認証を完了して戻ります。他の CLI で同時にログインしないでください。127.0.0.1 の 1455 番が使用中なら開始しません。待機中は取消可能で、5 分後に終了します。失効時は再ログインします。ログアウトまたはサーバー終了でこの接続は終了します。
+3. 実装支援で影響分析を済ませ、「AI指示・規約」で Codex を選びます。以下の Claude 手順 2〜4 と同様に指示と選択ファイルを確認します。OpenAI Codex・ChatGPT、モデル、パス、本文と固定指示を読み、利用枠や料金を確認し「確認した内容を Codex に送信」を押します。認証を変更したら確認し直してください。成功結果は履歴と実装支援から resultId で参照します。処理中・結果不明のままでも同じ送信を繰り返さないでください。
+
+認証済みのローカル API `GET /api/ai-settings` は state と claudeConfigured を返します。同じ URL へ同一オリジンから JSON で `{"action":"login"}`、`cancel`、`logout` を POST します。login 開始時だけ公式ブラウザー遷移用 authUrl を返し、画面への表示や保存はしません。メールアドレス・認証トークン・ログイン ID・接続先の生エラーは返しません。公式サイトとブラウザーでの認証処理は OpenAI が管理します。
+
+2026-12-29 確認。[App Server](https://developers.openai.com/codex/app-server/) の stdio JSONL で initialize / initialized、account/login/start・completed・cancel、account/read、account/logout を使用します。[構成リファレンス](https://developers.openai.com/codex/config-reference/) に沿って毎回新しい一時 CODEX_HOME と作業ディレクトリ、メモリ専用の ephemeral 認証を使用し、親環境の鍵や通常の CLI 設定を渡しません。強制終了時には一時ファイルが残る場合があります。
+
+送信時は config/read と mcpServerStatus/list で設定と MCP を検査します。[公式の実験的 thread/start 仕様](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server-protocol/src/protocol/v2/thread.rs) と [隔離テスト](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/tests/suite/v2/dynamic_tools.rs) に合わせ、isolatedDynamicTools を有効化し、environments と dynamicTools を空にして明示指示だけを与えます。読み取り専用・一時スレッド・隔離の適用が確認できない場合は turn/start を中止します。これは公式サーバーの機能による制限です。OS の仮想マシン隔離は行いません。アプリからの自動再送はありません。公式サーバー内部の通信は同製品が管理します。
+
+模擬検証は `node --test tests/app/integrations/codex.test.mjs tests/app/server/ai-settings.test.mjs tests/e2e/ai-settings.e2e.mjs` を実行します。実 Chrome の場合は CHROMIUM_PATH に実行ファイルを指定します。tests/helpers/codex.mjs の模擬 stdio とブラウザーの外部通信遮断を使い、実アカウントや実モデルは使用しません。
+
 ## Claude への直接送信
 
 1. 管理者が外部送信と費用を許可した場合のみ、サーバーを起動するプロセスの環境変数 `ANTHROPIC_API_KEY` に Developer API key を設定します。ブラウザ、リポジトリ、コマンド履歴には書かないでください。設定なしでも手渡しと送信前の確認は可能です。共通ナビ（#41）と AI 指示（#37）の導入が前提です。
 2. 実装支援で当該タスクの影響を分析し、AI 指示画面を開き直します。Claude、規約、雛形、許可・禁止パスと上限を指定して「指示を確認」を押します。手渡しの記録は不要です。
-3. 「Claude に直接送信」でファイルを明示選択し、「送信内容を確認」を押します。送信先・モデル・パス・JSON 全文を読み、機密や第三者の情報が含まれないことと、費用を確認してください。検出は補助であり、任意の秘密を判別できません。問題があれば送信せず対象を外してください。
+3. 「選択した AI に直接送信」でファイルを明示選択し、「送信内容を確認」を押します。送信先・モデル・パス・JSON 全文を読み、機密や第三者の情報が含まれないことと、費用を確認してください。検出は補助であり、任意の秘密を判別できません。問題があれば送信せず対象を外してください。
 4. 「確認した内容を Claude に送信」を押すと、再照合に成功した場合に限り1回だけ通信します。送信内容には雛形、タスクの ID と題名、依頼、規約、選んだパスだけに狭めた許可範囲、上限、選択ファイルの全文、応答形式の指示が含まれます。
 5. タスクの指示履歴で状態、指示、送信先、結果 ID、分析 ID、対象版、パス、成功時の未検証 JSON、紐付いた CHANGE の ID を確認します。「実装支援を開く」で認証を保ったままトップに移動します。結果の取込・検証・承認は別工程です。指示と結果は projects.json のプロジェクト内に保存されます。入力ファイル全文を別途保存しませんが、返された差分にはその一部が含まれます。
 
@@ -38,7 +52,7 @@
 | /api/ai-rules | プロジェクト名とID、タスク、規約と雛形 | kind は RULE または TEMPLATE。action は create（title, text）、update（id, title, text）、delete（id） |
 | /api/ai-rules/instructions | taskId をクエリで指定して記録順に取得 | preview、record、check、providerPreview、send |
 
-Claude の場合、preview の入力に previewId と targetPaths（選択した相対パスの配列）を追加し action を providerPreview に変更します。返る endpoint、payload、analysisId、targetPaths、targetVersion を確認した後、同じ入力に confirmation と approved（true）を追加し action を send に変えます。送信先や本文はサーバーで再構築します。履歴の results を instructionId で instructions と対応付けます。
+Codex・Claude ともに preview の入力に previewId と targetPaths（選択した相対パスの配列）を追加し action を providerPreview に変更します。返る endpoint、payload、analysisId、targetPaths、targetVersion を確認した後、同じ入力に confirmation と approved（true）を追加し action を send に変えます。送信先や本文はサーバーで再構築します。履歴の results を instructionId で instructions と対応付けます。
 
 サーバー内部の `app/core/ai-results.mjs` は成功分だけを公開します。`listAiResults(project,taskId)` は resultId、projectId、taskId、instructionId、ai、analysisId、targetVersion を返します。`getAiResult(project,resultId)` は加えて targetPaths と text（patch と差分順の blocks 配列を持つ JSON 文字列、1 hunk に reason が1件）を返します。`assertAiResultCurrent(project,resultId)` は元の規約・指示・分析・ファイル内容を再照合し、確認できないときは例外になります。取込側でパスと差分を必ず検証してください。
 

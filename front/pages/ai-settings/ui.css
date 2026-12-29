@@ -1,0 +1,12 @@
+main {
+  max-width: 800px;
+}
+#state,
+#claude,
+main a {
+  color: var(--accent);
+  font-weight: 700;
+}
+.actions {
+  margin-top: 16px;
+}

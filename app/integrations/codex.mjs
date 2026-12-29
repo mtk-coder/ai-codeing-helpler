@@ -1,0 +1,402 @@
+﻿import { spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createServer } from 'node:net';
+import { validateAnswer } from './claude.mjs';
+
+export const endpoint = 'OpenAI Codex · ChatGPT';
+export const model = 'gpt-6.2-sol';
+const hash = '18a9ac0a102050885511ed79ddf52617c18343a04a10887230f542ab410a4ccc';
+const binary = process.env.ACH_CODEX_APP_SERVER;
+const unavailable = 'Codex の接続を確認できません。AI接続設定から再ログインしてください。';
+export const disabled = [
+  'apps',
+  'plugins',
+  'hooks',
+  'shell_tool',
+  'unified_exec',
+  'image_generation',
+  'view_image',
+  'memories',
+  'computer_use',
+  'browser_use',
+  'code_mode',
+  'shell_snapshot',
+  'host_skills_read',
+];
+export function launchOptions(home) {
+  return {
+    cwd: home,
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    env: {
+      SystemRoot: process.env.SystemRoot,
+      HOME: home,
+      USERPROFILE: home,
+      LOCALAPPDATA: home,
+      APPDATA: home,
+      TEMP: home,
+      TMP: home,
+      CODEX_HOME: home,
+      RUST_LOG: 'off',
+    },
+  };
+}
+function installed() {
+  return process.platform === 'win32' && binary && isAbsolute(binary) && existsSync(binary);
+}
+function guard(ok) {
+  if (!ok) throw new Error(unavailable);
+}
+function launch() {
+  guard(installed());
+  // システム設定の上書きや読み込みを避け、管理対象端末は対象外とする。
+  for (const dir of new Set([process.env.ProgramData, 'C:\\ProgramData'])) {
+    guard(dir && isAbsolute(dir));
+    try {
+      lstatSync(join(dir, 'OpenAI', 'Codex'));
+      throw new Error();
+    } catch (e) {
+      guard(e.code === 'ENOENT');
+    }
+  }
+  const home = mkdtempSync(join(tmpdir(), 'ach-'));
+  const clean = () => rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+  try {
+    const exe = join(home, 'codex-app-server.exe');
+    copyFileSync(binary, exe);
+    guard(createHash('sha256').update(readFileSync(exe)).digest('hex') === hash);
+    mkdirSync(join(home, '.ach-root'));
+    const settings = [
+      'project_root_markers=[".ach-root"]',
+      'cli_auth_credentials_store="ephemeral"',
+      'mcp_oauth_credentials_store="disabled"',
+      'mcp_servers={}',
+      'model_provider="openai"',
+      'web_search="disabled"',
+      'analytics.enabled=false',
+      'features.skip_host_skill_discovery=true',
+      ...disabled.map((k) => 'features.' + k + '=false'),
+    ];
+    const child = spawn(
+      exe,
+      ['--forced-login-method', 'chatgpt', ...settings.flatMap((s) => ['-c', s])],
+      launchOptions(home),
+    );
+    child.once('close', () => {
+      try {
+        clean();
+      } catch {
+        /* OS が使用中の一時ファイル */
+      }
+    });
+    return { child, home };
+  } catch (e) {
+    clean();
+    throw e;
+  }
+}
+
+// 他のログイン処理が使っているポートを公式クライアントが取り消さないようにする。
+function freePort() {
+  return new Promise((done, fail) => {
+    const server = createServer((socket) => socket.destroy());
+    server.once('error', fail);
+    server.listen(1455, '127.0.0.1', () => server.close(done));
+  });
+}
+
+// stdio は一度に 1 要求だけを扱う。予期しないサーバー要求は承認せず終了。
+export function transport({ child, home }, notify, onClose) {
+  let id = 0,
+    pending,
+    closed = false,
+    buffer = '';
+  function close() {
+    if (closed) return;
+    closed = true;
+    child.kill();
+    pending?.fail();
+    onClose();
+  }
+  for (const stream of [child, child.stdin, child.stdout]) stream.on('error', close);
+  child.once('exit', close);
+  child.stdout.setEncoding('utf8').on('data', (chunk) => {
+    try {
+      buffer += chunk;
+      guard(buffer.length < 2 * 1024 * 1024);
+      let end;
+      while (!closed && (end = buffer.indexOf('\n')) >= 0) {
+        const msg = JSON.parse(buffer.slice(0, end));
+        buffer = buffer.slice(end + 1);
+        if ('id' in msg) {
+          guard(pending && msg.id === id && !msg.method && !msg.error && msg.result);
+          pending.done(msg.result);
+          pending = null;
+        } else notify(msg.method, msg.params);
+      }
+    } catch {
+      close();
+    }
+  });
+  function write(msg) {
+    guard(!closed);
+    child.stdin.write(JSON.stringify(msg) + '\n');
+  }
+  function call(method, params = {}) {
+    guard(!pending && !closed);
+    return new Promise((done, fail) => {
+      const timer = setTimeout(close, 20000);
+      pending = {
+        done(value) {
+          clearTimeout(timer);
+          done(value);
+        },
+        fail() {
+          clearTimeout(timer);
+          fail(new Error(unavailable));
+        },
+      };
+      write({ id: ++id, method, params });
+    });
+  }
+  return {
+    home,
+    call,
+    close,
+    async init() {
+      const result = await call('initialize', {
+        clientInfo: { name: 'ach', version: '0.1.0' },
+        capabilities: { experimentalApi: true },
+      });
+      guard(resolve(result.codexHome) === resolve(home));
+      write({ method: 'initialized', params: {} });
+    },
+  };
+}
+
+async function isolation(rpc) {
+  const { config, layers } = await rpc.call('config/read', { includeLayers: true, cwd: rpc.home });
+  guard(layers.every((l) => l.name.type === 'sessionFlags' || Object.keys(l.config).length === 0));
+  guard(
+    config.cli_auth_credentials_store === 'ephemeral' &&
+      config.model_provider === 'openai' &&
+      config.web_search === 'disabled' &&
+      !config.chatgpt_base_url &&
+      !config.openai_base_url &&
+      disabled.every((k) => config.features[k] === false) &&
+      !Object.keys(config.mcp_servers ?? {}).length,
+  );
+  const list = await rpc.call('mcpServerStatus/list');
+  guard(list.data.length === 0 && !list.nextCursor);
+}
+
+export function createCodex(start = launch, checkPort = freePort) {
+  let rpc,
+    state = start === launch && !installed() ? 'missing' : 'signedOut',
+    loginId,
+    session,
+    busy = false,
+    timer,
+    turn;
+  function reset(next) {
+    clearTimeout(timer);
+    const old = rpc;
+    rpc = loginId = session = undefined;
+    state = next;
+    old?.close();
+    turn?.finish({ status: 'unknown' });
+  }
+  function notify(method, p) {
+    if (method === 'account/login/completed' && state === 'waiting' && loginId === p.loginId) {
+      clearTimeout(timer);
+      if (p.success === true) state = 'checking';
+      else reset('failed');
+    }
+    if (method === 'account/updated' && state === 'ready' && p.authMode !== 'chatgpt')
+      reset('expired');
+    if (method === 'configWarning' || method === 'model/rerouted') reset('failed');
+    if (turn && p?.threadId === turn.threadId) {
+      if (method === 'item/started' || method === 'item/completed') {
+        guard(['userMessage', 'agentMessage', 'reasoning'].includes(p.item.type));
+        if (
+          method === 'item/completed' &&
+          p.item.type === 'agentMessage' &&
+          p.item.phase !== 'commentary'
+        ) {
+          guard(!turn.text);
+          turn.text = p.item.text;
+          turn.id = p.turnId;
+        }
+      }
+      if (method === 'turn/completed') {
+        guard(
+          p.turn.id === turn.expected && p.turn.status === 'completed' && turn.id === turn.expected,
+        );
+        try {
+          turn.finish({ status: 'success', text: validateAnswer(turn.text) });
+        } catch {
+          turn.finish({ status: 'invalid' });
+        }
+      }
+    }
+  }
+  async function account() {
+    const { account } = await rpc.call('account/read', { refreshToken: true });
+    guard(rpc && account?.type === 'chatgpt');
+    state = 'ready';
+  }
+  async function settings(action) {
+    if (busy) return { state, busy: true };
+    busy = true;
+    let authUrl;
+    try {
+      if (action === 'login' && !rpc && state !== 'missing') {
+        state = 'starting';
+        const connection = transport(start(), notify, () => {
+          if (rpc === connection) reset(state === 'ready' ? 'expired' : 'failed');
+        });
+        rpc = connection;
+        await rpc.init();
+        await isolation(rpc);
+        guard((await rpc.call('account/read', { refreshToken: false })).account === null);
+        await checkPort();
+        const result = await rpc.call('account/login/start', {
+          type: 'chatgpt',
+          useHostedLoginSuccessPage: true,
+        });
+        const url = new URL(result.authUrl);
+        guard(
+          result.type === 'chatgpt' &&
+            result.loginId &&
+            url.origin === 'https://auth.openai.com' &&
+            !url.username &&
+            !url.password &&
+            url.pathname === '/oauth/authorize' &&
+            url.searchParams.get('redirect_uri') === 'http://127.0.0.1:1455/auth/callback',
+        );
+        authUrl = url.href;
+        loginId = result.loginId;
+        session = randomUUID();
+        state = 'waiting';
+        timer = setTimeout(() => reset('expired'), 300000);
+        timer.unref();
+      } else if (action === 'cancel' && state === 'waiting') {
+        await rpc.call('account/login/cancel', { loginId });
+        reset('signedOut');
+      } else if (action === 'logout' && state === 'ready') {
+        await rpc.call('account/logout');
+        reset('signedOut');
+      } else if (!action && ['checking', 'ready'].includes(state)) await account();
+    } catch {
+      reset(state === 'ready' || state === 'checking' ? 'expired' : 'failed');
+    } finally {
+      busy = false;
+    }
+    return { state, authUrl };
+  }
+  function ticket() {
+    guard(state === 'ready' && session);
+    return session;
+  }
+  async function send(reserve) {
+    ticket();
+    guard(!busy);
+    busy = true;
+    let reserved;
+    try {
+      let response;
+      try {
+        await isolation(rpc);
+        await account();
+        response = await rpc.call('thread/start', {
+          model,
+          modelProvider: 'openai',
+          cwd: rpc.home,
+          ephemeral: true,
+          sandbox: 'read-only',
+          approvalPolicy: 'never',
+          isolatedDynamicTools: true,
+          environments: [],
+          dynamicTools: [],
+          baseInstructions: base,
+          developerInstructions: developer,
+        });
+        guard(
+          response.isolatedDynamicTools === true &&
+            response.thread.ephemeral === true &&
+            response.thread.id &&
+            response.model === model &&
+            response.modelProvider === 'openai' &&
+            response.approvalPolicy === 'never' &&
+            response.sandbox.type === 'readOnly' &&
+            response.instructionSources.length === 0 &&
+            resolve(response.cwd) === resolve(rpc.home),
+        );
+        await account();
+      } catch {
+        reset('expired');
+        throw new Error(unavailable);
+      }
+      // ロック内で版を再検査し、予約後は await を挟まず書き込む。
+      reserved = reserve();
+      const threadId = response.thread.id;
+      const result = await new Promise((resolveResult) => {
+        const timeout = setTimeout(() => reset('failed'), 120000);
+        turn = {
+          threadId,
+          finish(value) {
+            clearTimeout(timeout);
+            turn = null;
+            resolveResult(value);
+          },
+        };
+        rpc
+          .call('turn/start', {
+            threadId,
+            input: [{ type: 'text', text: reserved.payload.text, text_elements: [] }],
+          })
+          .then(({ turn: started }) => {
+            if (turn) turn.expected = started.id;
+          })
+          .catch(() => reset('failed'));
+      });
+      return { row: reserved.row, result };
+    } finally {
+      busy = false;
+    }
+  }
+  return {
+    settings,
+    ticket,
+    send,
+    get ready() {
+      return state === 'ready';
+    },
+  };
+}
+const base = 'Use only the supplied text. Never call tools.';
+const developer = 'Return one JSON object only.';
+export function codexMessage({ system, messages }) {
+  return {
+    model,
+    baseInstructions: base,
+    developerInstructions: developer,
+    text: system + '\n\n' + messages[0].content,
+  };
+}
+const clients = new WeakMap();
+export function codex(c) {
+  if (!clients.has(c)) clients.set(c, createCodex());
+  return clients.get(c);
+}
