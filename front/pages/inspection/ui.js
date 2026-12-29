@@ -19,6 +19,8 @@ const query = new URLSearchParams(location.search);
 if (Array.from(purpose.options).some((o) => o.value === query.get('purpose')))
   purpose.value = query.get('purpose');
 let selectedTask = '';
+let invalidTask = false;
+const invalidMessage = '指定されたタスクが見つかりません。タスクを選び直してください。';
 const moduleUrl = '/shared/attachments.js';
 const shared = import(moduleUrl).catch(() => null);
 let unmount;
@@ -29,6 +31,7 @@ async function attachments() {
   unmount = undefined;
   const container = byId('attachments');
   container.replaceChildren();
+  if (invalidTask) return;
   const tools = await shared;
   if (stopped || version !== mountVersion) return;
   if (!tools) {
@@ -105,7 +108,14 @@ task.onchange = () => {
     task.value = selectedTask;
     return;
   }
+  if (task.selectedIndex < 0 || task.selectedOptions[0].disabled) return;
   selectedTask = task.value;
+  if (invalidTask) {
+    target.selectedIndex = -1;
+    invalidTask = false;
+    workspace.disabled = false;
+    message.textContent = '';
+  }
   if (task.value) target.value = task.value;
   render();
 };
@@ -129,7 +139,11 @@ const message = byId('message');
 byId('projects').href = '/projects' + location.hash;
 byId('reload').onclick = () => location.reload();
 function startState() {
-  byId('start').disabled = !table.value || !target.value;
+  byId('start').disabled = invalidTask || !table.value || !target.value;
+  if (invalidTask) {
+    byId('hint').textContent = invalidMessage;
+    return;
+  }
   byId('hint').textContent = !target.value
     ? '対象がありません。タスクや設計資料などを登録してください。'
     : !table.value
@@ -317,23 +331,39 @@ function render(id) {
 async function load(id) {
   const next = await api(endpoint);
   if (!(await verifyProject(next.projectId)) || stopped) return;
-  const wanted = data ? selectedTask : query.get('taskId');
+  const initial = !data;
+  const wanted = initial ? query.get('taskId') : selectedTask || null;
   data = next;
+  const targetIds = new Set(data.targets.map((x) => x.id));
   task.replaceChildren(
     option('', '表のみ管理'),
-    ...(data.taskSettings ?? []).map((s) => option(s.taskId, s.title + ' · ' + s.taskId)),
+    ...(data.taskSettings ?? []).map((s) => {
+      const choice = option(s.taskId, s.title + ' · ' + s.taskId);
+      choice.disabled = !targetIds.has(s.taskId);
+      return choice;
+    }),
   );
-  if (wanted) task.value = wanted;
+  // 明示指定が空・重複・削除済みなら、先頭の別対象にフォールバックしない。
+  if (wanted !== null) task.value = wanted;
+  invalidTask =
+    wanted !== null &&
+    (!wanted ||
+      (initial && query.getAll('taskId').length !== 1) ||
+      task.selectedIndex < 0 ||
+      task.selectedOptions[0].disabled);
+  if (invalidTask) task.selectedIndex = -1;
+  // disabled な fieldset でも最初の legend 内のタスク選択は操作できる。
+  workspace.disabled = invalidTask;
   selectedTask = task.value;
   byId('project').textContent = data.name;
   const previous = target.value || selectedTask;
   target.replaceChildren(...data.targets.map((x) => option(x.id, x.title + ' · ' + x.id)));
-  if (data.targets.some((x) => x.id === previous)) target.value = previous;
+  if (targetIds.has(previous)) target.value = previous;
   if (!data.targets.length) target.append(option('', '対象が登録されていません'));
+  if (invalidTask) target.selectedIndex = -1;
   render(id);
   workspace.hidden = false;
-  message.textContent =
-    wanted && !selectedTask ? '指定されたタスクが見つかりません。タスクを選び直してください。' : '';
+  message.textContent = invalidTask ? invalidMessage : '';
 }
 const nav = byId('app-nav');
 let stopped = false;
@@ -427,7 +457,8 @@ function stop(error) {
   showError(error);
 }
 async function submit(input, afterSave) {
-  if (workspace.inert || workspace.hidden) return;
+  if (workspace.inert || workspace.hidden || invalidTask) return;
+  if (input.action === 'select' && (!input.targetHash || !input.checklistId)) return;
   if (
     input.action !== 'record' &&
     !discard(input.action !== 'update' && input.action !== 'create', true)
@@ -472,7 +503,7 @@ async function submit(input, afterSave) {
         input.action === 'create' ? result.id : input.action === 'assign' ? undefined : table.value,
       );
     if (stopped) return;
-    if (input.action !== 'record') message.textContent = '保存しました。';
+    if (!invalidTask && input.action !== 'record') message.textContent = '保存しました。';
   } catch (error) {
     if (stopped) return;
     if (error.status === 403 || /プロジェクト|作業対象が変わり/.test(error.message))
@@ -536,7 +567,7 @@ byId('start').onclick = () =>
       purpose: purpose.value,
       checklistId: table.value,
       targetId: target.value,
-      targetHash: data.targets.find((x) => x.id === target.value).hash,
+      targetHash: data.targets.find((x) => x.id === target.value)?.hash,
     },
     () => byId('history').querySelector('summary')?.focus(),
   );

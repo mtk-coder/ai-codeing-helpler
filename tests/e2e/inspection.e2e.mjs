@@ -212,6 +212,14 @@ test(
   },
 );
 
+async function supportSettingsUrl(page, url) {
+  // 共通配信の導入前はサーバーへのページ要求だけクエリを外す。
+  if (!existsSync(new URL('../../front/shared/attachments.js', import.meta.url)))
+    await page.route('**/inspection?taskId=*', (route) =>
+      route.continue({ url: url.origin + '/inspection' }),
+    );
+}
+
 test('タスクの設定リンクから手動指定を保持し、解除して未設定から作成へ進む', async (t) => {
   const { page, c, url } = await fixture(t);
   updateProjects(c, (db) => {
@@ -219,11 +227,7 @@ test('タスクの設定リンクから手動指定を保持し、解除して�
     project.tasks = [{ id: 'TASK-A', title: '保存', planId: 'P', stepId: 'S' }];
     project.plans = [{ id: 'P', steps: [{ id: 'S', title: '確認' }] }];
   });
-  // 共通配信の導入前はサーバーへのページ要求だけクエリを外す。
-  if (!existsSync(new URL('../../front/shared/attachments.js', import.meta.url)))
-    await page.route('**/inspection?taskId=*', (route) =>
-      route.continue({ url: url.origin + '/inspection' }),
-    );
+  await supportSettingsUrl(page, url);
   const el = (id) => page.locator('#' + id);
   await page.goto(url.origin + '/inspection?taskId=TASK-A&purpose=implementation' + url.hash);
   await el('resolution').filter({ hasText: '用途が一致する表が1件' }).waitFor();
@@ -289,4 +293,72 @@ test('添付の確認と長文保存を分け、再読込後もMarkdownを表示
   assert.equal(await items.nth(1).inputValue(), md);
   await page.locator('#items summary').nth(1).click();
   await page.locator('#items strong').filter({ hasText: '確認' }).waitFor();
+});
+
+test('無効なタスク指定では別対象の選択・履歴保存を拒否し、明示的に選び直せる', async (t) => {
+  const { page, c, url } = await fixture(t);
+  updateProjects(c, (db) => {
+    const project = db.projects[1];
+    project.tasks = [
+      { id: 'TASK-A', title: '先頭' },
+      { id: 'TASK-B', title: '別作業' },
+      { id: 'TASK-C', title: '対象なし' },
+    ];
+    project.records.push({ ...project.tasks[1] });
+  });
+  await supportSettingsUrl(page, url);
+  const el = (id) => page.locator('#' + id);
+  const open = async (query) => {
+    const href = url.origin + '/inspection' + query + url.hash;
+    const response = query ? await page.goto(href) : await page.reload();
+    assert.equal(response.status(), 200);
+    assert.equal(page.url(), href);
+    await el('workspace').waitFor();
+  };
+  const history = () => readProjects(c).projects[1].inspections;
+  await open('');
+  assert.equal(await el('target').inputValue(), 'TASK-A');
+  assert.ok(await el('start').isEnabled());
+  await open('?taskId=TASK-B&purpose=implementation');
+  assert.equal(await el('target').inputValue(), 'TASK-B');
+  await el('start').click();
+  await page.locator('#history summary').waitFor();
+  const before = history();
+  assert.deepEqual(
+    before.map((run) => run.targetId),
+    ['TASK-B'],
+  );
+  const posts = [];
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/inspection')
+      posts.push(req.postDataJSON());
+  });
+  for (const id of ['', 'TASK-C', 'TASK-A&taskId=TASK-B', 'UNKNOWN']) {
+    await open('?taskId=' + id + '&purpose=implementation');
+    assert.match(await el('message').innerText(), /選び直して/);
+    assert.equal(await el('target').inputValue(), '');
+    assert.ok(await el('start').isDisabled());
+    assert.ok(await page.locator('#history form button').isDisabled());
+    assert.ok(await page.locator('#editor .primary').isDisabled());
+    // disabled を迂回して既存の対象 ID を渡しても送信処理が拒否する。
+    await el('start').evaluate((button) => {
+      button.ownerDocument.getElementById('target').value = 'TASK-A';
+      button.onclick();
+    });
+  }
+  assert.deepEqual(posts, []);
+  assert.deepEqual(history(), before);
+  await el('task').selectOption('TASK-B');
+  assert.equal(await el('target').inputValue(), 'TASK-B');
+  assert.ok(await el('start').isEnabled());
+  await el('start').click();
+  await page.locator('#history summary').nth(1).waitFor();
+  assert.deepEqual(
+    posts.map((body) => body.targetId),
+    ['TASK-B'],
+  );
+  assert.deepEqual(
+    history().map((run) => run.targetId),
+    ['TASK-B', 'TASK-B'],
+  );
 });
