@@ -341,6 +341,10 @@ function showChange(change){
     panel.append(el('p',gitWarning+' 承認先を変更した場合は再分析して再提案してください。','danger'));
     return;
   }
+  if(change.resultId&&change.blockedReason){
+    panel.append(el('p','適用済みの履歴を確認し、残りを再分析して新しい AI 結果で再提案してください。','danger'));
+    return;
+  }
   if(blockedBy.length)return;
   panel.append(el('p','承認先 · '+project.name+' / '+project.gitRoot));
   const button=el('button','選択したブロックを承認してステージ','primary');
@@ -369,7 +373,7 @@ function showChange(change){
     approvalLocked=true;
     let result;
     try{
-      result=await sendImplementation('apply',{gitRoot:project.gitRoot,changeId:change.id,digest:change.digest,approved:true,blockIds:[...ids]});
+      result=await sendImplementation('apply',{changeId:change.id,digest:change.digest,approved:true,blockIds:[...ids]});
     }catch(error){
       if(!project)throw error;
       // 409 や通信断の後は古い選択を破棄し、最新の依存状態が届くまで承認を再開しない。
@@ -521,7 +525,9 @@ async function loadProject(){
       latest.checklists=latest.checklists.filter(table=>inspection.checklists.some(t=>t.id===table.id));
   }
   if(!gitSelection)throw new Error(gitWarning);
-  latest.gitRoot=await verifySelection(version,latest.projectId);
+  const currentRoot=await verifySelection(version,latest.projectId);
+  if(latest.gitRoot!==currentRoot||!Number.isSafeInteger(latest.selectionRevision)||latest.selectionRevision<0)
+    throw new Error(gitWarning);
   checkSelection(version,latest.projectId);
   if(!latest.tasks.every(task=>Array.isArray(task.blockedBy)))throw new Error('先行タスクの状態を確認できません。');
   project=latest;

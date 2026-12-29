@@ -44,7 +44,7 @@ function implementationPage(t){
   const report=file=>({id:file,root:'/repo',direct:[{file,symbols:[]}],features:[],documents:[],tests:[],edges:[],reasons:[]});
   const impact=report('a.js');
   const change={taskId:'task',status:'proposed',impact,patch:'diff',instruction:{},checklist:{},approvals:[],blocks:[]};
-  const data={projectId:'PROJECT-1',tasks:[{id:'task',blockedBy:[]}],instructions:[],checklists:[],impacts:{task:impact},changes:[change]};
+  const data={projectId:'PROJECT-1',gitRoot:'/repo',selectionRevision:0,tasks:[{id:'task',blockedBy:[]}],instructions:[],checklists:[],impacts:{task:impact},changes:[change]};
   const get=id=>dom.window.document.getElementById(id);
   const nav=get('app-nav');
   function notify(projectState,activeProjectId=''){

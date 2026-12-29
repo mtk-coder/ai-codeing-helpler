@@ -422,21 +422,6 @@ export async function handle({ c, method, url, body }, injected) {
   if (method !== 'POST' || !/^\/api\/implementation\/(impact|propose|apply)$/.test(url.pathname))
     return;
   const tools = injected ?? (await dependencies());
-  const applying = url.pathname.endsWith('/apply');
-  let selectedContext;
-  if (applying) {
-    // 選択機能のない構成でも旧経路での承認は許可しない。
-    if (typeof body?.gitRoot !== 'string' || !body.gitRoot.trim())
-      throw new Error('Git の承認先を確認し、プロジェクトを再読込してください。');
-    const selection = new URL('../services/projects/git-selection.mjs', import.meta.url);
-    try {
-      ({ selectedContext } = await import(selection));
-    } catch (error) {
-      if (error.code !== 'ERR_MODULE_NOT_FOUND' || error.url !== selection.href) throw error;
-    }
-    if (typeof selectedContext !== 'function')
-      throw new Error('Git の承認先を検証できません。プロジェクト管理の設定を確認してください。');
-  }
   const result = tools.updateProjects(c, (db) => {
     const project = db.projects.find((p) => p.id === body.projectId && p.id === db.activeProjectId);
     const task = project?.tasks?.find((r) => r.id === body.taskId && r.id.startsWith('TASK-'));
@@ -447,10 +432,6 @@ export async function handle({ c, method, url, body }, injected) {
       !plan?.steps.some((step) => step.id === task.stepId && step.id.startsWith('STEP-'))
     )
       throw new Error('計画の工程が見つかりません。');
-    if (applying) {
-      const repo = selectedContext(c, db, body.projectId, body.gitRoot);
-      return approve(repo, project, task, body, tools);
-    }
     const repo = context(project.directory);
     // Windows の短縮名・大文字小文字の違いを許し、サブディレクトリは拒否する。
     const directory = statSync(project.directory, { bigint: true });
@@ -467,7 +448,9 @@ export async function handle({ c, method, url, body }, injected) {
       };
       return report;
     }
-    return proposal(repo, project, task, body, tools);
+    return url.pathname.endsWith('/propose')
+      ? proposal(repo, project, task, body, tools)
+      : approve(repo, project, task, body, tools);
   });
   if (result.blockedReason) throw new Error(result.blockedReason);
   return result;
