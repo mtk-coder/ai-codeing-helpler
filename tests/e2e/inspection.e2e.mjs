@@ -1,0 +1,213 @@
+import { existsSync } from 'node:fs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { setup, launch } from '../helpers/review.mjs';
+import { context } from '../../app/integrations/git.mjs';
+import { updateProjects, readProjects } from '../../app/storage/projects.mjs';
+import { change } from '../../app/services/projects/registry.mjs';
+
+test('観点表の判定、変更後の再確認、別プロジェクトへの誤保存防止', async (t) => {
+  const { repo, aux } = setup(t);
+  const c = context(repo);
+  const { url } = await launch(t, repo);
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
+  page.setDefaultTimeout(6000);
+  let leaked = false;
+  page.on('request', (req) => {
+    if (req.url().split('#')[0].includes(url.hash.slice(1))) leaked = true;
+  });
+  const integrated = existsSync(new URL('../../front/layouts/nav.js', import.meta.url));
+  const el = (selector) => page.locator(selector);
+  await page.goto(url.origin + '/inspection' + url.hash);
+  await el('#projects').waitFor();
+  assert.ok(
+    await el('#projects').evaluate(
+      (a) => a.pathname === '/projects' && a.hash === a.ownerDocument.location.hash,
+    ),
+  );
+  updateProjects(c, (db) => change(db, { action: 'create', name: '検証', directory: repo }));
+  await page.reload();
+  await el('#title').waitFor();
+  assert.ok(await el('#start').isDisabled());
+  assert.match(await el('#hint').innerText(), /対象がありません/);
+  updateProjects(c, (db) => db.projects[0].records.push({ id: 'TASK-A', title: '保存' }));
+  await page.reload();
+  await el('#title').fill('入力確認');
+  await el('#items textarea').fill('必須項目');
+  await el('#title').press('Enter');
+  await el('#start:enabled').waitFor();
+  await el('#start').press('Enter');
+  await el('summary:focus').waitFor();
+  const first = el('#history details').first();
+  assert.match(await first.innerText(), /未確認 1/);
+  const status = first.locator('select');
+  assert.ok(await status.evaluate((s) => !s.validity.valid));
+  await status.press('ArrowDown');
+  await page.keyboard.press('Tab');
+  await el('#history input:focus').fill('save.js:12');
+  await page.keyboard.press('Tab');
+  await el('#history textarea:focus').fill('空欄を拒否');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await first.getByText(/適合 1/).waitFor();
+  updateProjects(c, (db) => {
+    db.projects[0].records[0].title = '保存の変更';
+  });
+  await page.reload();
+  await first.getByText(/要再確認/).waitFor();
+  assert.ok(await status.isDisabled());
+  assert.equal(await first.locator('textarea').inputValue(), '空欄を拒否');
+  await el('#table').selectOption('');
+  await first.getByRole('button', { name: /再確認用/ }).press('Enter');
+  await el('#table:focus').waitFor();
+  await el('#start').press('Enter');
+  await el('#history details').nth(1).locator('summary').waitFor();
+  assert.equal(await status.inputValue(), '');
+  assert.equal(await first.locator('textarea').inputValue(), '');
+  if (integrated) {
+    await el('#app-nav a[aria-current="page"]').waitFor();
+    assert.equal(
+      await el('.filters').evaluate(
+        (node) => node.ownerDocument.defaultView.getComputedStyle(node).display,
+      ),
+      'grid',
+    );
+    assert.equal(await el('html').evaluate((root) => root.scrollWidth > root.clientWidth), false);
+  }
+  updateProjects(c, (db) => change(db, { action: 'create', name: '別の作業', directory: aux }));
+  await el('#start').click();
+  if (!integrated) {
+    await el('#reload').waitFor();
+    assert.equal(await el('#workspace').textContent(), '');
+    await el('#reload').click();
+  }
+  await page.locator('#project').filter({ hasText: '別の作業' }).waitFor();
+  assert.equal(await el('#history details').count(), 0);
+  assert.equal(readProjects(c).projects[1].inspections, undefined);
+  if (integrated) {
+    const id = readProjects(c).projects[0].id;
+    await el('#app-project').selectOption(id);
+    await el('#project').filter({ hasText: '検証' }).waitFor();
+    await el('#history details').nth(1).locator('summary').waitFor();
+    await page.getByRole('link', { name: 'プロジェクト管理', exact: true }).press('Enter');
+    assert.ok(
+      new URL(page.url()).pathname === '/projects' && new URL(page.url()).hash === url.hash,
+    );
+  }
+  assert.ok(!leaked);
+  assert.ok(await page.evaluate(() => !localStorage.length && !sessionStorage.length));
+});
+
+async function fixture(t) {
+  const { repo, aux } = setup(t);
+  const c = context(repo);
+  const { url } = await launch(t, repo);
+  const otherId = updateProjects(c, (db) => {
+    change(db, { action: 'create', name: '切替先', directory: aux });
+    change(db, { action: 'create', name: '変更元', directory: repo });
+    const project = db.projects[1];
+    project.records.push({ id: 'TASK-A', title: '保存' }, { id: 'CHECKLIST-A', title: '旧表' });
+    project.checklists = [
+      {
+        id: 'CHECKLIST-A',
+        title: '旧表',
+        purpose: 'implementation',
+        items: [{ id: 'ITEM-A', text: '入力\r\n検証\n必須' }],
+      },
+    ];
+    return db.projects[0].id;
+  });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await (await browser.newContext()).newPage();
+  page.setDefaultTimeout(6000);
+  await page.goto(url.origin + '/inspection' + url.hash);
+  await page.locator('#start:enabled').waitFor();
+  return { page, c, otherId, url };
+}
+
+test('表名だけの保存で観点の改行コードを変更せず、再読込後も複数行を編集できる', async (t) => {
+  const { page, c } = await fixture(t);
+  const title = page.locator('#title');
+  await title.fill('改名');
+  const sent = page.waitForRequest(
+    (req) => req.method() === 'POST' && req.url().endsWith('/api/inspection'),
+  );
+  await title.press('Enter');
+  const body = (await sent).postDataJSON();
+  await page.locator('#message').filter({ hasText: '保存しました。' }).waitFor();
+  assert.deepEqual(body.changes, []);
+  assert.equal(readProjects(c).projects[1].checklists[0].items[0].text, '入力\r\n検証\n必須');
+  await page.reload();
+  await page.locator('#start:enabled').waitFor();
+  assert.equal(await title.inputValue(), '改名');
+  assert.equal(await page.locator('#items textarea').inputValue(), '入力\n検証\n必須');
+});
+
+test(
+  '判定保存の成功応答を遅延させ、別タブで切り替えた後は旧案件を復活させない',
+  { timeout: 30000 },
+  async (t) => {
+    const { page, c, otherId, url } = await fixture(t);
+    await page.locator('#start').click();
+    await page.locator('#history select').selectOption('pass');
+    await page.locator('#history input').fill('a.js:1');
+    await page.locator('#history textarea').fill('確認済み');
+    const second = await page.context().newPage();
+    second.setDefaultTimeout(6000);
+    const nav = existsSync(new URL('../../front/layouts/nav.js', import.meta.url));
+    await second.goto(url.origin + (nav ? '/inspection' : '/projects') + url.hash);
+    const held = Promise.withResolvers();
+    await page.route('**/api/inspection', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      const response = await route.fetch();
+      held.resolve({ route, response });
+    });
+    await page.locator('#history button').click();
+    const { route, response } = await held.promise;
+    assert.equal(response.status(), 200);
+    // 別タブ通知後のナビの GET を保留し、ページが再読込される前に旧 POST を届ける。
+    const refresh = Promise.withResolvers();
+    if (nav)
+      await page.route(
+        '**/api/projects',
+        (request) => {
+          refresh.resolve(request);
+        },
+        { times: 1 },
+      );
+    const switched = second.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().endsWith('/api/projects'),
+    );
+    if (nav) await second.locator('#app-project').selectOption(otherId);
+    else await second.getByRole('button', { name: '切替先', exact: true }).click();
+    assert.equal((await switched).status(), 200);
+    assert.equal(readProjects(c).activeProjectId, otherId);
+    if (nav) {
+      await refresh.promise;
+      assert.ok(await page.locator('#workspace').evaluate((node) => node.inert && node.hidden));
+      assert.equal(await page.locator('#project').textContent(), '');
+    }
+    const delivered = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().endsWith('/api/inspection'),
+    );
+    await route.fulfill({ response });
+    await (await delivered).finished();
+    await page.locator('#reload').waitFor();
+    assert.equal(await page.locator('#workspace').textContent(), '');
+    assert.equal(await page.locator('#project').textContent(), '');
+    assert.doesNotMatch(await page.locator('#message').textContent(), /保存しました/);
+    if (nav) {
+      await (await refresh.promise).continue();
+      await page.locator('#project').filter({ hasText: '切替先' }).waitFor();
+      assert.equal(await page.locator('#history details').count(), 0);
+      assert.equal(await page.locator('#title').inputValue(), '');
+    }
+    const db = readProjects(c);
+    assert.equal(db.projects[1].inspections[0].items[0].status, 'pass');
+    assert.equal(db.projects[0].inspections, undefined);
+  },
+);

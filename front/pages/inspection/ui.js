@@ -16,36 +16,85 @@ const purpose = byId('purpose'),
   target = byId('target');
 const endpoint = '/api/inspection';
 let data;
-byId('home').href = '/' + location.hash;
+let selectedPurpose;
+let selectedTable;
+let edited = false;
+const pending = new Set();
+byId('editor').oninput = () => {
+  edited = true;
+};
+function discard(includeTable, includeResults) {
+  return (
+    !((includeTable && edited) || (includeResults && pending.size)) ||
+    confirm('未保存の入力を破棄して続けますか？')
+  );
+}
+const workspace = byId('workspace');
+const message = byId('message');
+byId('projects').href = '/projects' + location.hash;
+byId('reload').onclick = () => location.reload();
+function startState() {
+  byId('start').disabled = !table.value || !target.value;
+  byId('hint').textContent = !target.value
+    ? '対象がありません。タスクや設計資料などを登録してください。'
+    : !table.value
+      ? '観点表を選択するか、新しい表を保存してください。'
+      : '保存した表の内容を新しい記録に複製します。編集中の変更は先に保存してください。';
+}
+target.onchange = startState;
 
 function addRow(item = {}) {
   const row = element('p');
+  row.className = 'item';
   const label = element('label', '観点 ');
-  const input = element('input');
+  const input = element('textarea');
   input.required = true;
+  input.placeholder = '例　空欄のまま保存できないか';
   input.value = item.text ?? '';
   if (item.id) input.dataset.id = item.id;
   label.append(input);
   const remove = element('button', '項目を削除');
   remove.type = 'button';
-  remove.onclick = () => row.remove();
+  remove.onclick = () => {
+    const next = row.nextElementSibling ?? row.previousElementSibling;
+    edited = true;
+    row.remove();
+    (next?.querySelector('textarea') ?? byId('add')).focus();
+  };
   row.append(label, remove);
   byId('items').append(row);
+  return input;
 }
 function edit() {
+  selectedTable = table.value;
+  edited = false;
   const selected = data.checklists.find((x) => x.id === table.value);
   byId('title').value = selected?.title ?? '';
   byId('items').replaceChildren();
   for (const item of selected?.items ?? [{}]) addRow(item);
   byId('remove').disabled = !selected;
-  byId('start').disabled = !selected || !target.value;
+  byId('heading').textContent = selected ? '観点表を編集' : '観点表を作成';
+  startState();
 }
 
-function resultForm(run, item) {
+function counts(run) {
+  const count = (status) => run.items.filter((item) => item.status === status).length;
+  return (
+    (run.needsReview ? '要再確認　' : '') +
+    '未確認 ' +
+    count('pending') +
+    '　適合 ' +
+    count('pass') +
+    '　不適合 ' +
+    count('fail')
+  );
+}
+
+function resultForm(run, item, progress) {
   const form = element('form');
   const status = element('select');
-  status.append(option('pending', '未確認'), option('pass', '適合'), option('fail', '不適合'));
-  status.value = item.status;
+  status.append(option('', '未確認'), option('pass', '適合'), option('fail', '不適合'));
+  status.value = item.status === 'pending' ? '' : item.status;
   form.append(element('h3', item.text));
   function field(title, control, value) {
     const label = element('label', title + ' ');
@@ -62,48 +111,94 @@ function resultForm(run, item) {
   location.placeholder = '例 src/save.js 12行目';
   const reason = field('確認結果・理由', element('textarea'), item.reason);
   if (run.needsReview) {
-    status.disabled = location.disabled = reason.disabled = true;
+    status.disabled = true;
+    location.readOnly = reason.readOnly = true;
   } else {
-    form.append(element('button', '結果を保存'));
+    const output = element('output');
+    const button = element('button', '結果を保存');
+    form.append(button, output);
+    form.oninput = () => {
+      pending.add(form);
+      output.textContent = '未保存';
+    };
     form.onsubmit = (e) => {
       e.preventDefault();
-      submit({
-        action: 'record',
-        inspectionId: run.id,
-        itemId: item.id,
-        status: status.value,
-        location: location.value,
-        reason: reason.value,
-      });
+      submit(
+        {
+          action: 'record',
+          inspectionId: run.id,
+          itemId: item.id,
+          status: status.value,
+          location: location.value,
+          reason: reason.value,
+        },
+        () => {
+          pending.delete(form);
+          progress.textContent = counts(run);
+          output.textContent = '保存しました。';
+          button.focus();
+        },
+      );
     };
   }
   return form;
 }
 
 function render(id) {
+  selectedPurpose = purpose.value;
+  pending.clear();
   const tables = data.checklists.filter((x) => x.purpose === purpose.value);
-  table.replaceChildren(option('', '新規作成'), ...tables.map((x) => option(x.id, x.title)));
-  if (tables.some((x) => x.id === id)) table.value = id;
+  table.replaceChildren(
+    option('', '新規作成'),
+    ...tables.map((x) => option(x.id, x.title + ' · ' + x.items.length + '項目 · ' + x.id)),
+  );
+  table.value = tables.find((x) => x.id === id)?.id ?? tables[0]?.id ?? '';
   edit();
   const history = byId('history');
   history.replaceChildren();
-  for (const run of data.inspections.filter((x) => x.purpose === purpose.value).reverse()) {
+  const runs = data.inspections.filter((x) => x.purpose === purpose.value).reverse();
+  byId('count').textContent = runs.length
+    ? 'この用途の全記録 ' + runs.length + '件（新しい順）'
+    : 'この用途の記録はありません。';
+  for (const run of runs) {
     const section = element('section');
-    section.append(
-      element('h2', run.title + ' · ' + run.targetTitle),
-      element('p', run.targetId + ' / ' + run.id),
-    );
-    if (run.needsReview)
-      section.append(element('strong', '再確認が必要です。以前の記録を表示しています。'));
-    for (const item of run.items) section.append(resultForm(run, item));
+    const details = element('details');
+    details.open = run === runs[0];
+    const summary = element('summary', run.title + ' · ' + run.targetTitle);
+    const progress = element('span', counts(run));
+    progress.className = 'progress';
+    summary.append(progress);
+    details.append(summary, element('small', '対象 ' + run.targetId + ' / 記録 ' + run.id));
+    if (run.needsReview) {
+      details.append(element('strong', '対象の変更・削除により、この記録は読み取り専用です。'));
+      if (
+        tables.some((x) => x.id === run.checklistId) &&
+        data.targets.some((x) => x.id === run.targetId)
+      ) {
+        const retry = element('button', '再確認用に表と対象を選択');
+        retry.onclick = () => {
+          if (!discard(true, false)) return;
+          table.value = run.checklistId;
+          target.value = run.targetId;
+          edit();
+          byId('hint').textContent =
+            '現在の表と対象を選択しました。内容を確かめてから再確認を開始してください。';
+          table.focus();
+        };
+        details.append(element('p', '判定は引き継がれません。'), retry);
+      } else
+        details.append(
+          element('p', '同じ表または対象を選択できません。新しい組み合わせを選んでください。'),
+        );
+    }
+    for (const item of run.items) details.append(resultForm(run, item, progress));
+    section.append(details);
     history.append(section);
   }
-  if (!history.children.length) history.textContent = 'この用途の記録はありません。';
 }
 async function load(id) {
   const next = await api(endpoint);
-  if (data && data.projectId !== next.projectId)
-    throw new Error('作業対象が変わりました。');
+  if (!(await verifyProject(next.projectId)) || stopped) return;
   data = next;
   byId('project').textContent = data.name;
   const previous = target.value;
@@ -111,15 +206,109 @@ async function load(id) {
   if (data.targets.some((x) => x.id === previous)) target.value = previous;
   if (!data.targets.length) target.append(option('', '対象が登録されていません'));
   render(id);
-  byId('workspace').hidden = false;
+  workspace.hidden = false;
+  message.textContent = '';
 }
-function showError(error) {
-  byId('message').textContent = error.message;
+const nav = byId('app-nav');
+let stopped = false;
+let saving = false;
+let checking = 0;
+let started = false;
+function mismatch() {
+  stop(new Error('プロジェクトが切り替わりました。再読み込みしてください。'));
+  document.dispatchEvent(new document.defaultView.Event('ach:project-resync'));
 }
-async function submit(input) {
-  const workspace = byId('workspace');
-  if (workspace.inert) return;
+async function verifyProject(id) {
+  if (stopped) return false;
+  let current;
+  try {
+    current = await api('/api/projects', { cache: 'no-store' });
+  } catch {
+    stop(new Error('プロジェクトを確認できません。再読み込みしてください。'));
+    return false;
+  }
+  if (stopped) return false;
+  const { projectState, activeProjectId } = nav.dataset;
+  if (projectState && projectState !== 'ready') {
+    stop(new Error('プロジェクトを確認できません。再読み込みしてください。'));
+    return false;
+  }
+  if (
+    current.activeProjectId !== id ||
+    (data && data.projectId !== id) ||
+    (projectState && activeProjectId !== id)
+  ) {
+    mismatch();
+    return false;
+  }
+  return true;
+}
+async function resume() {
+  if (!data || stopped || nav.dataset.projectState === 'loading') return;
+  checking++;
   workspace.inert = true;
+  await verifyProject(data.projectId);
+  checking--;
+  if (!stopped && !checking && nav.dataset.projectState !== 'loading') {
+    byId('project').textContent = data.name;
+    workspace.hidden = false;
+    workspace.inert = saving;
+  }
+}
+function navigationChanged() {
+  if (stopped) return;
+  const { projectState, activeProjectId } = nav.dataset;
+  if (projectState === 'loading') {
+    workspace.inert = true;
+    workspace.hidden = true;
+    byId('project').textContent = '';
+    return;
+  }
+  if (projectState && projectState !== 'ready') {
+    stop(new Error('プロジェクトの切り替え中または確認失敗のため操作を停止しました。'));
+    return;
+  }
+  if (data && activeProjectId !== data.projectId) return mismatch();
+  if (!started) {
+    started = true;
+    workspace.inert = false;
+    load().catch(stop);
+  } else if (data) resume();
+}
+document.addEventListener('ach:project-state', navigationChanged);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') resume();
+});
+document.defaultView.addEventListener('focus', resume);
+document.defaultView.addEventListener('pageshow', (event) => {
+  if (event.persisted) resume();
+});
+function showError(error) {
+  message.textContent = error.message;
+  message.focus();
+}
+function stop(error) {
+  if (stopped) return;
+  stopped = true;
+  workspace.inert = true;
+  pending.clear();
+  workspace.hidden = true;
+  workspace.replaceChildren();
+  byId('project').textContent = '';
+  byId('projects').hidden = !error.message.includes('プロジェクト');
+  byId('reload').hidden = false;
+  showError(error);
+}
+async function submit(input, afterSave) {
+  if (workspace.inert || workspace.hidden) return;
+  if (
+    input.action !== 'record' &&
+    !discard(input.action !== 'update' && input.action !== 'create', true)
+  )
+    return;
+  saving = true;
+  workspace.inert = true;
+  message.textContent = '';
   let sent = false;
   let saved = false;
   try {
@@ -131,45 +320,69 @@ async function submit(input) {
           bytes +
           'バイト）。入力を短くするか、変更を分けて保存してください。',
       );
+    if (!(await verifyProject(data.projectId)) || stopped) return;
     sent = true;
     const result = await api(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
     });
+    if (stopped) return;
     saved = true;
     // 他の項目に入力途中の内容があるため、判定の保存ではフォームを作り直さない。
     if (input.action === 'record') {
+      if (!(await verifyProject(data.projectId)) || stopped) return;
       const run = data.inspections.find((x) => x.id === input.inspectionId);
       Object.assign(
         run.items.find((x) => x.id === input.itemId),
         input,
       );
     } else await load(input.action === 'create' ? result.id : table.value);
-    byId('message').textContent = '保存しました。';
+    if (stopped) return;
+    if (input.action !== 'record') message.textContent = '保存しました。';
   } catch (error) {
-    if (saved || (sent && !error.status)) {
+    if (stopped) return;
+    if (error.status === 403 || /プロジェクト|作業対象が変わり/.test(error.message))
+      return stop(error);
+    if (saved || (sent && !error.status) || /対象が変更/.test(error.message)) {
+      byId('reload').hidden = false;
       byId('message').textContent =
-        error.message + (saved ? ' 保存済みです。' : '') + ' 再読込して保存結果を確認してください。';
+        error.message +
+        (saved ? ' 保存済みです。' : '') +
+        ' 再読込して保存結果を確認してください。';
+      message.focus();
       return;
     }
     showError(error);
   }
-  workspace.inert = false;
+  saving = false;
+  workspace.inert = checking > 0;
+  if (saved) afterSave?.();
 }
-purpose.onchange = () => render();
-table.onchange = edit;
-byId('add').onclick = () => addRow();
+purpose.onchange = () => {
+  if (discard(true, true)) render();
+  else purpose.value = selectedPurpose;
+};
+table.onchange = () => {
+  if (discard(true, false)) edit();
+  else table.value = selectedTable;
+};
+byId('add').onclick = () => {
+  edited = true;
+  addRow().focus();
+};
 byId('editor').onsubmit = (e) => {
   e.preventDefault();
-  const items = Array.from(document.querySelectorAll('#items input'), (input) => ({
+  const items = Array.from(document.querySelectorAll('#items textarea'), (input) => ({
     id: input.dataset.id,
     text: input.value,
   }));
+  if (!items.length) return showError(new Error('観点を1項目以上追加してください。'));
   const fields = { purpose: purpose.value, title: byId('title').value };
   if (!table.value) return submit({ action: 'create', ...fields, items });
   const original = data.checklists.find((x) => x.id === table.value).items;
-  const previous = new Map(original.map((item) => [item.id, item.text]));
+  // textarea は CRLF と CR も LF で返す。比較時だけ揃え、未編集の本文は送らない。
+  const previous = new Map(original.map((item) => [item.id, item.text.replace(/\r\n?/g, '\n')]));
   const changes = items.filter((item) => !item.id || previous.get(item.id) !== item.text);
   const kept = new Set(items.map((item) => item.id));
   for (const { id } of original) if (!kept.has(id)) changes.push({ id, remove: true });
@@ -180,11 +393,14 @@ byId('remove').onclick = () => {
     submit({ action: 'delete', checklistId: table.value });
 };
 byId('start').onclick = () =>
-  submit({
-    action: 'select',
-    purpose: purpose.value,
-    checklistId: table.value,
-    targetId: target.value,
-    targetHash: data.targets.find((x) => x.id === target.value).hash,
-  });
-load().catch(showError);
+  submit(
+    {
+      action: 'select',
+      purpose: purpose.value,
+      checklistId: table.value,
+      targetId: target.value,
+      targetHash: data.targets.find((x) => x.id === target.value).hash,
+    },
+    () => byId('history').querySelector('summary')?.focus(),
+  );
+navigationChanged();

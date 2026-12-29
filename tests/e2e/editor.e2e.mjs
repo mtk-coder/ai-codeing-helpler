@@ -7,7 +7,7 @@ import { context } from '../../app/integrations/git.mjs';
 import { updateProjects } from '../../app/storage/projects.mjs';
 
 for (const [path, endpoint, field, key] of [
-  ['/inspection', '/api/inspection', '#items input', 'checklists'],
+  ['/inspection', '/api/inspection', '#items textarea', 'checklists'],
   ['/ai-rules.html', '/api/ai-rules', '#text', 'rules'],
 ]) {
   test(path + ' 保存中の連打と保存応答喪失後の再送で重複登録しない', async (t) => {
