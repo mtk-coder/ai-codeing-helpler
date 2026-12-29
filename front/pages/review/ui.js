@@ -106,9 +106,10 @@ $('refresh').onclick=$('refresh-git').onclick=()=>{if(!busy)refresh();};
 $('confirmed').addEventListener('change',()=>{$('apply').disabled=busy||!gitSelection||!proposed||!$('confirmed').checked;});
 $('apply').addEventListener('click',async()=>{
   if(busy||!gitSelection||!proposed||!$('confirmed').checked)return;
-  busy=true;$('apply').disabled=true;$('confirmed').disabled=true;
+  busy=true;
+  $('apply').disabled=true;
   try{
-    // 事前照合は送信可否だけを判定する。表示時に確定した工程と承認情報は変更しない。
+    // 送信可否だけを判定し、表示時の承認情報を変更しない。
     const displayed=gitSelection;
     const current=await api('/api/projects',{cache:'no-store'});
     if(displayed!==gitSelection||!matchesGit(current)||nav.dataset.projectState!=='ready'||
@@ -116,9 +117,11 @@ $('apply').addEventListener('click',async()=>{
   }catch(e){
     note(e.message,true);
     await refresh(false);
-    busy=false;$('confirmed').disabled=false;
+    busy=false;
     return;
   }
+  if(!$('confirmed').checked){busy=false;return;}
+  busy=true;$('apply').disabled=true;$('confirmed').disabled=true;
   try{
     const {applied}=await api('/api/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:proposed.id,hash:proposed.digest,approved:true})});
     note('適用しました: '+applied);await refresh(false);
