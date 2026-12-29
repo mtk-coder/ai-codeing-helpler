@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { digest } from '../../app/core/patch.mjs';
 import { context, snapshot } from '../../app/integrations/git.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { setup, launch, git, patch } from '../helpers/review.mjs';
@@ -9,7 +10,7 @@ const provider = new URL('../../app/core/ai-results.mjs', import.meta.url);
 const projectId = 'PROJECT-1',
   planId = 'PLAN-1';
 
-async function prepare(t, initial, { pending = false } = {}) {
+async function prepare(t, initial, { pending = false, legacy = false } = {}) {
   const { snapshotTargets, instructionVersion } = await import(provider);
   const before = Array.from({ length: 24 }, (_, i) => i + '\n').join('');
   const after = 'first\n' + before.replace('23\n', 'last\n');
@@ -89,13 +90,37 @@ async function prepare(t, initial, { pending = false } = {}) {
       },
     ];
   });
-  const change = await post('implementation/propose', {
+  const state = () => [snapshot(c), readFileSync(file, 'utf8'), readProjects(c)];
+  // #47 08d5717 の保存形式。送信時の依存先は共通索引から復元できない。
+  function useLegacyVersion() {
+    updateProjects(c, (db) => {
+      const p = db.projects[0];
+      const { instructions, rules, templates } = p.aiRules;
+      const task = p.records.find((r) => r.id === taskId);
+      p.aiResults[0].instructionVersion = digest(
+        JSON.stringify([instructions[0], rules, templates[0], task]),
+      );
+    });
+  }
+  const proposal = {
     taskId,
     instructionId,
     resultId,
     checklistId: 'CHECKLIST-1',
     itemId: 'ITEM-1',
-  });
+  };
+  if (legacy) {
+    const original = readProjects(c).projects[0];
+    useLegacyVersion();
+    const saved = state();
+    await post('implementation/propose', proposal, 409);
+    assert.deepEqual(state(), saved);
+    // 部分適用済みの旧データを再現するため、初回承認までは現行版で準備する。
+    updateProjects(c, (db) => {
+      db.projects[0] = original;
+    });
+  }
+  const change = await post('implementation/propose', proposal);
   const apply = (r, status) =>
     post(
       'implementation/apply',
@@ -103,7 +128,6 @@ async function prepare(t, initial, { pending = false } = {}) {
       status,
     );
   assert.equal(change.blocks.length, 2);
-  const state = () => [snapshot(c), readFileSync(file, 'utf8'), readProjects(c)];
   if (pending) {
     const saved = state();
     await update(taskId, { status: 'in_progress' }, 409);
@@ -113,6 +137,7 @@ async function prepare(t, initial, { pending = false } = {}) {
   }
   const partial = await apply(change);
   assert.equal(partial.approvals.length, 1);
+  if (legacy) useLegacyVersion();
   assert.equal(git(repo, 'show', ':note.txt'), 'first\n' + before);
   assert.equal(readFileSync(file, 'utf8'), 'first\n' + before);
   return {
@@ -174,6 +199,10 @@ test('実タスク API と AI 提案の部分承認', { skip: !existsSync(provid
   await t.test('送信時に未完了だった先行作業が完了すれば初回から承認できる', async (t) => {
     const flow = await prepare(t, [0], { pending: true });
     await flow.finish();
+  });
+  await t.test('依存なしでも旧形式の結果は取込と残承認を拒否し、履歴を保持する', async (t) => {
+    const flow = await prepare(t, [], { legacy: true });
+    await flow.reject();
   });
   await t.test('変更なしで連続承認できる', async (t) => {
     const flow = await prepare(t, [0]);
