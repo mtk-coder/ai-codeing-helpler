@@ -1,0 +1,165 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { JSDOM } from 'jsdom';
+import { checkConsistency } from '../../../../app/services/consistency/check.mjs';
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+async function setup(t) {
+  const root = new URL('../../../../front/', import.meta.url);
+  const dom = new JSDOM(readFileSync(new URL('pages/consistency/consistency.html', root), 'utf8'), {
+    url: 'http://localhost/consistency#test-secret',
+  });
+  const { document, location } = dom.window;
+  Object.assign(globalThis, { window: dom.window, document, location });
+  const hooks = registerHooks({
+    resolve(spec, context, next) {
+      return next(spec.startsWith('/static/') ? new URL(spec.slice(8), root).href : spec, context);
+    },
+  });
+  t.after(() => {
+    hooks.deregister();
+    dom.window.close();
+    delete globalThis.document;
+    delete globalThis.location;
+    delete globalThis.window;
+  });
+  const project = {
+    id: 'a',
+    name: '<img>',
+    documents: [
+      { id: 's', type: 'SPEC', title: '入力', content: '\n 拒否 ' },
+      { id: 'd', type: 'DESIGN', title: '保存', content: '許可', specIds: ['s'] },
+      { id: 'f', type: 'FLOW', title: '分岐', content: '条件', sourceIds: ['d'] },
+      { id: 'c', type: 'CLASS', title: '構造', content: '関係', sourceIds: ['d'] },
+    ],
+  };
+  const state = { id: 'a', project, requests: [] };
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    state.requests.push({ url, options });
+    if (url === '/api/projects')
+      return Response.json({
+        activeProjectId: state.id,
+        projects: [project, { id: 'b', name: '別案件' }],
+      });
+    if (url === '/api/design?projectId=a') return Response.json(project);
+    if (url === '/api/design?projectId=b') return Response.json({ documents: [] });
+    if (state.error) return Response.json({ error: 'test-secret' }, { status: state.error });
+    const result = checkConsistency(project, JSON.parse(options.body));
+    await state.wait;
+    return Response.json(result);
+  });
+  await import(new URL('pages/consistency/ui.js?' + encodeURIComponent(t.name), root));
+  await tick();
+  const find = (selector) => document.querySelector(selector);
+  const click = async (selector) => {
+    find(selector).click();
+    await tick();
+  };
+  const fill = (selector, value) => {
+    const input = find(selector);
+    input.value = value;
+    input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  };
+  return { state, find, click, fill };
+}
+
+test('設計書・図からコードへの複数比較と、変更後の根拠を区別する', async (t) => {
+  const { state, find, click, fill } = await setup(t);
+  await click('#extract');
+  assert.match(find('#related').textContent, /分岐/);
+  await click('#add');
+  fill('fieldset:last-child .from', 'f');
+  fill('fieldset:last-child .path', 'src/save.js');
+  fill('fieldset:last-child .start', '42');
+  fill('fieldset:last-child .number', '42');
+  fill('fieldset:last-child .content', '<img>');
+  fill('fieldset:last-child .expected', 'return;');
+  await click('#compare');
+  assert.equal(globalThis.document.querySelectorAll('.different').length, 2);
+  assert.match(find('#results').textContent, /42 行目/);
+  assert.match(find('#results').textContent, /更新案/);
+  assert.match(find('#results li').textContent, /構造/);
+  assert.equal(find('img'), null);
+  const request = state.requests.findLast((r) => r.options.body);
+  const body = JSON.parse(request.options.body);
+  assert.equal(body.projectId, 'a');
+  assert.equal(body.checks[0].sourceText, ' 拒否 ');
+  assert.equal(body.checks[0].fromLine, 2);
+  assert.ok(
+    state.requests.every(
+      (r) =>
+        r.options.headers.Authorization === 'Bearer test-secret' &&
+        !r.url.includes('test-secret') &&
+        !r.options.body?.includes('test-secret'),
+    ),
+  );
+  state.project.documents[0].content = '変更';
+  await click('#again');
+  assert.match(find('.stale').textContent, /変更済み/);
+  assert.match(find('#results').textContent, /行なし/);
+  await click('.remove');
+  assert.equal(find('#report').hidden, true);
+  fill('.number', '45');
+  await click('#compare');
+  assert.match(find('#feedback').textContent, /行番号/);
+  fill('.number', '43');
+  await click('#compare');
+  assert.ok(find('.missing'));
+  fill('.number', '42');
+  fill('.content', 'return;');
+  await click('#compare');
+  assert.ok(find('.match'));
+});
+
+test('遅延した照合結果を入力変更・別プロジェクトへの切替後に表示しない', async (t) => {
+  const { state, find, click, fill } = await setup(t);
+  await click('#extract');
+  let release;
+  state.wait = new Promise((resolve) => {
+    release = resolve;
+  });
+  await click('#compare');
+  fill('.expected', '新規');
+  release();
+  await tick();
+  assert.equal(find('#results').textContent, '');
+  state.wait = new Promise((resolve) => {
+    release = resolve;
+  });
+  await click('#compare');
+  state.id = 'b';
+  release();
+  await tick();
+  assert.match(find('#project').textContent, /別案件/);
+  assert.match(find('#message').textContent, /仕様書がありません/);
+  assert.equal(find('#results').textContent, '');
+  assert.equal(find('#checks').textContent, '');
+  assert.equal(find('#related').textContent, '');
+  state.id = null;
+  await click('#reload');
+  assert.equal(find('#projects').hidden, false);
+  assert.equal(find('#projects').pathname, '/projects');
+});
+
+test('関連資料なしでもコードを比較でき、エラー本文を表示しない', async (t) => {
+  const { state, find, click, fill } = await setup(t);
+  state.project.documents.length = 1;
+  state.error = 403;
+  await click('#extract');
+  assert.match(find('#message').textContent, /認証/);
+  state.error = 0;
+  await click('#extract');
+  assert.match(find('#related').textContent, /関連資料なし/);
+  fill('.path', 'sample');
+  fill('.content', '拒否');
+  state.error = 413;
+  await click('#compare');
+  assert.match(find('#feedback').textContent, /4096/);
+  assert.doesNotMatch(globalThis.document.body.textContent, /test-secret/);
+  state.error = 0;
+  await click('#compare');
+  assert.ok(find('.match'));
+});
