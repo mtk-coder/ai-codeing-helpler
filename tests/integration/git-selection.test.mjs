@@ -67,4 +67,13 @@ test('同じ工程・同じ差分でも案件とルートを照合し、選択�
   assert.equal((await approve()).status, 409);
   assert.equal((await approve({ activeProjectId: undefined, gitRoot: undefined })).status, 409);
   assert.equal(git(a.repo, 'status', '--porcelain'), '');
+  const inactive = await open(a.aux);
+  const empty = await (await request('/api/state')).json();
+  assert.equal(empty.activeProjectId, inactive.activeProjectId);
+  assert.equal(empty.gitRoot, null);
+  assert.equal(empty.plan, null);
+  assert.match(empty.summary.status, /Git ルートを選択/);
+  assert.equal((await request('/api/report')).status, 409);
+  assert.equal((await request('/api/diff/staged')).status, 409);
+  assert.equal((await approve()).status, 409);
 });

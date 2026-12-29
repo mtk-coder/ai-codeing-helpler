@@ -13,16 +13,25 @@ function currentSummary(c) {
   };
 }
 
-function reviewTarget(c) {
+function reviewTarget(c, allowEmpty = false) {
   const db = readProjects(c);
   const target = selection(c, db);
+  if (!target.gitRoot && allowEmpty) return { repo: null, target };
   if (!target.gitRoot) throw new Error('プロジェクト管理で Git ルートを選択してください。');
   const repo = selectedContext(c, db, target.activeProjectId, target.gitRoot);
   return { repo, target };
 }
 
 export function reviewState(registry) {
-  const { repo: c, target } = reviewTarget(registry);
+  const { repo: c, target } = reviewTarget(registry, true);
+  // 非 Git の案件名は表示できるようにし、起動先の計画や差分は返さない。
+  if (!c) return {
+    ...target, plan: null,
+    summary: {
+      status: 'プロジェクト管理で Git ルートを選択してください。',
+      staged: '未確認', unstaged: '未確認',
+    },
+  };
   return {...target,plan:state(c),summary:currentSummary(c)};
 }
 

@@ -20,7 +20,7 @@ POST /api/projects/pick-folder は下記の認証・Origin・本文制限を適�
 
 - POST /api/projects/git-preview は directory と expectedProjectId（未選択は空文字）を受け取り、実体パス、Git ルート、登録候補、選択中のディレクトリ、フォルダ識別情報を返す。登録・初期化はしない。
 - POST /api/projects/git-select は候補の全項目に expectedProjectId と confirmInit（未管理の初期化を確認したときだけ true、既存 Git は false）を加える。登録簿ロック内で再検出し、不一致なら拒否する。Git の状態を確認できない場合も初期化しない。
-- GET /api/projects の activeProjectId と gitRoot は未選択時にはそれぞれ null、明示起動先（引数なしなら null）。選択案件が非 Git、サブフォルダ、移動済みなら gitRoot は null で、起動先への代替操作をしない。GET /api/state と差分も対象 ID とルートを返す。対象がなければレビュー API は 409。
+- GET /api/projects の activeProjectId と gitRoot は未選択時にはそれぞれ null、明示起動先（引数なしなら null）。選択案件が非 Git、サブフォルダ、移動済みなら gitRoot は null で、起動先への代替操作をしない。GET /api/state と差分も対象 ID とルートを返す。対象がなければ状態は計画なしで選択を案内し、差分・レポート・適用は 409。
 - POST /api/apply は表示時の activeProjectId と gitRoot を承認内容とともに送る。登録簿ロック内で照合し、選択先の計画ロックも取得して適用する。登録簿未作成で明示起動した場合のみ旧形式を許す。共通配信とレビュー画面の更新前は、登録簿がある場合の工程承認は安全のため停止する。
 
 ## 共通ナビ
