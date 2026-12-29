@@ -6,6 +6,8 @@ import { clear, problem, attachSpec, answer } from '../helpers/chat-candidates.m
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { handle } from '../../app/server/ai-rules.mjs';
 import { getAiResult, assertChatCandidateCurrent } from '../../app/core/ai-results.mjs';
+import { mockCodex } from '../helpers/codex.mjs';
+import { setImmediate as settle } from 'node:timers/promises';
 
 function prepare(t) {
   const { c, input, file } = fixture(t);
@@ -130,6 +132,16 @@ test(
     assert.equal(match.candidateId, 'C1');
     assert.equal(match.snapshot.evidence[1].itemId, 'ITEM-a');
     assert.equal(match.snapshot.evidence[1].checklistId, 'CHECKLIST-a');
+    const additional = '前案の文脈\n変更理由\n\n追加指示\n文言を修正';
+    assert.throws(() =>
+      preview(additional, { comparisonId: current.comparisonId, candidateId: 'C1' }),
+    );
+    const reconsidered = await post(preview(additional), () => clear);
+    const additionalAnswer = await post(
+      preview(additional, { comparisonId: reconsidered.comparisonId, candidateId: 'C1' }),
+      () => answer(patch.patch, ['追加対応']),
+    );
+    assert.equal(additionalAnswer.status, 'success');
     for (const mutate of [
       (p) => delete p.aiResults.at(-1).evidenceRequired,
       (p) => (p.aiResults.at(-1).candidateId = 'C2'),
@@ -144,12 +156,50 @@ test(
       assert.throws(() => assertChatCandidateCurrent(copy, ids));
     }
     const p = structuredClone(db.projects[0]);
-    delete p.aiResults.at(-1).evidenceRequired;
+    for (const field of [
+      'chatStage',
+      'comparisonId',
+      'candidateId',
+      'chatBlocks',
+      'seal',
+      'evidenceRequired',
+    ])
+      delete p.aiResults.at(-1)[field];
     assert.throws(() => getAiResult(p, result.resultId));
     switchBack();
     assert.throws(() => assertChatCandidateCurrent(readProjects(c), ids));
   },
 );
+
+test('模擬Codexの会話で2回の明示確認と選択案の応答を検証する', { skip: !available }, async (t) => {
+  const { preview, c } = prepare(t);
+  const options = { answer: clear };
+  const { client, calls } = mockCodex(options);
+  await client.settings('login');
+  await settle();
+  assert.equal((await client.settings()).state, 'ready');
+  const send = (body) =>
+    handle(
+      { c, method: 'POST', url: new URL('http://localhost/api/ai-rules/instructions'), body },
+      undefined,
+      undefined,
+      undefined,
+      client,
+    );
+  const compare = preview('修正', {}, 'Codex', client);
+  assert.ok(!calls.some((c) => c.method === 'turn/start'));
+  const { comparisonId } = await send(compare);
+  const input = preview('修正', { comparisonId, candidateId: 'C1' }, 'Codex', client);
+  options.answer = answer(patch.patch, ['変更']);
+  assert.equal((await send(input)).status, 'success');
+  const turns = calls.filter((c) => c.method === 'turn/start');
+  assert.equal(turns.length, 2);
+  assert.doesNotMatch(
+    JSON.stringify(turns),
+    /selectionRevision|snapshot|原本を送信しない|別案の表現/,
+  );
+  await client.settings('logout');
+});
 
 test(
   'Codexでも明示照合の範囲を確認し、根拠・対象ファイルの改訂で生成を拒否する',

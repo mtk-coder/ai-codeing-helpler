@@ -260,6 +260,9 @@ function history(project, taskId, visibleIds) {
         endpoint,
         model,
         text,
+        comparisonId,
+        candidateId,
+        ...internal
       }) => ({
         resultId,
         instructionId,
@@ -270,11 +273,24 @@ function history(project, taskId, visibleIds) {
         endpoint,
         model,
         text,
+        ...(status === 'compared' ? publicComparison(internal) : {}),
+        ...(comparisonId && candidateId ? { comparisonId, candidateId } : {}),
         changeIds: project.records
           .filter((r) => r.id.startsWith('CHANGE-') && r.resultId === resultId)
           .map((r) => r.id),
       }),
     );
+}
+
+// 過去の判断は表示専用。登録簿の内部スナップショットや切替世代は公開しない。
+function publicComparison({ comparison: decision, binding, snapshot, comparisonHash }) {
+  try {
+    ensure(comparisonHash === fingerprint([binding, snapshot, decision]));
+    sources(snapshot);
+    return { decision, references: sourceIndex(snapshot) };
+  } catch {
+    return {};
+  }
 }
 
 // 通信の前に同一依頼をロック下で予約・永続化する。応答は元のプロジェクトだけに保存する。
@@ -310,6 +326,15 @@ function sourceIndex(snapshot) {
 function latest(project, taskId) {
   return project.aiResults?.findLast((r) => r.taskId === taskId && r.chatStage === 'compare');
 }
+
+function checkReview(project, review, binding) {
+  ensure(review === latest(project, review.taskId) && review.binding === binding);
+  const record = find(project.aiRules.instructions, review.instructionId);
+  ensure(
+    record.taskId === review.taskId &&
+      instructionVersion(project, record) === review.instructionVersion,
+  );
+}
 function chat(db, project, data, task, input, trace, client) {
   const { chatStage, ai, ruleIds, templateId, policy, comparisonId, candidateId } = input;
   const compare = chatStage === 'compare';
@@ -329,9 +354,8 @@ function chat(db, project, data, task, input, trace, client) {
   let candidate, review;
   if (!compare) {
     ({ row: review, candidate } = chosen(project, comparisonId, candidateId));
-    ensure(
-      review === latest(project, task.id) && review.binding === binding && !review.selectedResultId,
-    );
+    checkReview(project, review, binding);
+    ensure(review.taskId === task.id && !review.selectedResultId);
     validateSnapshot(db, review.snapshot);
   }
   const paths = compare
@@ -444,7 +468,7 @@ function finishChat(db, project, row, result) {
   if (result.status === 'success') {
     try {
       const review = compare ? row : chosen(project, row.comparisonId, row.candidateId).row;
-      ensure(latest(project, row.taskId) === review && review.binding === row.binding);
+      checkReview(project, review, row.binding);
       validateSnapshot(db, review.snapshot);
       const record = find(project.aiRules.instructions, row.instructionId);
       ensure(instructionVersion(project, record) === row.instructionVersion);

@@ -134,14 +134,23 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
       .waitFor();
   } else await page.goto(url.origin + path + url.hash);
   const input = $('request');
-  await input.fill('対象を修正\n実行しない');
+  const supportsLong =
+    existsSync(new URL('../../app/server/request-size.mjs', import.meta.url)) &&
+    readFileSync(new URL('../../app/server/ai-rules.mjs', import.meta.url), 'utf8').includes(
+      'instructionLimit',
+    );
+  const long = '編集依頼です'.repeat(300);
+  assert.equal(Buffer.byteLength(long), 5400);
+  const initial = supportsLong ? long : '対象を修正\n実行しない';
+  const extra = supportsLong ? '再検討します'.repeat(300) : '別の表現に変更';
+  await input.fill(initial);
   assert.ok(await $('preview').isDisabled());
   await $('ai').selectOption('Claude');
   await $('files').fill('note.txt');
   await $('analyze').click();
   await $('targets').locator('input').check();
   await $('rules').locator('input').check();
-  assert.equal(await input.inputValue(), '対象を修正\n実行しない');
+  assert.equal(await input.inputValue(), initial);
   await input.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
   assert.ok(await $('confirmation').isHidden());
   await input.press('Control+Enter');
@@ -187,6 +196,7 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   assert.equal(result.evidenceRequired, true);
   assert.notDeepEqual(calls[0], expected);
   assert.deepEqual(calls[0], confirmed);
+  assert.ok(calls[0].messages[0].content.includes(initial));
   assert.ok(JSON.stringify(calls[0]).includes('99'));
   assert.deepEqual(state(), before);
   assert.equal(await $('history').locator('img').count(), 0);
@@ -306,7 +316,7 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   await $('history')
     .getByRole('button', { name: /追加指示/ })
     .click();
-  await input.fill('別の表現に変更');
+  await input.fill(extra);
   assert.match(await $('context').inputValue(), /冒頭/);
   if (state()[1] !== before[1]) {
     await $('analyze').click();
@@ -319,14 +329,23 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   await $('payload').waitFor();
   const payload = await $('payload').textContent();
   assert.match(payload, /冒頭/);
-  assert.match(payload, /別の表現/);
+  assert.ok(payload.includes(extra));
+  assert.ok(!payload.includes(long));
   assert.doesNotMatch(JSON.parse(payload).messages[0].content, /diff --git|対象を修正/);
   assert.equal(calls.length, 2);
   await $('send').click();
   await $('history')
     .getByText(/送信失敗/)
     .waitFor();
-  assert.equal(await input.inputValue(), '別の表現に変更');
+  assert.equal(await input.inputValue(), extra);
+  if (supportsLong) {
+    await input.fill('変更'.repeat(23000));
+    await $('preview').click();
+    await $('status')
+      .getByText(/128 KiB/)
+      .waitFor();
+    assert.ok(await $('confirmation').isHidden());
+  }
   await $('task').selectOption('TASK-b');
   await $('history')
     .getByText(/履歴はありません/)

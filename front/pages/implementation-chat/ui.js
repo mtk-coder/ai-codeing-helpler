@@ -210,7 +210,19 @@ function renderHistory(history, wanted) {
           ),
         ),
       );
+      if (row.decision) {
+        const log = node('details', '');
+        const report = node('div', '');
+        showComparison(
+          { comparisonId: row.resultId, comparison: row.decision, references: row.references },
+          report,
+        );
+        log.append(node('summary', '照合記録 · ' + verdicts[row.decision.status]), report);
+        entry.append(log);
+      }
       if (row.status === 'success') {
+        if (row.comparisonId)
+          entry.append(node('p', '採用案　' + row.candidateId + ' · ' + row.comparisonId));
         rows.set(row.resultId, row);
         const details = node('details', '');
         const answer = JSON.parse(row.text);
@@ -329,8 +341,8 @@ function referenceText(references) {
     .map((r) => [r.ref, r.location, r.sourceId, r.itemId, r.id].filter(Boolean).join(' · '))
     .join('\n');
 }
-function showComparison({ comparisonId, comparison, references }) {
-  const panel = $('comparison');
+function showComparison({ comparisonId, comparison, references }, panel = $('comparison')) {
+  const live = panel === $('comparison');
   const cards = node('div', '');
   cards.className = 'cards';
   panel.replaceChildren(
@@ -370,12 +382,12 @@ function showComparison({ comparisonId, comparison, references }) {
         node('p', 'リスク　' + c.risk),
         node('p', '確認テスト　' + c.tests.join(' / ')),
         node('p', '推奨判断　' + c.recommendation),
-        choose,
       );
+      if (live) card.append(choose);
       cards.append(card);
     });
   panel.hidden = false;
-  panel.focus();
+  if (live) panel.focus();
 }
 
 async function run(kind, choice) {

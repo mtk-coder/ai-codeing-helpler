@@ -164,8 +164,11 @@ export function assertChatCandidateCurrent(db, { projectId, resultId }) {
   const { comparisonId, candidateId } = row;
   const { row: review, candidate } = chosen(project, comparisonId, candidateId);
   const { snapshot } = review;
+  const reviewed = project.aiRules.instructions.find((i) => i.id === review.instructionId);
   ensure(
-    review.selectedResultId === resultId &&
+    reviewed?.taskId === row.taskId &&
+      instructionVersion(project, reviewed) === review.instructionVersion &&
+      review.selectedResultId === resultId &&
       review.candidateId === candidateId &&
       row.binding === review.binding &&
       row.taskId === review.taskId &&
