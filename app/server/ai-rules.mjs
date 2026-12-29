@@ -356,7 +356,13 @@ function chat(db, project, data, task, input, trace, client) {
   const payload = client ? codexMessage(body) : body;
   ensure(Buffer.byteLength(JSON.stringify(payload)) <= 128 * 1024);
   const deliveryId = fingerprint([binding, endpoint, payload]);
-  const confirmation = fingerprint([deliveryId, comparisonId, candidateId, client?.ticket()]);
+  const confirmation = fingerprint([
+    deliveryId,
+    comparisonId,
+    candidateId,
+    latest(project, task.id)?.resultId,
+    client?.ticket(),
+  ]);
   const previous = project.aiResults?.find((r) => r.deliveryId === deliveryId);
   if (previous) {
     if (
@@ -380,7 +386,8 @@ function chat(db, project, data, task, input, trace, client) {
     ensure(
       Buffer.byteLength(
         JSON.stringify({ ...input, action: 'send', confirmation, approved: true }),
-      ) <= 4096,
+      ) <=
+        1024 * 1024,
     );
     return { endpoint, payload, confirmation, ...target, references: sourceIndex(snapshot) };
   }

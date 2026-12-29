@@ -13,7 +13,7 @@ function exact(value, keys) {
     value &&
       typeof value === 'object' &&
       !Array.isArray(value) &&
-      Object.keys(value).sort().join(' ') === keys.split(' ').sort().join(' '),
+      JSON.stringify(Object.keys(value).sort()) === JSON.stringify(keys.split(' ').sort()),
   );
 }
 function text(value) {

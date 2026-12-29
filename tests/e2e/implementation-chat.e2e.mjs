@@ -191,11 +191,24 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   assert.equal(await $('history').locator('img').count(), 0);
   const component =
     deployed && existsSync(new URL('../../front/shared/chat-approval.js', import.meta.url));
+  const evidenceApproval = existsSync(
+    new URL('../../app/services/review/chat-evidence.mjs', import.meta.url),
+  );
   if (component) {
     const approval = $('approval');
     await approval.getByText('AI 結果 ' + result.resultId).waitFor();
     await approval.getByRole('button', { name: /取り込む/ }).click();
     await approval.getByText(/保留 2 ブロック/).waitFor();
+    if (evidenceApproval) {
+      for (const details of await approval.locator('details').all()) {
+        await details.locator('summary').click();
+        assert.match(await details.innerText(), /仕様 SPEC-a/);
+        assert.match(await details.innerText(), /観点 CHECKLIST-a/);
+        assert.match(await details.innerText(), /規約 RULE-a/);
+        assert.equal(await details.locator('table').count(), 2);
+      }
+      assert.equal(await approval.locator('details[open]').count(), 2);
+    }
     assert.deepEqual(state(), before);
     const boxes = approval.locator('input[type=checkbox]');
     const change = () =>
@@ -223,6 +236,41 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
       assert.deepEqual(state(), [before[0], partial, partial]);
       assert.equal(change().blocks.length, 1);
       assert.equal(change().approvals.length, 1);
+      if (evidenceApproval) {
+        const saved = change();
+        const other = await page.context().newPage();
+        await other.goto(url.origin + '/ai-settings' + url.hash);
+        for (const [id, name] of [
+          ['PROJECT-b', '別件'],
+          ['PROJECT-a', 'テスト'],
+        ]) {
+          await Promise.all([
+            other.waitForEvent('load'),
+            other.locator('#app-project').selectOption(id),
+          ]);
+          await $('project').getByText(name).waitFor();
+        }
+        await other.close();
+        await approval.getByText(/承認保留中/).waitFor();
+        assert.ok(await boxes.first().isDisabled());
+        const denied = await page.request.post(url.origin + '/api/implementation/apply', {
+          headers: { Authorization: 'Bearer ' + url.hash.slice(1), Origin: url.origin },
+          data: {
+            projectId: 'PROJECT-a',
+            taskId: 'TASK-a',
+            changeId: saved.id,
+            digest: saved.digest,
+            approved: true,
+            blockIds: [saved.blocks[0].id],
+            gitRoot: c.root,
+          },
+        });
+        assert.equal(denied.status(), 409);
+        assert.deepEqual(state(), [before[0], partial, partial]);
+        assert.equal(change().approvals.length, 1);
+        await $('ai').selectOption('Claude');
+        await $('rules').locator('input').check();
+      }
     } else assert.ok(await boxes.first().isDisabled());
   } else
     await $('approval')
