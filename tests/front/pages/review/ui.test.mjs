@@ -272,6 +272,8 @@ test('proposed diff treats file headers and code lines differently', async t=>{
   await new Promise(resolve=>setImmediate(resolve));
   dom.window.location.hash='';
   await import(new URL('pages/review/ui.js?without-fragment',root));
+  // 再初期化によるプロジェクトと Git 状態の読込が終わってから DOM を破棄する。
+  await new Promise(resolve=>setImmediate(resolve));
   assert.equal(dom.window.document.querySelector('#projects').getAttribute('href'),'/projects');
   const shown=dom.window.document.querySelector('#proposal .diff').textContent.split('\n');
   assert.equal(shown[0],'diff --git "a/設定.txt" "b/設定.txt"');
