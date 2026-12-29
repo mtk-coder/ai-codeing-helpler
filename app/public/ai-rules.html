@@ -29,55 +29,106 @@
           <form id="editor" autocomplete="off">
             <div class="pair">
               <label
-                >種類<select id="kind">
+                >種類（必須）<select id="kind">
                   <option value="RULE">規約</option>
                   <option value="TEMPLATE">指示テンプレート</option>
                 </select></label
               >
               <label>編集対象<select id="item"></select></label>
             </div>
-            <label>名称<input id="title" required /></label>
-            <label>本文<textarea id="text" rows="4" required></textarea></label>
+            <label>名称（必須）<input id="title" placeholder="例：例外処理" required /></label>
+            <label
+              >本文（必須）<textarea
+                id="text"
+                rows="9"
+                required
+                placeholder="例：例外を握りつぶさず、呼び出し元に伝える。"
+              ></textarea>
+            </label>
+            <p id="size"></p>
+            <details id="render">
+              <summary>Markdown の表示を確認</summary>
+              <div id="markdown"></div>
+            </details>
+            <p>
+              保存後に下の「指示の作成」で適用する規約を確認してください。編集中の本文は指示に反映されません。
+            </p>
             <div class="actions">
               <button id="save">新規保存</button
               ><button type="button" id="remove" disabled>削除</button>
             </div>
           </form>
           <p role="status" id="status"></p>
+          <div id="materials">
+            <h3>規約の資料（任意）</h3>
+            <p>
+              保存済みの規約を選ぶと
+              Markdown（.md）・Excel（.xlsx）を添付できます。取り込むと本文の末尾に追加します。原本は送信しません。保存した本文は規約を選択した指示に含まれます。
+            </p>
+            <div id="attachments" data-module="/shared/attachments.js"></div>
+          </div>
         </section>
         <section>
           <h2>指示の作成</h2>
-          <label>タスク<select id="task" autocomplete="off"></select></label>
+          <label>タスク（必須）<select id="task" autocomplete="off"></select></label>
           <p id="missing"></p>
           <form id="compose" autocomplete="off">
             <div class="pair">
               <label
-                >利用するAI<select id="ai">
+                >利用するAI（必須）<select id="ai">
                   <option>Codex</option>
                   <option>Claude</option>
                 </select></label
               >
-              <label>雛形<select id="template" required></select></label>
+              <label>雛形（必須）<select id="template" required></select></label>
             </div>
             <fieldset>
-              <legend>適用する規約（1件以上）</legend>
+              <legend>適用する規約（必須・1件以上）</legend>
+              <p id="reason" role="status"></p>
               <div id="rules"></div>
+              <div class="actions">
+                <button type="button" id="resetRules">手動変更を取り消す</button>
+                <button type="button" id="storeRules">タスクの初期値に保存</button>
+                <button type="button" id="inheritRules">案件設定を継承</button>
+              </div>
+              <p id="ruleHelp">
+                手動変更はこの画面内でタスク別に保持します。空のまま初期値に保存すると、案件の規約も適用しません。
+              </p>
             </fieldset>
-            <label>今回の依頼<textarea id="request" rows="4" required></textarea></label>
+            <label
+              >今回の依頼（必須）<textarea
+                placeholder="例：空欄を拒否し理由を表示する"
+                id="request"
+                rows="4"
+                required
+              ></textarea>
+            </label>
             <h3>変更範囲と上限</h3>
             <p>相対パスを1行に1件入力します。末尾の / は配下全体を示し、禁止が優先されます。</p>
             <div class="pair">
-              <label>許可<textarea id="allowed" required placeholder="src/"></textarea></label>
+              <label
+                >許可（必須）<textarea id="allowed" required placeholder="src/"></textarea>
+              </label>
               <label
                 >禁止（任意）<textarea id="denied" placeholder="src/private/"></textarea>
               </label>
               <label
-                >最大ファイル数<input type="number" id="files" min="1" required value="3"
+                >最大ファイル数（必須）<input type="number" id="files" min="1" required value="3"
               /></label>
               <label
-                >最大行数（追加＋削除）<input type="number" id="lines" min="1" required value="100"
+                >最大行数（追加＋削除・必須）<input
+                  type="number"
+                  id="lines"
+                  min="1"
+                  required
+                  value="100"
               /></label>
             </div>
+            <p>
+              依頼・パス・ID 等の操作用 JSON は 1 MiB（1,048,576
+              バイト）までです。タスク初期値の保存は 4,096
+              バイトまでです。規約・雛形の本文は保存済みの内容から組み立てます。
+            </p>
             <button class="primary" id="generate">指示を確認</button>
           </form>
           <p role="status" id="feedback"></p>
@@ -100,7 +151,12 @@
         </section>
         <section>
           <h2>選択した AI に直接送信</h2>
-          <p>Codex または Claude を選んで「指示を確認」した後、送信を許可するファイルだけを選んでください。分析済みの追跡ファイルから、禁止パスを除いた許可範囲を選べます。</p>
+          <p>
+            Codex または Claude
+            を選んで「指示を確認」した後、送信を許可するファイルだけを選んでください。規約とファイルを含む送信用
+            JSON の上限は 128 KiB
+            です。分析済みの追跡ファイルから、禁止パスを除いた許可範囲を選べます。
+          </p>
           <fieldset id="external" disabled>
             <legend>送信するファイル</legend>
             <div id="targets"></div>
@@ -109,7 +165,9 @@
           <div id="outgoing" hidden>
             <p id="destination"></p>
             <label>送信する JSON 全文<textarea id="payload" readonly rows="12"></textarea></label>
-            <p>選択したファイルの全文を外部に送信します。料金が発生する場合があります。秘密情報や送信できない内容がないか確認してください。</p>
+            <p>
+              選択したファイルの全文を外部に送信します。料金が発生する場合があります。秘密情報や送信できない内容がないか確認してください。
+            </p>
             <button id="deliver" class="primary" disabled>確認した内容を Claude に送信</button>
           </div>
           <p role="status" id="delivery"></p>

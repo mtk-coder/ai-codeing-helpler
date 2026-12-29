@@ -63,13 +63,13 @@ function setup() {
   return { api, rule, template, instruct, project, input };
 }
 
-test('日本語700文字を再送なしで記録し、記録用JSONの上限超過はプレビュー前に拒否', () => {
+test('日本語1800文字を再送なしで記録し、記録用JSONの上限超過はプレビュー前に拒否', () => {
   const { api, input } = setup();
   const path = '/instructions';
-  const preview = { ...input, projectId: 'P', action: 'preview', request: 'あ'.repeat(700) };
+  const preview = { ...input, projectId: 'P', action: 'preview', request: 'あ'.repeat(1800) };
   function post(body) {
     const json = JSON.stringify(body);
-    assert.ok(Buffer.byteLength(json) <= 4096);
+    assert.ok(Buffer.byteLength(json) <= 1048576);
     return api(JSON.parse(json), path);
   }
   const { previewId, instruction } = post(preview);
@@ -90,7 +90,7 @@ test('日本語700文字を再送なしで記録し、記録用JSONの上限超�
   const history = api(null, path + '?taskId=TASK-a').instructions;
   assert.equal(history.length, 1);
   assert.equal(history[0].instruction, instruction);
-  const request = preview.request + '.'.repeat(4096 - Buffer.byteLength(JSON.stringify(record)));
+  const request = preview.request + '.'.repeat(1048576 - Buffer.byteLength(JSON.stringify(record)));
   const boundary = post({ ...preview, request });
   assert.equal(
     post({ ...record, request, previewId: boundary.previewId }).instruction,
@@ -499,4 +499,146 @@ test('旧パスを含む手動・送信履歴と関連変更案を保護し、�
     assert.ok(!(await proposed.text()).includes(marker));
   }
   assert.ok(readFileSync(file).equals(before));
+});
+
+test('案件既定、タスク指定、手動を区別し、解除後は継承しない', () => {
+  const { api, project, input, rule } = setup();
+  const other = api({ action: 'create', kind: 'RULE', title: '別規約', text: '別の本文' });
+  project.tasks = [{ id: input.taskId, dependsOn: [] }, { id: 'TASK-b' }];
+  project.defaults = { ruleIds: [rule.id] };
+  const auto = { ...input, action: 'preview' };
+  delete auto.ruleIds;
+  const post = (args = {}) => api({ ...auto, ...args }, '/instructions');
+  const set = (args = {}) => api({ action: 'setTaskRules', taskId: input.taskId, ...args });
+  const { previewId, instruction } = post();
+  assert.match(instruction, /日本語/);
+  assert.equal(api().tasks[0].ruleSource, 'project');
+  set({ ruleIds: [other.id] });
+  assert.throws(() => post({ action: 'record', previewId }), /再確認/);
+  assert.equal(api().tasks[0].ruleSource, 'task');
+  assert.match(post().instruction, /別の本文/);
+  assert.match(post({ ruleIds: [rule.id] }).instruction, /日本語/);
+  assert.throws(() => post({ ruleIds: [] }), /規約/);
+  for (const ruleIds of [[rule.id, rule.id], ['foreign'], null])
+    assert.throws(() => set({ ruleIds }));
+  assert.throws(() => set({ projectId: 'other' }));
+  assert.throws(() => set({ taskId: 'TASK-missing' }));
+  set({ ruleIds: [] });
+  assert.throws(() => post(), /規約/);
+  assert.deepEqual(api().tasks[0].ruleIds, []);
+  assert.equal(api().tasks[1].ruleSource, 'project');
+  set();
+  assert.deepEqual(project.tasks, [{ id: input.taskId, dependsOn: [] }, { id: 'TASK-b' }]);
+  const saved = post({ action: 'record', previewId: post().previewId });
+  assert.deepEqual(saved.ruleIds, [rule.id]);
+  assert.equal(saved.instruction, instruction);
+  project.defaults.ruleIds = [];
+  assert.throws(() => post(), /規約/);
+  delete project.defaults.ruleIds;
+  assert.equal(api().tasks[0].ruleSource, 'none');
+});
+
+test(
+  '共通配信で作成と指示は1 MiB、更新は発行ID分を許容、初期値と検査は4096バイト',
+  { skip: !existsSync(new URL('../../../app/server/attachments.mjs', import.meta.url)) },
+  async (t) => {
+    const { c, input } = fixture(t);
+    const { request, url } = await launch(t, c.root);
+    async function post(path, body, size, expected) {
+      const json = JSON.stringify({ projectId: input.projectId, ...body });
+      const padded = json + ' '.repeat(size - Buffer.byteLength(json));
+      assert.equal(Buffer.byteLength(padded), size);
+      const response = await request('/api/ai-rules' + path, {
+        method: 'POST',
+        headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+        body: padded,
+      });
+      assert.equal(response.status, expected);
+      return response.json();
+    }
+    for (const kind of ['RULE', 'TEMPLATE']) {
+      const body = { projectId: input.projectId, kind, action: 'create', title: '長文', text: '' };
+      const bytes = 1048576 - Buffer.byteLength(JSON.stringify(body));
+      body.text = '文'.repeat(Math.floor(bytes / 3)) + '.'.repeat(bytes % 3);
+      const saved = await post('', body, 1048576, 200);
+      assert.equal(saved.text, body.text);
+      await post('', { ...body, text: body.text + 'x' }, 1048577, 413);
+      const update = {
+        ...body,
+        id: saved.id,
+        action: 'update',
+        text: body.text.replace('文', '改'),
+      };
+      const limit = 1048576 + (kind === 'RULE' ? 49 : 53);
+      assert.equal(Buffer.byteLength(JSON.stringify(update)), limit);
+      assert.equal((await post('', update, limit, 200)).text, update.text);
+      await post('', { ...update, text: update.text + 'x' }, limit + 1, 413);
+      const data = await (await request('/api/ai-rules')).json();
+      assert.equal(
+        (kind === 'RULE' ? data.rules : data.templates).find((row) => row.id === saved.id).text,
+        update.text,
+      );
+    }
+    const path = '/instructions';
+    const draft = { ...input, request: 'あ'.repeat(1800), action: 'preview' };
+    const { previewId, instruction } = await post(path, draft, 1048576, 200);
+    const record = { ...draft, previewId, action: 'record' };
+    const stored = await post(path, record, 1048576, 200);
+    assert.equal(stored.instruction, instruction);
+    const prepare = {
+      ...draft,
+      previewId,
+      action: 'providerPreview',
+      targetPaths: ['note.txt'],
+    };
+    const { payload } = await post(path, prepare, 1048576, 200);
+    assert.ok(payload.messages[0].content.includes(draft.request));
+    const unapproved = { ...prepare, action: 'send', approved: false };
+    await post(path, unapproved, 1048576, 409);
+    for (const body of [draft, record, prepare, unapproved]) await post(path, body, 1048577, 413);
+    for (const [endpoint, body] of [
+      [
+        path,
+        {
+          action: 'check',
+          taskId: input.taskId,
+          id: stored.id,
+          changes: [{ path: 'note.txt', added: 1, removed: 0 }],
+        },
+      ],
+      ['', { taskId: input.taskId, action: 'setTaskRules', ruleIds: input.ruleIds }],
+    ]) {
+      await post(endpoint, body, 4096, 200);
+      await post(endpoint, body, 4097, 413);
+    }
+  },
+);
+
+test('規約を旧本文に戻しても改訂前の確認は使えない', () => {
+  const { api, instruct, rule } = setup();
+  const { previewId } = instruct();
+  for (const text of ['改訂', rule.text]) api({ ...rule, kind: 'RULE', action: 'update', text });
+  assert.throws(() => instruct({ action: 'record', previewId }), /再確認/);
+});
+
+test('保存済みの長文を切り捨てずにプレビューし、直接送信だけ上限で止める', (t) => {
+  const { c, input } = fixture(t);
+  const text = '長文の規約'.repeat(10000);
+  updateProjects(c, (db) => {
+    db.projects[0].aiRules.rules[0].text = text;
+  });
+  const api = (body) =>
+    handle({
+      c,
+      url: new URL('http://local/api/ai-rules/instructions'),
+      method: 'POST',
+      body: { ...input, ...body },
+    });
+  const { previewId, instruction } = api({ action: 'preview' });
+  assert.ok(instruction.includes(text));
+  assert.throws(
+    () => api({ action: 'providerPreview', previewId, targetPaths: ['note.txt'] }),
+    /128 KiB/,
+  );
+  assert.equal(readProjects(c).projects[0].aiRules.instructions.length, 0);
 });

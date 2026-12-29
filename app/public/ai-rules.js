@@ -16,6 +16,94 @@ let instruction = '';
 // コピー済みの入力と照合用IDだけを保持し、復帰時に本文を再生成する。
 let copied;
 let outgoing;
+const manual = new Map();
+let attachments;
+let unmount;
+let editorVersion = 0;
+
+function detach() {
+  editorVersion++;
+  unmount?.();
+  unmount = null;
+  $('attachments').replaceChildren();
+}
+
+function editorInput(action = $('item').value ? 'update' : 'create') {
+  const target = { action, kind: $('kind').value };
+  if (action !== 'create') target.id = $('item').value;
+  if (action !== 'delete')
+    Object.assign(target, { title: $('title').value, text: $('text').value });
+  return target;
+}
+
+function showDraft() {
+  const input = editorInput();
+  const bytes = (value) => new globalThis.Blob([JSON.stringify(value)]).size;
+  const size = bytes({ ...input, projectId: data.projectId });
+  const limit = 1048576 + (input.id ? bytes({ id: input.id }) - 1 : 0);
+  $('size').textContent =
+    '保存用 JSON 全体 ' +
+    size.toLocaleString('ja-JP') +
+    ' バイト / 上限 ' +
+    limit.toLocaleString('ja-JP') +
+    ' バイト（1 MiB、更新時のみ ID 欄の増分を加算）。旧サーバーでは 4,096 バイトまでです。' +
+    (size > limit ? '。本文を短くしてください。' : '');
+  const target = $('markdown');
+  target.replaceChildren();
+  if (!$('render').open) return;
+  if (attachments) {
+    try {
+      attachments.renderMarkdown(target, $('text').value);
+      return;
+    } catch {
+      /* 原文に戻す */
+    }
+  }
+  target.textContent = 'Markdown 表示を利用できないため原文を表示します。\n' + $('text').value;
+}
+
+function materials() {
+  detach();
+  showDraft();
+  $('materials').hidden = $('kind').value !== 'RULE';
+  if ($('materials').hidden) return;
+  const ownerId = $('item').value;
+  const container = $('attachments');
+  if (attachments && !ownerId) {
+    container.textContent = '先に規約を保存し、編集対象から選択してください。';
+    return;
+  }
+  const projectId = data.projectId;
+  const version = editorVersion;
+  try {
+    if (attachments) {
+      unmount = attachments.mountAttachments(container, {
+        projectId,
+        kind: 'rule',
+        ownerId,
+        onImport({ text }) {
+          if (
+            version !== editorVersion ||
+            data?.projectId !== projectId ||
+            $('item').value !== ownerId ||
+            $('editor').inert ||
+            suspended ||
+            stopped
+          )
+            return;
+          $('text').value += ($('text').value ? '\n\n' : '') + text;
+          showDraft();
+          invalidate();
+          $('status').textContent = '下書きに追加しました。本文を確認して更新してください。';
+        },
+      });
+      return;
+    }
+  } catch {
+    detach();
+  }
+  container.textContent = '共通添付を利用できません。本文は直接編集できます。';
+}
 
 function clearDelivery() {
   outgoing = null;
@@ -102,6 +190,11 @@ if (CSSStyleSheet?.prototype.replaceSync) {
     #instructions :focus-visible {outline:2px solid var(--accent);outline-offset:3px}
     #instructions :is(a,[role=status],#missing) {color:var(--accent)}
     #instructions #remove {color:#ffb8ad}
+    #instructions :is(#markdown,pre) {white-space:pre-wrap;max-height:28rem;overflow:auto}
+    #instructions .actions {flex-wrap:wrap}
+    #instructions #attachments {overflow:auto}
+    #instructions #attachments table {border-collapse:collapse}
+    #instructions #attachments td {padding:4px;border:1px solid var(--border)}
     #instructions h3 {margin-top:20px}
     #instructions p {color:var(--muted)}
     @media(max-width:600px){
@@ -125,6 +218,8 @@ function invalidate() {
 
 function stop(message) {
   stopped = true;
+  detach();
+  manual.clear();
   revision++;
   invalidate();
   historyVersion++;
@@ -183,6 +278,11 @@ async function post(path, body) {
 }
 
 function report(error, output) {
+  if (error.status === 413) {
+    $(output).textContent =
+      '依頼用 JSON の上限は 1 MiB です。依頼・パス・選択件数を減らしてください。旧サーバーでは 4,096 バイトまでです。';
+    return;
+  }
   if (error.status === 403 || error.message.includes('作業対象') || error.message.includes('URL')) {
     stop(error.message);
     return;
@@ -212,6 +312,7 @@ function edit() {
   $('remove').disabled = !item;
   $('save').textContent = item ? '更新' : '新規保存';
   $('status').textContent = '';
+  materials();
 }
 
 async function history() {
@@ -268,41 +369,109 @@ async function history() {
 
 const selectedRules = () => Array.from($('rules').querySelectorAll(':checked'), (box) => box.value);
 
-async function load(projectId, version = revision) {
-  const next = await api(base);
-  if (!(await verify(version)) || version !== revision) return;
-  if (projectId !== next.projectId) return mismatch();
-  if (data && $('task').value && !next.tasks.some((task) => task.id === $('task').value))
-    return stop('タスクが削除されました。再読込してください。');
-  data = next;
-  $('project').textContent = data.name;
-  edit();
-  options('task', data.tasks);
-  options('template', data.templates);
-  const selected = selectedRules();
+const activeTask = () => data.tasks.find((task) => task.id === $('task').value);
+const sources = {
+  manual: '手動で変更',
+  task: 'タスクの初期値',
+  project: '案件の初期値',
+  none: '初期値は未指定',
+};
+
+function renderRules() {
+  const task = activeTask();
+  const source = manual.has(task?.id) ? 'manual' : (task?.ruleSource ?? 'none');
+  const selected = manual.get(task?.id) ?? task?.ruleIds ?? [];
   $('rules').replaceChildren();
   for (const rule of data.rules) {
     const label = document.createElement('label');
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.value = rule.id;
-    box.checked = selected.includes(rule.id);
+    box.checked = Array.isArray(selected) && selected.includes(rule.id);
     label.append(box, rule.title);
     $('rules').append(label);
   }
+  describeRules(source, selected);
+}
+
+function describeRules(source, selected) {
+  const task = activeTask();
+  const missing = !Array.isArray(selected) || selected.length !== selectedRules().length;
+  $('reason').textContent =
+    sources[source] +
+    '。' +
+    (missing
+      ? '利用できない規約があります。選び直してください。'
+      : selected.length
+        ? selected.length + ' 件を適用します。'
+        : '適用なし。規約を選択してください。');
+  $('resetRules').disabled = source !== 'manual';
+  $('storeRules').hidden = $('inheritRules').hidden = $('ruleHelp').hidden = !task?.canSetRules;
+  $('storeRules').disabled = missing;
+  $('inheritRules').disabled = task?.ruleSource !== 'task';
+}
+
+async function saveRules(inherit) {
+  if (suspended || $('compose').inert || !data) return;
+  const task = activeTask();
+  if (!task?.canSetRules) return;
+  invalidate();
+  lock(true);
+  try {
+    const result = await post('', {
+      action: 'setTaskRules',
+      taskId: task.id,
+      ...(inherit ? {} : { ruleIds: selectedRules() }),
+    });
+    if (!result || !data || task !== activeTask()) return;
+    Object.assign(task, result);
+    manual.delete(task.id);
+    renderRules();
+    $('feedback').textContent = 'タスクの初期値を更新しました。指示を再確認してください。';
+  } catch (error) {
+    if (error.status === 413)
+      $('feedback').textContent =
+        '初期値の保存は 4,096 バイトまでです。選択件数を減らしてください。';
+    else report(error, 'feedback');
+    if (!error.status) stop('初期値の保存結果を再読込して確認してください。');
+  } finally {
+    lock(false);
+  }
+}
+
+async function load(projectId, version = revision, refresh = false) {
+  const current = draft;
+  const next = await api(base, { cache: 'no-store' });
+  if (!(await verify(version)) || version !== revision || (refresh && current !== draft)) return;
+  if (projectId !== next.projectId) return mismatch();
+  if (data && $('task').value && !next.tasks.some((task) => task.id === $('task').value))
+    return stop('タスクが削除されました。再読込してください。');
+  data = next;
+  $('project').textContent = data.name;
+  // 復帰時にも初期値を読み直す。規約編集中の本文や手動選択は上書きしない。
+  if (!refresh) edit();
+  options('task', data.tasks);
+  options('template', data.templates);
+  renderRules();
   const missing = [];
   if (!data.tasks.length) missing.push('タスク');
   if (!data.templates.length) missing.push('雛形');
   if (!data.rules.length) missing.push('規約');
   $('missing').textContent = missing.length ? missing.join('・') + 'を先に登録してください。' : '';
-  $('compose').hidden = missing.length > 0;
+  $('compose').hidden = !data.tasks.length || !data.rules.length;
+  $('generate').disabled = !data.templates.length;
   $('workspace').hidden = false;
   $('state').textContent = '';
-  history();
+  if (!refresh || historyPending) history();
 }
 
 function lock(busy) {
-  $('external').inert = $('editor').inert = $('compose').inert = $('task').disabled = busy;
+  $('materials').inert =
+    $('external').inert =
+    $('editor').inert =
+    $('compose').inert =
+    $('task').disabled =
+      busy;
 }
 
 async function save(action) {
@@ -312,9 +481,7 @@ async function save(action) {
   $('status').textContent = '保存中…';
   let saved = false;
   try {
-    const target = { action, id: $('item').value, kind: $('kind').value };
-    if (action !== 'delete')
-      Object.assign(target, { title: $('title').value, text: $('text').value });
+    const target = editorInput(action);
     if (!(await post('', target))) return;
     saved = true;
     $('item').value = '';
@@ -327,7 +494,10 @@ async function save(action) {
       $('reload').hidden = false;
       return;
     }
-    report(error, 'status');
+    if (error.status === 413)
+      $('status').textContent =
+        '保存上限を超えました。本文を短くしてください。長文保存には対応サーバーが必要です。';
+    else report(error, 'status');
   }
   lock(false);
 }
@@ -341,7 +511,7 @@ async function preview(event) {
     taskId: $('task').value,
     ai: $('ai').value,
     templateId: $('template').value,
-    ruleIds: selectedRules(),
+    ...(manual.has($('task').value) ? { ruleIds: selectedRules() } : {}),
     request: $('request').value,
     policy: {
       allowedPaths: paths('allowed'),
@@ -350,7 +520,12 @@ async function preview(event) {
       maxLines: $('lines').valueAsNumber,
     },
   };
-  if (!input.ruleIds.length) {
+  if ($('storeRules').disabled) {
+    $('feedback').textContent =
+      '利用できない規約があります。再読込するか、規約を選び直してください。';
+    return;
+  }
+  if (!selectedRules().length) {
     $('feedback').textContent = '適用する規約を選択してください。';
     $('rules').querySelector('input').focus();
     return;
@@ -360,6 +535,18 @@ async function preview(event) {
   try {
     const result = await post(log, { ...input, action: 'preview' });
     if (!result || draft !== input) return;
+    if (
+      result.ruleSource &&
+      !input.ruleIds &&
+      (result.ruleSource !== activeTask().ruleSource ||
+        JSON.stringify(result.ruleIds) !== JSON.stringify(activeTask().ruleIds))
+    ) {
+      Object.assign(activeTask(), { ruleSource: result.ruleSource, ruleIds: result.ruleIds });
+      renderRules();
+      invalidate();
+      $('feedback').textContent = '初期値が変わりました。選択を再確認してください。';
+      return;
+    }
     input.previewId = result.previewId;
     chooseTargets(result.codexReady);
     $('preview').value = instruction = result.instruction;
@@ -367,6 +554,15 @@ async function preview(event) {
     $('feedback').textContent = input.ai + ' に渡す指示を作成しました。';
     $('preview').focus();
   } catch (error) {
+    if (draft !== input) return;
+    if (!input.ruleIds && error.status === 409) {
+      try {
+        await load(data.projectId, revision, true);
+      } catch {
+        if (draft === input) stop('初期値を確認できません。再読込してください。');
+        return;
+      }
+    }
     if (draft !== input) return;
     invalidate();
     report(error, 'feedback');
@@ -407,7 +603,20 @@ $('copy').onclick = async () => {
   $('copy').disabled = $('record').disabled = true;
   $('preview').value = '';
   $('notice').textContent = '作業対象を確認中…';
-  if (!(await verify(version)) || version !== revision || current !== draft) return;
+  try {
+    const result = await post(log, { ...current, action: 'preview' });
+    if (!result || version !== revision || current !== draft) return;
+    if (result.previewId !== current.previewId || result.instruction !== instruction) {
+      invalidate();
+      $('notice').textContent = '指示の内容が変わりました。再確認してください。';
+      return;
+    }
+  } catch (error) {
+    if (version !== revision || current !== draft) return;
+    invalidate();
+    report(error, 'notice');
+    return;
+  }
   $('preview').value = instruction;
   $('record').disabled = false;
   try {
@@ -452,7 +661,9 @@ $('prepare').onclick = async () => {
     $('delivery').textContent = '';
     $('payload').focus();
   } catch (error) {
-    if (outgoing === input) report(error, 'delivery');
+    if (outgoing !== input) return;
+    invalidate();
+    report(error, 'delivery');
   }
 };
 $('deliver').onclick = async () => {
@@ -488,7 +699,28 @@ $('remove').onclick = () =>
 $('task').onchange = () => {
   invalidate();
   $('compose').reset();
+  renderRules();
   history();
+};
+$('rules').onchange = () => {
+  invalidate();
+  const selected = selectedRules();
+  manual.set($('task').value, selected);
+  describeRules('manual', selected);
+};
+$('resetRules').onclick = () => {
+  invalidate();
+  manual.delete($('task').value);
+  renderRules();
+};
+$('storeRules').onclick = () => saveRules(false);
+$('inheritRules').onclick = () => saveRules(true);
+$('editor').oninput = () => {
+  invalidate();
+  showDraft();
+};
+$('render').ontoggle = () => {
+  if (data) showDraft();
 };
 $('compose').oninput = invalidate;
 $('compose').onsubmit = preview;
@@ -552,18 +784,14 @@ async function resume() {
     return;
   }
   if (!(await verify(version)) || version !== revision) return;
-  if (!data) {
-    try {
-      await load(nav.activeProjectId, version);
-    } catch (error) {
-      if (version === revision) {
-        stop('読込に失敗しました。再読込してください。');
-        report(error, 'state');
-      }
-      return;
+  try {
+    await load(nav.activeProjectId, version, Boolean(data));
+  } catch (error) {
+    if (version === revision) {
+      stop('読込に失敗しました。再読込してください。');
+      report(error, 'state');
     }
-  } else if (historyPending) {
-    history();
+    return;
   }
   if (version !== revision) return;
   if (copied) await recheckCopy(version);
@@ -576,6 +804,14 @@ async function resume() {
 
 async function start() {
   ({ api } = await import($('client').href));
+  import($('attachments').dataset.module)
+    .then((module) => {
+      attachments = module;
+      if (data && !stopped) materials();
+    })
+    .catch(() => {
+      /* 未導入時は原文編集を維持する */
+    });
   document.addEventListener('ach:project-state', resume);
   globalThis.addEventListener('focus', resume);
   globalThis.addEventListener('blur', suspend);

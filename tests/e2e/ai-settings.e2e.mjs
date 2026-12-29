@@ -21,6 +21,7 @@ browserTest('模擬Codexでブラウザー認証、確認送信、履歴参照�
     body: { projectId: input.projectId, taskId: input.taskId, targets: [{ file: 'note.txt' }] },
   });
   updateProjects(c, (db) => {
+    db.projects[0].defaults = { ruleIds: input.ruleIds };
     db.projects[0].checklists = [
       {
         id: 'CHECKLIST-test',
@@ -64,7 +65,8 @@ browserTest('模擬Codexでブラウザー認証、確認送信、履歴参照�
   await $('logout').waitFor();
   await $('instructions').click();
   await $('ai').selectOption('Codex');
-  await page.locator('#rules input').check();
+  assert.ok(await page.locator('#rules input').isChecked());
+  assert.match(await $('reason').innerText(), /案件の初期値/);
   await $('allowed').fill('note.txt');
   await $('request').fill('変更');
   await $('generate').click();
@@ -74,10 +76,19 @@ browserTest('模擬Codexでブラウザー認証、確認送信、履歴参照�
   assert.match(await $('destination').innerText(), /OpenAI Codex/);
   assert.doesNotMatch(await $('payload').inputValue(), /private|excluded/);
   assert.ok(!calls.some((c) => c.method === 'turn/start'));
+  const payload = JSON.parse(await $('payload').inputValue());
   await $('deliver').dblclick();
   await page.locator('#history summary').filter({ hasText: /成功/ }).waitFor();
   const [{ ai, resultId, instructionId }] = readProjects(c).projects[0].aiResults;
   assert.equal(ai, 'Codex');
+  const [stored] = readProjects(c).projects[0].aiRules.instructions;
+  assert.deepEqual(stored.ruleIds, input.ruleIds);
+  assert.match(stored.instruction, /短くする/);
+  assert.ok(payload.text.includes(stored.instruction + '\n\n対象ファイル\n'));
+  assert.equal(
+    calls.find((call) => call.method === 'turn/start').params.input[0].text,
+    payload.text,
+  );
   await $('review').click();
   await $('checklist').selectOption('CHECKLIST-test');
   await $('ai-result').selectOption(resultId);
