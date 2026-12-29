@@ -124,7 +124,7 @@ async function prepare(t, initial, { pending = false, legacy = false } = {}) {
   const apply = (r, status) =>
     post(
       'implementation/apply',
-      { gitRoot: c.root, taskId, changeId: r.id, digest: r.digest, approved: true, blockIds: [r.blocks[0].id] },
+      { taskId, changeId: r.id, digest: r.digest, approved: true, blockIds: [r.blocks[0].id] },
       status,
     );
   assert.equal(change.blocks.length, 2);

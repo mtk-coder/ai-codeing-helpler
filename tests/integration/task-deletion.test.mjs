@@ -93,7 +93,6 @@ test(
     }
     await assertProtected();
     await post('implementation/apply', {
-      gitRoot: c.root,
       taskId,
       changeId: change.id,
       digest: change.digest,

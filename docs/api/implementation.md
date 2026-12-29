@@ -74,9 +74,9 @@ GET /api/implementation はアクティブプロジェクトのタスク、指�
 | /api/implementation/impact | targets に {file, symbols} を1〜25件。新規は newFile を true にする | 直接対象、参照辺、候補とリスク根拠を保存 |
 | /api/implementation/propose | instructionId, checklistId, patch, annotations に {itemId, reason} を差分順に指定 | 最大512 KiBのパッチを検査し CHANGE を登録 |
 | /api/implementation/propose | instructionId, resultId と利用者が選んだ checklistId, itemId | 保存済み成功結果を参照し CHANGE を登録。patch、annotations 等との併用不可 |
-| /api/implementation/apply | gitRoot, changeId, digest, blockIds, approved が true | 承認した差分のファイル別増減を規約と照合し CHANGE を更新 |
+| /api/implementation/apply | gitRoot, selectionRevision, changeId, digest, blockIds, approved が true | 承認した差分のファイル別増減を規約と照合し CHANGE を更新 |
 
-承認時は `GET /api/projects` と `GET /api/state` の `activeProjectId`・`gitRoot` と提案の案件・分析ルートを照合する。表示した `projectId` と `gitRoot` を送り、サーバーは部分承認のたびに登録簿ロック内で `selectedContext` により現在の選択と実際の Git ルートを確認する。値がない旧クライアント、検証機能未導入、対象変更時は HTTP 409 で停止し、Git と承認履歴は変更しない。
+実装支援は読み込んだ承認先と `GET /api/projects`・`GET /api/state` の Git ルートも照合する。送信直前の再取得では表示時の案件・ルート・選択世代を置き換えない。往復後は再表示してブロックを選び直す。取込時の版や根拠を確認できず保留になった AI 案では、適用済みの履歴と Git 状態を確認し、残りだけを再分析して新しい結果で提案する。
 
 GET の aiResults は成功結果の resultId、taskId、instructionId、ai、analysisId のみ。CHANGE の resultId と instructionId から提案 ID を逆引きできる。同じ結果は再登録できない。変更の全実パスを送信選択、直接分析対象、指示の規約と照合し、部分承認のたびに適用済み・選択分・保留分の合計も再検査する。初回を含む各承認時にロック内で送信時の指示版を照合する。規約・雛形・タスク・指示の変更や削除、検証機能の欠落などで照合できなければ HTTP 409 で停止し、提案や承認履歴を変更しない。取込時と初回適用直前には AI 指示側の対象版照合を必須とする。元の targetVersion を保持したまま、承認前の各ファイルに選択した差分だけを加えた内容のハッシュを次回の照合に使う。
 

@@ -73,7 +73,6 @@ function fixture(t) {
   };
   const impact = () => call('impact', { targets: [{ file: 'note.txt' }] });
   const approval = (r) => ({
-    gitRoot: repo,
     changeId: r.id,
     digest: r.digest,
     blockIds: [r.blocks[0].id],

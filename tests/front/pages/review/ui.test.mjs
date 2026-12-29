@@ -466,6 +466,13 @@ test('Git ルートが未確認・不一致なら承認操作を停止し送信�
   assert.equal(get('impl-work').hidden,true);
   assert.match(get('impl-message').textContent,/Git.*未確認/);
   gitRoot='/repo';
+  for(const invalid of [{gitRoot:'/other'},{selectionRevision:undefined},{selectionRevision:'0'},{selectionRevision:-1}]){
+    Object.assign(data,{gitRoot,selectionRevision:0},invalid);
+    await get('load-project').onclick();
+    assert.equal(get('impl-work').hidden,true);
+    assert.match(get('impl-message').textContent,/Git.*未確認/);
+  }
+  Object.assign(data,{gitRoot,selectionRevision:0});
   change.impact.root='/old';
   await get('load-project').onclick();
   assert.match(panel.textContent,/再分析/);
