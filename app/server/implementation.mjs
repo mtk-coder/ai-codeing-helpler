@@ -1,9 +1,44 @@
+import { parseResponse, expectedTargets } from '../services/review/ai-result.mjs';
+import { validatePolicy } from '../core/ai-rules.mjs';
 import { statSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { context, assertBase, git, snapshot } from '../integrations/git.mjs';
 import { digest, normalizePatch } from '../core/patch.mjs';
 import { describe, partition } from '../services/review/blocks.mjs';
 import { impact } from '../services/review/impact.mjs';
+
+// 結果参照モジュール未導入の手動登録でも、規約のパスと指示本文を別々に検査する。
+function checkManualText(text) {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (
+    typeof text !== 'string' ||
+    !text.trim() ||
+    !text.isWellFormed() ||
+    (key && text.includes(key)) ||
+    /(?![\t\n\r])\p{Cc}|[\p{Cf}\ufffd]|bearer\s|BEGIN .*KEY|sk-[\w-]{8}|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|ASIA[A-Z0-9]{16}|AIza[\w-]{30}|xox[baprs]-|:\/\/[^/\s]+:[^/\s]+@|[a-zA-Z0-9+/=_-]{48,}|(?:password|passwd|secret|token|api[_. -]?key|authorization|cookie|private[_. -]?key|credentials?|パスワード|秘密鍵|認証情報)\s*=/iu.test(
+      text,
+    )
+  )
+    throw new Error('指示を確認してください。');
+}
+
+const manualPolicy = {
+  assertStoredPolicySafe(policy) {
+    validatePolicy(policy);
+    for (const path of [...policy.allowedPaths, ...policy.deniedPaths]) checkManualText(path);
+  },
+  assertStoredInstructionSafe({ instruction, taskId }) {
+    // TASK-UUID の SK- を鍵と誤判定しない。検査用の本文から生成欄の一致分だけを除く。
+    const issued =
+      /^TASK-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(taskId);
+    checkManualText(
+      issued ? instruction.replace('\n\nタスク ' + taskId + ' ', '\n\nタスク ') : instruction,
+    );
+  },
+  safeStoredInstructionForDisplay(instruction) {
+    return structuredClone(instruction);
+  },
+};
 
 async function dependencies() {
   const trace = await import(new URL('../core/trace.mjs', import.meta.url));
@@ -14,7 +49,31 @@ async function dependencies() {
   } catch (error) {
     if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
   }
-  return { ...trace, ...storage, checkChanges };
+  let results;
+  const url = new URL('../core/ai-results.mjs', import.meta.url);
+  try {
+    results = await import(url);
+  } catch (error) {
+    if (error.code !== 'ERR_MODULE_NOT_FOUND' || error.url !== url.href) throw error;
+    results = manualPolicy;
+  }
+  return { ...trace, ...storage, checkChanges, ...results };
+}
+
+function displayInstruction(tools, instruction) {
+  try {
+    tools.assertStoredPolicySafe(instruction.policy);
+    tools.assertStoredInstructionSafe(instruction);
+    return tools.safeStoredInstructionForDisplay(instruction);
+  } catch {
+    return null;
+  }
+}
+
+function checkedInstruction(tools, instruction) {
+  const copy = displayInstruction(tools, instruction);
+  if (copy) return copy;
+  throw new Error('保存済みの指示本文または規約パスを確認できません。指示を作り直してください。');
 }
 
 function references(project, taskId, { instructionId, checklistId }) {
@@ -27,7 +86,7 @@ function references(project, taskId, { instructionId, checklistId }) {
   if (!instruction?.policy || !instruction.instruction || !instruction.ai)
     throw new Error('AI 指示または変更規約を参照できません。');
   if (!checklist) throw new Error('実装観点表を参照できません。');
-  return structuredClone({ instruction, checklist });
+  return { instruction, checklist };
 }
 
 function changes(c, patch) {
@@ -58,16 +117,82 @@ function assertAnalyzed(analysis, files) {
     );
 }
 
+function sourceResult(project, task, ref, tools) {
+  const result = tools.getAiResult?.(project, ref.resultId);
+  const paths = result?.targetPaths;
+  if (
+    !result ||
+    ![result.resultId, result.targetVersion, result.analysisId, result.instructionId].every(
+      (v) => typeof v === 'string' && v.trim(),
+    ) ||
+    result.resultId !== ref.resultId ||
+    result.taskId !== task.id ||
+    result.projectId !== project.id ||
+    result.instructionId !== ref.instructionId ||
+    result.ai !== ref.instruction.ai ||
+    result.analysisId !== project.impacts?.[task.id]?.id ||
+    !Array.isArray(paths) ||
+    !paths.length ||
+    new Set(paths).size !== paths.length
+  )
+    throw new Error('AI 結果の指示・タスク・分析・送信対象を確認してください。');
+  assertAnalyzed(
+    project.impacts[task.id],
+    paths.map((path) => ({ path })),
+  );
+  if (
+    'id' in ref &&
+    (ref.targetVersion !== result.targetVersion ||
+      !isDeepStrictEqual(ref.targetPaths, paths) ||
+      ref.responseDigest !== digest(result.text))
+  )
+    throw new Error('保存済みの AI 結果が変更されています。');
+  return result;
+}
+
+function checkScope(tools, policy, files, paths) {
+  if (files.some((f) => !paths.includes(f.path))) throw new Error('AI 送信対象外の変更です。');
+  tools.checkChanges(policy, files);
+}
+
 function proposal(c, project, task, body, tools) {
-  const { instructionId, checklistId, annotations } = body;
-  const refs = references(project, task.id, body);
+  const { instructionId, checklistId } = body;
+  let { annotations, patch: input } = body;
+  let source;
+  const { instruction, checklist } = references(project, task.id, body);
+  const refs = {
+    instruction: checkedInstruction(tools, instruction),
+    checklist: structuredClone(checklist),
+  };
   const analysis = project.impacts?.[task.id];
   if (!analysis?.id || analysis.stepId !== task.stepId || analysis.root !== c.root)
     throw new Error('先に影響範囲を分析してください。');
   assertBase(c, analysis);
-  if (typeof body.patch !== 'string' || !Array.isArray(annotations))
+  if ('resultId' in body) {
+    if (
+      Object.keys(body).some(
+        (k) =>
+          !['projectId', 'taskId', 'instructionId', 'resultId', 'checklistId', 'itemId'].includes(
+            k,
+          ),
+      )
+    )
+      throw new Error('AI 結果は参照 ID と実装観点だけを指定してください。');
+    if (project.records.some((r) => r.id.startsWith('CHANGE-') && r.resultId === body.resultId))
+      throw new Error('この AI 結果は取込済みです。');
+    source = sourceResult(
+      project,
+      task,
+      { resultId: body.resultId, instructionId, ...refs },
+      tools,
+    );
+    const parsed = parseResponse(source.text);
+    input = parsed.patch;
+    annotations = parsed.blocks.map(({ reason }) => ({ reason, itemId: body.itemId }));
+  }
+  if (typeof input !== 'string' || !Array.isArray(annotations))
     throw new Error('差分と観点の説明が必要です。');
-  const patch = normalizePatch(Buffer.from(body.patch));
+  const patch = normalizePatch(Buffer.from(input));
   const files = changes(c, patch);
   if (!files.length) throw new Error('変更ファイルがありません。');
   assertAnalyzed(analysis, files);
@@ -101,6 +226,23 @@ function proposal(c, project, task, body, tools) {
     approvals: [],
     proposedAt: new Date().toISOString(),
   };
+  if (source) {
+    const { resultId, targetVersion, targetPaths } = source;
+    checkScope(tools, refs.instruction.policy, files, targetPaths);
+    if (
+      blocks.some((b) => b.range === 'ファイル全体') ||
+      new Set(blocks.map((b) => b.id)).size !== blocks.length
+    )
+      throw new Error('AI 結果は既存ファイルの通常の編集に限定してください。');
+    expectedTargets(c.root, targetPaths, patch, files);
+    tools.assertAiResultCurrent(project, source.resultId);
+    Object.assign(record, {
+      resultId,
+      targetVersion,
+      targetPaths: [...targetPaths],
+      responseDigest: digest(source.text),
+    });
+  }
   for (const previous of project.records) {
     if (
       previous.id.startsWith('CHANGE-') &&
@@ -144,10 +286,21 @@ function approve(c, project, task, body, tools) {
     throw new Error('工程・提案・差分を再確認して明示的に承認してください。');
   if (!record.impact.id || record.impact.id !== project.impacts?.[task.id]?.id)
     throw new Error('影響分析が更新されました。最新の分析に基づいて再提案してください。');
+  // 保留理由を保存する前に、提案に複製された規約と現行の指示を別々に検査する。
+  const visible = checkedInstruction(tools, record.instruction);
+  const current = project.aiRules?.instructions?.find((i) => i.id === record.instructionId);
+  if (current) checkedInstruction(tools, current);
   // updateProjects がロック取得後に読み直したタスクで、部分承認のたびに確認する。
   const blockedBy = dependencyCheck(project.tasks)(task);
   if (blockedBy.length)
     throw new Error('先行作業が未完了です。先行タスク ID: ' + blockedBy.join(', '));
+  // 元の対象版は部分適用で変わるが、送信時の指示版は最後の承認まで固定する。
+  // 版違いは blockedReason も書き込まず、ロック内の更新全体を中止する。
+  if ('resultId' in record) {
+    if (typeof tools.assertAiInstructionCurrent !== 'function')
+      throw new Error('AI 指示の版を確認できません。');
+    tools.assertAiInstructionCurrent(project, record.resultId);
+  }
   const { accepted, pending, reasons } = partition(record.patch, record.blocks, body.blockIds);
   const selected = record.blocks.filter((b) => body.blockIds.includes(b.id));
   const remaining = record.blocks.filter((b) => !body.blockIds.includes(b.id));
@@ -173,6 +326,26 @@ function approve(c, project, task, body, tools) {
     record.blockedReason = error.message;
     return { blockedReason: error.message };
   }
+  if ('resultId' in record) {
+    const source = sourceResult(project, task, record, tools);
+    const allFiles = [...record.approvals.flatMap((a) => a.files), ...files, ...pendingFiles];
+    checkScope(tools, record.instruction.policy, allFiles, source.targetPaths);
+    if (
+      record.approvals.length &&
+      (!Array.isArray(record.expectedTargets) ||
+        record.expectedTargets.length !== source.targetPaths.length)
+    )
+      throw new Error('部分承認後の対象版を確認できません。');
+    const nextTargets = expectedTargets(
+      c.root,
+      source.targetPaths,
+      accepted,
+      files,
+      record.expectedTargets,
+    );
+    if (!record.approvals.length) tools.assertAiResultCurrent(project, record.resultId);
+    record.expectedTargets = nextTargets;
+  }
   git(c.root, ['apply', '--index', '--whitespace=nowarn', '-'], accepted);
   delete record.blockedReason;
   record.approvals.push({
@@ -189,7 +362,7 @@ function approve(c, project, task, body, tools) {
     Object.assign(record, { patch: pending, digest: digest(pending), blocks });
     record.files = pendingFiles;
   } else record.status = 'applied';
-  return record;
+  return { ...record, instruction: visible };
 }
 
 export async function handle({ c, method, url, body }, injected) {
@@ -200,15 +373,37 @@ export async function handle({ c, method, url, body }, injected) {
     if (!project) throw new Error('プロジェクトを選択してください。');
     const tasks = project.tasks ?? [];
     const blockedBy = dependencyCheck(tasks);
+    const instructions = (project.aiRules?.instructions ?? [])
+      .map((i) => displayInstruction(tools, i))
+      .filter(Boolean);
+    const visibleIds = new Set(instructions.map((i) => i.id));
     return {
       projectId: project.id,
       name: project.name,
       tasks: tasks.map((task) => ({ ...task, blockedBy: blockedBy(task) })),
-      instructions: project.aiRules?.instructions ?? [],
+      aiResults: tasks.flatMap((task) =>
+        (tools.listAiResults?.(project, task.id) ?? [])
+          .filter(
+            (r) =>
+              r.projectId === project.id && r.taskId === task.id && visibleIds.has(r.instructionId),
+          )
+          .map(({ resultId, taskId, instructionId, ai, analysisId }) => ({
+            resultId,
+            taskId,
+            instructionId,
+            ai,
+            analysisId,
+          })),
+      ),
+      instructions,
       checklists: (project.checklists ?? []).filter(
         (c) => c.purpose === 'implementation' && !c.deletedAt && !c.deleted,
       ),
-      changes: project.records.filter((r) => r.id.startsWith('CHANGE-')),
+      changes: project.records.flatMap((r) => {
+        if (!r.id.startsWith('CHANGE-')) return [];
+        const instruction = displayInstruction(tools, r.instruction);
+        return instruction ? [{ ...r, instruction }] : [];
+      }),
       impacts: project.impacts ?? {},
     };
   }

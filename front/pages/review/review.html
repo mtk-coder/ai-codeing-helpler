@@ -38,14 +38,18 @@
 <button id="analyze">影響を分析</button>
 <pre id="impact" tabindex="0"></pre>
 <h3 id="proposal-title" tabindex="-1">2. AI の変更案を登録</h3>
-<p>別の作業ツリーで作成した差分を取り込みます。登録時にファイルは変更されません。</p>
+<p>保存済みの AI 結果か、別の作業ツリーで作成した差分を取り込みます。登録時にファイルは変更されません。</p>
 <label>AI 指示<select id="instruction"></select></label>
 <pre id="prompt"></pre>
 <label>実装観点表<select id="checklist"></select></label>
 <label>今回の観点<select id="item"></select></label>
+<p id="missing"></p>
+<h4>保存済みの結果から登録</h4>
+<label>この指示の AI 成功結果<select id="ai-result"></select></label>
+<button id="import-result" aria-describedby="missing">選んだ結果を承認待ちにする</button>
+<h4>差分ファイルから手動登録</h4>
 <label>Codex / Claude が作成した Git 差分（UTF-8、512 KiB 以下）<input id="patch-file" type="file"></label>
 <label>変更内容と理由（差分の順に1ブロック1行）<textarea rows="3" id="reasons"></textarea></label>
-<p id="missing"></p>
 <button id="propose-ai" aria-describedby="missing">承認待ちにする</button>
 <h3 id="blocks-title" tabindex="-1">3. ブロックを確認して部分承認</h3>
 <p>削除行（−）と追加行（＋）を確認してください。選択しなかったブロックは承認待ちに残ります。</p>

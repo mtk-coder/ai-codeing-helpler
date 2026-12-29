@@ -251,6 +251,7 @@ function showChange(change){
   if(!change){panel.append(el('p','提案なし'));return;}
   panel.append(el('p',change.id+' / '+(labels[change.status]??change.status)+' / SHA-256 '+change.digest,'hash'),
     el('p',change.instruction.ai+' · '+change.checklist.title),el('pre',change.instruction.instruction));
+  if(change.resultId)panel.append(el('p','指示 '+change.instructionId+' / AI 結果 '+change.resultId,'hash'));
   panel.append(el('h4','この提案の影響分析'),el('pre',impactText(change.impact)));
   for(const approval of change.approvals)panel.append(el('p','適用済み '+approval.appliedAt+' '+approval.blocks.map(b=>b.reason).join(' / ')));
   if(change.blockedReason)panel.append(el('p',change.blockedReason,'danger'));
@@ -310,7 +311,23 @@ function showChange(change){
   },'impl-message');
   panel.append(count,button);
 }
+function showResults(){
+  const rows=(project.aiResults??[]).filter(r=>r.taskId===taskId()&&r.instructionId===$('instruction').value);
+  const picker=$('ai-result');
+  options('ai-result',[{id:''}],()=>rows.length?'結果を選択':'成功結果なし');
+  for(const row of rows){
+    const change=project.changes.find(c=>c.resultId===row.resultId);
+    const suffix=change?'取込済み '+change.id:row.analysisId!==project.impacts[taskId()]?.id?'再分析前':'';
+    const option=el('option',row.ai+' '+row.resultId+' '+suffix);
+    option.value=row.resultId;
+    option.disabled=Boolean(suffix);
+    picker.append(option);
+  }
+  picker.disabled=picker.options.length===1;
+  proposalRequirements();
+}
 function showInstruction(){
+  showResults();
   $('prompt').textContent=project.instructions.find(i=>i.id===$('instruction').value)?.instruction??'指示なし';
 }
 function showChecklist(){
@@ -324,6 +341,7 @@ function proposalRequirements(){
   if(!$('item').value)missing.push('実装観点表の項目');
   $('missing').textContent=missing.length?'登録に必要なもの：'+missing.join('、'):'';
   $('propose-ai').disabled=missing.length>0;
+  $('import-result').disabled=missing.length>0||!$('ai-result').value;
 }
 function clearInputs(){
   $('targets').value='';$('reasons').value='';$('patch-file').value='';
@@ -352,7 +370,7 @@ function clearProject(keepDraft=false){
   $('impl-work').hidden=true;
   $('project-name').textContent='';
   $('ai-review').replaceChildren();
-  for(const id of ['task','instruction','checklist','item','impact','prompt','missing'])$(id).replaceChildren();
+  for(const id of ['task','instruction','checklist','item','impact','prompt','missing','ai-result'])$(id).replaceChildren();
   if(!keepDraft){
     draft=null;
     clearInputs();
@@ -409,10 +427,20 @@ $('analyze').onclick=()=>runImplementation(async()=>{
   });
   const report=await sendImplementation('impact',{targets});
   project.impacts[taskId()]=report;$('impact').textContent=impactText(report);
-  proposalRequirements();
+  showResults();
   showChange(project.changes.findLast(r=>r.taskId===taskId()));
   return '影響候補を確認してください。';
 },'impact');
+$('ai-result').onchange=proposalRequirements;
+$('import-result').onclick=()=>runImplementation(async()=>{
+  if(approvalLocked||$('import-result').disabled)throw new Error('プロジェクトと結果を再確認してください。');
+  const change=await sendImplementation('propose',{instructionId:$('instruction').value,
+    resultId:$('ai-result').value,checklistId:$('checklist').value,itemId:$('item').value});
+  project.changes.push(change);
+  showResults();
+  showChange(change);
+  return 'AI 結果を取り込みました。差分と変更理由を確認してください。';
+},'blocks-title');
 $('propose-ai').onclick=()=>runImplementation(async()=>{
   const file=$('patch-file').files[0];
   if(!file||file.size>512*1024)throw new Error('512 KiB 以下の差分を選択してください。');
