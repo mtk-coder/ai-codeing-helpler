@@ -8,6 +8,19 @@
 
 各画面は head に `<link rel="stylesheet" href="/shared/nav.css">` と `<script type="module" src="/shared/nav.js"></script>`、body の先頭に `<div id="app-nav"></div>` を置く。現在地は pathname で判定し、画面間では起動 URL のフラグメントを保持する。認証情報はクエリ、ログ、ストレージへ記録しない。各画面は表示時に GET /api/projects で作業対象を取得し、未選択なら /projects を案内する。
 
+### 作業対象の状態通知
+
+`#app-nav` の `dataset.projectState` と `dataset.activeProjectId` を同期参照できる。属性の更新直後に同じ要素から `CustomEvent('ach:project-state', { bubbles: true })` を同期発火する。購読開始時にも属性を読み、承認前には `ready` かつ表示対象と同じ空でない ID であることを確認する。属性が未設定の間も承認を無効にする。
+
+| projectState | 意味 | activeProjectId |
+| --- | --- | --- |
+| loading | 初回取得・再取得中 | 空文字 |
+| ready | サーバーで確認済み | 選択中の ID、未選択なら空文字 |
+| switching | ナビの切替 POST 前から成功時の再読み込みまで | 空文字 |
+| error | 取得または切替失敗 | 空文字 |
+
+切替に失敗したら error を通知し、loading に戻して再取得する。再取得にも失敗した場合は error のまま操作を解除しない。古い応答からの復元は行わない。
+
 ## API
 
 既存の Bearer 認証を利用する。POST は同一 Origin の application/json で原則最大4096バイト。不正な JSON は入力を含まない固定メッセージで400、認証・送信元の違反は403、上限超過は413、入力・保存エラーは409。

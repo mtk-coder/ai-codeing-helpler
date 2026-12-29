@@ -10,6 +10,28 @@ test('共通ナビで切替・再読込・画面遷移を行い、認証情報�
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 320, height: 750 } });
   page.setDefaultTimeout(7000);
+  await page.addInitScript(() => {
+    globalThis.states = [];
+    globalThis.document.addEventListener('ach:project-state', ({ target }) => {
+      if (target.id === 'app-nav')
+        globalThis.states.push([target.dataset.projectState, target.dataset.activeProjectId]);
+    });
+    const fetch = globalThis.fetch;
+    globalThis.fetch = (path, options) => {
+      if (
+        path === '/api/projects' &&
+        options?.method === 'POST' &&
+        JSON.parse(options.body).action === 'switch'
+      ) {
+        globalThis.states.push([
+          'POST',
+          globalThis.document.getElementById('app-nav').dataset.projectState,
+        ]);
+      }
+      return fetch(path, options);
+    };
+  });
+  const states = () => page.evaluate(() => globalThis.states);
   const token = url.hash.slice(1);
   let exposed = false;
   page.on('console', (msg) => {
@@ -31,6 +53,10 @@ test('共通ナビで切替・再読込・画面遷移を行い、認証情報�
   await page.goto(url.origin + '/projects' + url.hash);
   await nav.getByText(/登録または選択/).waitFor();
   assert.ok(await picker.isDisabled());
+  assert.deepEqual(await states(), [
+    ['loading', ''],
+    ['ready', ''],
+  ]);
   await nav.getByRole('link', { name: 'ナレッジ' }).waitFor();
   assert.equal(await nav.locator('[aria-current=page]').textContent(), 'プロジェクト管理');
   const paths = await (await request('/api/pages')).json();
@@ -55,17 +81,49 @@ test('共通ナビで切替・再読込・画面遷移を行い、認証情報�
       () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
     ),
   );
+  const selected = await picker.inputValue();
+  const held = Promise.withResolvers();
   await page.route(
     '**/api/projects',
-    (route) => route.fulfill({ status: 409, json: { error: '競合' } }),
+    (route) => {
+      held.resolve(route);
+    },
     { times: 1 },
   );
   await picker.press('ArrowUp');
+  const post = await held.promise;
+  assert.deepEqual((await states()).slice(-2), [
+    ['switching', ''],
+    ['POST', 'switching'],
+  ]);
+  assert.equal(await nav.getAttribute('data-active-project-id'), '');
+  assert.ok(await picker.isDisabled());
+  await post.fulfill({ status: 409, json: { error: '競合' } });
   await nav.getByText(/切り替えに失敗/).waitFor();
   assert.equal(await picker.inputValue(), await page.locator('#identity').textContent());
+  assert.deepEqual((await states()).slice(-3), [
+    ['error', ''],
+    ['loading', ''],
+    ['ready', selected],
+  ]);
+  await page.route('**/api/projects', (route) => route.abort(), { times: 2 });
+  await picker.press('ArrowUp');
+  await nav.getByText(/取得できません/).waitFor();
+  assert.deepEqual((await states()).slice(-3), [
+    ['error', ''],
+    ['loading', ''],
+    ['error', ''],
+  ]);
+  assert.ok(await picker.isDisabled());
+  await page.reload();
+  await page.locator('#app-nav[data-project-state=ready]').waitFor();
   await Promise.all([page.waitForEvent('load'), picker.press('ArrowUp')]);
   await page.locator('#list button[aria-current=true]').waitFor();
   assert.equal(await page.getByLabel('プロジェクト名').inputValue(), '青');
+  assert.deepEqual(await states(), [
+    ['loading', ''],
+    ['ready', await picker.inputValue()],
+  ]);
   assert.equal(
     await picker.inputValue(),
     (await (await request('/api/projects')).json()).activeProjectId,
@@ -83,6 +141,10 @@ test('共通ナビで切替・再読込・画面遷移を行い、認証情報�
   await page.route('**/api/projects', (route) => route.abort(), { times: 1 });
   await page.goto(url.origin + '/projects' + url.hash);
   await page.locator('#retry').waitFor();
+  assert.deepEqual(await states(), [
+    ['loading', ''],
+    ['error', ''],
+  ]);
   assert.ok(await page.locator('.columns').evaluate((el) => el.inert));
   await page.locator('#retry').click();
   await page.locator('#list button[aria-current=true]').waitFor();

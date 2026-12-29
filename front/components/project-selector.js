@@ -1,7 +1,18 @@
 import { api } from '/static/api/client.js';
 
 // 管理画面とナビは同じ初期状態から開始し、管理画面での保存後は応答で両方を更新する。
-export const initialProjects = api('/api/projects');
+let initial;
+export function initialProjects() {
+  return (initial ??= api('/api/projects'));
+}
+
+export function publishProjectState(state, id = '') {
+  const root = document.getElementById('app-nav');
+  if (!root) return;
+  root.dataset.projectState = state;
+  root.dataset.activeProjectId = state === 'ready' ? id : '';
+  root.dispatchEvent(new document.defaultView.CustomEvent('ach:project-state', { bubbles: true }));
+}
 
 export function showProjects({ projects, activeProjectId }) {
   const select = document.getElementById('app-project');
@@ -22,7 +33,8 @@ export function showProjects({ projects, activeProjectId }) {
     item.textContent = name + ' — ' + directory;
     select.append(item);
   }
-  select.value = select.dataset.active = active?.id ?? '';
+  select.value = active?.id ?? '';
   select.disabled = !projects.length;
   status.textContent = active ? '' : 'プロジェクト管理で登録または選択してください。';
+  publishProjectState('ready', select.value);
 }

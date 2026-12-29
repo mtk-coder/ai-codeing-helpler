@@ -70,9 +70,10 @@ function edit(project) {
   renderTrace(project ?? { records: [] });
 }
 
-function render({ projects, activeProjectId }) {
+function render({ projects, activeProjectId }, saved = false) {
   selected = projects.find((p) => p.id === activeProjectId);
-  showProjects({ projects, activeProjectId });
+  if (saved && $('app-nav').dataset.projectState === 'ready')
+    showProjects({ projects, activeProjectId });
   $('hint').textContent = !projects.length
     ? 'まだ登録がありません。'
     : selected
@@ -105,6 +106,7 @@ function submit(data) {
         headers: { 'Content-Type': 'application/json' },
         body,
       }),
+      true,
     );
     $('message').textContent = {
       create: '登録しました。',
@@ -151,4 +153,4 @@ $('cancel').onclick = () => {
   $('add').focus();
 };
 $('retry').onclick = () => location.reload();
-run(async () => render(await initialProjects), true);
+run(async () => render(await initialProjects()), true);

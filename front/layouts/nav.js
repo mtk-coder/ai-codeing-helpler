@@ -1,5 +1,9 @@
 import { api } from '/static/api/client.js';
-import { initialProjects, showProjects } from '/static/components/project-selector.js';
+import {
+  initialProjects,
+  publishProjectState,
+  showProjects,
+} from '/static/components/project-selector.js';
 
 const root = document.getElementById('app-nav');
 if (root) {
@@ -44,13 +48,34 @@ if (root) {
   api('/api/pages').then(renderLinks, () => {
     nav.append('機能一覧を取得できません。');
   });
-  initialProjects.then(showProjects, () => {
-    status.textContent = 'プロジェクトを取得できません。起動時のURLから開き直してください。';
-  });
+  let revision = 0;
+  async function loadProjects(recovering = false) {
+    const current = ++revision;
+    select.disabled = true;
+    publishProjectState('loading');
+    try {
+      const data = await (recovering ? api('/api/projects') : initialProjects());
+      if (current !== revision) return;
+      showProjects(data);
+      if (recovering) {
+        status.textContent =
+          '切り替えに失敗したため、作業対象を再取得しました。' + status.textContent;
+        select.focus();
+      }
+    } catch {
+      if (current !== revision) return;
+      select.replaceChildren();
+      status.textContent = 'プロジェクトを取得できません。起動時のURLから開き直してください。';
+      publishProjectState('error');
+    }
+  }
+  loadProjects();
   select.onchange = async () => {
     const id = select.value;
     if (!id || select.disabled) return;
+    ++revision;
     select.disabled = true;
+    publishProjectState('switching');
     status.textContent = '切り替え中…';
     try {
       await api('/api/projects', {
@@ -60,10 +85,8 @@ if (root) {
       });
       location.reload();
     } catch {
-      select.value = select.dataset.active;
-      status.textContent = '切り替えに失敗しました。再読み込みして選択を確認してください。';
-      select.disabled = false;
-      select.focus();
+      publishProjectState('error');
+      await loadProjects(true);
     }
   };
 }
