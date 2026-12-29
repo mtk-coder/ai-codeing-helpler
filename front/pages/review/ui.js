@@ -125,6 +125,7 @@ for(const kind of ['staged','unstaged']){
 $('projects').href='/projects'+location.hash;
 let project;
 let lastSelection;
+let draft;
 let approvalLocked=true;
 const taskId=()=>$('task').value;
 let selectionVersion=0;
@@ -170,7 +171,14 @@ function syncSelection(){
   // 切替 POST より前に選択を破棄し、旧リクエストの応答による再表示も防ぐ。
   selectionVersion++;
   lastSelection=null;
-  clearProject();
+  // ファイル選択や別ウィンドウからの復帰でもナビは loading を通知する。
+  // 同じ対象の再確認中だけ入力欄を非表示で保持し、承認の選択は必ず破棄する。
+  if(nav.dataset.projectState==='loading' && project && !$('impl-work').inert){
+    draft={projectId:project.projectId,taskId:taskId(),instruction:$('instruction').value,
+      checklist:$('checklist').value,item:$('item').value};
+  }
+  const keepDraft=draft && (nav.dataset.projectState==='loading' || activeProject()===draft.projectId);
+  clearProject(keepDraft);
   pendingSelection=Boolean(activeProject());
   $('load-project').disabled=!pendingSelection || $('impl-work').inert;
   if(pendingSelection){
@@ -320,29 +328,40 @@ function proposalRequirements(){
 function clearInputs(){
   $('targets').value='';$('reasons').value='';$('patch-file').value='';
 }
-function showTask(){
+function showTask(restore=false){
   if(!project)return;
   const id=taskId();
   options('instruction',project.instructions.filter(i=>i.taskId===id),i=>i.ai+' '+i.id);
   showInstruction();
-  clearInputs();
+  if(restore===true){
+    // 指示や観点が削除されていれば空のままにして、別の項目への自動置換を防ぐ。
+    $('instruction').value=draft.instruction;
+    $('checklist').value=draft.checklist;
+    showChecklist();
+    $('item').value=draft.item;
+    showInstruction();
+    draft=null;
+  }else clearInputs();
   proposalRequirements();
   $('impact').textContent=impactText(project.impacts[id]);
   showChange(project.changes.findLast(r=>r.taskId===id));
 }
-function clearProject(){
+function clearProject(keepDraft=false){
   project=null;
   approvalLocked=true;
   $('impl-work').hidden=true;
   $('project-name').textContent='';
   $('ai-review').replaceChildren();
   for(const id of ['task','instruction','checklist','item','impact','prompt','missing'])$(id).replaceChildren();
-  clearInputs();
+  if(!keepDraft){
+    draft=null;
+    clearInputs();
+  }
 }
 async function loadProject(){
   const version=selectionVersion;
   if(project)lastSelection={projectId:project.projectId,taskId:taskId()};
-  clearProject();
+  clearProject(Boolean(draft));
   checkSelection(version,activeProject());
   // 適用応答だけが失われた場合も、履歴と Git の両方を確認してから選択を作り直す。
   const state=refresh();
@@ -356,14 +375,19 @@ async function loadProject(){
   await verifySelection(version,latest.projectId);
   if(!latest.tasks.every(task=>Array.isArray(task.blockedBy)))throw new Error('先行タスクの状態を確認できません。');
   project=latest;
+  if(draft && (draft.projectId!==project.projectId || !project.tasks.some(t=>t.id===draft.taskId))){
+    draft=null;
+    clearInputs();
+  }
   $('project-name').textContent=project.name+' · '+project.projectId;
   options('task',project.tasks,t=>t.title+' / '+t.id+' / '+(t.stepId??'手動タスク'));
   if(lastSelection?.projectId===project.projectId&&project.tasks.some(t=>t.id===lastSelection?.taskId))
     $('task').value=lastSelection.taskId;
+  if(draft)$('task').value=draft.taskId;
   options('checklist',project.checklists,c=>c.title);
   showChecklist();
   approvalLocked=!project.tasks.length;
-  showTask();$('impl-work').hidden=approvalLocked;
+  showTask(Boolean(draft));$('impl-work').hidden=approvalLocked;
 }
 function readSelection(){
   pendingSelection=false;
@@ -373,7 +397,10 @@ function readSelection(){
   });
 }
 $('load-project').onclick=readSelection;
-$('task').onchange=showTask;$('instruction').onchange=showInstruction;$('checklist').onchange=showChecklist;
+$('task').onchange=()=>showTask();
+$('instruction').onchange=()=>{showInstruction();proposalRequirements();};
+$('checklist').onchange=showChecklist;
+$('item').onchange=proposalRequirements;
 $('analyze').onclick=()=>runImplementation(async()=>{
   const targets=$('targets').value.trim().split('\n').map(line=>{
     const [file,names='']=line.split('\t');

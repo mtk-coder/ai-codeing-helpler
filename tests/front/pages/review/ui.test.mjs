@@ -244,6 +244,15 @@ test('未選択、プロジェクト切替、タスクなし、再読込失敗�
   assert.match(get('missing').textContent,/AI 指示.*観点表/);
   get('targets').value='old.js';
   get('reasons').value='旧理由';
+  notify('loading');
+  assert.equal(get('impl-work').hidden,true);
+  assert.equal(get('ai-review').childElementCount,0);
+  notify('ready','A');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(get('targets').value,'old.js');
+  assert.equal(get('reasons').value,'旧理由');
+  notify('switching');
+  assert.equal(get('targets').value+get('reasons').value,'');
   active={...data,projectId:'B',name:'次',tasks:[],changes:[]};
   notify('ready','B');
   await new Promise(resolve=>setImmediate(resolve));

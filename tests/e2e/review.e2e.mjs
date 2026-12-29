@@ -84,6 +84,12 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   await jump('proposal-title');
   await page.locator('#patch-file').setInputFiles(diff);
   await page.locator('#reasons').fill('先頭を追加\n末尾を更新');
+  if(withNav){
+    await page.evaluate(()=>globalThis.dispatchEvent(new globalThis.Event('focus')));
+    await page.locator('#targets').waitFor();
+    assert.equal(await page.locator('#patch-file').evaluate(el=>el.files.length),1);
+    assert.equal(await page.locator('#reasons').inputValue(),'先頭を追加\n末尾を更新');
+  }
   await page.locator('#propose-ai').press('Enter');
   const checks=page.locator('#ai-review input');
   await checks.nth(1).waitFor();
