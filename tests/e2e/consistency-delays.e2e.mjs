@@ -5,8 +5,77 @@ import { chromium } from 'playwright';
 import { context } from '../../app/integrations/git.mjs';
 import { updateProjects } from '../../app/storage/projects.mjs';
 import { setup, launch } from '../helpers/review.mjs';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+async function checkSilentSwitch(t, page, directPost, delay) {
+  const hold = delay !== '連続入力';
+  const pending = Promise.withResolvers();
+  let delivered = 0;
+  if (hold) {
+    await page.route('**/api/projects', (route) => pending.resolve(route), { times: 1 });
+  } else {
+    await page.route(
+      '**/api/projects',
+      async (route) => {
+        try {
+          const response = await route.fetch();
+          await sleep(400);
+          await route.fulfill({ response });
+          delivered++;
+        } catch {
+          await route.abort().catch(() => {});
+        }
+      },
+      { times: 2 },
+    );
+    await page.locator('.expected').focus();
+  }
+  const beforePost = delay === '事前GET保留';
+  if (beforePost) await page.locator('#again').click();
+  const timer =
+    hold && setTimeout(() => pending.reject(new Error('確認待ちがタイムアウトしました。')), 8000);
+  const route = hold ? await pending.promise.finally(() => clearTimeout(timer)) : null;
+  const response = await route?.fetch();
+  if (response) assert.equal((await response.json()).activeProjectId, 'a');
+  await directPost('/api/projects', { action: 'switch', id: 'b' });
+  const start = Date.now();
+  const current = page.locator('#project').getByText(/案件b/);
+  if (beforePost) {
+    const received = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/consistency');
+    await route.fulfill({ response });
+    const status = (await received).status();
+    t.diagnostic('切替後の照合 HTTP ' + status);
+    assert.equal(status, 409);
+  } else if (!hold) {
+    const typing = page.keyboard.type('x'.repeat(50), { delay: 100 });
+    const elapsed = await current.waitFor({ timeout: 5000 }).then(
+      () => Date.now() - start,
+      () => null,
+    );
+    await typing;
+    t.diagnostic(
+      '入力中の遅延応答 ' +
+        delivered +
+        ' 件、同期 ' +
+        (elapsed === null ? '未完了' : elapsed + ' ms'),
+    );
+    assert.ok(delivered >= 1 && elapsed !== null);
+  }
+  await current.waitFor({ timeout: 5000 });
+  if (hold && !beforePost) {
+    t.diagnostic('旧GET保留中の同期 ' + (Date.now() - start) + ' ms');
+    await route.fulfill({ response }).catch(() => {});
+  }
+  assert.equal(await page.locator('#app-project').inputValue(), 'b');
+  assert.equal(await page.locator('#results').textContent(), '');
+  assert.equal(await page.locator('#checks').textContent(), '');
+  assert.match(await page.locator('#spec').textContent(), /仕様b/);
+}
 
 for (const delay of [
+  '連続入力',
+  '定期GET保留',
+  '事前GET保留',
   '再照合POST',
   '最終確認GET',
   '通知なし切替',
@@ -81,6 +150,10 @@ for (const delay of [
         await page.locator('#extract').click();
         await page.locator('#compare').click();
         await page.locator('.different').waitFor();
+        if (['連続入力', '定期GET保留', '事前GET保留'].includes(delay)) {
+          await checkSilentSwitch(t, page, directPost, delay);
+          return;
+        }
         const held = Promise.withResolvers();
         let posted = false;
         let readTitles = false;

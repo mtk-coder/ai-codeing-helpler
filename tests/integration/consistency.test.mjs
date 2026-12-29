@@ -82,5 +82,17 @@ test(
     assert.equal((await post({ specId: 'missing' })).status, 409);
     assert.equal((await post({}, '/missing')).status, 404);
     assert.deepEqual(readProjects(c), before);
+    const guarded = { projectId: 'p', expectedProjectId: 'p', specId };
+    assert.equal((await post(guarded)).status, 200);
+    updateProjects(c, (db) => {
+      db.projects.push({ id: 'q', records: [], links: [] });
+      db.activeProjectId = 'q';
+    });
+    const switched = readProjects(c);
+    const rejected = await post(guarded);
+    assert.equal(rejected.status, 409);
+    assert.deepEqual(Object.keys(await rejected.json()), ['error']);
+    assert.equal((await post({ projectId: 'p', specId })).status, 200);
+    assert.deepEqual(readProjects(c), switched);
   },
 );

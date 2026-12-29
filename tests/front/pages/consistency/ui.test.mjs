@@ -113,6 +113,7 @@ test('設計書・図からコードへの複数比較と、変更後の根拠�
   const request = state.requests.findLast((r) => r.options.body);
   const body = JSON.parse(request.options.body);
   assert.equal(body.projectId, 'a');
+  assert.equal(body.expectedProjectId, 'a');
   assert.equal(body.checks[0].sourceText, ' 拒否 ');
   assert.equal(body.checks[0].fromLine, 2);
   assert.ok(
@@ -306,6 +307,61 @@ test('題名取得後の最終確認も過去の応答なら表示中の再確�
   assert.equal(find('#results').textContent, '');
   assert.equal(resyncs(), 1);
   assert.match(find('#project').textContent, /別案件/);
+});
+
+test('定期確認中に入力を繰り返しても対象変更を破棄しない', async (t) => {
+  const { state, find, click, fill } = await setup(t);
+  Object.defineProperty(globalThis.document, 'hidden', { value: false });
+  await click('#extract');
+  await click('#compare');
+  const gate = Promise.withResolvers();
+  state.id = 'b';
+  state.holdGet = () => gate.promise;
+  const reading = state.checkDisplayed();
+  for (let i = 1; i <= 50; i++) fill('.expected', 'x'.repeat(i));
+  gate.resolve();
+  await reading;
+  await tick();
+  assert.match(find('#project').textContent, /別案件/);
+  assert.equal(find('#results').textContent, '');
+  assert.equal(find('#checks').textContent, '');
+});
+
+test('保留した定期確認を待たずに切り替え、後着の旧応答を無視する', async (t) => {
+  const { state, find, click, resyncs } = await setup(t);
+  Object.defineProperty(globalThis.document, 'hidden', { value: false });
+  await click('#extract');
+  await click('#compare');
+  const gate = Promise.withResolvers();
+  state.holdGet = () => gate.promise;
+  const reading = state.checkDisplayed();
+  state.holdGet = undefined;
+  state.id = 'b';
+  await state.checkDisplayed();
+  await tick();
+  assert.match(find('#project').textContent, /別案件/);
+  gate.resolve();
+  await reading;
+  await tick();
+  assert.equal(resyncs(), 1);
+  assert.match(find('#project').textContent, /別案件/);
+  assert.equal(find('#results').textContent, '');
+});
+
+test('同じ対象の新しい確認が完了したら後着の古い題名に戻さない', async (t) => {
+  const { state, find } = await setup(t);
+  Object.defineProperty(globalThis.document, 'hidden', { value: false });
+  const gate = Promise.withResolvers();
+  state.project.records = [{ id: 's', title: '旧仕様' }];
+  state.holdGet = () => gate.promise;
+  const old = state.checkDisplayed();
+  state.holdGet = undefined;
+  state.project.records[0].title = '新仕様';
+  await state.checkDisplayed();
+  assert.match(find('#spec').textContent, /新仕様/);
+  gate.resolve();
+  await old;
+  assert.match(find('#spec').textContent, /新仕様/);
 });
 
 test('直接改題の検出で結果を消し、再確認用の入力と比較元の根拠を保つ', async (t) => {

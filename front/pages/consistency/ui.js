@@ -21,6 +21,8 @@ let project;
 let documents = new Map();
 let related = [];
 let revision = 0;
+let projectRevision = 0;
+const polls = new Set();
 let resyncPending = false;
 let draft;
 const nav = $('app-nav').dataset;
@@ -52,6 +54,9 @@ function clearChecks() {
 }
 
 function reset(message) {
+  projectRevision++;
+  for (const poll of polls) poll.abort();
+  polls.clear();
   clearChecks();
   project = undefined;
   documents.clear();
@@ -77,12 +82,14 @@ function synchronize() {
   return load();
 }
 
-// 古い確認応答自体も、切替・復帰やその後の操作をまたいで採用しない。
-async function verify(current, expectedId, expectedName = project?.name) {
+// 入力の変更は照合結果だけを無効にする。対象の確認は切替・復帰まで有効。
+async function verify(expectedId, expectedName = project?.name, signal) {
   if (nav.projectState !== 'ready') return;
+  const scope = projectRevision;
+  const valid = () => scope === projectRevision && !signal?.aborted && nav.projectState === 'ready';
   try {
-    const { projects, activeProjectId } = await api('/api/projects', { cache: 'no-store' });
-    if (current !== revision || nav.projectState !== 'ready') return;
+    const { projects, activeProjectId } = await api('/api/projects', { cache: 'no-store', signal });
+    if (!valid()) return;
     const id = activeProjectId ?? '';
     const selected = projects.find((item) => item.id === id);
     if (
@@ -102,7 +109,7 @@ async function verify(current, expectedId, expectedName = project?.name) {
     resyncPending = false;
     return selected ?? null;
   } catch (error) {
-    if (current === revision) {
+    if (valid()) {
       draft = undefined;
       reset(errorText(error));
     }
@@ -125,16 +132,24 @@ function refreshTitles(items) {
   if (related.length) renderRelated();
 }
 
-// 直接 API を使った変更にはナビ通知がない。最後の確認自体が古い場合にも
-// 表示が固定されないよう、表示中だけ確認し、遅い通信は重ねない。
-let checking = false;
+// 通知のない変更を確認する。直前の応答待ちでも次の確認を開始し、同時通信は2件まで。
 async function checkDisplayedProject() {
-  if (checking || document.hidden || !project || nav.projectState !== 'ready') return;
-  const current = revision;
-  checking = true;
+  if (document.hidden || !project || nav.projectState !== 'ready') return;
+  if (polls.size === 2) {
+    const oldest = polls.values().next().value;
+    oldest.abort();
+    polls.delete(oldest);
+  }
+  const poll = new AbortController();
+  polls.add(poll);
   try {
-    const latest = await verify(current, project.id);
-    if (current !== revision || !latest) return;
+    const latest = await verify(project.id, project.name, poll.signal);
+    if (poll.signal.aborted || !latest) return;
+    for (const older of polls) {
+      if (older === poll) break;
+      older.abort();
+      polls.delete(older);
+    }
     if ($('compare').disabled || $('extract').disabled) return;
     const renamed = latest.records?.filter(
       ({ id, title }) => documents.has(id) && documents.get(id).title !== title,
@@ -144,7 +159,7 @@ async function checkDisplayedProject() {
       refreshTitles(renamed);
     }
   } finally {
-    checking = false;
+    polls.delete(poll);
   }
 }
 
@@ -171,7 +186,7 @@ async function load() {
   reset('資料を取得中…');
   const current = revision;
   try {
-    const selected = await verify(current, nav.activeProjectId, expectedName);
+    const selected = await verify(nav.activeProjectId, expectedName);
     if (current !== revision || selected === undefined) return;
     if (!selected) {
       draft = undefined;
@@ -181,7 +196,7 @@ async function load() {
     }
     const data = await readDocuments(selected.id);
     if (current !== revision) return;
-    const latest = await verify(current, selected.id, selected.name);
+    const latest = await verify(selected.id, selected.name);
     if (current !== revision || !latest) return;
     project = latest;
     $('project').textContent = '作業対象　' + project.name;
@@ -385,20 +400,20 @@ async function request(checks) {
   button.disabled = true;
   notice.textContent = comparing ? '照合中…' : '抽出中…';
   try {
-    const selected = await verify(current, projectId);
+    const selected = await verify(projectId);
     if (current !== revision || !selected) return;
     const data = await api('/api/consistency', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectId, specId, checks }),
+      body: JSON.stringify({ projectId, expectedProjectId: projectId, specId, checks }),
     });
     if (current !== revision) return;
     // POST 後の確認応答が保留中に切り替わる場合がある。題名の取得後も対象を照合する。
-    const confirmed = await verify(current, projectId);
+    const confirmed = await verify(projectId);
     if (current !== revision || !confirmed) return;
     const snapshot = await readDocuments(projectId);
     if (current !== revision) return;
-    const latest = await verify(current, projectId);
+    const latest = await verify(projectId);
     if (current !== revision || !latest) return;
     if (data.projectId !== projectId || data.specId !== specId) return load();
     const present = new Set(snapshot.documents.map((doc) => doc.id));
@@ -423,6 +438,7 @@ async function request(checks) {
       addRow();
     }
   } catch (error) {
+    if (current === revision && error.status === 409) await verify(projectId);
     if (current === revision) notice.textContent = errorText(error);
   } finally {
     if (current === revision) button.disabled = false;
