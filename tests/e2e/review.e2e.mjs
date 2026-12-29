@@ -1,11 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { git, run, setup, launch, patch } from '../helpers/review.mjs';
 import { context } from '../../app/integrations/git.mjs';
-import { updateProjects } from '../../app/storage/projects.mjs';
+import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 
 test('Chromium renders the review and requires the approval checkbox', async t=>{
  const {chromium}=createRequire(import.meta.url)('playwright');
@@ -57,6 +57,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
         policy:{allowedPaths:['note.txt'],deniedPaths:[],maxFiles:1,maxLines:4}}]},
       checklists:[{id:'CHECKLIST-1',purpose:'implementation',title:'確認',items:[{id:'ITEM-1',text:'範囲'}]}]
     });
+    db.projects.push({id:'PROJECT-2',name:'別の作業',directory:aux,records:[],links:[]});
   });
   const {url}=await launch(t,repo);
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true});
@@ -64,6 +65,12 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   const page=await browser.newPage({viewport:{width:320,height:720}});
   page.setDefaultTimeout(8000);
   await page.goto(url.href);
+  // 共通ナビ導入前の単体 CI だけ、確認済みプロジェクトの通知を代行する。
+  const withNav=existsSync(new URL('../../front/layouts/nav.js',import.meta.url));
+  if(!withNav)await page.locator('#app-nav').evaluate(nav=>{
+    Object.assign(nav.dataset,{projectState:'ready',activeProjectId:'PROJECT-1'});
+    nav.dispatchEvent(new globalThis.CustomEvent('ach:project-state',{bubbles:true}));
+  });
   const jump=async target=>{
     await page.locator('main [data-target="'+target+'"]').first().press('Enter');
     assert.equal(await page.locator(':focus').getAttribute('id'),target);
@@ -83,6 +90,56 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   assert.equal(readFileSync(file,'utf8'),before);
   await jump('blocks-title');
   assert.equal(await page.locator('html').evaluate(el=>el.scrollWidth),320);
+  if(withNav){
+    const picker=page.locator('#app-project');
+    const snapshot=()=>[git(repo,'write-tree'),git(repo,'rev-parse','HEAD'),readFileSync(file,'utf8'),
+      readProjects(context(repo)).projects[0].records];
+    const initial=snapshot();
+    let attempts=0;
+    page.on('request',req=>{if(req.url().endsWith('/api/implementation/apply'))attempts++;});
+    for(const offline of [false,true]){
+      await checks.first().check();
+      const button=page.locator('#ai-review button');
+      const previous=await button.elementHandle();
+      const point=await button.boundingBox();
+      const hold=Promise.withResolvers();
+      const started=Promise.withResolvers();
+      await page.route('**/api/projects',async route=>{
+        if(route.request().method()!=='POST')return route.continue();
+        started.resolve();
+        await hold.promise;
+        await route.fulfill({status:409,json:{error:'競合'}});
+      },{times:1});
+      await picker.selectOption('PROJECT-2');
+      await started.promise;
+      assert.equal(await checks.count(),0);
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Escape');
+      await page.mouse.click(point.x+4,point.y+4);
+      await previous.evaluate(el=>el.click());
+      assert.equal(attempts,0);
+      assert.deepEqual(snapshot(),initial);
+      if(offline)await page.route('**/api/projects',route=>route.abort(),{times:1});
+      hold.resolve();
+      if(offline){
+        await page.locator('#app-nav[data-project-state=error]').waitFor();
+        assert.equal(await checks.count(),0);
+        await page.reload();
+      }
+      await checks.nth(1).waitFor();
+      assert.equal(await checks.first().isChecked(),false);
+      assert.equal(await button.isDisabled(),true);
+    }
+    await checks.first().check();
+    await picker.selectOption('PROJECT-2');
+    await page.locator('#project-name').filter({hasText:'別の作業'}).waitFor();
+    assert.equal(await checks.count(),0);
+    await picker.selectOption('PROJECT-1');
+    await checks.nth(1).waitFor();
+    assert.equal(await checks.first().isChecked(),false);
+    assert.equal(attempts,0);
+    assert.deepEqual(snapshot(),initial);
+  }
   // 表示後に先行タスクが追加された場合、409 のあとに古い選択を再利用できない。
   const dependencies=ids=>updateProjects(context(repo),db=>{db.projects[0].tasks[0].dependsOn=ids;});
   dependencies(['TASK-prior']);

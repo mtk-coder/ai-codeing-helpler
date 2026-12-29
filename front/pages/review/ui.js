@@ -127,6 +127,62 @@ let project;
 let lastSelection;
 let approvalLocked=true;
 const taskId=()=>$('task').value;
+let selectionVersion=0;
+const switchMessage='プロジェクトの切替後に選択中のプロジェクトを再読込してください。';
+const nav=$('app-nav');
+let pendingSelection=false;
+let resyncRequested=false;
+function activeProject(){
+  return nav.dataset.projectState==='ready' ? nav.dataset.activeProjectId : '';
+}
+function requestResync(){
+  if(resyncRequested)return;
+  resyncRequested=true;
+  document.dispatchEvent(new document.defaultView.Event('ach:project-resync'));
+}
+function checkSelection(version,id){
+  const picker=$('app-project');
+  if(version!==selectionVersion || !id || activeProject()!==id ||
+    (picker && (picker.disabled || picker.value!==id))){
+    clearProject();
+    if(version===selectionVersion && activeProject() && id && activeProject()!==id)requestResync();
+    throw new Error(switchMessage);
+  }
+}
+async function verifySelection(version,id){
+  checkSelection(version,id);
+  let current;
+  try{
+    current=await api('/api/projects',{cache:'no-store'});
+  }catch{
+    clearProject();
+    throw new Error('作業対象を確認できません。プロジェクトを再読込してください。');
+  }
+  checkSelection(version,id);
+  if(current?.activeProjectId!==id){
+    clearProject();
+    requestResync();
+    throw new Error(switchMessage);
+  }
+  resyncRequested=false;
+}
+function syncSelection(){
+  // 切替 POST より前に選択を破棄し、旧リクエストの応答による再表示も防ぐ。
+  selectionVersion++;
+  lastSelection=null;
+  clearProject();
+  pendingSelection=Boolean(activeProject());
+  $('load-project').disabled=!pendingSelection || $('impl-work').inert;
+  if(pendingSelection){
+    if(!$('impl-work').inert)readSelection();
+  }else{
+    $('impl-message').textContent=({
+      ready:'プロジェクト管理でプロジェクトを選択してください。',
+      loading:'作業対象を確認しています。',
+      switching:'切替中です。実装支援の操作を停止しています。'
+    })[nav.dataset.projectState]??'作業対象が未確認です。ページを再読込してください。';
+  }
+}
 function options(id,rows,label){
   $(id).replaceChildren(...rows.map(row=>{
     const option=el('option',label(row));option.value=row.id;return option;
@@ -144,6 +200,7 @@ function impactText(report){
   ].join('\n'):'未分析';
 }
 async function runImplementation(action,focus){
+  const version=selectionVersion;
   const panel=$('impl-work');
   if(panel.inert)return;
   panel.inert=true;$('load-project').disabled=true;
@@ -156,13 +213,22 @@ async function runImplementation(action,focus){
     message.classList.add('danger');
     if(focus)focus='impl-message';
   }finally{
-    panel.inert=false;$('load-project').disabled=false;
-    if(focus)$(focus).focus();
+    panel.inert=false;$('load-project').disabled=!activeProject();
+    if(pendingSelection)readSelection();
+    else if(version!==selectionVersion)message.textContent=switchMessage;
+    else if(focus)$(focus).focus();
   }
 }
-function sendImplementation(action,data){
-  return api('/api/implementation/'+action,{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({projectId:project.projectId,taskId:taskId(),...data})});
+async function sendImplementation(action,data){
+  const version=selectionVersion;
+  if(!project)throw new Error(switchMessage);
+  const id=project.projectId;
+  await verifySelection(version,id);
+  checkSelection(version,id);
+  const result=await api('/api/implementation/'+action,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({projectId:id,taskId:taskId(),...data})});
+  await verifySelection(version,id);
+  return result;
 }
 function showChange(change){
   const panel=$('ai-review');panel.replaceChildren();
@@ -216,6 +282,7 @@ function showChange(change){
     try{
       result=await sendImplementation('apply',{changeId:change.id,digest:change.digest,approved:true,blockIds:[...ids]});
     }catch(error){
+      if(!project)throw error;
       // 409 や通信断の後は古い選択を破棄し、最新の依存状態が届くまで承認を再開しない。
       panel.replaceChildren();
       $('impl-message').textContent=error.message+' 最新の状態を確認しています。';
@@ -227,6 +294,8 @@ function showChange(change){
     }
     project.changes=project.changes.map(r=>r.id===result.id?result:r);
     if(!await refresh(false))return '適用済みですが Git 状態は未確認です。プロジェクトを再読込してください。';
+    if(!project)throw new Error(switchMessage);
+    await verifySelection(selectionVersion,project.projectId);
     approvalLocked=false;
     showChange(result);
     return result.status==='applied'?'すべて適用しました':'選択分を適用しました。残りは承認待ちです。';
@@ -261,8 +330,7 @@ function showTask(){
   $('impact').textContent=impactText(project.impacts[id]);
   showChange(project.changes.findLast(r=>r.taskId===id));
 }
-async function loadProject(){
-  if(project)lastSelection={projectId:project.projectId,taskId:taskId()};
+function clearProject(){
   project=null;
   approvalLocked=true;
   $('impl-work').hidden=true;
@@ -270,6 +338,12 @@ async function loadProject(){
   $('ai-review').replaceChildren();
   for(const id of ['task','instruction','checklist','item','impact','prompt','missing'])$(id).replaceChildren();
   clearInputs();
+}
+async function loadProject(){
+  const version=selectionVersion;
+  if(project)lastSelection={projectId:project.projectId,taskId:taskId()};
+  clearProject();
+  checkSelection(version,activeProject());
   // 適用応答だけが失われた場合も、履歴と Git の両方を確認してから選択を作り直す。
   const state=refresh();
   const request=stateRequest;
@@ -279,6 +353,7 @@ async function loadProject(){
   if(!confirmed.value||request!==stateRequest)
     throw new Error('Git 状態は未確認です。プロジェクトを再読込してください。');
   const latest=implementation.value;
+  await verifySelection(version,latest.projectId);
   if(!latest.tasks.every(task=>Array.isArray(task.blockedBy)))throw new Error('先行タスクの状態を確認できません。');
   project=latest;
   $('project-name').textContent=project.name+' · '+project.projectId;
@@ -291,6 +366,7 @@ async function loadProject(){
   showTask();$('impl-work').hidden=approvalLocked;
 }
 function readSelection(){
+  pendingSelection=false;
   return runImplementation(async()=>{
     await loadProject();
     return project.tasks.length?'タスクを選んでください。':'タスクがありません。タスク管理で登録してください。';
@@ -319,4 +395,18 @@ $('propose-ai').onclick=()=>runImplementation(async()=>{
   project.changes.push(change);showChange(change);
   return '提案を保存しました。変更前（−）と変更後（＋）を確認してください。';
 },'blocks-title');
-readSelection();
+document.addEventListener('ach:project-state',syncSelection);
+function resume(){
+  if(!project||$('impl-work').inert)return;
+  const version=selectionVersion;
+  const id=project.projectId;
+  runImplementation(async()=>{
+    await verifySelection(version,id);
+    return project.tasks.length?'対象を再確認しました。':'タスクがありません。';
+  });
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)resume();});
+document.defaultView.addEventListener('pageshow',event=>{if(event.persisted)resume();});
+document.defaultView.addEventListener('focus',resume);
+if(!activeProject())refresh();
+syncSelection();
