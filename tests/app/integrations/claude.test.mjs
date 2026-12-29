@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { callClaude, checkPublic, message } from '../../../app/integrations/claude.mjs';
+import { reply, answer } from '../../helpers/ai-provider.mjs';
+
+test('Claude Messages ヘッダーと生成結果。異常応答・秘密・タイムアウトで再試行しない', async () => {
+  const key = 'synthetic-value';
+  const payload = message('変更', []);
+  const success = await callClaude(payload, key, async (url, init) => {
+    assert.equal(url, 'https://api.anthropic.com/v1/messages');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.headers.Authorization, 'Bearer ' + key);
+    assert.equal(init.headers['anthropic-version'], '2026-10-21');
+    assert.equal(init.method, 'POST');
+    assert.deepEqual(JSON.parse(init.body), payload);
+    return reply();
+  });
+  assert.deepEqual(success, { status: 'success', text: JSON.stringify(answer) });
+  for (const [status, make] of [
+    [
+      'unknown',
+      () => {
+        throw new DOMException(key, 'TimeoutError');
+      },
+    ],
+    ['failed', () => new Response(key, { status: 401 })],
+    ['unknown', () => new Response(key, { status: 503 })],
+    ['invalid', () => new Response(key)],
+    ['invalid', () => reply({ ...answer, blocks: [] })],
+    ['invalid', () => reply({ ...answer, blocks: [{ reason: key }] })],
+    ['invalid', () => reply({ ...answer, patch: answer.patch + key })],
+    ['invalid', () => reply({ ...answer, patch: answer.patch.repeat(3000) })],
+    [
+      'invalid',
+      () =>
+        Response.json({
+          type: 'message',
+          role: 'assistant',
+          stop_reason: 'max_tokens',
+          content: [],
+        }),
+    ],
+  ]) {
+    let calls = 0;
+    assert.deepEqual(
+      await callClaude(payload, key, async () => {
+        calls++;
+        return make();
+      }),
+      { status },
+    );
+    assert.equal(calls, 1);
+  }
+  for (const text of [
+    'api_key=x',
+    'password=x',
+    'Bearer foo',
+    '-----BEGIN RSA PRIVATE KEY-----',
+    'ghp_abc',
+    key,
+  ])
+    assert.throws(() => checkPublic(text, key));
+});

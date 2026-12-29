@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { fixture } from '../../helpers/ai-provider.mjs';
+import {
+  snapshotTargets,
+  getAiResult,
+  listAiResults,
+  assertAiResultCurrent,
+} from '../../../app/core/ai-results.mjs';
+
+test('分析と規約の積集合、秘密・バイナリ・版違いを拒否', (t) => {
+  const { project, input, file } = fixture(t);
+  const read = (paths) => snapshotTargets(project, input.taskId, input.policy, paths);
+  for (const path of [
+    'blocked.txt',
+    '.env',
+    'local.txt',
+    'binary.txt',
+    'config.txt',
+    '../note.txt',
+    './note.txt',
+    'NOTE.txt',
+  ])
+    assert.throws(() => read([path]));
+  assert.throws(() => read([]));
+  assert.throws(() => read(['note.txt', 'note.txt']));
+  assert.deepEqual(read(['note.txt']).files, [{ path: 'note.txt', text: 'initial\n' }]);
+  writeFileSync(file, 'drift');
+  assert.throws(() => read(['note.txt']));
+});
+
+test('成功結果だけをプロジェクト・タスク単位で参照し、一覧では本文とパスを返さない', () => {
+  const row = {
+    projectId: 'P',
+    taskId: 'T',
+    resultId: 'R',
+    ai: 'Claude',
+    instructionId: 'I',
+    analysisId: 'A',
+    targetVersion: 'V',
+  };
+  const project = {
+    id: 'P',
+    aiResults: [
+      { ...row, status: 'success', text: '{}', targetPaths: ['a'] },
+      { ...row, resultId: 'bad', status: 'unknown', text: 'x' },
+    ],
+  };
+  assert.deepEqual(listAiResults(project, 'T'), [row]);
+  assert.deepEqual(listAiResults(project, 'other'), []);
+  assert.equal(getAiResult(project, 'bad'), undefined);
+  assert.equal(getAiResult({ ...project, id: 'other' }, 'R'), undefined);
+  assert.throws(() => assertAiResultCurrent(project, 'R'));
+  getAiResult(project, 'R').targetPaths.push('b');
+  assert.deepEqual(getAiResult(project, 'R').targetPaths, ['a']);
+});

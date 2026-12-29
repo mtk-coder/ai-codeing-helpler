@@ -1,0 +1,120 @@
+import { lstatSync, realpathSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { checkChanges } from './ai-rules.mjs';
+import { digest } from './patch.mjs';
+import { assertBase, context, git, gitHead } from '../integrations/git.mjs';
+import { checkPublic } from '../integrations/claude.mjs';
+
+function stale() {
+  throw new Error('作業対象・影響分析・規約・対象ファイルの版を確認してください。');
+}
+
+// 作業ツリー側は照合だけに使用し、送信内容は分析時の Git オブジェクトから読む。
+function source(root, tree, path) {
+  if (
+    /(^|\/)(?:\.|id_(?:rsa|ed25519|ecdsa|dsa)|.*(?:vault|keyring|keystore))|\.(?:pem|key|crt|p12|pfx|jks|env|kdbx|der|p8|db|sqlite)$/i.test(
+      path,
+    )
+  )
+    stale();
+  checkPublic(path);
+  const row = git(root, ['--literal-pathspecs', 'ls-tree', '-z', tree, '--', path]);
+  const match = /^100(?:644|755) blob ([a-f0-9]+)\t(.+)\0$/u.exec(row);
+  if (!match || match[2] !== path) stale();
+  let full = root;
+  for (const name of path.split('/')) {
+    full = join(full, name);
+    if (lstatSync(full).isSymbolicLink()) stale();
+  }
+  const stat = lstatSync(full);
+  if (!stat.isFile() || stat.size > 128 * 1024 || stat.nlink !== 1 || realpathSync(full) !== full)
+    stale();
+  const { text, truncated } = gitHead(root, ['cat-file', 'blob', match[1]], 128 * 1024);
+  const disk = new TextDecoder('utf8', { fatal: true }).decode(readFileSync(full));
+  if (truncated || (disk !== text && disk.replaceAll('\r\n', '\n') !== text)) stale();
+  checkPublic(text);
+  return { path, text };
+}
+
+export function snapshotTargets(project, taskId, policy, paths) {
+  const task = project.tasks?.find((t) => t.id === taskId);
+  const analysis = project.impacts?.[taskId];
+  if (
+    !task ||
+    !analysis?.id ||
+    analysis.stepId !== task.stepId ||
+    !Array.isArray(paths) ||
+    !paths.length ||
+    paths.length > 25 ||
+    new Set(paths).size !== paths.length
+  )
+    stale();
+  const targetPaths = [...paths].sort();
+  checkChanges(
+    policy,
+    targetPaths.map((path) => ({ path, added: 0, removed: 0 })),
+  );
+  if (targetPaths.some((path) => !analysis.direct.some((t) => !t.newFile && t.file === path)))
+    stale();
+  try {
+    const repo = context(project.directory);
+    if (repo.root !== analysis.root || realpathSync(project.directory) !== repo.root) stale();
+    assertBase(repo, analysis);
+    const files = targetPaths.map((path) => source(repo.root, analysis.base.tree, path));
+    const targetVersion = digest(
+      JSON.stringify([project.id, taskId, analysis.id, analysis.base, repo.root, files]),
+    );
+    return { analysisId: analysis.id, targetVersion, targetPaths, files };
+  } catch {
+    stale();
+  }
+}
+
+function metadata({ resultId, projectId, taskId, instructionId, ai, analysisId, targetVersion }) {
+  return { resultId, projectId, taskId, instructionId, ai, analysisId, targetVersion };
+}
+
+function successful(project) {
+  return (project.aiResults ?? []).filter(
+    (r) => r.projectId === project.id && r.status === 'success' && r.text,
+  );
+}
+
+export function getAiResult(project, resultId) {
+  const row = successful(project).find((r) => r.resultId === resultId);
+  if (row) return { ...metadata(row), targetPaths: [...row.targetPaths], text: row.text };
+}
+
+export function listAiResults(project, taskId) {
+  return successful(project)
+    .filter((r) => r.taskId === taskId)
+    .map(metadata);
+}
+
+export function instructionVersion(project, record) {
+  const { rules, templates } = project.aiRules;
+  return digest(
+    JSON.stringify([
+      record,
+      record.ruleIds.map((id) => rules.find((r) => r.id === id)),
+      templates.find((t) => t.id === record.templateId),
+      project.records.find((r) => r.id === record.taskId),
+    ]),
+  );
+}
+
+export function assertAiResultCurrent(project, resultId) {
+  const result = getAiResult(project, resultId);
+  if (!result) stale();
+  const row = project.aiResults.find((r) => r.resultId === resultId);
+  const record = project.aiRules?.instructions.find((r) => r.id === row.instructionId);
+  if (
+    !record ||
+    record.taskId !== row.taskId ||
+    record.ai !== row.ai ||
+    instructionVersion(project, record) !== row.instructionVersion
+  )
+    stale();
+  const now = snapshotTargets(project, row.taskId, record.policy, row.targetPaths);
+  if (now.analysisId !== row.analysisId || now.targetVersion !== row.targetVersion) stale();
+}

@@ -1,5 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fixture, reply, answer } from '../../helpers/ai-provider.mjs';
+import { readProjects, updateProjects } from '../../../app/storage/projects.mjs';
+import {
+  assertAiResultCurrent,
+  getAiResult,
+  listAiResults,
+} from '../../../app/core/ai-results.mjs';
 import { handle } from '../../../app/server/ai-rules.mjs';
 
 function setup() {
@@ -145,4 +152,80 @@ test('不正な入力、対象切替、存在しないIDを拒否', () => {
   ])
     assert.throws(() => api({ ...rule, kind: 'RULE', action: 'create', ...invalid }));
   assert.equal(api().rules.length, 1);
+});
+test('送信予約と応答は元の作業先に固定し、多重送信・古い規約と版を拒否', async (t) => {
+  const { c, input } = fixture(t);
+  const key = 'synthetic-value';
+  const original = process.env.ANTHROPIC_API_KEY;
+  t.after(() => {
+    if (original === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = original;
+  });
+  delete process.env.ANTHROPIC_API_KEY;
+  const url = new URL('http://local/api/ai-rules/instructions?taskId=TASK-a');
+  const deferred = Promise.withResolvers();
+  const calls = [];
+  const api = (
+    body,
+    request = async (_, init) => {
+      calls.push(init.body);
+      return deferred.promise;
+    },
+  ) => handle({ c, url, method: body ? 'POST' : 'GET', body }, undefined, undefined, request);
+  const project = () => readProjects(c).projects[0];
+  const previewId = api({ ...input, action: 'preview' }).previewId;
+  const prepare = { ...input, previewId, targetPaths: ['note.txt'], action: 'providerPreview' };
+  const preview = api(prepare);
+  assert.equal(calls.length, 0);
+  assert.doesNotMatch(JSON.stringify(preview), /blocked|local.txt|excluded|hidden/i);
+  const send = { ...prepare, action: 'send', approved: true, confirmation: preview.confirmation };
+  assert.throws(() => api(send), /未設定/);
+  process.env.ANTHROPIC_API_KEY = key;
+  assert.throws(() => api({ ...send, approved: false }));
+  assert.throws(() => api({ ...send, confirmation: 'stale' }));
+  assert.throws(() => api({ ...send, projectId: 'PROJECT-b' }));
+  assert.throws(() => api({ ...send, ai: 'Codex' }));
+  const mutate = (fn) => updateProjects(c, (db) => fn(db.projects[0]));
+  mutate((p) => (p.aiRules.rules[0].text = '改訂'));
+  assert.throws(() => api(send), /再確認/);
+  mutate((p) => (p.aiRules.rules[0].text = '短くする'));
+  mutate((p) => (p.impacts[input.taskId].id = 'IMPACT-b'));
+  assert.throws(() => api(send), /再確認/);
+  mutate((p) => (p.impacts[input.taskId].id = 'IMPACT-a'));
+  assert.equal(calls.length, 0);
+  const pending = api(send);
+  assert.deepEqual(calls, [JSON.stringify(preview.payload)]);
+  assert.equal(api().results[0].status, 'pending');
+  assert.deepEqual(listAiResults(project(), input.taskId), []);
+  assert.throws(() => api(send), /手続き済み/);
+  updateProjects(c, (db) => {
+    db.activeProjectId = 'PROJECT-b';
+  });
+  deferred.resolve(reply());
+  const { resultId, status } = await pending;
+  assert.equal(status, 'success');
+  assert.deepEqual(api().results, []);
+  updateProjects(c, (db) => {
+    db.activeProjectId = 'PROJECT-a';
+  });
+  assert.throws(() => api(send), /手続き済み/);
+  assert.equal(calls.length, 1);
+  assertAiResultCurrent(project(), resultId);
+  const row = getAiResult(project(), resultId);
+  assert.deepEqual(JSON.parse(row.text), answer);
+  assert.deepEqual(row.targetPaths, ['note.txt']);
+  mutate((p) => p.records.push({ id: 'CHANGE-a', resultId }));
+  assert.deepEqual(api().results[0].changeIds, ['CHANGE-a']);
+  assert.ok(!JSON.stringify(project()).includes(key));
+  mutate((p) => (p.aiRules.rules[0].text = '改訂'));
+  assert.throws(() => assertAiResultCurrent(project(), resultId));
+  const next = { ...prepare, previewId: api({ ...input, action: 'preview' }).previewId };
+  const retry = { ...send, previewId: next.previewId, confirmation: api(next).confirmation };
+  const failure = await api(retry, async () => {
+    throw new Error(key);
+  });
+  assert.equal(failure.status, 'unknown');
+  assert.throws(() => api(retry), /手続き済み/);
+  assert.equal(getAiResult(project(), failure.resultId), undefined);
+  assert.ok(!JSON.stringify(project()).includes(key));
 });

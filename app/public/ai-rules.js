@@ -1,4 +1,4 @@
-﻿const { document, location, confirm, navigator, CSSStyleSheet } = globalThis;
+const { document, location, confirm, navigator, CSSStyleSheet } = globalThis;
 const $ = (id) => document.getElementById(id);
 const base = '/api/ai-rules';
 const log = '/instructions';
@@ -15,6 +15,71 @@ let suspended = true;
 let instruction = '';
 // コピー済みの入力と照合用IDだけを保持し、復帰時に本文を再生成する。
 let copied;
+let outgoing;
+
+function clearDelivery() {
+  outgoing = null;
+  $('deliver').disabled = $('outgoing').hidden = true;
+  $('destination').textContent = $('payload').value = $('delivery').textContent = '';
+}
+
+function chooseTargets() {
+  clearDelivery();
+  $('external').disabled = draft?.ai !== 'Claude';
+  $('targets').replaceChildren();
+  if ($('external').disabled) return;
+  const { allowedPaths, deniedPaths } = draft.policy;
+  const key = (s) => s.normalize('NFC').toLowerCase();
+  const match = (path, p) => (p.endsWith('/') ? path.startsWith(p) : path === p);
+  for (const path of new Set(data.targets?.[draft.taskId] ?? [])) {
+    if (
+      !allowedPaths.some((p) => match(path, p)) ||
+      deniedPaths.some((p) => match(key(path), key(p)))
+    )
+      continue;
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = path;
+    label.append(box, path);
+    $('targets').append(label);
+  }
+  $('prepare').disabled = !$('targets').childElementCount;
+  if ($('prepare').disabled)
+    $('delivery').textContent =
+      '対象がありません。実装支援で影響を分析し、再読込して許可範囲を確認してください。';
+}
+
+const statuses = {
+  pending: '送信中または結果不明',
+  success: '成功',
+  invalid: '応答形式または内容を確認できません',
+  unknown: '結果不明',
+  failed: '送信失敗',
+};
+
+function showResult(details, row) {
+  const info = document.createElement('p');
+  info.textContent = [
+    statuses[row.status],
+    row.endpoint,
+    row.model,
+    row.resultId,
+    row.analysisId,
+    row.targetVersion,
+    ...row.targetPaths,
+    ...row.changeIds,
+  ].join(' · ');
+  details.append(info);
+  if (row.status === 'success') {
+    const result = document.createElement('textarea');
+    result.readOnly = true;
+    result.rows = 9;
+    result.setAttribute('aria-label', '未検証の生成結果 ' + row.resultId);
+    result.value = row.text;
+    details.append(result);
+  }
+}
 
 // 既存の配信パスと CSP を維持し、この画面だけにスタイルを適用する。
 if (CSSStyleSheet?.prototype.replaceSync) {
@@ -48,6 +113,7 @@ if (CSSStyleSheet?.prototype.replaceSync) {
 function invalidate() {
   recordedTask = null;
   draft = null;
+  chooseTargets();
   copied = null;
   instruction = '';
   $('record').disabled = $('copy').disabled = true;
@@ -173,6 +239,11 @@ async function history() {
           text.setAttribute('aria-label', '記録した指示 ' + item.id);
           text.value = item.instruction;
           details.append(summary, text);
+          const row = result.results?.find((r) => r.instructionId === item.id);
+          if (row) {
+            summary.textContent += ' · ' + statuses[row.status];
+            showResult(details, row);
+          }
           return details;
         }),
       );
@@ -219,7 +290,7 @@ async function load(projectId, version = revision) {
 }
 
 function lock(busy) {
-  $('editor').inert = $('compose').inert = $('task').disabled = busy;
+  $('external').inert = $('editor').inert = $('compose').inert = $('task').disabled = busy;
 }
 
 async function save(action) {
@@ -278,6 +349,7 @@ async function preview(event) {
     const result = await post(log, { ...input, action: 'preview' });
     if (!result || draft !== input) return;
     input.previewId = result.previewId;
+    chooseTargets();
     $('preview').value = instruction = result.instruction;
     $('record').disabled = $('copy').disabled = false;
     $('feedback').textContent = input.ai + ' に渡す指示を作成しました。';
@@ -340,6 +412,60 @@ $('copy').onclick = async () => {
     if (version === revision && draft === current) $('copy').disabled = false;
   }
 };
+$('review').href = '/' + location.hash;
+$('targets').onchange = clearDelivery;
+$('prepare').onclick = async () => {
+  if (!draft?.previewId || suspended || $('external').inert) return;
+  clearDelivery();
+  const targetPaths = Array.from($('targets').querySelectorAll(':checked'), (box) => box.value);
+  if (!targetPaths.length) {
+    $('delivery').textContent = '送信するファイルを選択してください。';
+    return;
+  }
+  const input = { ...draft, targetPaths };
+  outgoing = input;
+  $('delivery').textContent = '版と内容を確認中…';
+  try {
+    const result = await post(log, { ...input, action: 'providerPreview' });
+    if (!result || outgoing !== input) return;
+    input.confirmation = result.confirmation;
+    $('destination').textContent = [
+      result.endpoint,
+      result.payload.model,
+      result.analysisId,
+      ...result.targetPaths,
+    ].join(' · ');
+    $('payload').value = JSON.stringify(result.payload, null, 2);
+    $('outgoing').hidden = $('deliver').disabled = false;
+    $('delivery').textContent = '';
+    $('payload').focus();
+  } catch (error) {
+    if (outgoing === input) report(error, 'delivery');
+  }
+};
+$('deliver').onclick = async () => {
+  if (!outgoing?.confirmation || suspended || $('deliver').disabled || $('editor').inert) return;
+  const input = outgoing;
+  lock(true);
+  $('deliver').disabled = true;
+  $('delivery').textContent = '送信中…';
+  let message;
+  try {
+    const result = await post(log, { ...input, action: 'send', approved: true });
+    if (!result) return;
+    message = statuses[result.status] + ' · ' + result.resultId + '。履歴を確認してください。';
+  } catch (error) {
+    message = error.status
+      ? error.message
+      : '結果不明です。再送せず、再読込して履歴を確認してください。';
+  } finally {
+    invalidate();
+    lock(false);
+  }
+  if (!data) return;
+  $('delivery').textContent = message;
+  await history();
+};
 $('kind').onchange = $('item').onchange = edit;
 $('editor').onsubmit = (event) => {
   event.preventDefault();
@@ -385,6 +511,7 @@ async function recheckCopy(version) {
     if (!(await verify(version)) || version !== revision || !copied) return;
     if (result.previewId === previewId) {
       draft = copied;
+      chooseTargets();
       $('preview').value = instruction = result.instruction;
       $('record').disabled = $('copy').disabled = false;
       $('notice').textContent = 'コピーした指示と同じ内容であることを再確認しました。';
