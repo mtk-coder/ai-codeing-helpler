@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>セキュリティ検知</title>
+    <link rel="stylesheet" href="/shared/base.css" />
+    <link rel="stylesheet" href="/shared/nav.css" />
+    <link rel="stylesheet" href="/static/pages/security/ui.css" />
+    <script type="module" src="/shared/nav.js"></script>
+    <script type="module" src="/static/pages/security/ui.js"></script>
+  </head>
+  <body>
+    <div id="app-nav"></div>
+    <main>
+      <header>
+        <p class="eyebrow">SECURITY</p>
+        <h1>セキュリティ検知</h1>
+        <p id="project"></p>
+      </header>
+      <p role="status" id="message" tabindex="-1">読み込み中…</p>
+      <p id="choose" hidden>
+        共通ナビの「プロジェクト管理」（/projects）で対象を選択してください。
+      </p>
+      <button id="retry" hidden>再読み込み</button>
+      <dialog id="delete-dialog" aria-labelledby="delete-question">
+        <p id="delete-question">選択した観点表を削除しますか？ 検査履歴は残ります。</p>
+        <div class="actions">
+          <button id="cancel-delete" autofocus>キャンセル</button>
+          <button id="confirm-delete">観点表を削除</button>
+        </div>
+      </dialog>
+      <fieldset id="workspace" hidden disabled>
+        <div class="columns">
+          <section>
+            <h2>専用観点表</h2>
+            <label>使用する表<select id="table"></select></label>
+            <form id="editor" autocomplete="off">
+              <label>観点表名<input id="name" required maxlength="100" /></label>
+              <p class="hint">表名は保存されます。秘密値を含めないでください。</p>
+              <fieldset>
+                <legend>確認項目（1件以上）</legend>
+                <div id="checks"></div>
+              </fieldset>
+              <div class="actions">
+                <button id="save" class="primary">作成</button>
+                <button type="button" id="remove">削除</button>
+              </div>
+            </form>
+          </section>
+          <section>
+            <h2>検査対象</h2>
+            <form id="inspection" autocomplete="off">
+              <label>変更案<select id="target" required></select></label>
+              <p id="identity" class="hint"></p>
+              <p>
+                変更案と一致する変更後のコードを入力してください。相対パスは指摘に保存されます。秘密値は伏せてください。
+              </p>
+              <div id="blocks"></div>
+              <button type="button" id="add">＋ ブロックを追加</button>
+              <p class="hint">
+                合計 512 KiB まで。コードはローカルで検査し、送信時に入力欄から消去します。
+              </p>
+              <button type="button" class="primary" id="inspect">検査を実行</button>
+              <p id="condition"></p>
+            </form>
+          </section>
+        </div>
+        <section>
+          <h2 id="history" tabindex="-1">検査履歴</h2>
+          <p>
+            候補がなくても安全性は保証されません。要再確認の記録は最新の表と変更案で再検査してください。
+          </p>
+          <div id="results"></div>
+        </section>
+      </fieldset>
+      <template id="block">
+        <fieldset>
+          <legend></legend>
+          <div class="row">
+            <label
+              >相対パス<input
+                class="path"
+                required
+                maxlength="512"
+                placeholder="src/settings.js"
+                spellcheck="false"
+            /></label>
+            <label
+              >開始行<input class="line" type="number" min="1" max="1000000000" required value="1"
+            /></label>
+          </div>
+          <label
+            >変更後のコード<textarea
+              rows="6"
+              required
+              spellcheck="false"
+              autocapitalize="off"
+              autocomplete="off"
+            ></textarea>
+          </label>
+          <button type="button">ブロックを削除</button>
+        </fieldset>
+      </template>
+    </main>
+  </body>
+</html>

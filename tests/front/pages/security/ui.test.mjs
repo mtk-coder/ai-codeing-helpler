@@ -1,0 +1,262 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { JSDOM } from 'jsdom';
+
+test('検査の入力制限、二重送信防止、エラー非開示と異なるプロジェクトの応答破棄', async (t) => {
+  const root = new URL('../../../../front/', import.meta.url);
+  const dom = new JSDOM(readFileSync(new URL('pages/security/security.html', root), 'utf8'), {
+    url: 'http://localhost/security#fixture-auth',
+  });
+  const { window } = dom;
+  const { document } = window;
+  Object.assign(globalThis, { window, document, location: window.location });
+  const hooks = registerHooks({
+    resolve(spec, ctx, next) {
+      return next(spec.startsWith('/static/') ? new URL(spec.slice(8), root).href : spec, ctx);
+    },
+  });
+  t.after(() => {
+    hooks.deregister();
+    window.close();
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.location;
+  });
+  const data = {
+    projectId: 'A',
+    changeVersions: { 'CHANGE-1': 'a'.repeat(64) },
+    checks: { permission: '権限' },
+    tables: [{ id: 'T', name: '<img>', items: ['permission'] }],
+    results: [],
+  };
+  const project = {
+    name: '合成',
+    id: 'A',
+    records: [
+      { id: 'CHANGE-old', status: 'superseded' },
+      { id: 'CHANGE-1', title: '変更', status: 'applied' },
+      { id: 'SPEC-1' },
+    ],
+  };
+  const requests = [];
+  let active = 'A';
+  let delay;
+  let resyncs = 0;
+  const marker = 'synthetic-body';
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    requests.push({ path, options });
+    if (delay?.path === path) {
+      const pending = delay;
+      delay = undefined;
+      await pending.promise;
+    }
+    if (path === '/api/projects')
+      return Response.json({ activeProjectId: active, projects: [project] });
+    if (!options.body) return Response.json(data);
+    return Response.json({ error: marker }, { status: 409 });
+  });
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const id = (key) => document.getElementById(key);
+  const nav = id('app-nav');
+  function publish(status) {
+    nav.dataset.projectState = status;
+    nav.dataset.activeProjectId = status === 'ready' ? 'A' : '';
+    nav.dispatchEvent(new window.Event('ach:project-state', { bubbles: true }));
+  }
+  function hold(path) {
+    const pending = Promise.withResolvers();
+    delay = { path, promise: pending.promise };
+    return pending.resolve;
+  }
+  document.addEventListener('ach:project-resync', () => {
+    resyncs++;
+    publish('ready');
+  });
+  publish('loading');
+  await import(new URL('pages/security/ui.js', root));
+  assert.equal(requests.length, 0);
+  publish('ready');
+  await tick();
+  assert.equal(id('target').options.length, 2);
+  assert.equal(document.querySelector('img'), null);
+  id('table').value = 'T';
+  id('table').onchange();
+  id('target').value = 'CHANGE-1';
+  id('target').onchange();
+  const code = document.querySelector('textarea');
+  const path = document.querySelector('.path');
+  code.value = marker;
+  path.value = '../oops';
+  id('inspect').click();
+  assert.match(id('message').textContent, /相対パス/);
+  path.value = 'sample.js';
+  code.value = 'あ'.repeat(180000);
+  id('inspect').click();
+  assert.match(id('message').textContent, /512 KiB/);
+  assert.equal(requests.length, 3);
+  code.value = marker;
+  id('inspect').click();
+  id('inspect').click();
+  assert.equal(document.querySelector('textarea').value, '');
+  await tick();
+  assert.equal(requests.length, 6);
+  for (const { path, options } of requests) {
+    assert.ok(['/api/projects', '/api/security'].includes(path));
+    assert.equal(options.headers.Authorization, 'Bearer fixture-auth');
+    if (!options.body) assert.equal(options.cache, 'no-store');
+  }
+  assert.deepEqual(JSON.parse(requests[5].options.body), {
+    projectId: 'A',
+    action: 'inspect',
+    tableId: 'T',
+    expectedItems: ['permission'],
+    expectedChangeVersion: 'a'.repeat(64),
+    changeId: 'CHANGE-1',
+    blocks: [{ path: 'sample.js', startLine: 1, code: marker }],
+  });
+  assert.equal(id('workspace').hidden, true);
+  assert.doesNotMatch(document.body.innerHTML, /synthetic-body|fixture-auth|CHANGE-1/);
+  data.projectId = 'B';
+  id('retry').click();
+  await tick();
+  assert.equal(id('workspace').hidden, true);
+  assert.equal(id('project').textContent, '');
+  assert.equal(resyncs, 1);
+  data.projectId = 'A';
+  data.results.push({
+    id: 'SEC-a',
+    changeId: 'CHANGE-1',
+    table: data.tables[0],
+    specIds: [],
+    checkedAt: '2026-12-01T00:00:00Z',
+    needsRecheck: true,
+    findings: [],
+  });
+  id('retry').click();
+  await tick();
+  assert.equal(id('workspace').hidden, false);
+  assert.match(id('results').textContent, /要再確認.*候補 0 件/);
+  // 送信直前の照合中に切り替わったら、元の ID に戻っても送信しない。
+  const release = hold('/api/projects');
+  id('table').value = 'T';
+  id('table').onchange();
+  id('target').value = 'CHANGE-1';
+  id('target').onchange();
+  document.querySelector('textarea').value = marker;
+  document.querySelector('.path').value = 'app.js';
+  id('inspect').click();
+  publish('switching');
+  assert.equal(id('workspace').disabled, true);
+  assert.equal(document.querySelector('textarea'), null);
+  publish('error');
+  release();
+  await tick();
+  assert.equal(id('workspace').hidden, true);
+  assert.equal(requests.filter((r) => r.options.body).length, 1);
+  assert.equal(resyncs, 1);
+  const releaseData = hold('/api/security');
+  publish('ready');
+  await tick();
+  publish('switching');
+  releaseData();
+  await tick();
+  assert.equal(id('results').textContent, '');
+  publish('ready');
+  await tick();
+  assert.equal(id('workspace').hidden, false);
+  active = 'B';
+  window.dispatchEvent(new window.Event('focus'));
+  assert.equal(id('workspace').disabled, true);
+  await tick();
+  assert.equal(id('workspace').hidden, true);
+  assert.equal(resyncs, 2);
+  active = 'A';
+  publish('ready');
+  await tick();
+  window.dispatchEvent(new window.Event('pagehide'));
+  assert.equal(id('results').textContent, '');
+  assert.equal(document.querySelector('textarea'), null);
+  window.dispatchEvent(new window.PageTransitionEvent('pageshow', { persisted: true }));
+  await tick();
+  assert.equal(id('workspace').hidden, false);
+  // ナビ通知より先に別タブで切り替わっても、表の保存は行わない。
+  id('name').value = marker;
+  id('checks').querySelector('input').click();
+  active = 'B';
+  id('save').click();
+  await tick();
+  assert.equal(requests.filter((r) => r.options.body).length, 1);
+  assert.equal(id('name').value, '');
+  assert.equal(resyncs, 3);
+  // 検査履歴の応答後に再照合してから表示する。
+  active = 'A';
+  const finish = hold('/api/security');
+  publish('ready');
+  await tick();
+  active = 'B';
+  finish();
+  await tick();
+  assert.equal(id('results').textContent, '');
+  assert.equal(id('workspace').hidden, true);
+  active = 'A';
+  publish('ready');
+  await tick();
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  document.dispatchEvent(new window.Event('visibilitychange'));
+  assert.equal(id('workspace').hidden, true);
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  active = 'B';
+  document.dispatchEvent(new window.Event('visibilitychange'));
+  await tick();
+  assert.equal(id('workspace').hidden, true);
+  assert.equal(id('results').textContent, '');
+  assert.equal(resyncs, 4);
+
+  active = 'A';
+  publish('ready');
+  await tick();
+  function enterDraft() {
+    id('table').value = 'T';
+    id('table').onchange();
+    id('target').value = 'CHANGE-1';
+    id('target').onchange();
+    document.querySelector('.path').value = 'sample.js';
+    document.querySelector('textarea').value = marker;
+  }
+  enterDraft();
+  publish('loading');
+  publish('loading');
+  assert.ok(id('workspace').hidden && id('workspace').disabled);
+  assert.equal(document.querySelector('textarea'), null);
+  publish('ready');
+  await tick();
+  assert.equal(document.querySelector('textarea').value, marker);
+  const stale = hold('/api/security');
+  publish('loading');
+  publish('ready');
+  await tick();
+  publish('switching');
+  publish('ready');
+  await tick();
+  stale();
+  await tick();
+  assert.equal(document.querySelector('textarea').value, '');
+  enterDraft();
+  publish('loading');
+  publish('error');
+  publish('ready');
+  await tick();
+  assert.equal(document.querySelector('textarea').value, '');
+  enterDraft();
+  publish('loading');
+  delete data.changeVersions['CHANGE-1'];
+  publish('ready');
+  await tick();
+  assert.equal(document.querySelector('textarea').value, '');
+  enterDraft();
+  assert.equal(id('inspect').disabled, true);
+  id('inspect').click();
+  assert.equal(requests.filter((r) => r.options.body).length, 1);
+});

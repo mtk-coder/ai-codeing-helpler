@@ -1,6 +1,25 @@
 import { checks, inspectBlocks } from '../services/security/check.mjs';
 import { inspectable, inspectionContext, needsRecheck } from '../services/security/recheck.mjs';
 import { existsSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
+import { digest } from '../core/patch.mjs';
+
+// 復元と保存に同じ版を使う。本文は返さず、承認・仕様・検査条件の変更も区別する。
+function changeVersion(row) {
+  if (typeof row.digest !== 'string' || !/^[a-f0-9]{64}$/.test(row.digest)) return;
+  if (typeof row.patch === 'string' && digest(row.patch) !== row.digest) return;
+  return digest(JSON.stringify(row));
+}
+
+function changeVersions(records) {
+  const versions = {};
+  for (const row of records) {
+    if (!row.id.startsWith('CHANGE-') || !inspectable(row)) continue;
+    const version = changeVersion(row);
+    if (version) versions[row.id] = version;
+  }
+  return versions;
+}
 
 // 共通モジュールの読み込みは該当ルートだけに限定する。
 async function dependencies() {
@@ -51,11 +70,20 @@ function update(project, body, { createId, upsertRecord, linkRecords }) {
     return { id: table.id };
   }
   if (body.action !== 'inspect') throw new Error('操作を確認してください。');
+  // 旧クライアントは省略可能。画面で確認した項目は保存と同じロック内で照合する。
+  if (Object.hasOwn(body, 'expectedItems') && !isDeepStrictEqual(body.expectedItems, table.items))
+    throw new Error('観点表の確認項目が変更されました。最新の表を確認して再検査してください。');
   const change = project.records.find((r) => r.id === body.changeId && r.id.startsWith('CHANGE-'));
   if (!change) throw new Error('対象の変更案が見つかりません。');
   if (change.status === 'superseded')
     throw new Error('再提案前の変更案は検査できません。最新の変更案を選択してください。');
   if (!inspectable(change)) throw new Error('検査できない変更案です。状態を確認してください。');
+  if (
+    Object.hasOwn(body, 'expectedChangeVersion') &&
+    (typeof body.expectedChangeVersion !== 'string' ||
+      body.expectedChangeVersion !== changeVersion(change))
+  )
+    throw new Error('変更案の版が一致しません。最新の変更案を確認して再検査してください。');
   const findings = inspectBlocks(body.blocks, table.items);
   const result = {
     id: createId('SEC'),
@@ -85,6 +113,7 @@ export async function handle({ c, method, url, body }, load = dependencies) {
     const contexts = new Map();
     return {
       projectId: project.id,
+      changeVersions: changeVersions(project.records),
       checks,
       tables,
       results: results.map((result) => {
