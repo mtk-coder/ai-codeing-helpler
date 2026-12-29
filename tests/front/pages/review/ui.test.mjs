@@ -41,7 +41,7 @@ function implementationPage(t){
     return next(spec.startsWith('/static/')?new URL(spec.slice(8),root).href:spec,context);
   }});
   t.after(()=>{hooks.deregister();dom.window.close();delete globalThis.location;delete globalThis.document;});
-  const report=file=>({id:file,direct:[{file,symbols:[]}],features:[],documents:[],tests:[],edges:[],reasons:[]});
+  const report=file=>({id:file,root:'/repo',direct:[{file,symbols:[]}],features:[],documents:[],tests:[],edges:[],reasons:[]});
   const impact=report('a.js');
   const change={taskId:'task',status:'proposed',impact,patch:'diff',instruction:{},checklist:{},approvals:[],blocks:[]};
   const data={projectId:'PROJECT-1',tasks:[{id:'task',blockedBy:[]}],instructions:[],checklists:[],impacts:{task:impact},changes:[change]};
@@ -64,7 +64,7 @@ test('保存結果のファイル境界で差分と承認欄を分け、件数�
   change.patch=files.map(f=>'diff --git a/'+f+' b/'+f+'\n--- a/'+f+'\n+++ b/'+f+'\n@@ -1 +1 @@\n-old\n+new\n').join('');
   change.blocks=files.map(file=>({id:file,file,range:'@@ -1 +1 @@',itemId:'item',reason:'更新 '+file}));
   t.mock.method(globalThis,'fetch',async path=>Response.json(
-    path==='/api/projects'?{activeProjectId:data.projectId}:path==='/api/implementation'?data:{plan:null,summary:{}}
+    path==='/api/projects'?{activeProjectId:data.projectId,gitRoot:'/repo'}:path==='/api/implementation'?data:{activeProjectId:data.projectId,gitRoot:'/repo',plan:null,summary:{}}
   ));
   await import(new URL('pages/review/ui.js?results',root));
   await new Promise(resolve=>setImmediate(resolve));
@@ -85,7 +85,7 @@ test('保存結果のファイル境界で差分と承認欄を分け、件数�
 test('blocked tasks show predecessor IDs and reanalysis removes stale approval controls',async t=>{
   const {root,data,report,get}=implementationPage(t);
   t.mock.method(globalThis,'fetch',async path=>Response.json(
-    path==='/api/projects'?{activeProjectId:data.projectId}:path==='/api/implementation'?data:path.endsWith('/impact')?report('b.js'):{plan:null,summary:{}}
+    path==='/api/projects'?{activeProjectId:data.projectId,gitRoot:'/repo'}:path==='/api/implementation'?data:path.endsWith('/impact')?report('b.js'):{activeProjectId:data.projectId,gitRoot:'/repo',plan:null,summary:{}}
   ));
   await import(new URL('pages/review/ui.js?impact',root));
   await new Promise(resolve=>setImmediate(resolve));
@@ -115,7 +115,7 @@ for(const fails of [false,true])test('409 locks approval until fresh dependencie
   const reload=Promise.withResolvers();
   let reads=0,attempts=0,controlsAtReload;
   t.mock.method(globalThis,'fetch',async path=>{
-    if(path==='/api/projects')return Response.json({activeProjectId:data.projectId});
+    if(path==='/api/projects')return Response.json({activeProjectId:data.projectId,gitRoot:'/repo'});
     if(path==='/api/implementation'){
       reads++;
       if(reads===2){
@@ -129,7 +129,7 @@ for(const fails of [false,true])test('409 locks approval until fresh dependencie
       return attempts===1?Response.json({error:'先行作業が未完了です'},{status:409})
         :Response.json({...change,status:'applied'});
     }
-    return Response.json({plan:null,summary:{}});
+    return Response.json({activeProjectId:data.projectId,gitRoot:'/repo',plan:null,summary:{}});
   });
   await import(new URL('pages/review/ui.js?conflict='+fails,root));
   const panel=get('ai-review');
@@ -179,7 +179,7 @@ test('実装承認の応答喪失時に再送せず適用履歴とGit状態を�
     checklist:{items:[{id:'item',text:'確認'}]}});
   let attempts=0;
   t.mock.method(globalThis,'fetch',async path=>{
-    if(path==='/api/projects')return Response.json({activeProjectId:data.projectId});
+    if(path==='/api/projects')return Response.json({activeProjectId:data.projectId,gitRoot:'/repo'});
     if(path==='/api/implementation')return Response.json(data);
     if(path.endsWith('/apply')){
       attempts++;
@@ -187,7 +187,7 @@ test('実装承認の応答喪失時に再送せず適用履歴とGit状態を�
       change.approvals.push({appliedAt:'now',blocks:change.blocks});
       throw new TypeError('通信断');
     }
-    return Response.json({plan:null,summary:{staged:attempts?'a.js':''}});
+    return Response.json({activeProjectId:data.projectId,gitRoot:'/repo',plan:null,summary:{staged:attempts?'a.js':''}});
   });
   await import(new URL('pages/review/ui.js?lost',root));
   await new Promise(resolve=>setImmediate(resolve));
@@ -208,7 +208,7 @@ for(const lost of [true,false])test('部分承認後はGit状態の復旧と再�
   const sent=[];
   let offline=false;
   t.mock.method(globalThis,'fetch',async (path,options)=>{
-    if(path==='/api/projects')return Response.json({activeProjectId:data.projectId});
+    if(path==='/api/projects')return Response.json({activeProjectId:data.projectId,gitRoot:'/repo'});
     if(path==='/api/implementation')return Response.json(data);
     if(path.endsWith('/apply')){
       const {blockIds}=JSON.parse(options.body);
@@ -223,7 +223,7 @@ for(const lost of [true,false])test('部分承認後はGit状態の復旧と再�
       return Response.json(change);
     }
     if(offline)throw new TypeError('Git取得失敗');
-    return Response.json({plan:null,summary:{staged:sent.length?'a.js':''}});
+    return Response.json({activeProjectId:data.projectId,gitRoot:'/repo',plan:null,summary:{staged:sent.length?'a.js':''}});
   });
   await import(new URL('pages/review/ui.js?partial='+lost,root));
   const panel=get('ai-review');
@@ -254,8 +254,8 @@ test('未選択、プロジェクト切替、タスクなし、再読込失敗�
   notify('ready');
   let active=null;
   t.mock.method(globalThis,'fetch',async path=>{
-    if(path==='/api/projects')return Response.json({activeProjectId:active?.projectId});
-    if(path==='/api/state')return Response.json({plan:null,summary:{}});
+    if(path==='/api/projects')return Response.json({activeProjectId:active?.projectId,gitRoot:'/repo'});
+    if(path==='/api/state')return Response.json({activeProjectId:active?.projectId,gitRoot:'/repo',plan:null,summary:{}});
     assert.equal(path,'/api/implementation');
     if(!active)return Response.json({error:'プロジェクトを選択してください。'},{status:409});
     return Response.json(active);
@@ -299,10 +299,10 @@ test('切替中、切替失敗、旧読込の遅延完了、通知なしの対�
   Object.assign(data.changes[0],{blocks:[{id:'b',file:'a.js',itemId:'i'}],checklist:{items:[{id:'i',text:'確認'}]}});
   let posts=0,hold;
   t.mock.method(globalThis,'fetch',async(path,options)=>{
-    if(path==='/api/projects')return Response.json({activeProjectId:data.projectId});
+    if(path==='/api/projects')return Response.json({activeProjectId:data.projectId,gitRoot:'/repo'});
     if(options.method==='POST')posts++;
     if(path==='/api/implementation')return hold?.promise??Response.json(data);
-    return Response.json({plan:null,summary:{}});
+    return Response.json({activeProjectId:data.projectId,gitRoot:'/repo',plan:null,summary:{}});
   });
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   await import(new URL('pages/review/ui.js?lock',root));
@@ -350,10 +350,10 @@ test('承認前の照合中に切替が始まった場合と、別タブで切�
     if(path==='/api/projects'){
       assert.equal(options.cache,'no-store');
       assert.equal(options.headers.Authorization,'Bearer sample');
-      return hold?.promise??Response.json({activeProjectId});
+      return hold?.promise??Response.json({activeProjectId,gitRoot:'/repo'});
     }
     if(path==='/api/implementation')return Response.json(data);
-    return Response.json({plan:null,summary:{}});
+    return Response.json({activeProjectId:data.projectId,gitRoot:'/repo',plan:null,summary:{}});
   });
   await import(new URL('pages/review/ui.js?preflight',root));
   await tick();
@@ -363,7 +363,7 @@ test('承認前の照合中に切替が始まった場合と、別タブで切�
   const sending=panel.querySelector('button').onclick();
   await tick();
   notify('switching');
-  hold.resolve(Response.json({activeProjectId}));
+  hold.resolve(Response.json({activeProjectId,gitRoot:'/repo'}));
   await sending;
   assert.equal(panel.childElementCount,0);
   assert.equal(resyncs,0);
@@ -424,7 +424,7 @@ test('proposed diff treats file headers and code lines differently', async t=>{
 for(const query of ['taskId=%74ask','taskId=other-project','taskId=','taskId=task&taskId=other'])
 test('タスクのリンクは現在の案件にある単一のIDだけを選び、送信しない '+query,async t=>{
   const {root,data,get}=implementationPage(t);
-  document.defaultView.history.replaceState(null,'','/?'+query+'#sample');
+  globalThis.document.defaultView.history.replaceState(null,'','/?'+query+'#sample');
   data.tasks.unshift({id:'other',blockedBy:[]});
   const calls=[];
   t.mock.method(globalThis,'fetch',async(path,options)=>{
@@ -434,7 +434,7 @@ test('タスクのリンクは現在の案件にある単一のIDだけを選び
   });
   await import(new URL('pages/review/ui.js?'+query,root));
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(location.hash,'#sample');
+  assert.equal(globalThis.location.hash,'#sample');
   assert.ok(calls.every(([path,method])=>!path.includes('sample')&&method!=='POST'));
   const valid=query==='taskId=%74ask';
   assert.equal(get('task').value,valid?'task':'');
@@ -446,4 +446,65 @@ test('タスクのリンクは現在の案件にある単一のIDだけを選び
     get('task').onchange();
     assert.equal(get('task-work').hidden,false);
   }
+});
+
+test('Git ルートが未確認・不一致なら承認操作を停止し送信しない',async t=>{
+  const {root,data,get}=implementationPage(t);
+  const change=data.changes[0];
+  Object.assign(change,{blocks:[{id:'b',file:'a.js',itemId:'i'}],checklist:{items:[{id:'i',text:'確認'}]}});
+  const requests=[];
+  let gitRoot=null;
+  t.mock.method(globalThis,'fetch',async(path,opts)=>{
+    if(opts.method==='POST')requests.push(JSON.parse(opts.body));
+    if(path==='/api/projects')return Response.json({activeProjectId:data.projectId,gitRoot});
+    if(path==='/api/implementation')return Response.json(data);
+    return Response.json({activeProjectId:data.projectId,gitRoot:'/repo',plan:null,summary:{}});
+  });
+  await import(new URL('pages/review/ui.js?git-root',root));
+  await new Promise(resolve=>setImmediate(resolve));
+  const panel=get('ai-review');
+  assert.equal(get('impl-work').hidden,true);
+  assert.match(get('impl-message').textContent,/Git.*未確認/);
+  gitRoot='/repo';
+  change.impact.root='/old';
+  await get('load-project').onclick();
+  assert.match(panel.textContent,/再分析/);
+  assert.equal(panel.querySelector('button'),null);
+  change.impact.root='/repo';
+  await get('load-project').onclick();
+  assert.match(panel.textContent,/承認先.*\/repo/);
+  panel.querySelector('input').click();
+  gitRoot='/new';
+  await panel.querySelector('button').onclick();
+  assert.equal(get('impl-work').hidden,true);
+  assert.equal(panel.childElementCount,0);
+  assert.deepEqual(requests,[]);
+});
+
+test('用途と案件が一致する紐付けだけ使い、今回の手動指定は復帰時も別の表に置換しない',async t=>{
+  const {root,data,get,notify}=implementationPage(t);
+  data.checklists=['a','b'].map(id=>({id,title:id,items:[{id,text:id}]}));
+  const link={taskId:'task',purpose:'implementation',source:'auto',checklistId:'b',reason:'案件の既定',settingsUrl:'https://example.invalid/'};
+  const inspection={projectId:data.projectId,taskChecklists:[{...link,purpose:'review',checklistId:'a'},link]};
+  t.mock.method(globalThis,'fetch',async path=>Response.json(path.startsWith('/api/inspection?')?inspection:
+    path==='/api/implementation'?data:{activeProjectId:data.projectId,gitRoot:'/repo',plan:null,summary:{}}));
+  await import(new URL('pages/review/ui.js?links',root));
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  await tick();
+  assert.equal(get('checklist').value,'b');
+  assert.equal(get('settings-link').getAttribute('href'),'/inspection?taskId=task&purpose=implementation#sample');
+  get('checklist').value='a';
+  get('checklist').onchange();
+  const resume=async()=>{notify('loading');notify('ready',data.projectId);await tick();};
+  await resume();
+  assert.equal(get('item').value,'a');
+  data.checklists.shift();
+  await resume();
+  assert.equal(get('checklist').value,'');
+  assert.match(get('checklist-note').textContent,/選び直して/);
+  inspection.projectId='other';
+  await get('load-project').onclick();
+  assert.equal(get('checklist').value,'');
+  assert.equal(get('propose-ai').disabled,true);
+  assert.match(get('manual-note').textContent,/差分.*理由/);
 });

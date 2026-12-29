@@ -124,6 +124,7 @@ test(
     }
     const approve = (r) =>
       post('apply', {
+      gitRoot: c.root,
         changeId: r.id,
         digest: r.digest,
         blockIds: [r.blocks[0].id],

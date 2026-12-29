@@ -73,6 +73,7 @@ function fixture(t) {
   };
   const impact = () => call('impact', { targets: [{ file: 'note.txt' }] });
   const approval = (r) => ({
+    gitRoot: repo,
     changeId: r.id,
     digest: r.digest,
     blockIds: [r.blocks[0].id],
@@ -80,6 +81,22 @@ function fixture(t) {
   });
   return { project, task, tools, call, impact, propose, approval, repo, file, from, to };
 }
+test('表示した Git ルートが未確認・不一致なら部分承認の前後とも Git と履歴を維持する', async (t) => {
+  const { project, call, impact, propose, approval, repo, file } = fixture(t);
+  await impact();
+  const change = await call('propose', propose);
+  const state = () => [snapshot(context(repo)), readFileSync(file, 'utf8'), structuredClone(project)];
+  for (let i = 0; i < 2; i++) {
+    const before = state();
+    for (const gitRoot of [undefined, null, '', join(repo, 'different')]) {
+      await assert.rejects(call('apply', { ...approval(change), gitRoot }), /承認先|作業対象/);
+      assert.deepEqual(state(), before);
+    }
+    await call('apply', approval(change));
+  }
+  assert.equal(change.approvals.length, 2);
+});
+
 test('rechecks current dependencies before each approval without changing the worktree or index on rejection', async (t) => {
   const { project, task, call, impact, propose, approval, repo, file, from, to } = fixture(t);
   const prior = { id: 'TASK-prior', planId: task.planId, status: 'done', dependsOn: [] };

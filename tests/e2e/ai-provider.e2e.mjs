@@ -254,6 +254,7 @@ test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信し
   const [{ resultId, instructionId }] = project.aiResults;
   if (existsSync(new URL('../../app/services/review/ai-result.mjs', import.meta.url))) {
     await $('review').click();
+    await $('checklist').selectOption(checklistId);
     await $('ai-result').selectOption(resultId);
     const proposed = page.waitForResponse((r) => r.url().endsWith('/api/implementation/propose'));
     await $('import-result').click();
