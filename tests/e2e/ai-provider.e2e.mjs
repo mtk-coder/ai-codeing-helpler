@@ -2,12 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { chromium } from 'playwright';
-import { fixture, reply } from '../helpers/ai-provider.mjs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { reply } from '../helpers/ai-provider.mjs';
+import { setup, git } from '../helpers/review.mjs';
+import { context } from '../../app/integrations/git.mjs';
+import { createId } from '../../app/core/trace.mjs';
+import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { setupAiNavigation } from '../helpers/ai-navigation.mjs';
 import { server } from '../../app/server/web.mjs';
 
-test('Claude の全文と対象をプレビュー後に一度だけ送信し結果をテキストで表示', async (t) => {
-  const { c } = fixture(t);
+test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信して実装支援に取り込む', async (t) => {
+  const { repo, file } = setup(t);
+  const c = context(repo);
+  const secret = 'sk-' + 'synthetic-only-12345678';
+  writeFileSync(join(repo, 'extra.txt'), 'const value = "' + secret + '";');
+  writeFileSync(join(repo, 'blocked.txt'), 'excluded');
+  git(repo, 'add', 'extra.txt', 'blocked.txt');
   const original = process.env.ANTHROPIC_API_KEY;
   const key = 'synthetic-value';
   process.env.ANTHROPIC_API_KEY = key;
@@ -17,16 +29,115 @@ test('Claude の全文と対象をプレビュー後に一度だけ送信し結�
   });
   let url;
   const calls = [];
-  t.mock.method(console, 'log', (line) => {
-    url = new URL(line.split('Dashboard: ')[1]);
+  const logs = [];
+  for (const method of ['log', 'warn', 'error'])
+    t.mock.method(console, method, (...args) => {
+      logs.push(args);
+      if (String(args[0]).startsWith('Dashboard: ')) url = new URL(args[0].split('Dashboard: ')[1]);
+    });
+  const http = globalThis.fetch;
+  const mock = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const part of req) chunks.push(part);
+    calls.push(JSON.parse(Buffer.concat(chunks).toString()));
+    res.end(await reply().text());
   });
-  t.mock.method(globalThis, 'fetch', async (endpoint, options) => {
-    calls.push({ endpoint, payload: JSON.parse(options.body) });
-    return reply();
+  mock.listen(0, '127.0.0.1');
+  t.after(() => mock.close());
+  await once(mock, 'listening');
+  t.mock.method(globalThis, 'fetch', (endpoint, options) => {
+    assert.equal(endpoint, 'https://api.anthropic.com/v1/messages');
+    return http('http://127.0.0.1:' + mock.address().port, options);
   });
   const srv = server(c, 0);
   t.after(() => srv.close());
   await once(srv, 'listening');
+  const projectId = createId('PROJECT');
+  const planId = createId('PLAN');
+  const checklistId = createId('CHECKLIST');
+  const itemId = createId('ITEM');
+  updateProjects(c, (db) => {
+    db.activeProjectId = projectId;
+    db.projects.push({
+      id: projectId,
+      name: 'テスト',
+      directory: repo,
+      records: [{ id: planId, title: '計画', specIds: [] }],
+      links: [],
+      plans: [{ id: planId, steps: [], specIds: [] }],
+      checklists: [
+        {
+          id: checklistId,
+          purpose: 'implementation',
+          title: '確認',
+          items: [{ id: itemId, text: '範囲' }],
+        },
+      ],
+    });
+  });
+  const post = async (path, body, status = 200) => {
+    const response = await http(new URL('/api/' + path, url), {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + url.hash.slice(1),
+        Origin: url.origin,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ projectId, ...body }),
+    });
+    const json = await response.json();
+    for (const value of [secret, key]) assert.ok(!JSON.stringify(json).includes(value));
+    assert.equal(response.status, status);
+    return json;
+  };
+  const {
+    tasks: [{ id: taskId }],
+  } = await post('tasks', { action: 'create', title: '編集', planId });
+  assert.match(taskId, /^TASK-[0-9a-f-]{36}$/);
+  const { id: rule } = await post('ai-rules', {
+    action: 'create',
+    kind: 'RULE',
+    title: '規約',
+    text: '短くする',
+  });
+  const { id: templateId } = await post('ai-rules', {
+    action: 'create',
+    kind: 'TEMPLATE',
+    title: '雛形',
+    text: '日本語で',
+  });
+  await post('implementation/impact', {
+    taskId,
+    targets: [{ file: 'note.txt' }, { file: 'extra.txt' }, { file: 'blocked.txt' }],
+  });
+  const path = 'ai-rules/instructions';
+  const draft = {
+    action: 'preview',
+    taskId,
+    ai: 'Claude',
+    ruleIds: [rule],
+    templateId,
+    request: '変更',
+    policy: { allowedPaths: ['note.txt', 'extra.txt'], deniedPaths: [], maxFiles: 2, maxLines: 10 },
+  };
+  const link = readProjects(c).projects[0].links.find((l) => l.toId === taskId);
+  updateProjects(c, (db) => {
+    db.projects[0].links = db.projects[0].links.filter((l) => l.toId !== taskId);
+  });
+  await post(path, draft, 409);
+  updateProjects(c, (db) => db.projects[0].links.push(link));
+  const { previewId } = await post(path, draft);
+  const review = { ...draft, action: 'providerPreview', previewId, targetPaths: ['note.txt'] };
+  const { confirmation } = await post(path, review);
+  const send = { ...review, action: 'send', approved: true, confirmation };
+  await post(path, { ...review, targetPaths: ['extra.txt'] }, 409);
+  await post(path, { ...send, targetPaths: ['extra.txt'] }, 409);
+  for (const request of [secret, taskId, createId('TASK')]) {
+    await post(path, { ...draft, request }, 409);
+    await post(path, { ...send, request }, 409);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(readProjects(c).projects[0].aiRules.instructions.length, 0);
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
@@ -66,7 +177,8 @@ test('Claude の全文と対象をプレビュー後に一度だけ送信し結�
   assert.doesNotMatch(JSON.stringify(payload), /blocked|local.txt|synthetic-value/i);
   await $('deliver').dblclick();
   await page.locator('#history summary').filter({ hasText: /成功/ }).waitFor();
-  assert.deepEqual(calls, [{ endpoint: 'https://api.anthropic.com/v1/messages', payload }]);
+  assert.deepEqual(calls, [payload]);
+  assert.ok(payload.messages[0].content.includes(taskId));
   await page.locator('#history summary').click();
   assert.match(await page.locator('#history textarea').last().inputValue(), /<img src=x>/);
   assert.equal(await page.locator('#history img').count(), 0);
@@ -76,5 +188,25 @@ test('Claude の全文と対象をプレビュー後に一度だけ送信し結�
       () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
     ),
   );
+  const project = readProjects(c).projects[0];
+  assert.equal(project.aiResults.length, 1);
+  const [{ resultId, instructionId }] = project.aiResults;
+  if (existsSync(new URL('../../app/services/review/ai-result.mjs', import.meta.url))) {
+    await $('review').click();
+    await $('ai-result').selectOption(resultId);
+    const proposed = page.waitForResponse((r) => r.url().endsWith('/api/implementation/propose'));
+    await $('import-result').click();
+    const response = await proposed;
+    assert.equal(response.status(), 200);
+    const change = await response.json();
+    assert.equal(change.resultId, resultId);
+    assert.equal(change.instructionId, instructionId);
+    assert.equal(change.taskId, taskId);
+    await page.locator('#ai-review input').waitFor();
+    assert.equal(readFileSync(file, 'utf8'), 'initial\n');
+  }
+  assert.equal(calls.length, 1);
+  for (const value of [secret, key])
+    assert.ok(!JSON.stringify([logs, readProjects(c), calls]).includes(value));
   assert.deepEqual(leaks, []);
 });

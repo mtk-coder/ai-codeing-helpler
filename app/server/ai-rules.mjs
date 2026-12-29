@@ -37,6 +37,18 @@ function edit(project, data, input, trace) {
   return item;
 }
 
+// TASK-UUID の SK- は鍵の接頭辞にも一致する。タスクAPIの登録と計画への
+// 紐付けを確認できた ID 欄だけを検査から外し、自由入力には置換を行わない。
+function issuedTask(project, task) {
+  return (
+    /^TASK-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(task.id) &&
+    project.tasks?.some((t) => t.id === task.id && t.planId === task.planId) &&
+    project.links.some(
+      (link) => link.fromId === task.planId && link.toId === task.id && link.relation === 'hasTask',
+    )
+  );
+}
+
 function instruct(project, data, task, input, trace) {
   const { ai, ruleIds, templateId, action } = input;
   if (!['Codex', 'Claude'].includes(ai)) throw new Error('AIを選択してください。');
@@ -47,12 +59,16 @@ function instruct(project, data, task, input, trace) {
   const { allowedPaths, deniedPaths, maxFiles, maxLines } = input.policy ?? {};
   const policy = { allowedPaths, deniedPaths, maxFiles, maxLines };
   validatePolicy(policy);
-  const prefix = [
+  const prefixFor = (id) => [
     template.text,
-    'タスク ' + task.id + ' ' + task.title,
+    'タスク ' + id + ' ' + task.title,
     required(input.request),
     ...rules.map((rule) => '規約 ' + rule.title + '\n' + rule.text),
   ];
+  const prefix = prefixFor(task.id);
+  if (ai === 'Claude') {
+    checkPublic((issuedTask(project, task) ? prefixFor('') : prefix).join('\n\n'));
+  }
   const instruction = [
     ...prefix,
     '許可（末尾 / は配下全体） ' + JSON.stringify(allowedPaths),
@@ -81,7 +97,7 @@ function instruct(project, data, task, input, trace) {
       '許可（指定ファイル以外は禁止） ' + JSON.stringify(target.targetPaths),
       '上限 ' + maxFiles + ' ファイル、追加と削除の合計 ' + maxLines + ' 行',
     ].join('\n\n');
-    checkPublic(actual);
+    // 選択パスとファイル本文は snapshotTargets 内で個別に検査済み。
     const payload = message(actual, files);
     const version = instructionVersion(project, { taskId: task.id, ruleIds, templateId });
     const confirmation = digest(JSON.stringify([previewId, version, target, endpoint, payload]));

@@ -87,7 +87,7 @@ test('日本語700文字を再送なしで記録し、記録用JSONの上限超�
   const history = api(null, path + '?taskId=TASK-a').instructions;
   assert.equal(history.length, 1);
   assert.equal(history[0].instruction, instruction);
-  const request = preview.request + 'x'.repeat(4096 - Buffer.byteLength(JSON.stringify(record)));
+  const request = preview.request + '.'.repeat(4096 - Buffer.byteLength(JSON.stringify(record)));
   const boundary = post({ ...preview, request });
   assert.equal(
     post({ ...record, request, previewId: boundary.previewId }).instruction,
