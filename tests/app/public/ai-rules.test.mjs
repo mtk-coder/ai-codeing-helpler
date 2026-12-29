@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
@@ -14,14 +14,17 @@ test('画面でAIと規約を選択し確認した本文だけを記録する', 
   t.after(() => window.close());
   const $ = (id) => window.document.getElementById(id);
   const posts = [];
-  let rejectPreview = false;
+  let rejectPreview = false,
+    loseRecord = false;
   window.fetch = async (path, options) => {
-    if (rejectPreview) return { ok: false, json: () => ({ error: '記録不能' }) };
+    if (rejectPreview) return { ok: false, status: 409, json: () => ({ error: '記録不能' }) };
     assert.equal(options.headers.Authorization, 'Bearer token');
     if (options.body) posts.push(JSON.parse(options.body));
+    if (loseRecord && posts.at(-1)?.action === 'record') throw new Error('network');
     return {
       ok: true,
       json: () => ({
+        activeProjectId: 'P',
         projectId: 'P',
         name: '<img>',
         tasks: [{ id: 'TASK-a', title: '作業' }],
@@ -33,7 +36,9 @@ test('画面でAIと規約を選択し確認した本文だけを記録する', 
       }),
     };
   };
-  window.eval(read('js'));
+  const client = readFileSync(new URL('../../../front/api/client.js', import.meta.url), 'utf8');
+  window.clientModule = window.eval(client.replace('export ', '') + '\n;({api})');
+  window.eval(read('js').replace("import($('client').href)", 'window.clientModule'));
   await setImmediate();
   assert.equal($('project').textContent, '<img>');
   $('ai').value = 'Claude';
@@ -55,10 +60,26 @@ test('画面でAIと規約を選択し確認した本文だけを記録する', 
   assert.equal(posts[0].ai, 'Claude');
   assert.deepEqual(posts[0].ruleIds, ['R']);
   assert.equal($('notice').textContent, '指示を記録しました。');
+  // 入力変更直前のプレビュー応答は破棄する。
+  $('compose').requestSubmit();
+  $('request').dispatchEvent(new window.Event('input', { bubbles: true }));
+  await setImmediate();
+  assert.equal($('preview').value, '');
+  assert.ok($('record').disabled);
   rejectPreview = true;
   $('compose').requestSubmit();
   await setImmediate();
   assert.equal($('preview').value, '');
   assert.ok($('record').disabled);
-  assert.equal($('notice').textContent, '記録不能');
+  assert.equal($('feedback').textContent, '記録不能');
+  rejectPreview = false;
+  loseRecord = true;
+  $('compose').requestSubmit();
+  await setImmediate();
+  $('record').click();
+  $('record').click();
+  await setImmediate();
+  assert.match($('notice').textContent, /再読込/);
+  assert.ok($('compose').inert);
+  assert.equal(posts.filter((p) => p.action === 'record').length, 2);
 });

@@ -1,92 +1,108 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="ja">
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>AIへの指示と規約</title>
-  <link rel="stylesheet" href="/shared/base.css" />
-  <script type="module" src="/ai-rules.js"></script>
-  <main>
-    <header>
-      <p class="eyebrow" id="project"></p>
-      <h1>AIへの指示と規約</h1>
-    </header>
-    <p role="status" id="status"></p>
-    <section>
-      <h2>規約と指示テンプレート</h2>
-      <form id="editor">
-        <label
-          >種類
-          <select id="kind">
-            <option value="RULE">規約</option>
-            <option value="TEMPLATE">指示テンプレート</option>
-          </select></label
-        >
-        <label
-          >編集対象
-          <select id="item"></select
-        ></label>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>AIへの指示と規約</title>
+    <link rel="stylesheet" href="/shared/base.css" />
+    <link rel="stylesheet" href="/shared/nav.css" />
+    <link rel="modulepreload" id="client" href="/static/api/client.js" />
+    <script type="module" src="/shared/nav.js"></script>
+    <script type="module" src="/ai-rules.js"></script>
+  </head>
+  <body>
+    <div id="app-nav"></div>
+    <main id="instructions">
+      <header>
+        <p class="eyebrow" id="project"></p>
+        <h1>AIへの指示と規約</h1>
         <p>
-          <label>名称 <input id="title" required /></label>
+          外部AIへの送信や自動実行は行いません。本文はローカルに保存されます。認証情報などの秘密は入力しないでください。
         </p>
-        <label>本文<br /><textarea id="text" rows="4" cols="32" required></textarea></label>
-        <div class="actions">
-          <button>保存</button><button type="button" id="remove" disabled>削除</button>
-        </div>
-      </form>
-    </section>
-    <section>
-      <h2>指示の作成</h2>
-      <label
-        >タスク
-        <select id="task"></select
-      ></label>
-      <form id="compose">
-        <p>
-          <label
-            >AI
-            <select id="ai">
-              <option>Codex</option>
-              <option>Claude</option>
-            </select></label
-          >
-          <label
-            >雛形
-            <select id="template" required></select
-          ></label>
-        </p>
-        <fieldset id="rules"></fieldset>
-        <p>
-          <label
-            >今回の依頼<br /><textarea id="request" rows="4" cols="32" required></textarea>
-          </label>
-        </p>
-        <p>
-          相対パスを1行ずつ入力してください。ディレクトリは末尾に / を付けます。禁止を優先します。
-        </p>
-        <div class="actions">
-          <label>許可<br /><textarea id="allowed" required placeholder="src/"></textarea></label>
-          <label>禁止<br /><textarea id="denied" placeholder="src/private/"></textarea></label>
-        </div>
-        <p>
-          <label
-            >最大ファイル数 <input type="number" id="files" min="1" required value="3"
-          /></label>
-          <label
-            >最大行数（追加＋削除） <input type="number" id="lines" min="1" required value="100"
-          /></label>
-        </p>
-        <button class="primary">指示を確認</button>
-      </form>
-      <p>
-        外部送信は行いません。秘密情報を含めず、選択したAIに以下の全文を渡してから記録してください。
-      </p>
-      <textarea aria-label="渡す指示" id="preview" readonly rows="9" cols="32"></textarea>
-      <p><button id="record" disabled>渡した指示を記録</button></p>
-      <p id="notice" role="status"></p>
-    </section>
-    <section>
-      <h2>タスクの指示履歴</h2>
-      <div id="history"></div>
-    </section>
-  </main>
+      </header>
+      <p id="state" role="status">プロジェクトを確認中…</p>
+      <a id="projects" href="/projects" hidden>プロジェクト管理を開く</a>
+      <button id="reload" hidden>再読込</button>
+      <div id="workspace" hidden>
+        <section>
+          <h2>規約と指示テンプレート（雛形）</h2>
+          <form id="editor" autocomplete="off">
+            <div class="pair">
+              <label
+                >種類<select id="kind">
+                  <option value="RULE">規約</option>
+                  <option value="TEMPLATE">指示テンプレート</option>
+                </select></label
+              >
+              <label>編集対象<select id="item"></select></label>
+            </div>
+            <label>名称<input id="title" required /></label>
+            <label>本文<textarea id="text" rows="4" required></textarea></label>
+            <div class="actions">
+              <button id="save">新規保存</button
+              ><button type="button" id="remove" disabled>削除</button>
+            </div>
+          </form>
+          <p role="status" id="status"></p>
+        </section>
+        <section>
+          <h2>指示の作成</h2>
+          <label>タスク<select id="task" autocomplete="off"></select></label>
+          <p id="missing"></p>
+          <form id="compose" autocomplete="off">
+            <div class="pair">
+              <label
+                >利用するAI<select id="ai">
+                  <option>Codex</option>
+                  <option>Claude</option>
+                </select></label
+              >
+              <label>雛形<select id="template" required></select></label>
+            </div>
+            <fieldset>
+              <legend>適用する規約（1件以上）</legend>
+              <div id="rules"></div>
+            </fieldset>
+            <label>今回の依頼<textarea id="request" rows="4" required></textarea></label>
+            <h3>変更範囲と上限</h3>
+            <p>相対パスを1行に1件入力します。末尾の / は配下全体を示し、禁止が優先されます。</p>
+            <div class="pair">
+              <label>許可<textarea id="allowed" required placeholder="src/"></textarea></label>
+              <label
+                >禁止（任意）<textarea id="denied" placeholder="src/private/"></textarea>
+              </label>
+              <label
+                >最大ファイル数<input type="number" id="files" min="1" required value="3"
+              /></label>
+              <label
+                >最大行数（追加＋削除）<input type="number" id="lines" min="1" required value="100"
+              /></label>
+            </div>
+            <button class="primary" id="generate">指示を確認</button>
+          </form>
+          <p role="status" id="feedback"></p>
+        </section>
+        <section>
+          <h2>プレビュー</h2>
+          <p>全文を確認し、選んだAIに手動でそのまま渡した場合だけ記録してください。</p>
+          <textarea
+            aria-label="渡す指示"
+            id="preview"
+            readonly
+            rows="9"
+            placeholder="「指示を確認」で全文を表示します"
+          ></textarea>
+          <div class="actions">
+            <button id="copy" disabled>全文をコピー</button>
+            <button id="record" class="primary" disabled>渡した指示を記録</button>
+          </div>
+          <p id="notice" role="status"></p>
+        </section>
+        <section>
+          <h2>タスクの指示履歴</h2>
+          <div id="history" aria-live="polite"></div>
+        </section>
+      </div>
+    </main>
+  </body>
 </html>
