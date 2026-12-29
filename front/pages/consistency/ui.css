@@ -1,0 +1,109 @@
+main {
+  overflow-wrap: anywhere;
+}
+main p,
+main label {
+  color: var(--muted);
+}
+main a,
+main h3,
+main legend,
+#project,
+.match {
+  color: var(--accent);
+}
+.toolbar,
+.pair {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+}
+.pair > * {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+main label {
+  display: block;
+  margin: 10px 0;
+}
+main select,
+main textarea,
+main input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font: inherit;
+}
+main :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+main fieldset,
+main article {
+  min-width: 0;
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+main pre,
+main textarea {
+  font: 0.95rem/1.6 monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+main pre {
+  padding: 10px;
+  margin: 6px 0;
+  background: var(--surface);
+  border-radius: 6px;
+}
+main legend,
+main summary {
+  font-weight: bold;
+}
+main summary {
+  cursor: pointer;
+}
+main li {
+  margin: 5px 0;
+}
+main ul {
+  padding-left: 1.25em;
+}
+main h3 {
+  font-size: 1.05rem;
+}
+main .different,
+main .missing,
+#feedback,
+#message {
+  color: #ffd591;
+}
+main .stale {
+  color: #ffaaa8;
+}
+#report button {
+  margin-top: 8px;
+}
+@media (max-width: 560px) {
+  main,
+  main section,
+  main fieldset,
+  main article {
+    padding: 12px;
+  }
+  .pair {
+    gap: 0;
+  }
+  main h2 {
+    font-size: 1.15rem;
+  }
+}
