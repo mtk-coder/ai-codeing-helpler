@@ -320,7 +320,7 @@ export function createCodex(start = launch, checkPort = freePort) {
           p.turn.id === turn.expected && p.turn.status === 'completed' && turn.id === turn.expected,
         );
         try {
-          turn.finish({ status: 'success', text: validateAnswer(turn.text) });
+          turn.finish({ status: 'success', text: turn.validate(turn.text) });
         } catch {
           turn.finish({ status: 'invalid' });
         }
@@ -422,6 +422,7 @@ export function createCodex(start = launch, checkPort = freePort) {
         const timeout = setTimeout(() => reset('failed'), 120000);
         turn = {
           threadId,
+          validate: reserved.validate ?? validateAnswer,
           finish(value) {
             clearTimeout(timeout);
             turn = null;

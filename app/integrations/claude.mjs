@@ -41,7 +41,7 @@ export function message(instruction, files) {
   return body;
 }
 
-async function resultText(response, key) {
+async function resultText(response, key, validate) {
   const chunks = [];
   let bytes = 0;
   for await (const chunk of response.body) {
@@ -60,7 +60,7 @@ async function resultText(response, key) {
     typeof content[0].text !== 'string'
   )
     throw new Error();
-  return validateAnswer(content[0].text, key);
+  return validate(content[0].text, key);
 }
 
 export function validateAnswer(raw, key) {
@@ -102,7 +102,7 @@ export function validateAnswer(raw, key) {
 }
 
 // 例外・HTTP エラー本文は保存も転送もしない。結果不明を含め再試行しない。
-export async function callClaude(body, key, request = fetch) {
+export async function callClaude(body, key, request = fetch, validate = validateAnswer) {
   const signal = AbortSignal.timeout(60000);
   try {
     const response = await request(endpoint, {
@@ -121,7 +121,7 @@ export async function callClaude(body, key, request = fetch) {
       return { status: response.status >= 500 || response.status === 408 ? 'unknown' : 'failed' };
     }
     try {
-      return { status: 'success', text: await resultText(response, key) };
+      return { status: 'success', text: await resultText(response, key, validate) };
     } catch {
       return { status: signal.aborted ? 'unknown' : 'invalid' };
     }

@@ -4,6 +4,7 @@ import { checkChanges, validatePolicy } from './ai-rules.mjs';
 import { digest } from './patch.mjs';
 import { assertBase, context, git, gitHead } from '../integrations/git.mjs';
 import { checkPublic, checkPolicyPath } from '../integrations/claude.mjs';
+import { chosen, ensure, fingerprint, validateSnapshot, generated } from './chat-plan.mjs';
 
 export function assertStoredPolicySafe(policy) {
   try {
@@ -133,7 +134,77 @@ function successful(project) {
 
 export function getAiResult(project, resultId) {
   const row = successful(project).find((r) => r.resultId === resultId);
-  if (row) return { ...metadata(row), targetPaths: [...row.targetPaths], text: row.text };
+  if (!row) return;
+  const chat =
+    resultId.startsWith('RESULT-CHAT-') ||
+    'chatStage' in row ||
+    'evidenceRequired' in row ||
+    'comparisonId' in row;
+  if (chat)
+    ensure(
+      row.evidenceRequired === true &&
+        row.chatStage === 'generate' &&
+        resultId.startsWith('RESULT-CHAT-'),
+    );
+  return {
+    ...metadata(row),
+    targetPaths: [...row.targetPaths],
+    text: row.text,
+    ...(chat ? { evidenceRequired: true } : {}),
+  };
+}
+
+// 部分承認後のファイル版は実装支援が適用済みブロックを含めて検証する。
+export function assertChatCandidateCurrent(db, { projectId, resultId }) {
+  const project = db.projects.find((p) => p.id === projectId);
+  ensure(
+    db.activeProjectId === projectId && project && getAiResult(project, resultId)?.evidenceRequired,
+  );
+  const { row } = currentInstruction(project, resultId);
+  const { comparisonId, candidateId } = row;
+  const { row: review, candidate } = chosen(project, comparisonId, candidateId);
+  const { snapshot } = review;
+  const reviewed = project.aiRules.instructions.find((i) => i.id === review.instructionId);
+  ensure(
+    reviewed?.taskId === row.taskId &&
+      instructionVersion(project, reviewed) === review.instructionVersion &&
+      review.selectedResultId === resultId &&
+      review.candidateId === candidateId &&
+      row.binding === review.binding &&
+      row.taskId === review.taskId &&
+      snapshot.taskId === row.taskId &&
+      snapshot.projectId === projectId,
+  );
+  validateSnapshot(db, snapshot);
+  const { patch } = JSON.parse(row.text);
+  const blocks = row.chatBlocks.map((b) => ({
+    ...b,
+    evidenceIds: b.evidenceIds.map(
+      (id) => 'E' + (snapshot.evidence.findIndex((e) => e.id === id) + 1),
+    ),
+  }));
+  const checked = generated(
+    JSON.stringify({ candidateId, patch, blocks }),
+    snapshot,
+    candidate,
+    candidateId,
+  );
+  ensure(checked.text === row.text && row.seal === candidateSeal(row, review));
+  return structuredClone({ comparisonId, candidateId, snapshot, blocks: checked.blocks });
+}
+
+export function candidateSeal(row, review) {
+  return fingerprint([
+    metadata(row),
+    row.targetPaths,
+    row.instructionVersion,
+    row.binding,
+    row.comparisonId,
+    review.comparisonHash,
+    row.candidateId,
+    row.text,
+    row.chatBlocks,
+  ]);
 }
 
 export function listAiResults(project, taskId) {

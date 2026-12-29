@@ -1,0 +1,231 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, writeFileSync } from 'node:fs';
+import { fixture, reply, answer as patch } from '../helpers/ai-provider.mjs';
+import { clear, problem, attachSpec, answer } from '../helpers/chat-candidates.mjs';
+import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
+import { handle } from '../../app/server/ai-rules.mjs';
+import { getAiResult, assertChatCandidateCurrent } from '../../app/core/ai-results.mjs';
+import { mockCodex } from '../helpers/codex.mjs';
+import { setImmediate as settle } from 'node:timers/promises';
+
+function prepare(t) {
+  const { c, input, file } = fixture(t);
+  const old = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'synthetic-chat-only';
+  t.after(() => {
+    if (old === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = old;
+  });
+  updateProjects(c, (db) => {
+    db.selectionRevision ??= 0;
+    const p = db.projects[0];
+    attachSpec(p);
+    p.checklists = [
+      { id: 'CHECKLIST-a', purpose: 'implementation', items: [{ id: 'ITEM-a', text: '範囲' }] },
+    ];
+  });
+  const calls = [];
+  const post = (
+    body,
+    respond = () => {
+      throw new Error('unexpected send');
+    },
+  ) =>
+    handle(
+      { c, url: new URL('http://localhost/api/ai-rules/instructions?chat'), method: 'POST', body },
+      undefined,
+      undefined,
+      async (_, options) => {
+        calls.push(JSON.parse(options.body));
+        return reply(await respond());
+      },
+    );
+  const preview = (request, choice = {}, ai = 'Claude', connection) => {
+    const draft = { ...input, ai, request };
+    const body = {
+      ...draft,
+      targetPaths: ['note.txt'],
+      action: 'providerPreview',
+      chatStage: choice.comparisonId ? 'generate' : 'compare',
+      ...choice,
+    };
+    body.previewId = post({ ...body, action: 'preview' }).previewId;
+    const result = connection
+      ? handle(
+          {
+            c,
+            url: new URL('http://localhost/api/ai-rules/instructions?chat'),
+            method: 'POST',
+            body,
+          },
+          undefined,
+          undefined,
+          undefined,
+          connection,
+        )
+      : post(body);
+    assert.doesNotMatch(
+      JSON.stringify(result),
+      /selectionRevision|snapshot|原本を送信しない|synthetic-chat-only/,
+    );
+    return { ...body, action: 'send', approved: true, confirmation: result.confirmation };
+  };
+  const switchBack = () => {
+    for (const id of ['PROJECT-b', 'PROJECT-a'])
+      updateProjects(c, (db) => {
+        db.activeProjectId = id;
+        db.selectionRevision++;
+      });
+  };
+  return { post, preview, c, file, calls, switchBack };
+}
+
+const available = existsSync(
+  new URL('../../app/services/consistency/chat-evidence.mjs', import.meta.url),
+);
+test('根拠収集がない構成はプレビュー前に停止する', { skip: available }, (t) => {
+  const { preview, calls } = prepare(t);
+  assert.throws(() => preview('短くする'), /未導入/);
+  assert.equal(calls.length, 0);
+});
+
+test(
+  '矛盾・曖昧・不足・旧世代・遅延応答は差分化できず、再照合後だけ生成できる',
+  { skip: !available },
+  async (t) => {
+    const { post, preview, c, calls, switchBack } = prepare(t);
+    for (const status of ['conflict', 'ambiguous', 'insufficient']) {
+      const compared = await post(preview(status), () => problem(status));
+      assert.equal(compared.comparison.status, status);
+      assert.throws(() =>
+        preview(status, { comparisonId: compared.comparisonId, candidateId: 'C1' }),
+      );
+    }
+    const stale = preview('旧確認');
+    switchBack();
+    assert.throws(() => post(stale));
+    const delayed = await post(preview('応答待ち'), () => {
+      switchBack();
+      return clear;
+    });
+    assert.equal(delayed.status, 'invalid');
+    const request = '表示を変更';
+    const first = await post(preview(request), () => clear);
+    const choice = { comparisonId: first.comparisonId, candidateId: 'C1' };
+    const staleChoice = preview(request, choice);
+    assert.throws(() => post({ ...staleChoice, candidateId: 'C2' }));
+    assert.throws(() => preview('別の依頼', choice));
+    switchBack();
+    assert.throws(() => post(staleChoice));
+    assert.throws(() => preview(request, choice));
+    const current = await post(preview(request), () => clear);
+    assert.doesNotMatch(JSON.stringify(current), /selectionRevision|snapshot|原本を送信しない/);
+    const generation = preview(request, { ...choice, comparisonId: current.comparisonId });
+    const result = await post(generation, () => answer(patch.patch, ['変更理由']));
+    assert.equal(result.status, 'success');
+    assert.equal(calls.length, 7);
+    assert.doesNotMatch(
+      JSON.stringify(calls),
+      /selectionRevision|snapshot|原本を送信しない|synthetic-chat-only/,
+    );
+    assert.doesNotMatch(JSON.stringify(calls.at(-1)), /別案の表現/);
+    const ids = { projectId: 'PROJECT-a', resultId: result.resultId };
+    const db = readProjects(c);
+    const match = assertChatCandidateCurrent(db, ids);
+    assert.equal(match.candidateId, 'C1');
+    assert.equal(match.snapshot.evidence[1].itemId, 'ITEM-a');
+    assert.equal(match.snapshot.evidence[1].checklistId, 'CHECKLIST-a');
+    const additional = '前案の文脈\n変更理由\n\n追加指示\n文言を修正';
+    assert.throws(() =>
+      preview(additional, { comparisonId: current.comparisonId, candidateId: 'C1' }),
+    );
+    const reconsidered = await post(preview(additional), () => clear);
+    const additionalAnswer = await post(
+      preview(additional, { comparisonId: reconsidered.comparisonId, candidateId: 'C1' }),
+      () => answer(patch.patch, ['追加対応']),
+    );
+    assert.equal(additionalAnswer.status, 'success');
+    for (const mutate of [
+      (p) => delete p.aiResults.at(-1).evidenceRequired,
+      (p) => (p.aiResults.at(-1).candidateId = 'C2'),
+      (p) => (p.aiResults.at(-1).chatBlocks[0].reason = '別の理由'),
+      (p) => (p.aiResults.at(-2).comparison.status = 'ambiguous'),
+      (p) => (p.documents[0].content = '改訂'),
+      (p) => (p.checklists[0].id = '同一項目の別表'),
+      (p) => delete p.aiResults.at(-2).snapshot.selectionRevision,
+    ]) {
+      const copy = structuredClone(db);
+      mutate(copy.projects[0]);
+      assert.throws(() => assertChatCandidateCurrent(copy, ids));
+    }
+    const p = structuredClone(db.projects[0]);
+    for (const field of [
+      'chatStage',
+      'comparisonId',
+      'candidateId',
+      'chatBlocks',
+      'seal',
+      'evidenceRequired',
+    ])
+      delete p.aiResults.at(-1)[field];
+    assert.throws(() => getAiResult(p, result.resultId));
+    switchBack();
+    assert.throws(() => assertChatCandidateCurrent(readProjects(c), ids));
+  },
+);
+
+test('模擬Codexの会話で2回の明示確認と選択案の応答を検証する', { skip: !available }, async (t) => {
+  const { preview, c } = prepare(t);
+  const options = { answer: clear };
+  const { client, calls } = mockCodex(options);
+  await client.settings('login');
+  await settle();
+  assert.equal((await client.settings()).state, 'ready');
+  const send = (body) =>
+    handle(
+      { c, method: 'POST', url: new URL('http://localhost/api/ai-rules/instructions?chat'), body },
+      undefined,
+      undefined,
+      undefined,
+      client,
+    );
+  const compare = preview('修正', {}, 'Codex', client);
+  assert.ok(!calls.some((c) => c.method === 'turn/start'));
+  const { comparisonId } = await send(compare);
+  const input = preview('修正', { comparisonId, candidateId: 'C1' }, 'Codex', client);
+  options.answer = answer(patch.patch, ['変更']);
+  assert.equal((await send(input)).status, 'success');
+  const turns = calls.filter((c) => c.method === 'turn/start');
+  assert.equal(turns.length, 2);
+  assert.doesNotMatch(
+    JSON.stringify(turns),
+    /selectionRevision|snapshot|原本を送信しない|別案の表現/,
+  );
+  await client.settings('logout');
+});
+
+test(
+  'Codexでも明示照合の範囲を確認し、根拠・対象ファイルの改訂で生成を拒否する',
+  { skip: !available },
+  async (t) => {
+    const { post, preview, c, file, calls } = prepare(t);
+    const fake = { ticket: () => 'mock', ready: true };
+    preview('照合のみ', {}, 'Codex', fake);
+    const { comparisonId } = await post(preview('編集'), () => clear);
+    const generate = () => preview('編集', { comparisonId, candidateId: 'C1' });
+    const confirmed = generate();
+    updateProjects(c, (db) => {
+      db.projects[0].documents[0].content = '別の仕様';
+    });
+    assert.throws(() => post(confirmed));
+    assert.throws(generate);
+    updateProjects(c, (db) => {
+      db.projects[0].documents[0].content = '見出しを短くする';
+    });
+    writeFileSync(file, 'changed');
+    assert.throws(() => post(confirmed));
+    assert.throws(generate);
+    assert.equal(calls.length, 1);
+  },
+);

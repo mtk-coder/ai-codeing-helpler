@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>実装チャット</title>
+    <link rel="stylesheet" href="/shared/nav.css" />
+    <link rel="stylesheet" href="/static/pages/implementation-chat/ui.css" />
+    <script type="module" src="/shared/nav.js"></script>
+    <script type="module" src="/static/pages/implementation-chat/ui.js"></script>
+  </head>
+  <body>
+    <header id="app-nav"></header>
+    <main>
+      <div class="bar">
+        <h1>実装チャット</h1>
+        <strong id="project"></strong><button id="reload">履歴・設定を更新</button>
+      </div>
+      <div class="bar">
+        <label>タスク<select disabled id="task"></select></label>
+        <label
+          >送信先<select id="ai">
+            <option>Codex</option>
+            <option>Claude</option>
+          </select></label
+        >
+        <span id="connection"></span>
+      </div>
+      <div class="bar" id="links">
+        <a href="/projects">案件管理</a><a href="/tasks">タスク管理</a>
+        <a href="/ai-settings">AI接続設定</a><a href="/ai-rules.html">規約・雛形</a>
+      </div>
+      <p role="status" id="status">案件を確認中…</p>
+      <div id="workspace" hidden>
+        <div class="layout">
+          <section>
+            <h2>会話履歴</h2>
+            <div id="history" tabindex="0" role="log" aria-label="会話履歴"></div>
+            <fieldset id="draft">
+              <legend id="mode">新しい依頼</legend>
+              <div id="follow" hidden>
+                <label>前案から送る文脈（編集可）<textarea id="context" rows="3"></textarea></label>
+                <button id="cancel">追加指示を解除</button>
+              </div>
+              <label
+                >依頼文<textarea
+                  id="request"
+                  rows="5"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="例　保存前に空欄を検査してください"
+                ></textarea>
+              </label>
+              <small
+                >Enter で改行 · Ctrl / ⌘ + Enter
+                で確認。シェル実行はしません。秘密情報を入力しないでください。</small
+              >
+              <p id="missing"></p>
+              <button class="primary" id="preview">意味照合の送信内容を確認</button>
+            </fieldset>
+          </section>
+          <aside>
+            <h2>対象と規約</h2>
+            <fieldset id="scope">
+              <label
+                >追跡ファイル（相対パスを1行ずつ）<textarea
+                  rows="3"
+                  id="files"
+                  placeholder="src/main.js"
+                ></textarea>
+              </label>
+              <small>再分析すると以前の提案を承認できなくなります。</small>
+              <button id="analyze">影響を分析して保存</button>
+              <p id="impact"></p>
+              <b>送信・変更を許可するファイル</b>
+              <div id="targets"></div>
+              <label
+                >変更行数の上限（追加＋削除）<input type="number" id="limit" min="1" value="100"
+              /></label>
+              <label>雛形<select id="template"></select></label>
+              <b>規約</b> <small id="source"></small>
+              <div id="rules"></div>
+            </fieldset>
+          </aside>
+        </div>
+        <section id="comparison" tabindex="-1" hidden></section>
+        <section id="confirmation" hidden>
+          <h2 id="stage">外部送信の確認</h2>
+          <p id="references"></p>
+          <p id="destination"></p>
+          <p>
+            以下が送信全文です。選択したファイルの全文を含みます。履歴や前案の差分は自動添付しません。権限・機密・料金や利用枠を確認してください。
+          </p>
+          <pre id="payload" tabindex="0"></pre>
+          <button id="send" class="primary"></button> <button id="back">編集に戻る</button>
+        </section>
+        <section id="approval"></section>
+      </div>
+    </main>
+  </body>
+</html>
