@@ -1,0 +1,84 @@
+main {
+  overflow-wrap: anywhere;
+}
+main a,
+summary,
+#code {
+  color: var(--accent);
+}
+summary {
+  cursor: pointer;
+  margin-top: 12px;
+}
+.actions {
+  align-items: center;
+}
+#code {
+  font: bold 1.4rem monospace;
+  letter-spacing: 0.1em;
+}
+#account,
+#query {
+  flex: 1 1 220px;
+}
+#query {
+  font: inherit;
+  min-width: 0;
+  background: var(--surface);
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px;
+}
+#results {
+  margin-top: 14px;
+}
+#results > button {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+  background: transparent;
+  text-align: left;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+#results > button:hover,
+#results > button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--accent);
+}
+small,
+header p,
+#notice {
+  color: var(--muted);
+  font-weight: 400;
+}
+#results .actions {
+  margin-top: 16px;
+  justify-content: center;
+}
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 18px;
+}
+.columns section {
+  margin: 0;
+}
+ul {
+  padding-left: 1.3em;
+  max-height: 25rem;
+  overflow: auto;
+}
+li {
+  margin: 0.4rem 0;
+}
+#detail h2 {
+  font-size: 1.25rem;
+}
+#detail .actions {
+  margin-top: 12px;
+}
