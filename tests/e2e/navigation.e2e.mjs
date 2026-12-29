@@ -138,7 +138,19 @@ test('共通ナビで切替・再読込・画面遷移を行い、認証情報�
   assert.equal(new URL(page.url()).pathname, '/knowledge');
   assert.ok(new URL(page.url()).hash === url.hash);
   assert.equal(exposed, false);
-  await page.route('**/api/projects', (route) => route.abort(), { times: 1 });
+  // 遷移元のナレッジ画面も作業対象を再照合するため、新しい文書内だけで遮断する。
+  const outage = await page.addInitScript(() => {
+    if (globalThis.location.pathname !== '/projects') return;
+    const fetch = globalThis.fetch;
+    let pending = true;
+    globalThis.fetch = (path, options) => {
+      if (pending && path === '/api/projects' && (options?.method ?? 'GET') === 'GET') {
+        pending = false;
+        return fetch(path, { ...options, signal: globalThis.AbortSignal.abort() });
+      }
+      return fetch(path, options);
+    };
+  });
   await page.goto(url.origin + '/projects' + url.hash);
   await page.locator('#retry').waitFor();
   assert.deepEqual(await states(), [
@@ -146,8 +158,12 @@ test('共通ナビで切替・再読込・画面遷移を行い、認証情報�
     ['error', ''],
   ]);
   assert.ok(await page.locator('.columns').evaluate((el) => el.inert));
+  await outage.dispose();
   await page.locator('#retry').click();
   await page.locator('#list button[aria-current=true]').waitFor();
+  assert.equal(await page.locator('.columns').evaluate((el) => el.inert), false);
+  assert.equal(await nav.getAttribute('data-project-state'), 'ready');
+  assert.equal(exposed, false);
 });
 
 test('応答喪失・別タブ切替・復帰・古い取得応答から旧対象を保護する', async (t) => {
