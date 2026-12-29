@@ -88,8 +88,17 @@ test('日本語の添付、原本の再取得、確認後の下書きと保存�
   await take(true);
   assert.equal(await content.inputValue(), '確認事項\t\t[数式]');
   page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('#remove').click();
+  await page.locator('#error').filter({ hasText: '必要な原本を取得' }).waitFor();
+  assert.equal(await page.locator('#list button').count(), 1);
+  page.once('dialog', (dialog) => dialog.accept());
   await click('削除');
   await area.locator('fieldset:enabled').waitFor();
   assert.equal(await area.getByText(/観点表.xlsx/).count(), 0);
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('#remove').click();
+  await page.getByText('資料を削除しました。', { exact: true }).waitFor();
+  await page.locator('#recovery summary').click();
+  await page.locator('#orphan-files').getByText('該当する原本はありません。').waitFor();
   assert.equal(external, false);
 });

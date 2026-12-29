@@ -1,40 +1,19 @@
-import { randomUUID, createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import {
-  mkdirSync,
-  lstatSync,
-  readFileSync,
-  readdirSync,
-  writeFileSync,
-  unlinkSync,
-} from 'node:fs';
+  max,
+  requireValid,
+  directory,
+  regular,
+  validName,
+  attachmentIndex,
+  ownerKeys,
+} from '../storage/attachments.mjs';
 import { locked } from '../storage/state.mjs';
 import { readProjects } from '../storage/projects.mjs';
 let parsing = false;
 
-const max = 16 * 1024 * 1024;
-function requireValid(value, message = '添付情報が不正です。') {
-  if (!value) throw new Error(message);
-}
-function directory(path) {
-  try {
-    mkdirSync(path, { mode: 0o700 });
-  } catch (e) {
-    if (e.code !== 'EEXIST') throw e;
-  }
-  requireValid(lstatSync(path).isDirectory(), '添付保存先を確認してください。');
-  return path;
-}
-function regular(path, limit) {
-  const stat = lstatSync(path);
-  requireValid(stat.isFile() && stat.nlink === 1 && stat.size <= limit);
-  return stat;
-}
-function validName(name) {
-  return (
-    name && name.length <= 200 && !/[\p{Cc}<>:"/\\|?*]/u.test(name) && /\.(md|xlsx)$/i.test(name)
-  );
-}
 async function preview(name, bytes) {
   if (/\.md$/i.test(name)) {
     try {
@@ -74,6 +53,8 @@ export async function attachments(c, url, bytes) {
   );
   requireValid(ownerId === null || ownerId.length > 0);
   const upload = action === 'upload';
+  const orphan = q.get('orphan') === '1';
+  if (orphan) requireValid(ownerId === null && ['list', 'download', 'delete'].includes(action));
   requireValid(
     bytes ? upload || action === 'delete' : ['list', 'preview', 'download'].includes(action),
   );
@@ -91,42 +72,16 @@ export async function attachments(c, url, bytes) {
       project && db.activeProjectId === projectId,
       '作業中のプロジェクトを再確認してください。',
     );
-    const owners =
-      kind === 'spec'
-        ? project.documents
-        : kind === 'inspection'
-          ? project.checklists
-          : project.aiRules?.rules;
-    if (ownerId)
-      requireValid(
-        owners?.some((o) => o.id === ownerId && (kind !== 'spec' || o.type === 'SPEC')),
-        '添付対象が見つかりません。',
-      );
+    const keys = ownerKeys(project);
+    if (ownerId) requireValid(keys.has(kind + ':' + ownerId), '添付対象が見つかりません。');
+    return keys;
   }
   directory(c.dir);
   verify();
   if (upload) await preview(name, bytes);
   const result = locked(c, () => {
-    verify();
-    const root = directory(join(c.dir, 'attachments'));
-    const dir = directory(
-      join(root, createHash('sha256').update(JSON.stringify(projectId)).digest('hex')),
-    );
-    const files = readdirSync(dir).filter((n) => /^[0-9a-f-]{36}\.json$/.test(n));
-    const items = files.map((file) => {
-      const path = join(dir, file);
-      regular(path, 8192);
-      const item = JSON.parse(readFileSync(path, 'utf8'));
-      requireValid(
-        item.id + '.json' === file &&
-          item.projectId === projectId &&
-          validName(item.name) &&
-          Number.isInteger(item.size) &&
-          item.size > 0 &&
-          item.size <= max,
-      );
-      return item;
-    });
+    const keys = verify();
+    const { dir, items } = attachmentIndex(c, projectId);
     if (upload) {
       requireValid(
         items.length < 100 && items.reduce((n, i) => n + i.size, bytes.length) <= 256 * 1024 * 1024,
@@ -143,7 +98,11 @@ export async function attachments(c, url, bytes) {
       }
       return item;
     }
-    const selected = items.filter((item) => item.kind === kind && item.ownerId === ownerId);
+    const selected = items.filter(
+      (item) =>
+        item.kind === kind &&
+        (orphan ? item.ownerId && !keys.has(kind + ':' + item.ownerId) : item.ownerId === ownerId),
+    );
     if (action === 'list') return selected;
     const item = selected.find((i) => i.id === id);
     requireValid(item, '添付が見つかりません。');

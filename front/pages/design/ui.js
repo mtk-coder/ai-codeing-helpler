@@ -158,7 +158,18 @@ function showPlan(plan) {
   );
 }
 
-let dispose;
+let dispose, recovery;
+function manageOrphans() {
+  recovery?.();
+  if (!$('recovery').open || !matchesNav()) return;
+  recovery = mountAttachments($('orphan-files'), {
+    projectId: target,
+    kind: $('recovery-kind').value,
+    orphan: true,
+  });
+}
+$('recovery').ontoggle = manageOrphans;
+$('recovery-kind').onchange = manageOrphans;
 function bindAttachments() {
   dispose?.();
   $('preview').hidden = planning;
@@ -275,6 +286,7 @@ let loaded = false;
 function stop(message) {
   if (stopped) return;
   stopped = true;
+  recovery?.();
   dispose?.();
   $('project').textContent = '';
   $('workspace').hidden = true;

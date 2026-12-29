@@ -27,9 +27,13 @@ function tsv(rows) {
     )
     .join('\n');
 }
-export function mountAttachments(container, { projectId, kind, ownerId, onImport }) {
+export function mountAttachments(
+  container,
+  { projectId, kind, ownerId, onImport, orphan = false },
+) {
   const token = location.hash.slice(1);
   const query = { projectId, kind };
+  if (orphan) query.orphan = '1';
   if (ownerId != null) query.ownerId = ownerId;
   const controller = new AbortController();
   const { signal } = controller;
@@ -61,6 +65,7 @@ export function mountAttachments(container, { projectId, kind, ownerId, onImport
     list,
     view,
   );
+  if (orphan) region.replaceChildren(node('legend', '削除済み対象の原本'), status, list);
   container.replaceChildren(region);
   let busy = false;
   async function run(fn) {
@@ -144,13 +149,18 @@ export function mountAttachments(container, { projectId, kind, ownerId, onImport
     const items = await request();
     view.replaceChildren();
     list.replaceChildren();
+    if (orphan && !items.length) list.textContent = '該当する原本はありません。';
     for (const item of items) {
       const { id, name, size } = item;
       const row = node('div', name + '（' + size + ' バイト）');
+      if (orphan) row.prepend(node('p', '旧対象 ID　' + item.ownerId));
+      else
+        row.append(
+          button('プレビュー', () =>
+            run(async () => show(item, await request({ action: 'preview', id }))),
+          ),
+        );
       row.append(
-        button('プレビュー', () =>
-          run(async () => show(item, await request({ action: 'preview', id }))),
-        ),
         button('原本を取得', () =>
           run(async () => {
             const blob = await request({ action: 'download', id });
@@ -169,6 +179,7 @@ export function mountAttachments(container, { projectId, kind, ownerId, onImport
           }),
         ),
       );
+
       list.append(row);
     }
   }

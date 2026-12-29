@@ -17,7 +17,7 @@ function fixture(t) {
       id,
       records: [],
       links: [],
-      documents: [{ id: 'spec', type: 'SPEC' }],
+      documents: [{ id: 'spec', type: 'SPEC', sourceIds: [] }],
       checklists: [{ id: 'inspection' }],
       aiRules: { rules: [{ id: 'rule' }] },
     }));
@@ -92,4 +92,59 @@ test('相対パスと保存先ジャンクションを拒否', async (t) => {
   symlinkSync(aux, join(c.dir, 'attachments'), 'junction');
   await assert.rejects(send('テスト.md'), /保存先/);
   assert.deepEqual(readdirSync(aux), []);
+});
+
+test('複数原本がある間は各対象の削除を拒否し、原本を明示削除した後だけ許可する', async (t) => {
+  const { repo, c } = fixture(t);
+  const { url, request } = await launch(t, repo);
+  const post = async (route, data) =>
+    request('/api/' + route, {
+      method: 'POST',
+      headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectId: 'a', ...data }),
+    });
+  const send = (params, body) =>
+    request(
+      path(params),
+      body === undefined
+        ? {}
+        : {
+            method: 'POST',
+            body,
+            headers: { Origin: url.origin, 'Content-Type': 'application/octet-stream' },
+          },
+    );
+  for (const [kind, route, fields] of [
+    ['spec', 'design', { type: 'SPEC', content: '本文' }],
+    ['inspection', 'inspection', { purpose: 'test', items: [{ text: '確認' }] }],
+    ['rule', 'ai-rules', { kind: 'RULE', text: '規約' }],
+  ]) {
+    const created = await post(route, { action: 'create', title: '試験', ...fields });
+    assert.equal(created.status, 200);
+    const { id } = await created.json();
+    const scope = { kind, ownerId: id };
+    const originals = [];
+    for (const name of ['一.md', '二.md']) {
+      const response = await send({ ...scope, ...upload, name }, name);
+      assert.equal(response.status, 200);
+      originals.push(await response.json());
+    }
+    const remove = () => post(route, { action: 'delete', id, checklistId: id, kind: 'RULE' });
+    const before = readProjects(c);
+    while (originals.length) {
+      const refused = await remove();
+      const first = originals[0];
+      const get = { ...scope, action: 'download', id: first.id };
+      const download = await send(get);
+      assert.equal(refused.status, 409);
+      assert.match((await refused.json()).error, /原本を取得/);
+      assert.deepEqual(readProjects(c), before);
+      assert.deepEqual(new Set(await (await send(scope)).json()), new Set(originals));
+      assert.equal(await download.text(), first.name);
+      assert.equal((await send({ ...get, action: 'delete' }, '')).status, 200);
+      originals.shift();
+      assert.deepEqual(new Set(await (await send(scope)).json()), new Set(originals));
+    }
+    assert.equal((await remove()).status, 200);
+  }
 });
