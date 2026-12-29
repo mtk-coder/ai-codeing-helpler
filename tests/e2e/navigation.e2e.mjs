@@ -1,4 +1,4 @@
-import { browserTest as test } from '../helpers/browser-test.mjs';
+﻿import { browserTest as test } from '../helpers/browser-test.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { setup, launch } from '../helpers/review.mjs';
@@ -271,4 +271,47 @@ test('応答喪失・別タブ切替・復帰・古い取得応答から旧対�
     data.projects.map((p) => p.name),
     ['甲', '乙'],
   );
+});
+
+test('実装チャットは導入時だけ表示し、認証用フラグメントと現在地を保つ', async (t) => {
+  const { repo } = setup(t);
+  const { url } = await launch(t, repo);
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
+  page.setDefaultTimeout(12000);
+  const path = '/implementation-chat';
+  const nav = page.locator('#app-nav');
+  let installed = false;
+  let exposed = false;
+  page.on('request', (req) => {
+    const target = new URL(req.url());
+    if (
+      target.origin !== url.origin ||
+      target.search.includes(url.hash.slice(1)) ||
+      target.pathname.includes(url.hash.slice(1))
+    )
+      exposed = true;
+  });
+  await page.route('**/api/pages', (route) =>
+    route.fulfill({ json: installed ? ['/projects', path] : ['/projects'] }),
+  );
+  await page.route('**' + path, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<meta charset="utf-8"><link rel="stylesheet" href="/shared/nav.css"><div id="app-nav"></div><script type="module" src="/shared/nav.js"></script>',
+    }),
+  );
+  await page.goto(url.origin + '/projects' + url.hash);
+  const chat = nav.getByRole('link', { name: '実装チャット' });
+  await nav.locator('nav a:only-child').waitFor();
+  assert.equal(await chat.count(), 0);
+  installed = true;
+  await page.reload();
+  await chat.click();
+  await nav.locator('[aria-current=page]').filter({ hasText: '実装チャット' }).waitFor();
+  assert.ok(new URL(page.url()).hash === url.hash);
+  assert.equal(new URL(page.url()).pathname, path);
+  assert.ok(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  assert.ok(!exposed);
 });

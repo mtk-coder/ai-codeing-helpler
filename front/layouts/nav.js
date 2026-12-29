@@ -22,12 +22,20 @@ if (root) {
   status.id = 'app-project-status';
   status.setAttribute('role', 'status');
   status.textContent = '読み込み中…';
-  root.replaceChildren(label, status, nav);
+  const guide = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = '初回ガイド';
+  guide.append(
+    summary,
+    'プロジェクト管理で名前とフォルダを登録し、仕様書・観点表・規約を設定します。設計で実装計画を作り、タスクを選んで実装・レビューへ進みます。切替前に入力内容を保存してください。',
+  );
+  root.replaceChildren(label, status, guide, nav);
 
   const links = [
     ['/projects', 'プロジェクト管理'],
     ['/design', '設計'],
     ['/tasks', 'タスク'],
+    ['/implementation-chat', '実装チャット'],
     ['/', '実装・変更レビュー'],
     ['/inspection', '観点表'],
     ['/security', 'セキュリティ'],
@@ -38,6 +46,8 @@ if (root) {
     ['/knowledge', 'ナレッジ'],
   ];
   function renderLinks(paths) {
+    const next = document.getElementById('next');
+    next?.replaceChildren();
     nav.replaceChildren();
     for (const [path, text] of links) {
       if (!paths.includes(path)) continue;
@@ -46,6 +56,8 @@ if (root) {
       link.textContent = text;
       if (path === location.pathname) link.setAttribute('aria-current', 'page');
       nav.append(link);
+      if (['/design', '/tasks', '/inspection', '/ai-rules.html'].includes(path))
+        next?.append(link.cloneNode(true));
     }
   }
   renderLinks(['/projects', '/']);
@@ -83,6 +95,7 @@ if (root) {
         return;
       }
 
+      if (!snapshot) guide.open = !data.activeProjectId;
       showProjects(data);
 
       if (recovering) {

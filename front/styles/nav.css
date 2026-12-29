@@ -57,3 +57,11 @@
   outline: 2px solid #aae7d4;
   outline-offset: 2px;
 }
+
+#app-nav summary {
+  cursor: pointer;
+  color: #aae7d4;
+}
+#app-nav details[open] {
+  width: 100%;
+}
