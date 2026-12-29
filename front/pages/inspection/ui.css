@@ -82,3 +82,21 @@
 #history h3 {
   white-space: pre-wrap;
 }
+
+#inspection .item details {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+#inspection pre,
+#inspection table {
+  display: block;
+  overflow: auto;
+}
+#assignment {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 1rem;
+}
+#step,
+#inspection .filters {
+  margin-top: 1rem;
+}

@@ -44,6 +44,8 @@ test('用途ごとに表を絞り、該当箇所と理由を送信し再確認�
     if (!options.body) return delayed?.promise ?? Response.json(data);
     const body = JSON.parse(options.body);
     posts.push(body);
+    if (body.changes?.[0]?.text?.length > 10000)
+      return Response.json({ error: '容量超過' }, { status: 413 });
     if (body.action === 'select')
       data.inspections.push({
         ...table,
@@ -91,7 +93,7 @@ test('用途ごとに表を絞り、該当箇所と理由を送信し再確認�
     reason: '空欄',
   });
   assert.equal(document.querySelector('#history select').value, 'fail');
-  assert.match(document.querySelector('summary').textContent, /未確認 0.*不適合 1/);
+  assert.match(document.querySelector('#history summary').textContent, /未確認 0.*不適合 1/);
   assert.equal(document.querySelector('img'), null);
   el('title').value = '改名';
   el('editor').requestSubmit();
@@ -106,20 +108,30 @@ test('用途ごとに表を絞り、該当箇所と理由を送信し再確認�
   assert.deepEqual(posts[3].changes, []);
   assert.equal(posts[3].items, undefined);
   assert.ok(Buffer.byteLength(JSON.stringify(posts[3])) < 4096);
-  const title = '表'.repeat(1350);
-  el('title').value = title;
+  const area = document.querySelector('#items textarea');
+  const base = Buffer.byteLength(
+    JSON.stringify({ ...posts[3], changes: [{ id: area.dataset.id, text: '日本語\n' }] }),
+  );
+  const exact = '日本語\n' + 'x'.repeat(16777216 - base);
+  area.value = exact + '1';
   el('editor').requestSubmit();
   await tick();
   assert.equal(posts.length, 4);
-  const size = Buffer.byteLength(JSON.stringify({ ...posts[3], title }));
-  assert.ok(size > 4096);
-  assert.ok(el('message').textContent.includes(String(size)));
+  assert.match(el('message').textContent, /16777217/);
+  assert.equal(area.value, exact + '1');
+  area.value = exact;
+  el('editor').requestSubmit();
+  await tick();
+  assert.equal(Buffer.byteLength(JSON.stringify(posts[4])), 16777216);
+  assert.match(el('message').textContent, /下書き/);
+  assert.equal(area.value, exact);
+  area.value = '項目0';
   // 表更新後の一覧応答が遅れても切替前の操作を戻さない。
   delayed = Promise.withResolvers();
   el('title').value = '保存済み';
   el('editor').requestSubmit();
   await tick();
-  assert.equal(posts.length, 5);
+  assert.equal(posts.length, 6);
   let resync = 0;
   document.addEventListener('ach:project-resync', () => {
     resync++;

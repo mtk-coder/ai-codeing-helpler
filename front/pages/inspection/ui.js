@@ -14,6 +14,101 @@ function option(value, label) {
 const purpose = byId('purpose'),
   table = byId('table'),
   target = byId('target');
+const task = byId('task');
+const query = new URLSearchParams(location.search);
+if (Array.from(purpose.options).some((o) => o.value === query.get('purpose')))
+  purpose.value = query.get('purpose');
+let selectedTask = '';
+const moduleUrl = '/shared/attachments.js';
+const shared = import(moduleUrl).catch(() => null);
+let unmount;
+let mountVersion = 0;
+async function attachments() {
+  const version = ++mountVersion;
+  unmount?.();
+  unmount = undefined;
+  const container = byId('attachments');
+  container.replaceChildren();
+  const tools = await shared;
+  if (stopped || version !== mountVersion) return;
+  if (!tools) {
+    container.textContent =
+      '添付とMarkdownプレビューは現在利用できません。本文は直接入力できます。';
+    return;
+  }
+  unmount = tools.mountAttachments(container, {
+    projectId: data.projectId,
+    kind: 'inspection',
+    ownerId: table.value || undefined,
+    onImport({ text }) {
+      if (
+        stopped ||
+        version !== mountVersion ||
+        workspace.hidden ||
+        workspace.inert ||
+        !text.trim()
+      )
+        return;
+      const blank = Array.from(byId('items').querySelectorAll('textarea')).find(
+        (input) => !input.value && !input.dataset.id,
+      );
+      const input = blank ?? addRow();
+      input.value = text;
+      edited = true;
+      input.focus();
+      message.textContent = '下書きに追加しました。内容を確認して表を保存してください。';
+    },
+  });
+}
+function assignment() {
+  const setting = data.taskSettings?.find((s) => s.taskId === task.value);
+  byId('assignment').hidden = !setting;
+  if (!setting) return;
+  const link = data.taskChecklists.find(
+    (x) => x.taskId === task.value && x.purpose === purpose.value,
+  );
+  const source = { manual: '手動', auto: '自動', missing: '未設定' }[link.source];
+  byId('resolution').textContent = source + ' · ' + (link.title ?? '表なし') + '　' + link.reason;
+  byId('assign').disabled = byId('assignStep').disabled = !table.value;
+  byId('reset').disabled = setting.manual?.[purpose.value] === undefined;
+  byId('step').hidden = !setting.stepId;
+  const stepId = setting.stepDefaults?.[purpose.value];
+  byId('stepName').textContent =
+    '工程「' +
+    setting.stepTitle +
+    '」の既定 · ' +
+    (data.checklists.find((t) => t.id === stepId)?.title ?? (stepId ? '利用不可' : '未設定'));
+  byId('resetStep').disabled = stepId === undefined;
+}
+function assign(reset, step) {
+  const setting = data.taskSettings.find((s) => s.taskId === task.value);
+  submit({
+    action: 'assign',
+    taskId: task.value,
+    purpose: purpose.value,
+    checklistId: reset ? null : table.value,
+    stepId: step ? setting.stepId : undefined,
+  });
+}
+byId('assign').onclick = () => assign(false, false);
+byId('reset').onclick = () => assign(true, false);
+byId('assignStep').onclick = () => assign(false, true);
+byId('resetStep').onclick = () => assign(true, true);
+byId('new').onclick = () => {
+  if (!discard(true, false)) return;
+  table.value = '';
+  edit();
+  byId('title').focus();
+};
+task.onchange = () => {
+  if (!discard(true, true)) {
+    task.value = selectedTask;
+    return;
+  }
+  selectedTask = task.value;
+  if (task.value) target.value = task.value;
+  render();
+};
 const endpoint = '/api/inspection';
 let data;
 let selectedPurpose;
@@ -61,11 +156,25 @@ function addRow(item = {}) {
     row.remove();
     (next?.querySelector('textarea') ?? byId('add')).focus();
   };
-  row.append(label, remove);
+  const preview = element('details');
+  const body = element('div');
+  preview.append(element('summary', 'プレビュー'), body);
+  preview.ontoggle = async () => {
+    if (!preview.open) return;
+    const tools = await shared;
+    if (tools) tools.renderMarkdown(body, input.value);
+    else body.textContent = input.value;
+  };
+  input.oninput = () => {
+    preview.open = false;
+  };
+  row.append(label, remove, preview);
   byId('items').append(row);
   return input;
 }
 function edit() {
+  assignment();
+  attachments();
   selectedTable = table.value;
   edited = false;
   const selected = data.checklists.find((x) => x.id === table.value);
@@ -95,7 +204,11 @@ function resultForm(run, item, progress) {
   const status = element('select');
   status.append(option('', '未確認'), option('pass', '適合'), option('fail', '不適合'));
   status.value = item.status === 'pending' ? '' : item.status;
-  form.append(element('h3', item.text));
+  const heading = element('h3', item.text);
+  form.append(heading);
+  shared.then((tools) => {
+    if (tools && heading.isConnected) tools.renderMarkdown(heading, item.text);
+  });
   function field(title, control, value) {
     const label = element('label', title + ' ');
     if (value !== undefined) control.value = value;
@@ -152,7 +265,12 @@ function render(id) {
     option('', '新規作成'),
     ...tables.map((x) => option(x.id, x.title + ' · ' + x.items.length + '項目 · ' + x.id)),
   );
-  table.value = tables.find((x) => x.id === id)?.id ?? tables[0]?.id ?? '';
+  const resolved = data.taskChecklists?.find(
+    (x) => x.taskId === task.value && x.purpose === purpose.value,
+  );
+  table.value =
+    tables.find((x) => x.id === id)?.id ??
+    (resolved ? (resolved.checklistId ?? '') : (tables[0]?.id ?? ''));
   edit();
   const history = byId('history');
   history.replaceChildren();
@@ -199,15 +317,23 @@ function render(id) {
 async function load(id) {
   const next = await api(endpoint);
   if (!(await verifyProject(next.projectId)) || stopped) return;
+  const wanted = data ? selectedTask : query.get('taskId');
   data = next;
+  task.replaceChildren(
+    option('', '表のみ管理'),
+    ...(data.taskSettings ?? []).map((s) => option(s.taskId, s.title + ' · ' + s.taskId)),
+  );
+  if (wanted) task.value = wanted;
+  selectedTask = task.value;
   byId('project').textContent = data.name;
-  const previous = target.value;
+  const previous = target.value || selectedTask;
   target.replaceChildren(...data.targets.map((x) => option(x.id, x.title + ' · ' + x.id)));
   if (data.targets.some((x) => x.id === previous)) target.value = previous;
   if (!data.targets.length) target.append(option('', '対象が登録されていません'));
   render(id);
   workspace.hidden = false;
-  message.textContent = '';
+  message.textContent =
+    wanted && !selectedTask ? '指定されたタスクが見つかりません。タスクを選び直してください。' : '';
 }
 const nav = byId('app-nav');
 let stopped = false;
@@ -290,6 +416,7 @@ function showError(error) {
 function stop(error) {
   if (stopped) return;
   stopped = true;
+  unmount?.();
   workspace.inert = true;
   pending.clear();
   workspace.hidden = true;
@@ -314,9 +441,12 @@ async function submit(input, afterSave) {
   try {
     const body = JSON.stringify({ ...input, projectId: data.projectId });
     const bytes = new TextEncoder().encode(body).byteLength;
-    if (bytes > 4096)
+    const limit = ['create', 'update'].includes(input.action) ? 16 * 1024 * 1024 : 4096;
+    if (bytes > limit)
       throw new Error(
-        '送信内容が上限の4096バイトを超えています（' +
+        '送信内容が上限の' +
+          limit +
+          'バイトを超えています（' +
           bytes +
           'バイト）。入力を短くするか、変更を分けて保存してください。',
       );
@@ -337,7 +467,10 @@ async function submit(input, afterSave) {
         run.items.find((x) => x.id === input.itemId),
         input,
       );
-    } else await load(input.action === 'create' ? result.id : table.value);
+    } else
+      await load(
+        input.action === 'create' ? result.id : input.action === 'assign' ? undefined : table.value,
+      );
     if (stopped) return;
     if (input.action !== 'record') message.textContent = '保存しました。';
   } catch (error) {
@@ -353,7 +486,11 @@ async function submit(input, afterSave) {
       message.focus();
       return;
     }
-    showError(error);
+    showError(
+      error.status === 413
+        ? new Error('サーバーの容量上限を超えました。下書きを保持しています。')
+        : error,
+    );
   }
   saving = false;
   workspace.inert = checking > 0;

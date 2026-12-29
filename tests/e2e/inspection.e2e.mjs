@@ -211,3 +211,40 @@ test(
     assert.equal(db.projects[0].inspections, undefined);
   },
 );
+
+test('タスクの設定リンクから手動指定を保持し、解除して未設定から作成へ進む', async (t) => {
+  const { page, c, url } = await fixture(t);
+  updateProjects(c, (db) => {
+    const project = db.projects[1];
+    project.tasks = [{ id: 'TASK-A', title: '保存', planId: 'P', stepId: 'S' }];
+    project.plans = [{ id: 'P', steps: [{ id: 'S', title: '確認' }] }];
+  });
+  // 共通配信の導入前はサーバーへのページ要求だけクエリを外す。
+  if (!existsSync(new URL('../../front/shared/attachments.js', import.meta.url)))
+    await page.route('**/inspection?taskId=*', (route) =>
+      route.continue({ url: url.origin + '/inspection' }),
+    );
+  await page.goto(url.origin + '/inspection?taskId=TASK-A&purpose=test' + url.hash);
+  const el = (id) => page.locator('#' + id);
+  await el('resolution').filter({ hasText: '未設定' }).waitFor();
+  await el('new').click();
+  assert.equal(await el('title').evaluate((n) => n === n.ownerDocument.activeElement), true);
+  await el('purpose').selectOption('implementation');
+  await el('resolution').filter({ hasText: '自動' }).waitFor();
+  await el('assign').click();
+  await el('resolution').filter({ hasText: '手動' }).waitFor();
+  updateProjects(c, (db) => {
+    db.projects[1].defaults = { checklistIds: { implementation: null } };
+  });
+  await page.reload();
+  await el('resolution').waitFor();
+  await el('purpose').selectOption('implementation');
+  await el('resolution').filter({ hasText: '手動' }).waitFor();
+  await el('reset').click();
+  await el('resolution').filter({ hasText: '未設定' }).waitFor();
+  assert.equal(await el('table').inputValue(), '');
+  await el('table').selectOption('CHECKLIST-A');
+  await el('stepName').click();
+  await el('assignStep').click();
+  await el('resolution').filter({ hasText: '工程' }).waitFor();
+});
