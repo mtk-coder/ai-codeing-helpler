@@ -1,3 +1,4 @@
+import { ownerKeys, protectOriginals } from './attachments.mjs';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { parseJSON } from '../core/json.mjs';
@@ -69,6 +70,7 @@ export function updateProjects(c, fn) {
   return locked(c, () => {
     const db = readProjects(c);
     const before = violations(db);
+    const owners = new Map(db.projects.map((p) => [p.id, ownerKeys(p)]));
     const result = fn(db);
     if (typeof result?.then === 'function')
       throw new Error('更新処理は同期関数で指定してください。');
@@ -78,6 +80,7 @@ export function updateProjects(c, fn) {
       if (count > (before.get(key) ?? 0))
         throw new Error('同じプロジェクトの仕様IDを指定してください。');
     }
+    protectOriginals(c, db, owners);
     save({ ...c, file: join(c.dir, 'projects.json') }, db);
     return result;
   });

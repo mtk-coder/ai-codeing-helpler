@@ -2,15 +2,6 @@ import { createRequire } from 'node:module';
 import { createPlan, editDocument } from '../services/design/catalog.mjs';
 
 const require = createRequire(import.meta.url);
-const MAX_UPDATE_BYTES = 4224;
-
-// 更新時に必要なIDと編集可能な項目を含め、共通登録簿の保存前に確認する。
-function checkUpdateSize(projectId, { id, title, content, sourceIds }) {
-  const update = { projectId, action: 'update', id, title, content, sourceIds };
-  if (Buffer.byteLength(JSON.stringify(update)) > MAX_UPDATE_BYTES)
-    throw new Error('資料の更新用JSONが4224バイトを超えます。');
-}
-
 function select(db, projectId) {
   const project = db.projects.find((p) => p.id === projectId);
   if (!project) throw new Error('プロジェクトが見つかりません。');
@@ -43,8 +34,6 @@ export function handle({ c, method, url, body }, dependencies = {}) {
       throw new Error('作業中のプロジェクトが変わりました。再読み込みしてください。');
     const project = select(db, body?.projectId);
     if (body.action === 'plan') return createPlan(project, body, trace);
-    const result = editDocument(project, body, trace);
-    if (body.action === 'create') checkUpdateSize(project.id, result);
-    return result;
+    return editDocument(project, body, trace);
   });
 }

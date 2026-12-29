@@ -185,7 +185,7 @@ test('関連資料なしでもコードを比較でき、エラー本文を表�
   fill('.content', '拒否');
   state.error = 413;
   await click('#compare');
-  assert.match(find('#feedback').textContent, /4096/);
+  assert.match(find('#feedback').textContent, /16 MiB/);
   assert.doesNotMatch(globalThis.document.body.textContent, /test-secret/);
   state.error = 0;
   await click('#compare');

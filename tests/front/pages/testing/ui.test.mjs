@@ -141,9 +141,9 @@ test('設計からの取り込み、JSONとUTF-8上限、実測値の二重送�
   record.elements.actual.value = '{';
   await submit(record);
   assert.match(record.textContent, /JSON で入力/);
-  record.elements.actual.value = JSON.stringify('あ'.repeat(1500));
+  record.elements.actual.value = JSON.stringify('あ'.repeat(5600000));
   await submit(record);
-  assert.match(record.textContent, /4096/);
+  assert.match(record.textContent, /16 MiB/);
   record.elements.actual.value = 'false';
   await Promise.all([submit(record), submit(record)]);
   assert.equal(posts.length, 2);

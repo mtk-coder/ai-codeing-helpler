@@ -23,6 +23,8 @@ async function page(t, { documents = [], active = 'a', post, navState = 'ready',
   globalThis.location = dom.window.location;
   const hooks = registerHooks({
     resolve(spec, context, next) {
+      if (spec === '/shared/attachments.js')
+        return next(new URL('shared/attachments.js', root).href, context);
       if (spec.startsWith('/static/')) return next(new URL(spec.slice(8), root).href, context);
       return next(spec, context);
     },
@@ -45,6 +47,7 @@ async function page(t, { documents = [], active = 'a', post, navState = 'ready',
     publish('loading');
   });
   t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.startsWith('/api/attachments?')) return Response.json([]);
     state.requests.push(url);
     assert.equal(options.headers.Authorization, 'Bearer sample');
     if (url === '/api/projects') {
@@ -185,9 +188,9 @@ test('更新は差分のみ。連打とバイト超過を防ぎ、拒否時は�
     documents: [spec],
     post: () => Response.json({ error: '参照中です' }, { status: 409 }),
   });
-  get('content').value = '文'.repeat(1500);
+  get('content').value = '文'.repeat(5600000);
   get('save').click();
-  assert.match(get('error').textContent, /4224/);
+  assert.match(get('error').textContent, /16777230/);
   get('content').value = '更新';
   get('save').click();
   get('save').click();

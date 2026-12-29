@@ -25,6 +25,17 @@
           <button id="documents" aria-pressed="true">設計資料</button>
           <button id="plans" aria-pressed="false">実装計画</button>
         </div>
+        <details id="recovery">
+          <summary>削除済みの対象に残る原本を管理</summary>
+          <label>原本の種類
+            <select id="recovery-kind">
+              <option value="spec">仕様書</option>
+              <option value="inspection">観点表</option>
+              <option value="rule">規約</option>
+            </select>
+          </label>
+          <div id="orphan-files"></div>
+        </details>
         <div class="columns">
           <section aria-label="一覧">
             <button id="add">＋ 資料を作成</button>
@@ -48,6 +59,8 @@
               <label id="body-label"
                 >本文・図のソース<textarea id="content" rows="7" required></textarea>
               </label>
+              <details id="preview"><summary>本文の Markdown 表示</summary><article id="markdown"></article></details>
+              <div id="attachments"></div>
               <fieldset id="sources">
                 <legend>出典</legend>
                 <p id="hint"></p>

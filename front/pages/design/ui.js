@@ -1,3 +1,4 @@
+import { mountAttachments, renderMarkdown } from '/shared/attachments.js';
 import { api } from '/static/api/client.js';
 
 const $ = (id) => document.getElementById(id);
@@ -157,6 +158,44 @@ function showPlan(plan) {
   );
 }
 
+let dispose, recovery;
+function manageOrphans() {
+  recovery?.();
+  if (!$('recovery').open || !matchesNav()) return;
+  recovery = mountAttachments($('orphan-files'), {
+    projectId: target,
+    kind: $('recovery-kind').value,
+    orphan: true,
+  });
+}
+$('recovery').ontoggle = manageOrphans;
+$('recovery-kind').onchange = manageOrphans;
+function bindAttachments() {
+  dispose?.();
+  $('preview').hidden = planning;
+  $('preview').open = false;
+  $('markdown').replaceChildren();
+  if (planning || $('type').value !== 'SPEC') return;
+  dispose = mountAttachments($('attachments'), {
+    projectId: target,
+    kind: 'spec',
+    ownerId: editing?.id,
+    onImport: ({ text }) => {
+      if (busy || !matchesNav() || $('workspace').hidden)
+        throw new Error('作業対象を再確認してください。');
+      $('content').value = text;
+      $('preview').open = false;
+      $('content').focus();
+    },
+  });
+}
+$('preview').ontoggle = () => {
+  if ($('preview').open) renderMarkdown($('markdown'), $('content').value);
+};
+$('content').oninput = () => {
+  $('preview').open = false;
+};
+
 function openItem(item, focus = true) {
   editing = item;
   $('error').textContent = $('status').textContent = '';
@@ -201,6 +240,7 @@ function openItem(item, focus = true) {
     $('remove').hidden = !item;
     $('save').textContent = planning ? '計画を登録' : item ? '変更を保存' : '資料を登録';
   }
+  bindAttachments();
   if (focus) $('heading').focus();
 }
 
@@ -246,6 +286,8 @@ let loaded = false;
 function stop(message) {
   if (stopped) return;
   stopped = true;
+  recovery?.();
+  dispose?.();
   $('project').textContent = '';
   $('workspace').hidden = true;
   $('status').textContent = message;
@@ -295,7 +337,8 @@ async function save(remove = false) {
     return;
   }
   const body = JSON.stringify({ projectId: target, ...data });
-  const limit = data.action === 'update' ? 4224 : 4096;
+  const extra = data.action === 'update' ? JSON.stringify({ id: data.id }).length - 1 : 0;
+  const limit = 16 * 1024 * 1024 + extra;
   if (new TextEncoder().encode(body).length > limit) {
     $('error').textContent = '送信内容が' + limit + 'バイトを超えます。入力を短くしてください。';
     $('error').focus();
@@ -351,7 +394,10 @@ $('plans').onclick = () => {
   planning = true;
   openItem(plans[0]);
 };
-$('type').onchange = renderSources;
+$('type').onchange = () => {
+  renderSources();
+  bindAttachments();
+};
 $('append').onclick = () => {
   steps.push(newStep());
   renderSteps(steps.length - 1);

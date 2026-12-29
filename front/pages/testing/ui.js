@@ -271,8 +271,8 @@ export async function start(doc, request) {
           try {
             payload = data();
             body = JSON.stringify({ projectId, ...payload });
-            if (new TextEncoder().encode(body).length > 4096)
-              throw new Error('送信内容が4096バイトを超えています。短くしてください。');
+            if (new TextEncoder().encode(body).length > 16 * 1024 * 1024)
+              throw new Error('送信内容が16 MiBを超えています。短くしてください。');
           } catch (error) {
             form.querySelector('[role=alert]').textContent = error.message;
             return;
