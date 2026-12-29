@@ -447,8 +447,14 @@ browserTest('同一差分の工程でも表示した案件と Git ルートの�
   await page.goto(url.href);
   const confirm=page.locator('#confirmed');
   const apply=page.locator('#apply');
-  await confirm.check();
-  assert.ok((await page.locator('#cli-target').innerText()).includes(a.c.root));
+  const confirmAfterLoad=async target=>{
+    // 工程の表示後も実装支援の初期照合が続く。途中で案件を替えるとナビがページを再読込する。
+    await page.locator('#impl-message').filter({hasText:'タスクがありません'}).waitFor();
+    assert.ok((await page.locator('#project-name').innerText()).includes(target.id));
+    assert.ok((await page.locator('#cli-target').innerText()).includes(target.c.root));
+    await confirm.check();
+  };
+  await confirmAfterLoad(a);
   await reject({...approval,activeProjectId:b.id});
   await reject({...approval,gitRoot:b.c.root});
   // 表示後・事前照合前に往復しても、現在の世代を補完して通さない。
@@ -462,14 +468,17 @@ browserTest('同一差分の工程でも表示した案件と Git ルートの�
   // エラー表示は再取得より早い。GET の git status と試験の write-tree を並行させない。
   const applyAndRefresh=async (target,revision,expectedStatus)=>{
     const previous=await page.locator('#proposal h3').elementHandle();
-    let posted;
+    let checked,posted;
     const refreshed=page.waitForResponse(response=>{
       const method=response.request().method();
+      if(method==='GET'&&response.url().endsWith('/api/projects'))checked=response;
       if(method==='POST'&&response.url().endsWith('/api/apply'))posted=response;
-      return (!expectedStatus||posted)&&method==='GET'&&response.url().endsWith('/api/state');
+      return (expectedStatus?posted:checked)&&method==='GET'&&response.url().endsWith('/api/state');
     });
     await apply.click();
     const response=await refreshed;
+    assert.equal(checked.status(),200);
+    assert.equal((await checked.json()).activeProjectId,target.id);
     assert.equal(posted?.status(),expectedStatus);
     assert.equal(response.status(),200);
     const model=await response.json();
@@ -486,15 +495,14 @@ browserTest('同一差分の工程でも表示した案件と Git ルートの�
   assert.deepEqual(sent,[approval]);
   assert.deepEqual(state(),initial);
   await page.reload();
-  await confirm.check();
+  await confirmAfterLoad(a);
   await switchTo(b.id);
   await applyAndRefresh(b,selectionRevision+3);
   await page.locator('#message').filter({hasText:'承認先'}).waitFor();
   assert.deepEqual(sent,[approval]);
   await reject(approval);
   await page.reload();
-  await confirm.check();
-  assert.ok((await page.locator('#cli-target').innerText()).includes(b.c.root));
+  await confirmAfterLoad(b);
   await applyAndRefresh(b,selectionRevision+3,200);
   await page.locator('#message').filter({hasText:'適用しました'}).waitFor();
   assert.deepEqual(sent,[approval,{...approval,activeProjectId:b.id,gitRoot:b.c.root,selectionRevision:selectionRevision+3}]);
