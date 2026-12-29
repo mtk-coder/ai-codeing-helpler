@@ -130,6 +130,97 @@ browserTest('生成したタスクと保存済みタスクから観点表設定�
   await page.waitForURL(url.origin + '/?taskId=' + task() + url.hash);
 });
 
+browserTest('2件目のタスクと手動指定の実装観点表を設定画面と実装支援へ引き継ぐ', async (t) => {
+  // クエリ付き画面の共通配信と同時に導入される静的ファイルで判別する。
+  // 配信後は HTTP エラーや判定結果の欠落もテスト失敗にする。
+  if (!existsSync(new URL('../../front/shared/attachments.js', import.meta.url)))
+    return t.skip('クエリ付き画面の共通配信を導入する前の構成');
+
+  const { repo } = setup(t);
+  const c = context(repo);
+  const projectId = 'PROJECT-a';
+  const plan = { id: 'PLAN-a', title: '登録', specIds: [] };
+  const steps = [
+    { id: 'STEP-a', title: '入力', dependsOn: [] },
+    { id: 'STEP-b', title: '保存', dependsOn: [] },
+  ];
+  const checklists = ['入力の検証', '保存の検証'].map((title, index) => ({
+    id: index ? 'CHECK-b' : 'CHECK-a',
+    title,
+    purpose: 'implementation',
+    items: [{ id: 'ITEM-' + index, text: title }],
+  }));
+  updateProjects(c, (db) => {
+    db.activeProjectId = projectId;
+    db.projects.push({
+      id: projectId,
+      name: '試作',
+      directory: repo,
+      plans: [{ ...plan, steps }],
+      checklists,
+      records: [plan, ...checklists],
+      links: [],
+    });
+  });
+  const { url, request } = await launch(t, repo);
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15000);
+  const target = url.origin + '/tasks' + url.hash;
+  await page.goto(target);
+  await page.locator('#generate').click();
+  const second = page.locator('#list button').nth(1);
+  await second.waitFor();
+  const tasks = readProjects(c).projects[0].tasks;
+  assert.deepEqual(
+    tasks.map((task) => task.stepId),
+    ['STEP-a', 'STEP-b'],
+  );
+  const taskId = tasks[1].id;
+  const purpose = 'implementation';
+  const assigned = await request('/api/inspection', {
+    method: 'POST',
+    headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ projectId, action: 'assign', taskId, purpose, checklistId: 'CHECK-b' }),
+  });
+  assert.equal(assigned.status, 200);
+  const reason = 'タスクの手動指定を使用します。';
+  async function follow(link, path) {
+    await second.click();
+    await page.locator('#checklists').filter({ hasText: '実装：手動指定 ・ 保存の検証' }).waitFor();
+    assert.ok((await page.locator('#checklists').innerText()).includes(reason));
+    const expected = url.origin + path + url.hash;
+    assert.ok((await link.getAttribute('href')) === path + url.hash);
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (r) => r.request().isNavigationRequest() && r.frame() === page.mainFrame(),
+      ),
+      link.click(),
+    ]);
+    assert.equal(response.status(), 200);
+    await page.waitForURL(expected);
+    await page.locator('#task option').nth(1).waitFor({ state: 'attached' });
+    assert.equal(await page.locator('#task').inputValue(), taskId);
+  }
+  await follow(
+    page.getByRole('link', { name: '実装観点表を見直す' }),
+    '/inspection?' + new URLSearchParams({ taskId, purpose }),
+  );
+  assert.equal(await page.locator('#target').inputValue(), taskId);
+  assert.equal(await page.locator('#purpose').inputValue(), purpose);
+  assert.equal(await page.locator('#table').inputValue(), 'CHECK-b');
+  assert.match(await page.locator('#table option:checked').textContent(), /保存の検証/);
+  const resolution = await page.locator('#resolution').innerText();
+  assert.ok(resolution.includes('保存の検証') && resolution.includes(reason));
+
+  await page.goto(target);
+  await follow(page.locator('#implement'), '/?' + new URLSearchParams({ taskId }));
+  assert.equal(await page.locator('#checklist').inputValue(), 'CHECK-b');
+  assert.equal(await page.locator('#checklist option:checked').textContent(), '保存の検証');
+  assert.ok((await page.locator('#checklist-note').innerText()).includes(reason));
+});
+
 browserTest('計画から生成し、循環を修正して中断・再開し、進捗を保存する', async (t) => {
   const { repo, aux } = setup(t);
   const c = context(repo);
