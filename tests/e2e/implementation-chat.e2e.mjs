@@ -198,6 +198,7 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   assert.match(await $('context').inputValue(), /冒頭/);
   if (state()[1] !== before[1]) {
     await $('analyze').click();
+    await $('status').getByText(/分析しました/).waitFor();
     await $('targets').locator('input').check();
   }
   await $('preview').click();
