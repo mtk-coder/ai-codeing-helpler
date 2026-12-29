@@ -52,6 +52,7 @@ if (root) {
     ['/ai-rules.html', 'AI指示・規約'],
     ['/ai-settings', 'AI接続設定'],
     ['/knowledge', 'ナレッジ'],
+    ['/github', 'GitHub'],
   ];
   function renderLinks(paths) {
     const next = document.getElementById('next');
