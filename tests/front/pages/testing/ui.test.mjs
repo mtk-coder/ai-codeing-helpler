@@ -316,6 +316,59 @@ test('復帰時は最新の照合が済むまで送信せず、旧照合の成�
 });
 
 const settle = () => new Promise(setImmediate);
+function holdBeforeRecord(mock, value) {
+  const form = mock.get('.case form');
+  form.elements.actual.value = value;
+  const pending = Promise.withResolvers();
+  mock.projectWait = pending.promise;
+  const saving = submit(form);
+  mock.projectWait = null;
+  assert.ok(mock.get('#workspace').inert);
+  const snapshot = structuredClone(mock.db);
+  return async (fail = false) => {
+    if (fail) pending.reject(new Error('切断'));
+    else pending.resolve(snapshot);
+    await saving;
+  };
+}
+
+test('送信先の確認中に復帰したら未送信と示し、古い照合の成否にかかわらず明示操作だけで記録する', async (t) => {
+  const mock = await setup(t, [row]);
+  const { get, posts, publish } = mock;
+  const value = '{"calls": 0}';
+  for (const fail of [false, true]) {
+    const release = holdBeforeRecord(mock, value);
+    publish('loading');
+    publish();
+    await settle();
+    const notice = get('#status').textContent;
+    assert.match(notice, /未送信/);
+    assert.equal(get('.case[open] textarea').value, value);
+    await release(fail);
+    assert.equal(get('#status').textContent, notice);
+    assert.equal(get('.case[open] textarea').value, value);
+    assert.equal(posts.length, 0);
+  }
+  const form = get('.case form');
+  await Promise.all([submit(form), submit(form)]);
+  assert.deepEqual(posts, [
+    {
+      path: '/api/testing/record',
+      body: { projectId: 'A', caseId: row.id, actual: { calls: 0 } },
+    },
+  ]);
+  assert.equal(get('.case textarea').value, '');
+  assert.doesNotMatch(get('#status').textContent, /未送信/);
+});
+
+test('送信先の取得失敗は POST 後の保存結果不明と区別する', async (t) => {
+  const mock = await setup(t, [row]);
+  await holdBeforeRecord(mock, '0')(true);
+  assert.equal(mock.posts.length, 0);
+  assert.match(mock.get('#status').textContent, /未送信/);
+  assert.doesNotMatch(mock.get('#status').textContent, /保存結果/);
+});
+
 test('タブ復帰では未完成の実測値をケースごとに照合し、並び替え後も元の欄だけに戻す', async (t) => {
   const mock = await setup(t, [row, { ...row, id: 'TEST-2' }]);
   const { doc, get, publish, cases, posts } = mock;
@@ -345,23 +398,29 @@ test('条件変更・失効・ケース差替え・案件切替後は同じ欄�
     { id: 'TEST-2' },
     { needsReview: true },
   ]) {
-    get('.case textarea').value = '123';
+    const release = holdBeforeRecord(mock, '123');
     publish('loading');
     cases[0] = { ...row, ...change };
     publish();
     await settle();
+    await release();
+    assert.equal(mock.posts.length, 0);
+    assert.doesNotMatch(get('#status').textContent, /復元しました/);
     assert.equal(get('.case textarea')?.value, change.needsReview ? undefined : '');
     cases[0] = row;
     publish();
     await settle();
     assert.equal(get('.case textarea').value, '');
   }
-  get('.case textarea').value = '456';
+  const release = holdBeforeRecord(mock, '456');
   publish('loading');
   db.activeProjectId = 'B';
   mock.wait = { projectId: 'B', cases: [row] };
   publish();
   await settle();
+  await release();
+  assert.equal(mock.posts.length, 0);
+  assert.doesNotMatch(get('#status').textContent, /復元しました/);
   assert.equal(get('.case textarea').value, '');
 });
 

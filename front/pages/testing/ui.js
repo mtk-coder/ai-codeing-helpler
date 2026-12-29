@@ -278,13 +278,22 @@ export async function start(doc, request) {
             return;
           }
           busy = true;
-          editors.clear();
           workspace.inert = true;
           reload.disabled = true;
+          status.textContent = '送信先を確認中…';
+          let beforeSave;
+          try {
+            beforeSave = await projectsNow();
+          } catch {
+            if (version === revision)
+              clear('送信先を確認できなかったため未送信です。再読み込みしてください。');
+            return;
+          }
+          if (version !== revision || !confirmed(beforeSave, projectId)) return;
+          // 照合中のタブ復帰では入力を引き継ぎ、POST 開始後は復元対象から外す。
+          editors.clear();
           status.textContent = '保存中…';
           try {
-            const beforeSave = await projectsNow();
-            if (version !== revision || !confirmed(beforeSave, projectId)) return;
             pendingWrite = request('/api/testing/' + action, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -328,6 +337,7 @@ export async function start(doc, request) {
       if (!rows.length)
         get('cases').textContent = 'ケースがありません。上のフォームから生成してください。';
       let focus;
+      let restored = false;
       for (const row of [...rows].reverse()) {
         const card = renderCase(doc, row, bind);
         get('cases').append(card);
@@ -339,6 +349,7 @@ export async function start(doc, request) {
           if (drafts.has(key)) {
             field.value = drafts.get(key);
             card.open = true;
+            restored = true;
           }
         }
         if (saved?.projectId === projectId && saved.id === row.id) {
@@ -351,6 +362,9 @@ export async function start(doc, request) {
       workspace.inert = false;
       workspace.hidden = false;
       status.textContent = saved?.projectId === projectId ? saved.message : '';
+      if (restored)
+        status.textContent =
+          '未送信の実測値を復元しました。内容を確認して「実測値を記録」を押してください。';
       focus?.focus();
     } catch {
       if (version === revision)
