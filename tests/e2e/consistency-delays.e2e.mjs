@@ -7,6 +7,91 @@ import { updateProjects } from '../../app/storage/projects.mjs';
 import { setup, launch } from '../helpers/review.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+async function checkSlowPolling(t, page, directPost, delay) {
+  const old = page.locator('#results');
+  const start = Date.now();
+  if (delay === '手動再照合後の旧応答') {
+    const held = Promise.withResolvers();
+    await page.route('**/api/projects', (route) => held.resolve(route), { times: 1 });
+    const timer = setTimeout(() => held.reject(new Error('定期確認がありません')), 8000);
+    const route = await held.promise.finally(() => clearTimeout(timer));
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    await directPost('/api/design', {
+      action: 'update',
+      projectId: 'a',
+      id: 'DESIGN-d',
+      title: '変更後の設計',
+      content: '新しい処理',
+    });
+    await page.locator('#again').click();
+    await old.getByText('新しい処理', { exact: true }).waitFor();
+    assert.match(await old.innerText(), /変更後の設計/);
+    await route.fulfill({ response }).catch(() => {});
+    await sleep(150);
+    const preserved = (await old.textContent()).includes('新しい処理');
+    t.diagnostic('旧GET配送後の新結果保持 ' + preserved);
+    assert.ok(preserved);
+    assert.match(await page.locator('.to').textContent(), /変更後の設計/);
+    return;
+  }
+  let count = 0;
+  let blocked = delay === '確認期限超過';
+  const paused = [];
+  await page.route('**/api/projects', async (route) => {
+    try {
+      if (blocked) {
+        paused.push(route);
+        return;
+      }
+      if (delay === '定期GET全件遅延' && (await old.textContent())) {
+        count++;
+        const response = await route.fetch();
+        await sleep(4500);
+        await route.fulfill({ response });
+      } else await route.continue();
+    } catch {
+      await route.abort().catch(() => {});
+    }
+  });
+  await directPost('/api/projects', { action: 'switch', id: 'b' });
+  if (blocked) {
+    await page
+      .locator('#message')
+      .getByText(/確認がタイムアウト/)
+      .waitFor({ timeout: 11000 });
+    t.diagnostic('旧表示の停止 ' + (Date.now() - start) + ' ms');
+    assert.equal(await old.textContent(), '');
+    assert.ok(await page.locator('#editor').isHidden());
+    assert.ok(await page.locator('#selection').isHidden());
+    assert.equal(await page.locator('#project').textContent(), '');
+    assert.equal(paused.length, 2);
+    blocked = false;
+  }
+  const current = page.locator('#project').getByText(/案件b/);
+  const synced = await current.waitFor({ timeout: 10000 }).then(
+    () => true,
+    () => false,
+  );
+  t.diagnostic(
+    delay +
+      ' 同期 ' +
+      synced +
+      '、経過 ' +
+      (Date.now() - start) +
+      ' ms、旧結果残存 ' +
+      Boolean(await old.textContent()),
+  );
+  assert.ok(synced);
+  if (delay === '定期GET全件遅延') assert.equal(count, 2);
+  for (const route of paused) await route.abort().catch(() => {});
+  assert.equal(await old.textContent(), '');
+  assert.equal(await page.locator('#app-project').inputValue(), 'b');
+  await page.locator('#extract').click();
+  await page.locator('#compare').click();
+  await old.getByText('処理b', { exact: true }).waitFor();
+}
+
 async function checkSilentSwitch(t, page, directPost, delay) {
   const hold = delay !== '連続入力';
   const pending = Promise.withResolvers();
@@ -73,6 +158,9 @@ async function checkSilentSwitch(t, page, directPost, delay) {
 }
 
 for (const delay of [
+  '定期GET全件遅延',
+  '手動再照合後の旧応答',
+  '確認期限超過',
   '連続入力',
   '定期GET保留',
   '事前GET保留',
@@ -150,6 +238,10 @@ for (const delay of [
         await page.locator('#extract').click();
         await page.locator('#compare').click();
         await page.locator('.different').waitFor();
+        if (['定期GET全件遅延', '手動再照合後の旧応答', '確認期限超過'].includes(delay)) {
+          await checkSlowPolling(t, page, directPost, delay);
+          return;
+        }
         if (['連続入力', '定期GET保留', '事前GET保留'].includes(delay)) {
           await checkSilentSwitch(t, page, directPost, delay);
           return;

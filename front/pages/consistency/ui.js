@@ -23,6 +23,8 @@ let related = [];
 let revision = 0;
 let projectRevision = 0;
 const polls = new Set();
+const verificationTimeout = 6000;
+let retryVerification = false;
 let resyncPending = false;
 let draft;
 const nav = $('app-nav').dataset;
@@ -53,10 +55,15 @@ function clearChecks() {
   related = [];
 }
 
-function reset(message) {
-  projectRevision++;
+function cancelPolls() {
   for (const poll of polls) poll.abort();
   polls.clear();
+}
+
+function reset(message) {
+  projectRevision++;
+  retryVerification = false;
+  cancelPolls();
   clearChecks();
   project = undefined;
   documents.clear();
@@ -83,10 +90,25 @@ function synchronize() {
 }
 
 // 入力の変更は照合結果だけを無効にする。対象の確認は切替・復帰まで有効。
-async function verify(expectedId, expectedName = project?.name, signal) {
+async function verify(
+  expectedId,
+  expectedName = project?.name,
+  controller = new AbortController(),
+) {
   if (nav.projectState !== 'ready') return;
+  const { signal } = controller;
   const scope = projectRevision;
-  const valid = () => scope === projectRevision && !signal?.aborted && nav.projectState === 'ready';
+  const inputRevision = revision;
+  const valid = () => scope === projectRevision && !signal.aborted && nav.projectState === 'ready';
+  const pending = () => valid() && (polls.has(controller) || inputRevision === revision);
+  const timeout = window.setTimeout(() => {
+    const stop = pending();
+    controller.abort();
+    if (!stop) return;
+    draft = undefined;
+    reset('作業対象の確認がタイムアウトしました。再取得します。');
+    retryVerification = true;
+  }, verificationTimeout);
   try {
     const { projects, activeProjectId } = await api('/api/projects', { cache: 'no-store', signal });
     if (!valid()) return;
@@ -109,10 +131,12 @@ async function verify(expectedId, expectedName = project?.name, signal) {
     resyncPending = false;
     return selected ?? null;
   } catch (error) {
-    if (valid()) {
+    if (pending()) {
       draft = undefined;
       reset(errorText(error));
     }
+  } finally {
+    window.clearTimeout(timeout);
   }
 }
 
@@ -132,18 +156,15 @@ function refreshTitles(items) {
   if (related.length) renderRelated();
 }
 
-// 通知のない変更を確認する。直前の応答待ちでも次の確認を開始し、同時通信は2件まで。
+// 2件とも未完了なら次の開始を見送る。遅い応答でも確認期限までは待つ。
 async function checkDisplayedProject() {
-  if (document.hidden || !project || nav.projectState !== 'ready') return;
-  if (polls.size === 2) {
-    const oldest = polls.values().next().value;
-    oldest.abort();
-    polls.delete(oldest);
-  }
+  if (document.hidden || nav.projectState !== 'ready') return;
+  if (retryVerification) return load();
+  if (!project || polls.size >= 2) return;
   const poll = new AbortController();
   polls.add(poll);
   try {
-    const latest = await verify(project.id, project.name, poll.signal);
+    const latest = await verify(project.id, project.name, poll);
     if (poll.signal.aborted || !latest) return;
     for (const older of polls) {
       if (older === poll) break;
@@ -418,6 +439,8 @@ async function request(checks) {
     if (data.projectId !== projectId || data.specId !== specId) return load();
     const present = new Set(snapshot.documents.map((doc) => doc.id));
     if (!present.has(specId) || data.related.some((doc) => !present.has(doc.id))) return load();
+    // 手動照合で確定した題名や結果に、それ以前の定期確認を反映しない。
+    cancelPolls();
     refreshTitles(snapshot.documents);
     $('project').textContent = '作業対象　' + latest.name;
     const ids = data.related.map((doc) => doc.id);

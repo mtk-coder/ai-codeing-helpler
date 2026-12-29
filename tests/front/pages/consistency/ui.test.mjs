@@ -348,6 +348,79 @@ test('保留した定期確認を待たずに切り替え、後着の旧応答�
   assert.equal(find('#results').textContent, '');
 });
 
+test('定期確認が2件とも遅くても先着した応答を有効にし、3件目を開始しない', async (t) => {
+  const { state, find } = await setup(t);
+  Object.defineProperty(globalThis.document, 'hidden', { value: false });
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  state.id = 'b';
+  const before = state.requests.length;
+  state.holdGet = () => first.promise;
+  const one = state.checkDisplayed();
+  state.holdGet = () => second.promise;
+  const two = state.checkDisplayed();
+  const three = state.checkDisplayed();
+  assert.equal(state.requests.length - before, 2);
+  assert.equal(state.requests[before].options.signal.aborted, false);
+  state.holdGet = undefined;
+  first.resolve();
+  await one;
+  await tick();
+  assert.match(find('#project').textContent, /別案件/);
+  second.resolve();
+  await Promise.all([two, three]);
+});
+
+test('定期確認の期限超過で旧案件を閉じ、再取得の応答も遅れた場合は再び試す', async (t) => {
+  const { state, find, click } = await setup(t);
+  Object.defineProperty(globalThis.document, 'hidden', { value: false });
+  await click('#extract');
+  await click('#compare');
+  const timers = [];
+  t.mock.method(globalThis.window, 'setTimeout', (fn, ms) => {
+    timers.push({ fn, ms });
+    return timers.length;
+  });
+  const gate = Promise.withResolvers();
+  state.holdGet = () => gate.promise;
+  const old = state.checkDisplayed();
+  assert.equal(timers[0]?.ms, 6000);
+  timers[0].fn();
+  assert.equal(find('#results').textContent, '');
+  assert.equal(find('#project').textContent, '');
+  assert.ok(find('#editor').hidden && find('#selection').hidden);
+  const retry = state.checkDisplayed();
+  timers[1].fn();
+  state.holdGet = undefined;
+  state.id = 'b';
+  await state.checkDisplayed();
+  await tick();
+  gate.resolve();
+  await Promise.all([old, retry]);
+  assert.match(find('#project').textContent, /別案件/);
+  assert.equal(find('#results').textContent, '');
+});
+
+test('手動再照合で確定した設計名・本文・結果を古い定期確認で消さない', async (t) => {
+  const { state, find, click } = await setup(t);
+  Object.defineProperty(globalThis.document, 'hidden', { value: false });
+  await click('#extract');
+  await click('#compare');
+  const gate = Promise.withResolvers();
+  state.project.records = [{ id: 'd', title: '保存' }];
+  state.holdGet = () => gate.promise;
+  const old = state.checkDisplayed();
+  state.holdGet = undefined;
+  state.project.records[0].title = '変更後の設計';
+  Object.assign(state.project.documents[1], { title: '変更後の設計', content: '新しい処理' });
+  await click('#again');
+  assert.match(find('#results').textContent, /新しい処理/);
+  gate.resolve();
+  await old;
+  assert.match(find('#results').textContent, /新しい処理/);
+  assert.match(find('.to').textContent, /変更後の設計/);
+});
+
 test('同じ対象の新しい確認が完了したら後着の古い題名に戻さない', async (t) => {
   const { state, find } = await setup(t);
   Object.defineProperty(globalThis.document, 'hidden', { value: false });
