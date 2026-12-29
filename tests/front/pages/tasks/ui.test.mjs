@@ -1,0 +1,111 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { JSDOM } from 'jsdom';
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+async function setup(t) {
+  const root = new URL('../../../../front/', import.meta.url);
+  const dom = new JSDOM(readFileSync(new URL('pages/tasks/tasks.html', root), 'utf8'), {
+    url: 'http://localhost/tasks#sample',
+  });
+  globalThis.document = dom.window.document;
+  globalThis.location = dom.window.location;
+  const hooks = registerHooks({
+    resolve(spec, context, next) {
+      if (spec.startsWith('/static/')) return next(new URL(spec.slice(8), root).href, context);
+      return next(spec, context);
+    },
+  });
+  t.after(() => {
+    hooks.deregister();
+    dom.window.close();
+    delete globalThis.document;
+    delete globalThis.location;
+  });
+  const state = {
+    active: 'p&1',
+    posts: [],
+    result: { tasks: [], counts: { done: 0 }, total: 0, percent: 0, resume: [] },
+  };
+  const paths = [];
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    paths.push([path, options.headers.Authorization]);
+    if (path === '/api/projects')
+      return Response.json({
+        activeProjectId: state.active,
+        projects: [{ id: 'p&1', name: '<img>' }],
+      });
+    if (path === '/api/design?projectId=p%261')
+      return Response.json({
+        plans: [
+          { id: 'a', title: '計画' },
+          { id: 'b', title: '別計画' },
+        ],
+      });
+    if (options.method === 'POST') {
+      state.posts.push(JSON.parse(options.body));
+      if (state.respond) return state.respond();
+    }
+    return Response.json(state.result);
+  });
+  await import(new URL('pages/tasks/ui.js?' + encodeURIComponent(t.name), root));
+  await tick();
+  assert.deepEqual(
+    paths.map(([path]) => path),
+    [
+      '/api/projects',
+      '/api/design?projectId=p%261',
+      '/api/tasks?projectId=p%261&planId=a',
+      '/api/projects',
+    ],
+  );
+  assert.ok(paths.every(([, auth]) => auth === 'Bearer sample'));
+  assert.equal(globalThis.document.querySelector('img'), null);
+  return { state, get: (id) => globalThis.document.getElementById(id) };
+}
+test('計画切替後に別タブでプロジェクトが変更されたら送信しない', async (t) => {
+  const { state, get } = await setup(t);
+  get('plan').value = 'b';
+  get('plan').onchange();
+  await tick();
+  get('generate').click();
+  await tick();
+  assert.deepEqual(state.posts, [{ action: 'generate', projectId: 'p&1', planId: 'b' }]);
+  state.active = 'other';
+  get('generate').click();
+  await tick();
+  assert.equal(state.posts.length, 1);
+  assert.ok(get('workspace').hidden);
+  assert.match(get('message').textContent, /再読込/);
+});
+test('保存中の二重送信と切替後の応答混入を防ぐ', async (t) => {
+  const { state, get } = await setup(t);
+  let finish;
+  state.respond = () =>
+    new Promise((resolve) => {
+      finish = resolve;
+    });
+  get('generate').click();
+  get('generate').click();
+  await tick();
+  assert.equal(state.posts.length, 1);
+  state.active = 'other';
+  finish(Response.json({ ...state.result, total: 50 }));
+  await tick();
+  assert.ok(get('workspace').hidden);
+  assert.doesNotMatch(get('summary').textContent, /50/);
+});
+test('競合時は入力内容を残してメッセージを文字列で表示する', async (t) => {
+  const { state, get } = await setup(t);
+  state.respond = () => Response.json({ error: '<img>先行作業が未完了です' }, { status: 409 });
+  get('title').value = '準備';
+  get('save').click();
+  await tick();
+  assert.equal(get('title').value, '準備');
+  assert.equal(get('message').textContent, '<img>先行作業が未完了です');
+  assert.equal(globalThis.document.querySelector('img'), null);
+  assert.equal(get('workspace').inert, false);
+});
