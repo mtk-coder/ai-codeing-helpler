@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
-import { setup, git, patch } from '../../helpers/review.mjs';
+import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { context, snapshot } from '../../../app/integrations/git.mjs';
+import { readProjects, updateProjects } from '../../../app/storage/projects.mjs';
+import { launch, setup, git, patch } from '../../helpers/review.mjs';
 import { handle } from '../../../app/server/implementation.mjs';
 
 function fixture(t) {
@@ -223,6 +225,10 @@ async function aiFixture(t) {
     checkChanges,
     listAiResults: () => [result],
     getAiResult: () => result,
+    assertAiInstructionCurrent: (p, id) => {
+      assert.equal(p, project);
+      assert.equal(id, result.resultId);
+    },
     assertAiResultCurrent: (p, id) => {
       assert.equal(p, project);
       assert.equal(id, result.resultId);
@@ -330,3 +336,124 @@ test('AI 取込は参照不一致、対象外、規模超過、規約違反、�
   assert.equal(readFileSync(file, 'utf8'), from);
   assert.equal(git(repo, 'write-tree'), tree);
 });
+
+test('AI 指示版の照合不能・変更は初回も部分適用後も提案を変更せず拒否する', async (t) => {
+  const { tools, call, approval, save, repo, file, project } = await aiFixture(t);
+  const change = await save();
+  const check = tools.assertAiInstructionCurrent;
+  for (let i = 0; i < 2; i++) {
+    const state = () => [
+      git(repo, 'write-tree'),
+      readFileSync(file, 'utf8'),
+      structuredClone(project.records),
+    ];
+    const before = state();
+    delete tools.assertAiInstructionCurrent;
+    await assert.rejects(call('apply', approval(change)), /指示の版/);
+    tools.assertAiInstructionCurrent = () => {
+      throw new Error('指示版が不一致');
+    };
+    await assert.rejects(call('apply', approval(change)), /指示版が不一致/);
+    assert.deepEqual(state(), before);
+    tools.assertAiInstructionCurrent = check;
+    await call('apply', approval(change));
+  }
+  assert.equal(change.status, 'applied');
+});
+
+test('保存済みでも余剰キー・重複キー・型違反を含む応答は取り込めない', async (t) => {
+  const { save, result, project } = await aiFixture(t);
+  const text = result.text;
+  for (const invalid of [
+    text.replace('{', '{"command":"x",'),
+    text.replace('{"reason"', '{"reason":"x","reason"'),
+    text.replace('"先頭"', '123'),
+  ]) {
+    result.text = invalid;
+    await assert.rejects(save(), /AI 結果/);
+  }
+  assert.equal(
+    project.records.some((r) => r.resultId === result.resultId),
+    false,
+  );
+});
+
+// AI 指示側が導入された構成では実際のロック・登録簿・HTTP 応答も検証する。
+const provider = new URL('../../../app/core/ai-results.mjs', import.meta.url);
+test(
+  '指示の参照元が変更・削除されたら HTTP 409 で Git と履歴を維持する',
+  { skip: !existsSync(provider) },
+  async (t) => {
+    const { snapshotTargets, instructionVersion } = await import(provider);
+    const { project, task, repo, file, request, result, approval, to } = await aiFixture(t);
+    const c = context(repo);
+    task.specIds = [];
+    const instruction = project.aiRules.instructions[0];
+    Object.assign(instruction, { ruleIds: ['RULE-1'], templateId: 'TEMPLATE-1', ai: 'Claude' });
+    const rule = { id: 'RULE-1', text: '規約' };
+    const template = { id: 'TEMPLATE-1', text: '雛形' };
+    Object.assign(project.aiRules, { rules: [rule], templates: [template] });
+    const { targetVersion, targetPaths } = snapshotTargets(project, task.id, instruction.policy, [
+      'note.txt',
+    ]);
+    project.aiResults = [
+      {
+        ...result,
+        ai: instruction.ai,
+        status: 'success',
+        targetVersion,
+        targetPaths,
+        instructionVersion: instructionVersion(project, instruction),
+      },
+    ];
+    updateProjects(c, (db) => {
+      db.activeProjectId = project.id;
+      db.projects.push(project);
+    });
+    const { url, request: send } = await launch(t, repo);
+    const post = (action, data) =>
+      send('/api/implementation/' + action, {
+        method: 'POST',
+        headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: project.id, taskId: task.id, ...data }),
+      });
+    const proposed = await post('propose', request);
+    assert.equal(proposed.status, 200);
+    let change = await proposed.json();
+    const state = () => [snapshot(c), readFileSync(file, 'utf8'), readProjects(c)];
+    for (let i = 0; i < 2; i++) {
+      const original = readProjects(c).projects[0];
+      for (const select of [
+        (p) => p.aiRules.rules,
+        (p) => p.aiRules.templates,
+        (p) => p.aiRules.instructions,
+        (p) => p.records,
+        (p) => p.tasks,
+      ]) {
+        for (const remove of [false, true]) {
+          updateProjects(c, (db) => {
+            const rows = select(db.projects[0]);
+            if (remove) rows.shift();
+            else if (rows[0].id === task.id) {
+              db.projects[0].tasks[0].title = '改訂';
+              db.projects[0].records[0].title = '改訂';
+            } else if (rows[0].id === instruction.id) rows[0].instruction = '改訂';
+            else rows[0].text = '改訂';
+          });
+          const before = state();
+          const rejected = await post('apply', approval(change));
+          assert.equal(rejected.status, 409);
+          assert.deepEqual(state(), before);
+          updateProjects(c, (db) => {
+            db.projects[0] = original;
+          });
+        }
+      }
+      const applied = await post('apply', approval(change));
+      assert.equal(applied.status, 200);
+      change = await applied.json();
+    }
+    assert.equal(change.approvals.length, 2);
+    assert.equal(git(repo, 'show', ':note.txt'), to);
+  },
+);

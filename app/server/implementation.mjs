@@ -235,6 +235,13 @@ function approve(c, project, task, body, tools) {
   const blockedBy = dependencyCheck(project.tasks)(task);
   if (blockedBy.length)
     throw new Error('先行作業が未完了です。先行タスク ID: ' + blockedBy.join(', '));
+  // 元の対象版は部分適用で変わるが、送信時の指示版は最後の承認まで固定する。
+  // 版違いは blockedReason も書き込まず、ロック内の更新全体を中止する。
+  if ('resultId' in record) {
+    if (typeof tools.assertAiInstructionCurrent !== 'function')
+      throw new Error('AI 指示の版を確認できません。');
+    tools.assertAiInstructionCurrent(project, record.resultId);
+  }
   const { accepted, pending, reasons } = partition(record.patch, record.blocks, body.blockIds);
   const selected = record.blocks.filter((b) => body.blockIds.includes(b.id));
   const remaining = record.blocks.filter((b) => !body.blockIds.includes(b.id));
