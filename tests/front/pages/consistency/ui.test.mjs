@@ -37,6 +37,9 @@ async function setup(t) {
     ],
   };
   const state = { id: 'a', project, requests: [] };
+  t.mock.method(dom.window, 'setInterval', (callback) => {
+    state.checkDisplayed = callback;
+  });
   const nav = document.getElementById('app-nav');
   function publish(status, id = '') {
     nav.dataset.projectState = status;
@@ -281,3 +284,75 @@ test('復帰時の確認中は入力と結果を外し、同じ対象と資料�
   await tick();
   assert.equal(find('.expected'), null);
 });
+
+test('題名取得後の最終確認も過去の応答なら表示中の再確認で同期し、非表示では通信しない', async (t) => {
+  const { state, find, click, resyncs } = await setup(t);
+  await click('#extract');
+  await click('#compare');
+  const gate = Promise.withResolvers();
+  let calls = 0;
+  state.holdGet = () => (++calls === 3 ? gate.promise : undefined);
+  await click('#again');
+  assert.equal(calls, 3);
+  state.id = 'b';
+  gate.resolve();
+  await tick();
+  const before = state.requests.length;
+  await state.checkDisplayed();
+  assert.equal(state.requests.length, before);
+  Object.defineProperty(globalThis.document, 'hidden', { value: false });
+  await state.checkDisplayed();
+  await tick();
+  assert.equal(find('#results').textContent, '');
+  assert.equal(resyncs(), 1);
+  assert.match(find('#project').textContent, /別案件/);
+});
+
+test('直接改題の検出で結果を消し、再確認用の入力と比較元の根拠を保つ', async (t) => {
+  const { state, click, find, fill } = await setup(t);
+  Object.defineProperty(globalThis.document, 'hidden', { value: false });
+  await click('#extract');
+  fill('.expected', '期待値');
+  await click('#compare');
+  state.project.records = [{ id: 's', title: '新仕様' }];
+  Object.assign(state.project.documents[0], { title: '新仕様', content: '変更後' });
+  await state.checkDisplayed();
+  assert.equal(find('#results').textContent, '');
+  assert.match(find('#spec').textContent, /新仕様/);
+  assert.equal(find('.expected').value, '期待値');
+  await click('#compare');
+  assert.ok(find('.stale'));
+});
+
+for (const change of ['通知なし切替', '資料改題', '案件改名']) {
+  test('最終GETが旧状態を返しても' + change + 'を反映する', async (t) => {
+    const { state, find, click, resyncs } = await setup(t);
+    await click('#extract');
+    await click('#compare');
+    const gate = Promise.withResolvers();
+    let calls = 0;
+    state.holdGet = () => (++calls === 2 ? gate.promise : undefined);
+    await click('#again');
+    assert.equal(calls, 2);
+    if (change === '通知なし切替') state.id = 'b';
+    if (change === '案件改名') state.project.name = '改名後';
+    if (change === '資料改題') {
+      state.project.documents[0].title = '新仕様';
+      state.project.documents[1].title = '新設計';
+    }
+    gate.resolve();
+    await tick();
+    if (change === '資料改題') {
+      assert.match(find('#results').textContent, /新設計/);
+      assert.match(find('#spec').textContent, /新仕様/);
+      assert.match(find('#related').textContent, /新設計/);
+      assert.match(find('.to').textContent, /新設計/);
+      assert.match(find('.from').textContent, /新仕様/);
+    } else {
+      assert.equal(find('#results').textContent, '');
+      assert.equal(resyncs(), 1);
+      assert.equal(find('#app-nav').dataset.activeProjectId, state.id);
+      assert.match(find('#project').textContent, change === '案件改名' ? /改名後/ : /別案件/);
+    }
+  });
+}

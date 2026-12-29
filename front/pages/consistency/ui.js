@@ -78,14 +78,19 @@ function synchronize() {
 }
 
 // 古い確認応答自体も、切替・復帰やその後の操作をまたいで採用しない。
-async function verify(current, expectedId) {
+async function verify(current, expectedId, expectedName = project?.name) {
   if (nav.projectState !== 'ready') return;
   try {
     const { projects, activeProjectId } = await api('/api/projects', { cache: 'no-store' });
     if (current !== revision || nav.projectState !== 'ready') return;
     const id = activeProjectId ?? '';
     const selected = projects.find((item) => item.id === id);
-    if (id !== nav.activeProjectId || id !== expectedId || (id && !selected)) {
+    if (
+      id !== nav.activeProjectId ||
+      id !== expectedId ||
+      (id && !selected) ||
+      (expectedName !== undefined && selected?.name !== expectedName)
+    ) {
       draft = undefined;
       reset('作業対象が一致しません。同期できない場合はページを再読み込みしてください。');
       if (!resyncPending) {
@@ -101,6 +106,45 @@ async function verify(current, expectedId) {
       draft = undefined;
       reset(errorText(error));
     }
+  }
+}
+
+const readDocuments = (projectId) =>
+  api('/api/design?' + new URLSearchParams({ projectId }), { cache: 'no-store' });
+
+// 取得時の本文は stale 検出の根拠として残し、表示用の題名だけを更新する。
+function refreshTitles(items) {
+  for (const { id, title } of items) {
+    const doc = documents.get(id);
+    if (doc) doc.title = title;
+  }
+  for (const item of document.querySelectorAll('#spec option, .from option, .to option')) {
+    const doc = documents.get(item.value);
+    if (doc) item.textContent = name(doc);
+  }
+  if (related.length) renderRelated();
+}
+
+// 直接 API を使った変更にはナビ通知がない。最後の確認自体が古い場合にも
+// 表示が固定されないよう、表示中だけ確認し、遅い通信は重ねない。
+let checking = false;
+async function checkDisplayedProject() {
+  if (checking || document.hidden || !project || nav.projectState !== 'ready') return;
+  const current = revision;
+  checking = true;
+  try {
+    const latest = await verify(current, project.id);
+    if (current !== revision || !latest) return;
+    if ($('compare').disabled || $('extract').disabled) return;
+    const renamed = latest.records?.filter(
+      ({ id, title }) => documents.has(id) && documents.get(id).title !== title,
+    );
+    if (renamed?.length) {
+      clearReport();
+      refreshTitles(renamed);
+    }
+  } finally {
+    checking = false;
   }
 }
 
@@ -123,10 +167,11 @@ async function load() {
     );
     return;
   }
+  const expectedName = project?.name;
   reset('資料を取得中…');
   const current = revision;
   try {
-    const selected = await verify(current, nav.activeProjectId);
+    const selected = await verify(current, nav.activeProjectId, expectedName);
     if (current !== revision || selected === undefined) return;
     if (!selected) {
       draft = undefined;
@@ -134,11 +179,9 @@ async function load() {
       $('message').textContent = '作業対象が選択されていません。';
       return;
     }
-    const data = await api('/api/design?' + new URLSearchParams({ projectId: selected.id }), {
-      cache: 'no-store',
-    });
+    const data = await readDocuments(selected.id);
     if (current !== revision) return;
-    const latest = await verify(current, selected.id);
+    const latest = await verify(current, selected.id, selected.name);
     if (current !== revision || !latest) return;
     project = latest;
     $('project').textContent = '作業対象　' + project.name;
@@ -350,9 +393,17 @@ async function request(checks) {
       body: JSON.stringify({ projectId, specId, checks }),
     });
     if (current !== revision) return;
+    // POST 後の確認応答が保留中に切り替わる場合がある。題名の取得後も対象を照合する。
+    const confirmed = await verify(current, projectId);
+    if (current !== revision || !confirmed) return;
+    const snapshot = await readDocuments(projectId);
+    if (current !== revision) return;
     const latest = await verify(current, projectId);
     if (current !== revision || !latest) return;
     if (data.projectId !== projectId || data.specId !== specId) return load();
+    const present = new Set(snapshot.documents.map((doc) => doc.id));
+    if (!present.has(specId) || data.related.some((doc) => !present.has(doc.id))) return load();
+    refreshTitles(snapshot.documents);
     $('project').textContent = '作業対象　' + latest.name;
     const ids = data.related.map((doc) => doc.id);
     if (
@@ -401,4 +452,5 @@ window.addEventListener('focus', synchronize);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') synchronize();
 });
+window.setInterval(checkDisplayedProject, 2000);
 load();

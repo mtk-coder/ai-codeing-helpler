@@ -6,9 +6,16 @@ import { context } from '../../app/integrations/git.mjs';
 import { updateProjects } from '../../app/storage/projects.mjs';
 import { setup, launch } from '../helpers/review.mjs';
 
-for (const delay of ['再照合POST', '最終確認GET']) {
+for (const delay of [
+  '再照合POST',
+  '最終確認GET',
+  '通知なし切替',
+  '題名取得後の切替',
+  '資料改題',
+  '案件改名',
+]) {
   test(
-    delay + 'の応答待ちに別タブで切り替え、復帰後は新しい対象だけを表示する',
+    delay + 'で応答が遅れても現在の対象と題名だけを表示する',
     {
       skip:
         !existsSync(new URL('../../front/layouts/nav.js', import.meta.url)) &&
@@ -22,27 +29,42 @@ for (const delay of ['再照合POST', '最終確認GET']) {
           ['a', repo],
           ['b', aux],
         ]) {
-          const spec = { id: 'SPEC-s', title: '仕様' + id, specIds: ['SPEC-s'] };
+          const spec = { id: 'SPEC-s', title: '仕様' + id, specIds: ['SPEC-s'], sourceIds: [] };
+          const design = {
+            id: 'DESIGN-d',
+            title: '設計' + id,
+            specIds: [spec.id],
+            sourceIds: [spec.id],
+          };
           db.projects.push({
             id,
             name: '案件' + id,
             directory,
-            records: [spec],
+            defaults: {},
+            language: '',
+            framework: '',
+            records: [spec, design],
             links: [],
             documents: [
               { ...spec, type: 'SPEC', content: '条件' + id },
               {
-                id: 'd',
+                ...design,
                 type: 'DESIGN',
-                title: '設計' + id,
                 content: '処理' + id,
-                specIds: [spec.id],
               },
             ],
           });
         }
       });
-      const { url } = await launch(t, repo);
+      const { url, request } = await launch(t, repo);
+      async function directPost(path, body) {
+        const res = await request(path, {
+          method: 'POST',
+          headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        assert.equal(res.status, 200);
+      }
       const browser = await chromium.launch({
         executablePath: process.env.CHROMIUM_PATH || undefined,
       });
@@ -61,9 +83,12 @@ for (const delay of ['再照合POST', '最終確認GET']) {
         await page.locator('.different').waitFor();
         const held = Promise.withResolvers();
         let posted = false;
+        let readTitles = false;
         await page.route('**/api/*', (route) => {
           const path = new URL(route.request().url()).pathname;
           if (path === '/api/consistency') posted = true;
+          if (posted && path === '/api/design') readTitles = true;
+          if (delay === '題名取得後の切替' && !readTitles) return route.continue();
           if (posted && path === (delay === '再照合POST' ? '/api/consistency' : '/api/projects')) {
             posted = false;
             held.resolve(route);
@@ -74,14 +99,46 @@ for (const delay of ['再照合POST', '最終確認GET']) {
         const route = await held.promise.finally(() => clearTimeout(timer));
         const response = await route.fetch();
         assert.equal(response.status(), 200);
-        await page.unroute('**/api/*');
-        await other.bringToFront();
-        await other.locator('#app-project').selectOption('b');
-        await other.locator('#project').getByText(/案件b/).waitFor();
-        // 切替通知による再読み込みで既に破棄された通信は再送しない。
-        await route.fulfill({ response }).catch(() => {});
-        await page.bringToFront();
+        if (delay === '資料改題') {
+          for (const [id, title] of [
+            ['SPEC-s', '新仕様'],
+            ['DESIGN-d', '新設計'],
+          ]) {
+            await directPost('/api/design', { action: 'update', projectId: 'a', id, title });
+          }
+          await route.fulfill({ response });
+          await page.locator('#results .different').waitFor();
+          assert.match(await page.locator('#results').innerText(), /新設計/);
+          assert.match(await page.locator('#spec').innerText(), /新仕様/);
+          assert.match(await page.locator('#related').innerText(), /新設計/);
+          assert.doesNotMatch(await page.locator('main').textContent(), /設計a|仕様a/);
+          return;
+        }
+        if (delay === '案件改名') {
+          await directPost('/api/projects', { action: 'update', id: 'a', name: '改名後' });
+          await route.fulfill({ response });
+          await page
+            .locator('#project')
+            .getByText(/改名後/)
+            .waitFor();
+          assert.match(await page.locator('#app-project option:checked').textContent(), /改名後/);
+          assert.equal(await page.locator('#results').textContent(), '');
+          return;
+        }
+        const silent = delay === '通知なし切替' || delay === '題名取得後の切替';
+        if (silent) {
+          await directPost('/api/projects', { action: 'switch', id: 'b' });
+          await route.fulfill({ response });
+        } else {
+          await other.bringToFront();
+          await other.locator('#app-project').selectOption('b');
+          await other.locator('#project').getByText(/案件b/).waitFor();
+          // 切替通知による再読み込みで既に破棄された通信は再送しない。
+          await route.fulfill({ response }).catch(() => {});
+          await page.bringToFront();
+        }
         await page.locator('#project').getByText(/案件b/).waitFor();
+        await page.unroute('**/api/*');
         assert.equal(await page.locator('#app-project').inputValue(), 'b');
         assert.match(await page.locator('#spec').innerText(), /仕様b/);
         assert.equal(await page.locator('#results').textContent(), '');
@@ -91,9 +148,13 @@ for (const delay of ['再照合POST', '最終確認GET']) {
         await page.locator('.different').waitFor();
         assert.match(await page.locator('#results').innerText(), /処理b/);
         assert.doesNotMatch(await page.locator('main').innerText(), /案件a|仕様a|処理a/);
+        if (silent) return;
         // サーバーで切替が完了した後、画面には応答が届かない場合。
         const pending = Promise.withResolvers();
-        await page.route('**/api/projects', (post) => pending.resolve(post), { times: 1 });
+        await page.route('**/api/projects', (post) => {
+          if (post.request().method() === 'POST') pending.resolve(post);
+          else return post.continue();
+        });
         await page.locator('#app-project').selectOption('a');
         const post = await pending.promise;
         assert.equal(post.request().method(), 'POST');
@@ -107,12 +168,17 @@ for (const delay of ['再照合POST', '最終確認GET']) {
         assert.ok(await page.locator('#reload').isDisabled());
         assert.equal((await post.fetch()).status(), 200);
         await post.abort();
+        await page.unroute('**/api/projects');
         await page.locator('#project').getByText(/案件a/).waitFor();
         assert.equal(await page.locator('#app-project').inputValue(), 'a');
         assert.match(await page.locator('#spec').innerText(), /仕様a/);
         assert.equal(await page.locator('#checks').textContent(), '');
         // 切替とその後の作業対象取得の両方が失敗した場合。
-        await page.route('**/api/projects', (request) => request.abort(), { times: 2 });
+        let switching = false;
+        await page.route('**/api/projects', (request) => {
+          if (request.request().method() === 'POST') switching = true;
+          return switching ? request.abort() : request.continue();
+        });
         await page.locator('#app-project').selectOption('b');
         await page.locator('#app-nav[data-project-state=error]').waitFor();
         assert.equal(await page.locator('#project').textContent(), '');
