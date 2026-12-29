@@ -546,10 +546,12 @@ test(
     const { request, url } = await launch(t, c.root);
     async function post(path, body, size, expected) {
       const json = JSON.stringify({ projectId: input.projectId, ...body });
+      const padded = json + ' '.repeat(size - Buffer.byteLength(json));
+      assert.equal(Buffer.byteLength(padded), size);
       const response = await request('/api/ai-rules' + path, {
         method: 'POST',
         headers: { Origin: url.origin, 'Content-Type': 'application/json' },
-        body: json + ' '.repeat(size - Buffer.byteLength(json)),
+        body: padded,
       });
       assert.equal(response.status, expected);
       return response.json();
@@ -588,9 +590,6 @@ test(
       previewId,
       action: 'providerPreview',
       targetPaths: ['note.txt'],
-      chatStage: 'generate',
-      comparisonId: 'example',
-      candidateId: 'example',
     };
     const { payload } = await post(path, prepare, 1048576, 200);
     assert.ok(payload.messages[0].content.includes(draft.request));
