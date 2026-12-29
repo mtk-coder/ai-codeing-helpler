@@ -13,7 +13,7 @@ import { readProjects } from '../storage/projects.mjs';
 import { workbook } from './workbook.mjs';
 
 const max = 16 * 1024 * 1024;
-function requireValid(value, message = '??????????') {
+function requireValid(value, message = '添付情報が不正です。') {
   if (!value) throw new Error(message);
 }
 function directory(path) {
@@ -22,7 +22,7 @@ function directory(path) {
   } catch (e) {
     if (e.code !== 'EEXIST') throw e;
   }
-  requireValid(lstatSync(path).isDirectory(), '???????????????');
+  requireValid(lstatSync(path).isDirectory(), '添付保存先を確認してください。');
   return path;
 }
 function regular(path, limit) {
@@ -41,14 +41,14 @@ async function preview(name, bytes) {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
       if (!text.includes('\0')) return { text };
     } catch {
-      /* ????????? */
+      
     }
-    throw new Error('UTF-8 ? Markdown ??????????');
+    throw new Error('UTF-8 の Markdown を指定してください。');
   }
   try {
     return { sheets: await workbook(bytes) };
   } catch (e) {
-    throw new Error(e.message.startsWith('Excel') ? e.message : 'Excel ???????????????????', {
+    throw new Error(e.message.startsWith('Excel') ? e.message : 'Excel の形式または展開量を確認してください。', {
       cause: e,
     });
   }
@@ -70,14 +70,14 @@ export async function attachments(c, url, bytes) {
   if (upload)
     requireValid(
       validName(name) && bytes.length && bytes.length <= max,
-      '????? .md ??? .xlsx?16 MiB ?????????????',
+      '空ではない .md または .xlsx（16 MiB 以下）を選択してください。',
     );
   if (!upload && action !== 'list') requireValid(/^[0-9a-f-]{36}$/.test(id));
 
   function verify() {
     const db = readProjects(c);
     const project = db.projects.find((p) => p.id === projectId);
-    requireValid(project && db.activeProjectId === projectId, '?????????????????????');
+    requireValid(project && db.activeProjectId === projectId, '作業中のプロジェクトを再確認してください。');
     const owners =
       kind === 'spec'
         ? project.documents
@@ -87,7 +87,7 @@ export async function attachments(c, url, bytes) {
     if (ownerId)
       requireValid(
         owners?.some((o) => o.id === ownerId && (kind !== 'spec' || o.type === 'SPEC')),
-        '?????????????',
+        '添付対象が見つかりません。',
       );
   }
   directory(c.dir);
@@ -117,7 +117,7 @@ export async function attachments(c, url, bytes) {
     if (upload) {
       requireValid(
         items.length < 100 && items.reduce((n, i) => n + i.size, bytes.length) <= 256 * 1024 * 1024,
-        '?????100????256 MiB?????',
+        '案件ごとに100件、合計256 MiBまでです。',
       );
       const item = { id: randomUUID(), projectId, kind, ownerId, name, size: bytes.length };
       const path = join(dir, item.id);
@@ -133,7 +133,7 @@ export async function attachments(c, url, bytes) {
     const selected = items.filter((item) => item.kind === kind && item.ownerId === ownerId);
     if (action === 'list') return selected;
     const item = selected.find((i) => i.id === id);
-    requireValid(item, '???????????');
+    requireValid(item, '添付が見つかりません。');
     const path = join(dir, id);
     requireValid(regular(path, max).size === item.size);
     if (action === 'delete') {

@@ -2,21 +2,21 @@ import { fromBufferPromise } from 'yauzl';
 import { crc32 } from 'node:zlib';
 import { SaxesParser } from 'saxes';
 
-function check(ok, message = '???????Excel????????????????') {
+function check(ok, message = '対応していないExcel形式または破損したファイルです。') {
   if (!ok) throw new Error(message);
 }
 
-// ZIP?????????????????????????????????
+
 async function unpack(bytes) {
   const zip = await fromBufferPromise(bytes, { lazyEntries: true, strictFileNames: true });
   const parts = new Map();
   let remaining = 64 * 1024 * 1024;
   try {
-    check(zip.entryCount <= 1024, 'Excel?????1024????????');
+    check(zip.entryCount <= 1024, 'Excelの部品数が1024を超えています。');
     for await (const entry of zip.eachEntry()) {
       const name = entry.fileName;
       check(!parts.has(name) && !entry.isEncrypted());
-      check(entry.uncompressedSize <= remaining, 'Excel??????64 MiB???');
+      check(entry.uncompressedSize <= remaining, 'Excelの展開上限は64 MiBです。');
       const stream = await zip.openReadStreamPromise(entry);
       const chunks = [];
       let size = 0;
@@ -51,7 +51,7 @@ export async function workbook(bytes) {
     let depth = 0;
     parser.on('doctype', () => check(false));
     parser.on('opentag', ({ name, attributes }) => {
-      check(++depth <= 48 && ++nodes <= 600000, 'Excel?XML????????');
+      check(++depth <= 48 && ++nodes <= 600000, 'ExcelのXMLが複雑すぎます。');
       const local = name.split(':').at(-1);
       check(depth !== 1 || local === root);
       open(local, attributes);
@@ -110,7 +110,7 @@ export async function workbook(bytes) {
           const index = Number(a.r ?? rows.length + 1);
           check(
             Number.isInteger(index) && index > rows.length && index <= 50000,
-            'Excel?????50000?????',
+            'Excelの行番号は50000までです。',
           );
           slots += index - rows.length;
           check(slots <= 200000);
@@ -128,9 +128,9 @@ export async function workbook(bytes) {
             check(match && Number(match[2]) === rows.length);
             column = [...match[1]].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
           }
-          check(column >= row.length && column < 1024, 'Excel????????1024?????????');
+          check(column >= row.length && column < 1024, 'Excelの列位置が不正か1024列を超えています。');
           slots += column + 1 - row.length;
-          check(slots <= 200000, 'Excel????????20??????????');
+          check(slots <= 200000, 'Excelの行とセルが合計20万件を超えています。');
         }
         if (cell && tag === 'f') formula = true;
         if (cell && (tag === 'v' || tag === 't')) capture = true;
@@ -142,13 +142,13 @@ export async function workbook(bytes) {
         if (tag === 'v' || tag === 't') capture = false;
         if (tag === 'row') row = null;
         if (tag !== 'c') return;
-        if (formula) value = '[??]';
+        if (formula) value = '[数式]';
         else if (cell.t === 's') {
           check(/^\d+$/.test(value) && Number(value) < strings.length);
           value = strings[Number(value)];
         }
         output += value.length;
-        check(output <= 16 * 1024 * 1024, 'Excel?????????????');
+        check(output <= 16 * 1024 * 1024, 'Excelの表示内容が大きすぎます。');
         while (row.length < column) row.push('');
         row.push(value);
         cell = null;

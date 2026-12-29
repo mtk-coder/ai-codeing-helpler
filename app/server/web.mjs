@@ -74,7 +74,7 @@ export function server(c,port,routes=handlers) {
     const json=(status,data)=>send(status,'application/json; charset=utf-8',JSON.stringify(data));
     if(req.headers.host!==host+':'+srv.address().port || req.headers['sec-fetch-site']==='cross-site')return json(403,{error:'許可されていない接続です。'});
     try {
-      if(req.method==='GET' && pages.has(req.url)&&!existsSync(new URL(pages.get(req.url)[0],front)))return json(404,{error:'????????'});
+      if(req.method==='GET' && pages.has(req.url)&&!existsSync(new URL(pages.get(req.url)[0],front)))return json(404,{error:'見つかりません。'});
       if(req.method==='GET' && pages.has(req.url)&&existsSync(new URL(pages.get(req.url)[0],front))){
         const [file,type]=pages.get(req.url);
         return send(200,type+'; charset=utf-8',readFileSync(new URL(file,front)));
@@ -94,7 +94,7 @@ export function server(c,port,routes=handlers) {
       const applying=req.url==='/api/apply';
       const attachment=url.pathname==='/api/attachments';
       let body;
-      const tooLarge=limit=>json(413,{error:'?????'+limit+'??????'});
+      const tooLarge=limit=>json(413,{error:'送信上限は'+limit+'バイトです。'});
       if(attachment && method==='GET'){
         const data=await attachments(c,url);
         if(Buffer.isBuffer(data)){
@@ -105,7 +105,7 @@ export function server(c,port,routes=handlers) {
       }
       if(method==='POST'&&(applying||handle||attachment)){
         const type=attachment?'application/octet-stream':'application/json';
-        if(req.headers.origin!==origin || (req.headers['content-type']??'').split(';')[0]!==type)return json(403,{error:'???????????????????'});
+        if(req.headers.origin!==origin || (req.headers['content-type']??'').split(';')[0]!==type)return json(403,{error:'同じローカル画面から操作してください。'});
         const path=url.pathname;
         const limit=requestLimit(path);
         if(Number(req.headers['content-length'])>limit)return tooLarge(limit);
@@ -116,9 +116,9 @@ export function server(c,port,routes=handlers) {
         try {
           body=parseJSON(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
         } catch {
-          return json(400,{error:'JSON?????????'});
+          return json(400,{error:'JSONの形式が不正です。'});
         }
-        // ???????????????????????????????
+        
         if(n>MAX_BODY && (
           (path==='/api/security' && body?.action!=='inspect') ||
           (path==='/api/ai-rules' && !(['RULE','TEMPLATE'].includes(body?.kind)&&['create','update'].includes(body?.action)))

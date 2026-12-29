@@ -1,7 +1,7 @@
 import { renderMarkdown as markdown } from '/static/components/markdown.js';
 
 export function renderMarkdown(container, text) {
-  // ?????????DOM??????????????????????
+  
   if (text.length > 100000) {
     const pre = document.createElement('pre');
     pre.textContent = text;
@@ -36,7 +36,7 @@ export function mountAttachments(container, { projectId, kind, ownerId, onImport
   const file = node('input');
   file.type = 'file';
   file.accept = '.md,.xlsx';
-  const label = node('label', '???.md / .xlsx?16 MiB ???');
+  const label = node('label', '原本（.md / .xlsx、16 MiB まで）');
   label.append(file);
   const list = node('div'),
     view = node('div'),
@@ -44,17 +44,17 @@ export function mountAttachments(container, { projectId, kind, ownerId, onImport
   status.setAttribute('role', 'status');
   const region = node('fieldset');
   region.append(
-    node('legend', ownerId ? '???????' : '???????'),
+    node('legend', ownerId ? 'この項目の添付' : '案件共通の添付'),
     label,
-    button('?????', () =>
+    button('原本を添付', () =>
       run(async () => {
         const data = file.files[0];
         if (!data || !data.size || data.size > 16 * 1024 * 1024)
-          throw new Error('?????16 MiB ????????????????');
+          throw new Error('空ではない16 MiB 以下のファイルを選んでください。');
         await request({ action: 'upload', name: data.name }, data);
         file.value = '';
         await refresh();
-        status.textContent = '?????????????????????????';
+        status.textContent = '原本を保存しました。本文にはまだ反映していません。';
       }),
     ),
     status,
@@ -67,10 +67,10 @@ export function mountAttachments(container, { projectId, kind, ownerId, onImport
     if (busy || signal.aborted) return;
     busy = true;
     region.disabled = true;
-    status.textContent = '????';
+    status.textContent = '処理中…';
     try {
       await fn();
-      if (status.textContent === '????') status.textContent = '';
+      if (status.textContent === '処理中…') status.textContent = '';
     } catch (e) {
       if (!signal.aborted) status.textContent = e.message;
     } finally {
@@ -79,7 +79,7 @@ export function mountAttachments(container, { projectId, kind, ownerId, onImport
     }
   }
   async function request(params = {}, body) {
-    if (!token || !projectId) throw new Error('???????????????');
+    if (!token || !projectId) throw new Error('認証と案件を確認してください。');
     const response = await fetch(
       '/api/attachments?' + new URLSearchParams({ ...query, ...params }),
       {
@@ -102,7 +102,7 @@ export function mountAttachments(container, { projectId, kind, ownerId, onImport
     let text = data.text;
     if (data.sheets) {
       const select = node('select');
-      select.setAttribute('aria-label', '????????');
+      select.setAttribute('aria-label', '表示・取込シート');
       for (const sheet of data.sheets) select.append(node('option', sheet.name));
       select.onchange = () => {
         const { rows } = data.sheets[select.selectedIndex];
@@ -114,7 +114,7 @@ export function mountAttachments(container, { projectId, kind, ownerId, onImport
           table.append(tr);
         }
         content.replaceChildren(
-          node('p', '??100??30???????????????????TSV????? [??] ???????'),
+          node('p', '先頭100行・30列まで表示。取り込みは選択シート全体（TSV）。数式は [数式] と表示します。'),
           table,
         );
       };
@@ -124,14 +124,14 @@ export function mountAttachments(container, { projectId, kind, ownerId, onImport
     view.append(content);
     if (onImport)
       view.append(
-        button('????????', () =>
+        button('下書きに取り込む', () =>
           run(async () => {
-            if (!confirm('?????????????????? ????????????')) return;
+            if (!confirm('表示中の内容を下書きに反映しますか？ 保存・送信は別操作です。')) return;
             const current = await request();
-            if (!current.some((i) => i.id === item.id)) throw new Error('?????????????');
+            if (!current.some((i) => i.id === item.id)) throw new Error('添付を再確認してください。');
             signal.throwIfAborted();
             await onImport({ text, attachment: item });
-            status.textContent = '???????????????????????';
+            status.textContent = '下書きに反映しました。内容を確認してください。';
           }),
         ),
       );
@@ -142,12 +142,12 @@ export function mountAttachments(container, { projectId, kind, ownerId, onImport
     list.replaceChildren();
     for (const item of items) {
       const { id, name, size } = item;
-      const row = node('div', name + '?' + size + ' ????');
+      const row = node('div', name + '（' + size + ' バイト）');
       row.append(
-        button('?????', () =>
+        button('プレビュー', () =>
           run(async () => show(item, await request({ action: 'preview', id }))),
         ),
-        button('?????', () =>
+        button('原本を取得', () =>
           run(async () => {
             const blob = await request({ action: 'download', id });
             const link = node('a');
@@ -157,9 +157,9 @@ export function mountAttachments(container, { projectId, kind, ownerId, onImport
             setTimeout(() => URL.revokeObjectURL(link.href), 30000);
           }),
         ),
-        button('??', () =>
+        button('削除', () =>
           run(async () => {
-            if (!confirm('???' + name + '?????????')) return;
+            if (!confirm('原本「' + name + '」を削除しますか？')) return;
             await request({ action: 'delete', id }, '');
             await refresh();
           }),
