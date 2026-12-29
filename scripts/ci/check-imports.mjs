@@ -22,6 +22,13 @@ for (const file of source) {
             ? spec.slice(1)
             : posix.join(posix.dirname(file), spec),
     );
+    // 承認機能を任意で読み込む画面は、部品未導入でも単独で動作する。
+    if (
+      layer === 'front' &&
+      node.type === 'ImportExpression' &&
+      spec === '/shared/chat-approval.js'
+    )
+      return;
     if (!path.startsWith(layer + '/')) fail(file, '層をまたぐ直接 import ' + spec);
     else if (!files.has(path)) fail(file, '参照先がありません ' + spec);
   }

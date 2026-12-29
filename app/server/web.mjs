@@ -54,9 +54,13 @@ for (const name of ['projects', 'inspection', 'knowledge', 'design', 'tasks', 's
   pages.set('/static/' + dir + '/ui.css', [dir + '/ui.css', 'text/css']);
 }
 
-function availablePages() {
+export function availablePages(exists=existsSync) {
   return [...pages]
-    .filter(([, [file, type]]) => type === 'text/html' && existsSync(new URL(file, front)))
+    .filter(([path, [file, type]]) => {
+      if(type!=='text/html'||!exists(new URL(file, front)))return false;
+      return path!=='/implementation-chat'||['ui.js','ui.css'].every(asset=>
+        exists(new URL('pages/implementation-chat/'+asset,front)));
+    })
     .map(([path]) => path);
 }
 

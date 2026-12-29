@@ -28,7 +28,7 @@ test('review page serves its styles and scripts without an API token', async (t)
 });
 
 import { once } from 'node:events';
-import { server } from '../../../app/server/web.mjs';
+import { availablePages, server } from '../../../app/server/web.mjs';
 
 test('非同期APIの応答と個別の本文上限', async (t) => {
   let base;
@@ -254,4 +254,15 @@ test('適用は検証後に照合用の本文を第4引数として渡す', asyn
   assert.equal(args, undefined);
   assert.equal((await send(body)).status, 200);
   assert.deepEqual(args, [c, body.id, body.hash, body]);
+});
+
+test('実装チャットの画面一覧にはHTML・JS・CSSが必要で承認部品は任意', () => {
+  const assets = ['implementation-chat.html', 'ui.js', 'ui.css'];
+  for (let mask = 0; mask < 8; mask++) {
+    const files = assets.filter((file, i) => mask & (1 << i));
+    const routes = availablePages((url) =>
+      files.some((file) => url.pathname.endsWith('/pages/implementation-chat/' + file)),
+    );
+    assert.equal(routes.includes('/implementation-chat'), mask === 7);
+  }
 });
