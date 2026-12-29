@@ -22,14 +22,22 @@ if (root) {
   status.id = 'app-project-status';
   status.setAttribute('role', 'status');
   status.textContent = '読み込み中…';
-  const guide = document.createElement('details');
-  const summary = document.createElement('summary');
+  const guide = document.createElement('div');
+  guide.id = 'app-guide';
+  const summary = document.createElement('button');
+  summary.type = 'button';
+  summary.setAttribute('aria-controls', guide.id);
   summary.textContent = '初回ガイド';
+  function showGuide(open) {
+    guide.hidden = !open;
+    summary.setAttribute('aria-expanded', String(open));
+  }
+  summary.onclick = () => showGuide(guide.hidden);
+  showGuide(false);
   guide.append(
-    summary,
     'プロジェクト管理で名前とフォルダを登録し、仕様書・観点表・規約を設定します。設計で実装計画を作り、タスクを選んで実装・レビューへ進みます。切替前に入力内容を保存してください。',
   );
-  root.replaceChildren(label, status, guide, nav);
+  root.replaceChildren(label, status, summary, guide, nav);
 
   const links = [
     ['/projects', 'プロジェクト管理'],
@@ -95,7 +103,7 @@ if (root) {
         return;
       }
 
-      if (!snapshot) guide.open = !data.activeProjectId;
+      if (!snapshot) showGuide(!data.activeProjectId);
       showProjects(data);
 
       if (recovering) {
