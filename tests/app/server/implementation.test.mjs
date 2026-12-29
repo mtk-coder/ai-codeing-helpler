@@ -82,6 +82,22 @@ function fixture(t) {
   });
   return { project, task, tools, call, impact, propose, approval, repo, file, from, to };
 }
+test('表示した Git ルートが未確認・不一致なら部分承認の前後とも Git と履歴を維持する', async (t) => {
+  const { project, call, impact, propose, approval, repo, file } = fixture(t);
+  await impact();
+  const change = await call('propose', propose);
+  const state = () => [snapshot(context(repo)), readFileSync(file, 'utf8'), structuredClone(project)];
+  for (let i = 0; i < 2; i++) {
+    const before = state();
+    for (const gitRoot of [undefined, null, '', join(repo, 'different')]) {
+      await assert.rejects(call('apply', { ...approval(change), gitRoot }), /承認先|作業対象/);
+      assert.deepEqual(state(), before);
+    }
+    await call('apply', approval(change));
+  }
+  assert.equal(change.approvals.length, 2);
+});
+
 test('rechecks current dependencies before each approval without changing the worktree or index on rejection', async (t) => {
   const { project, task, call, impact, propose, approval, repo, file, from, to } = fixture(t);
   const prior = { id: 'TASK-prior', planId: task.planId, status: 'done', dependsOn: [] };
@@ -255,6 +271,52 @@ async function aiFixture(t) {
     save: (extra) => call('propose', { ...request, ...extra }),
   };
 }
+
+test('旧表の案件 ID 未指定は許容し、空白・別案件・廃止済みは除外する', async (t) => {
+  const { project, call } = fixture(t);
+  const original = project.checklists[0];
+  const owners = [undefined, null, '', project.id, ' ', 'another'];
+  project.checklists = owners.map((projectId, i) => ({ ...original, id: String(i), projectId }));
+  for (const retired of [undefined, null, ['1']]) {
+    project.retiredChecklistIds = retired;
+    const ids = (await call()).checklists.map((table) => table.id);
+    assert.deepEqual(ids, retired ? ['0', '2', '3'] : ['0', '1', '2', '3']);
+  }
+});
+
+test('案件外・廃止済みの観点表は一覧と手動・AI 提案の両方から除外する', async (t) => {
+  const { project, task, repo, file, propose, request } = await aiFixture(t);
+  const c = context(repo);
+  task.specIds = [];
+  const table = project.checklists[0];
+  project.checklists.push(
+    { ...table, id: 'CHECK-b', projectId: 'PROJECT-other' },
+    { ...table, id: 'CHECK-retired' },
+    { ...table, id: 'CHECK-deleted', deletedAt: '2026-12-01' },
+  );
+  project.retiredChecklistIds = ['CHECK-retired'];
+  updateProjects(c, (db) => {
+    db.activeProjectId = project.id;
+    db.projects.push(project);
+  });
+  const { url, request: send } = await launch(t, repo);
+  const state = () => [snapshot(c), readFileSync(file, 'utf8'), readProjects(c)];
+  const before = state();
+  const view = await (await send('/api/implementation')).json();
+  assert.deepEqual(view.checklists.map((row) => row.id), [table.id]);
+  for (const checklistId of ['CHECK-b', 'CHECK-retired', 'CHECK-deleted']) {
+    for (const source of [propose, request]) {
+      const response = await send('/api/implementation/propose', {
+        method: 'POST',
+        headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: project.id, taskId: task.id, ...source, checklistId }),
+      });
+      assert.equal(response.status, 409);
+      assert.match((await response.json()).error, /観点表/);
+    }
+  }
+  assert.deepEqual(state(), before);
+});
 
 test('AI 結果を明示取込し、未変更の送信対象も照合して連続部分承認する', async (t) => {
   const { tools, call, approval, repo, file, other, from, to, save, result } = await aiFixture(t);

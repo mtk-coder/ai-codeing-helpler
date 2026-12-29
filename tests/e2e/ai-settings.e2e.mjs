@@ -79,6 +79,7 @@ browserTest('模擬Codexでブラウザー認証、確認送信、履歴参照�
   const [{ ai, resultId, instructionId }] = readProjects(c).projects[0].aiResults;
   assert.equal(ai, 'Codex');
   await $('review').click();
+  await $('checklist').selectOption('CHECKLIST-test');
   await $('ai-result').selectOption(resultId);
   const proposed = page.waitForResponse((r) => r.url().endsWith('/api/implementation/propose'));
   await $('import-result').click();

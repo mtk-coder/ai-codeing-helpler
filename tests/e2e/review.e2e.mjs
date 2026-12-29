@@ -1,9 +1,10 @@
 import {test} from 'node:test';
+import { browserTest } from '../helpers/browser-test.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
-import { git, run, setup, launch, patch } from '../helpers/review.mjs';
+import { git, run, setup, launch, patch, planFile } from '../helpers/review.mjs';
 import { context, snapshot } from '../../app/integrations/git.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 
@@ -82,6 +83,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   await page.locator('#analyze').press('Enter');
   await page.locator('#impact').filter({hasText:'直接変更'}).waitFor();
   await jump('proposal-title');
+  await page.locator('#checklist').selectOption('CHECKLIST-1');
   await page.locator('#patch-file').setInputFiles(diff);
   await page.locator('#reasons').fill('先頭を追加\n末尾を更新');
   if(withNav){
@@ -165,6 +167,31 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   assert.equal(await checks.isChecked(),false);
   assert.equal(await page.locator('#ai-review button').isDisabled(),true);
   assert.equal(git(repo,'show',':note.txt'),'first\n'+before);
+  updateProjects(context(repo),db=>{
+    const project=db.projects[0];
+    project.tasks[0].checklistIds={implementation:'CHECKLIST-2'};
+    project.checklists.push({id:'CHECKLIST-2',purpose:'implementation',title:'新しい表',items:[{id:'ITEM-2',text:'別の観点'}]});
+  });
+  await page.locator('#load-project').click();
+  await checks.first().waitFor();
+  assert.match(await page.locator('#ai-review').innerText(),/確認[\s\S]*適用済み[\s\S]*範囲/);
+  assert.doesNotMatch(await page.locator('#ai-review').innerText(),/新しい表/);
+  // 観点表 API が利用できなくても、実装側の候補に案件外や廃止表を復活させない。
+  updateProjects(context(repo),db=>{
+    const project=db.projects[0];
+    project.checklists[1].projectId='PROJECT-2';
+    project.checklists.push({...project.checklists[0],id:'CHECK-retired',title:'廃止表'});
+    project.retiredChecklistIds=['CHECK-retired'];
+  });
+  const saved=readProjects(context(repo));
+  await page.route('**/api/inspection?*',route=>route.fulfill({status:409,json:{error:'取得失敗'}}));
+  await page.locator('#load-project').click();
+  await page.locator('#checklist-note').filter({hasText:'紐付けを確認できません'}).waitFor();
+  assert.deepEqual(await page.locator('#checklist option').evaluateAll(options=>options.map(o=>o.value)),['','CHECKLIST-1']);
+  assert.equal(await page.locator('#checklist').inputValue(),'');
+  assert.match(await page.locator('#ai-review').innerText(),/確認[\s\S]*適用済み[\s\S]*範囲/);
+  assert.deepEqual(readProjects(context(repo)),saved);
+  assert.equal(git(repo,'show',':note.txt'),'first\n'+before);
   await jump('summary-label');
   await page.locator('#show-staged').press('Enter');
   await page.locator('#current-diff').filter({hasText:'+first'}).waitFor();
@@ -217,6 +244,7 @@ test('履歴から Codex 成功結果を明示選択し、理由と差分を確�
   const button=page.locator('#import-result');
   await button.waitFor();
   assert.ok(await button.isDisabled());
+  await page.locator('#checklist').selectOption('CHECKLIST-1');
   await page.locator('#ai-result').selectOption(ids.resultId);
   assert.equal(sent,undefined);
   await button.click();
@@ -243,4 +271,242 @@ test('履歴から Codex 成功結果を明示選択し、理由と差分を確�
   assert.equal(await pairs.count(),1);
   assert.match(await pairs.textContent(),/末尾/);
   assert.ok(await page.locator('#ai-review button').isDisabled());
+});
+
+
+browserTest('案件・工程・タスクの実装観点を解決し、不明時は明示選択を待つ',async t=>{
+  const {chromium}=createRequire(import.meta.url)('playwright');
+  const {repo}=setup(t);
+  const c=context(repo);
+  const task=(id,extra={})=>({id,title:id,stepId:null,planId:null,...extra});
+  const step={stepId:'STEP-1',planId:'PLAN-1'};
+  const linkedTask='TASK-00000000-0000-4000-8000-000000000003';
+  const project={
+    id:'PROJECT-1',name:'試験案件',directory:repo,links:[],records:[],
+    defaults:{checklistIds:{implementation:'CHECKLIST-1'}},
+    plans:[{id:'PLAN-1',steps:[{id:'STEP-1',title:'工程',checklistIds:{implementation:'CHECKLIST-2'}}]}],
+    tasks:[task('TASK-1'),task('TASK-2',step),task(linkedTask,{...step,checklistIds:{implementation:'CHECKLIST-3'}}),
+      task('TASK-4',{...step,checklistIds:{implementation:'CHECKLIST-removed'}})],
+    checklists:[1,2,3].map(n=>({id:'CHECKLIST-'+n,purpose:'implementation',title:'表'+n,items:[{id:'ITEM-'+n,text:'項目'+n}]}))
+  };
+  project.records=project.tasks.map(({id,title})=>({id,title}));
+  updateProjects(c,db=>{db.activeProjectId=project.id;db.projects.push(project);});
+  const {url}=await launch(t,repo);
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  const $=id=>page.locator('#'+id);
+  const posts=[];
+  page.on('request',request=>{if(request.method()==='POST')posts.push(new URL(request.url()).pathname);});
+  await page.goto(url.href);
+  await $('task').waitFor();
+  const {overview}=await import('../../app/services/inspection/checklists.mjs');
+  if(overview(project).taskChecklists){
+    for(const [id,reason] of [[1,/案件/],[2,/工程/],[3,/手動/],[4,/削除|利用できません/]]){
+      await $('task').selectOption(id===3?linkedTask:'TASK-'+id);
+      assert.equal(await $('checklist').inputValue(),id===4?'':'CHECKLIST-'+id);
+      assert.match(await $('checklist-note').innerText(),reason);
+    }
+    const target=new URL(await $('settings-link').getAttribute('href'),url);
+    assert.ok(target.origin===url.origin&&target.hash===url.hash);
+    assert.equal(target.pathname+target.search,'/inspection?taskId=TASK-4&purpose=implementation');
+    // クエリ付き HTML の配信を導入した構成で実際の画面間遷移も確認する。
+    const entry=url.origin+'/?taskId='+linkedTask;
+    if((await fetch(entry)).ok){
+      assert.equal((await fetch(entry+'&other=1')).status,403);
+      await page.goto(entry+url.hash);
+      await $('task').waitFor();
+      assert.equal(await $('task').inputValue(),linkedTask);
+      assert.equal(await $('checklist').inputValue(),'CHECKLIST-3');
+      await $('settings-link').click();
+      await $('assignment').waitFor();
+      assert.equal(await $('task').inputValue(),linkedTask);
+      assert.equal(await $('purpose').inputValue(),'implementation');
+      assert.ok(new URL(page.url()).hash===url.hash);
+      await page.goto(entry.slice(0,-1)+'9'+url.hash);
+      await $('task-note').filter({hasText:'選び直して'}).waitFor();
+      assert.equal(await $('task').inputValue(),'');
+      assert.ok(await $('task-work').isHidden());
+    }
+    updateProjects(c,db=>{db.projects[0].defaults={};});
+    await page.goto(url.href);
+    await $('checklist-note').filter({hasText:'複数'}).waitFor();
+    assert.equal(await $('checklist').inputValue(),'');
+    updateProjects(c,db=>{db.projects[0].checklists.splice(1);});
+    await page.reload();
+    await $('checklist-note').filter({hasText:'自動'}).waitFor();
+    assert.equal(await $('checklist').inputValue(),'CHECKLIST-1');
+    await $('task').selectOption('TASK-4');
+  }
+  assert.equal(await $('checklist').inputValue(),'');
+  await $('checklist').selectOption('CHECKLIST-1');
+  assert.equal(await $('item').inputValue(),'ITEM-1');
+  assert.match(await $('checklist-note').innerText(),/今回のみ/);
+  assert.deepEqual(posts,[]);
+});
+
+
+browserTest('タスク画面の実リンクから開いた手動指定の表と項目を変更案に保存する',async t=>{
+  const {chromium}=createRequire(import.meta.url)('playwright');
+  const {repo,aux}=setup(t);
+  const c=context(repo);
+  const diff=patch(aux,repo,'initial\n','updated\n');
+  const plan={id:'PLAN-a',title:'登録',specIds:[]};
+  updateProjects(c,db=>{
+    db.activeProjectId='PROJECT-a';
+    db.projects.push({
+      id:db.activeProjectId,name:'試験案件',directory:c.root,records:[plan],links:[],
+      plans:[{...plan,steps:['a','b'].map(id=>({id:'STEP-'+id,title:'工程'+id,dependsOn:[]}))}],
+      checklists:['a','b'].map(id=>({id:'CHECK-'+id,title:'表'+id,purpose:'implementation',
+        items:[{id:'ITEM-'+id,text:'項目'+id}]}))
+    });
+  });
+  const {url,request}=await launch(t,repo);
+  const overview=await (await request('/api/inspection?projectId=PROJECT-a')).json();
+  if(!overview.taskChecklists||!readFileSync(new URL('../../front/pages/tasks/tasks.html',import.meta.url),'utf8').includes('id="implement"'))
+    return t.skip('タスクの実装リンク・観点表の紐付けを導入した構成で実行');
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  const $=id=>page.locator('#'+id);
+  const tasks=url.origin+'/tasks'+url.hash;
+  await page.goto(tasks);
+  await $('generate').click();
+  const second=page.locator('#list button').nth(1);
+  await second.click();
+  const taskId=readProjects(c).projects[0].tasks[1].id;
+  await page.getByRole('link',{name:'実装観点表を設定する'}).click();
+  await $('assignment').waitFor();
+  assert.equal(await $('task').inputValue(),taskId);
+  await $('table').selectOption('CHECK-b');
+  const saved=page.waitForResponse(r=>r.url().endsWith('/api/inspection')&&r.request().method()==='POST');
+  await $('assign').click();
+  assert.ok((await saved).ok());
+  updateProjects(c,db=>{
+    db.projects[0].aiRules={instructions:[{id:'INSTRUCTION-1',taskId,ai:'Codex',instruction:'更新',
+      policy:{allowedPaths:['note.txt'],deniedPaths:[],maxFiles:1,maxLines:4}}]};
+  });
+  await page.goto(tasks);
+  await second.click();
+  await $('checklists').filter({hasText:'手動指定 ・ 表b'}).waitFor();
+  await $('implement').click();
+  await $('targets').waitFor();
+  assert.ok(new URL(page.url()).hash===url.hash);
+  assert.equal(await $('task').inputValue(),taskId);
+  assert.equal(await $('checklist').inputValue(),'CHECK-b');
+  assert.equal(await $('item').inputValue(),'ITEM-b');
+  await $('targets').fill('note.txt');
+  await $('analyze').click();
+  await $('impact').filter({hasText:'直接変更'}).waitFor();
+  await $('patch-file').setInputFiles(diff);
+  await $('reasons').fill('処理を更新');
+  await $('propose-ai').click();
+  await page.locator('#ai-review input').waitFor();
+  const change=readProjects(c).projects[0].records.find(row=>row.id.startsWith('CHANGE-'));
+  assert.equal(change.taskId,taskId);
+  assert.equal(change.checklistId,'CHECK-b');
+  assert.equal(change.checklist.id,'CHECK-b');
+  assert.equal(change.blocks[0].itemId,'ITEM-b');
+  assert.equal(git(repo,'diff','--cached'),'');
+});
+
+
+browserTest('同一差分の工程でも表示した案件と Git ルートの組だけを承認する',async t=>{
+  if(!existsSync(new URL('../../app/server/attachments.mjs',import.meta.url)))
+    return t.skip('工程承認の選択情報を中継する共通サーバーとの結合試験');
+  const {chromium}=createRequire(import.meta.url)('playwright');
+  const repos=['a','b'].map(name=>{
+    const {repo,aux,file}=setup(t);
+    run(repo,'start',planFile(aux,['same']));
+    run(repo,'propose','same',patch(aux,repo,'initial\n','updated\n'));
+    const c=context(repo);
+    return {id:'PROJECT-'+name,c,file};
+  });
+  const [a,b]=repos;
+  updateProjects(a.c,db=>{
+    db.activeProjectId=a.id;
+    db.projects=repos.map(({id,c})=>({id,name:id,directory:c.root,records:[],links:[]}));
+  });
+  const {url,request}=await launch(t,a.c.root);
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  const sent=[];
+  page.on('request',r=>{if(r.url().endsWith('/api/apply'))sent.push(r.postDataJSON());});
+  const state=()=>repos.map(({c,file})=>[snapshot(c),readFileSync(file,'utf8'),readFileSync(c.file,'utf8')]);
+  const initial=state();
+  const hash=JSON.parse(initial[0][2]).steps[0].digest;
+  assert.equal(JSON.parse(initial[1][2]).steps[0].digest,hash);
+  const selectionRevision=readProjects(a.c).selectionRevision;
+  const approval={activeProjectId:a.id,gitRoot:a.c.root,selectionRevision,id:'same',hash,approved:true};
+  const reject=async body=>{
+    const res=await request('/api/apply',{method:'POST',headers:{Origin:url.origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+    assert.equal(res.status,409);
+    assert.deepEqual(state(),initial);
+  };
+  await page.goto(url.href);
+  const confirm=page.locator('#confirmed');
+  const apply=page.locator('#apply');
+  const confirmAfterLoad=async target=>{
+    // 工程の表示後も実装支援の初期照合が続く。途中で案件を替えるとナビがページを再読込する。
+    await page.locator('#impl-message').filter({hasText:'タスクがありません'}).waitFor();
+    assert.ok((await page.locator('#project-name').innerText()).includes(target.id));
+    assert.ok((await page.locator('#cli-target').innerText()).includes(target.c.root));
+    await confirm.check();
+  };
+  await confirmAfterLoad(a);
+  await reject({...approval,activeProjectId:b.id});
+  await reject({...approval,gitRoot:b.c.root});
+  // 表示後・事前照合前に往復しても、現在の世代を補完して通さない。
+  const switchTo=async id=>{
+    const res=await request('/api/projects',{method:'POST',headers:{Origin:url.origin,'Content-Type':'application/json'},
+      body:JSON.stringify({action:'switch',id})});
+    assert.equal(res.status,200);
+  };
+  await switchTo(b.id);
+  await switchTo(a.id);
+  // エラー表示は再取得より早い。GET の git status と試験の write-tree を並行させない。
+  const applyAndRefresh=async (target,revision,expectedStatus)=>{
+    const previous=await page.locator('#proposal h3').elementHandle();
+    let checked,posted;
+    const refreshed=page.waitForResponse(response=>{
+      const method=response.request().method();
+      if(method==='GET'&&response.url().endsWith('/api/projects'))checked=response;
+      if(method==='POST'&&response.url().endsWith('/api/apply'))posted=response;
+      return (expectedStatus?posted:checked)&&method==='GET'&&response.url().endsWith('/api/state');
+    });
+    await apply.click();
+    const response=await refreshed;
+    assert.equal(checked.status(),200);
+    assert.equal((await checked.json()).activeProjectId,target.id);
+    assert.equal(posted?.status(),expectedStatus);
+    assert.equal(response.status(),200);
+    const model=await response.json();
+    assert.equal(model.activeProjectId,target.id);
+    assert.equal(model.gitRoot,target.c.root);
+    assert.equal(model.selectionRevision,revision);
+    // 同じ案件・差分の再表示でも、前の見出しが置換されたことを確認する。
+    await page.waitForFunction(heading=>!heading.isConnected,previous);
+    assert.ok((await page.locator('#cli-target').innerText()).includes(target.c.root));
+  };
+  await applyAndRefresh(a,selectionRevision+2,409);
+  await page.locator('#confirmed:enabled:not(:checked)').waitFor();
+  assert.ok(await apply.isDisabled());
+  assert.deepEqual(sent,[approval]);
+  assert.deepEqual(state(),initial);
+  await page.reload();
+  await confirmAfterLoad(a);
+  await switchTo(b.id);
+  await applyAndRefresh(b,selectionRevision+3);
+  await page.locator('#message').filter({hasText:'承認先'}).waitFor();
+  assert.deepEqual(sent,[approval]);
+  await reject(approval);
+  await page.reload();
+  await confirmAfterLoad(b);
+  await applyAndRefresh(b,selectionRevision+3,200);
+  await page.locator('#message').filter({hasText:'適用しました'}).waitFor();
+  assert.deepEqual(sent,[approval,{...approval,activeProjectId:b.id,gitRoot:b.c.root,selectionRevision:selectionRevision+3}]);
+  assert.deepEqual(state()[0],initial[0]);
+  assert.equal(git(b.c.root,'show',':note.txt'),'updated\n');
+  assert.equal(JSON.parse(readFileSync(b.c.file,'utf8')).steps[0].status,'applied');
 });

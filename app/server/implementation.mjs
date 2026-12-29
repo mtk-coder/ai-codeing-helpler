@@ -1,4 +1,5 @@
 import { parseResponse, expectedTargets } from '../services/review/ai-result.mjs';
+import { overview as inspectionOverview } from '../services/inspection/checklists.mjs';
 import { validatePolicy } from '../core/ai-rules.mjs';
 import { statSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
@@ -77,13 +78,26 @@ function checkedInstruction(tools, instruction) {
   throw new Error('保存済みの指示本文または規約パスを確認できません。指示を作り直してください。');
 }
 
+function implementationTables(project) {
+  const { checklists, taskChecklists } = inspectionOverview(project);
+  return checklists.filter((table) => {
+    if (table.purpose !== 'implementation') return false;
+    // 紐付け対応後は観点表側で絞り込み済み。旧 overview は未加工の全件を返す。
+    if (Array.isArray(taskChecklists)) return true;
+    return (
+      !table.deleted &&
+      !table.deletedAt &&
+      !project.retiredChecklistIds?.includes(table.id) &&
+      (!table.projectId || table.projectId === project.id)
+    );
+  });
+}
+
 function references(project, taskId, { instructionId, checklistId }) {
   const instruction = project.aiRules?.instructions?.find(
     (i) => i.id === instructionId && i.taskId === taskId,
   );
-  const checklist = project.checklists?.find(
-    (c) => c.id === checklistId && c.purpose === 'implementation' && !c.deletedAt && !c.deleted,
-  );
+  const checklist = implementationTables(project).find((table) => table.id === checklistId);
   if (!instruction?.policy || !instruction.instruction || !instruction.ai)
     throw new Error('AI 指示または変更規約を参照できません。');
   if (!checklist) throw new Error('実装観点表を参照できません。');
@@ -400,9 +414,7 @@ export async function handle({ c, method, url, body }, injected) {
           })),
       ),
       instructions,
-      checklists: (project.checklists ?? []).filter(
-        (c) => c.purpose === 'implementation' && !c.deletedAt && !c.deleted,
-      ),
+      checklists: implementationTables(project),
       changes: project.records.flatMap((r) => {
         if (!r.id.startsWith('CHANGE-')) return [];
         const instruction = displayInstruction(tools, r.instruction);

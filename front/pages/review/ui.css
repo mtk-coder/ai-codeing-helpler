@@ -42,3 +42,8 @@ pre{font:13px/1.5 ui-monospace,Consolas,monospace;background:#0b121b;padding:12p
 #description ol,#description ul{padding-left:1.6em;margin:.5em 0}
 #description li::marker,#description strong{color:var(--accent)}
 #description code{background:#09181c;border-radius:4px;padding:2px 5px}
+
+#implementation :is(#git-target,#policy,#checklist-note){padding:10px 14px;border-inline-start:3px solid var(--accent);background:var(--surface)}
+#implementation :is(#manual-note,#result-note,#analysis-note,#missing,#task-note){color:var(--muted);font-size:.94rem}
+#implementation p:empty{display:none}
+#task-work h3{padding-top:16px;border-top:1px solid var(--border)}
