@@ -12,11 +12,6 @@
     "check:structure": "node scripts/ci/check-test-files.mjs && node scripts/ci/check-directory.mjs && node scripts/ci/check-imports.mjs && node scripts/ci/check-example.mjs",
     "check:docs": "node scripts/ci/check-traceability.mjs",
     "ci": "npm run lint && npm run format:check && npm run check:structure && npm run check:docs && npm test",
-    "lint": "eslint app front tests scripts example/demo.mjs eslint.config.mjs",
-    "format:check": "prettier --check scripts .github/workflows package.json eslint.config.mjs",
-    "check:structure": "node scripts/ci/check-test-files.mjs && node scripts/ci/check-directory.mjs && node scripts/ci/check-imports.mjs && node scripts/ci/check-example.mjs",
-    "check:docs": "node scripts/ci/check-traceability.mjs",
-    "ci": "npm run lint && npm run format:check && npm run check:structure && npm run check:docs && npm test",
     "test": "node --test",
     "test:app": "node --test \"tests/app/**/*.test.mjs\"",
     "test:front": "node --test \"tests/front/**/*.test.mjs\"",
@@ -36,6 +31,11 @@
     "markdown-it": "^15.2.2",
     "playwright": "^1.66.1",
     "prettier": "^3.10.3",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "yazl": "^3.3.1"
+  },
+  "dependencies": {
+    "saxes": "^6.0.0",
+    "yauzl": "^3.4.0"
   }
 }

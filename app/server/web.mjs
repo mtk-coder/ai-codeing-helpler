@@ -2,20 +2,22 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import {createServer} from 'node:http';
 import { handle as projects } from './projects.mjs';
-import { readProjects } from '../storage/projects.mjs';
+import { attachments } from './attachments.mjs';
 import { parseJSON } from '../core/json.mjs';
 import { reviewState, reviewDiff, summary } from '../services/review/summary.mjs';
 import { apply } from '../services/review/apply.mjs';
 
 const MAX_BODY = 4096;
-const MAX_DESIGN_UPDATE = 4224;
 const MAX_INSPECTION_BODY = 5 * 1024 * 1024;
 const largeInputs=new Set(['/api/implementation/impact','/api/implementation/propose','/api/implementation/apply']);
 
-function existingDocument(c,body){
-  if(body?.action!=='update'||typeof body.id!=='string'||!body.id.trim())return false;
-  const project=readProjects(c).projects.find(p=>p.id===body.projectId);
-  return project?.documents?.some(doc=>doc.id===body.id);
+const MiB=1024*1024;
+const documents=new Set(['/api/design','/api/projects','/api/inspection','/api/tasks','/api/knowledge','/api/consistency','/api/testing/generate','/api/testing/record']);
+function requestLimit(path){
+ if(documents.has(path)||path==='/api/attachments')return 16*MiB;
+ if(path==='/api/ai-rules')return MiB;
+ if(path==='/api/security')return MAX_INSPECTION_BODY;
+ return largeInputs.has(path)?2*MiB:MAX_BODY;
 }
 
 // ルート名は固定し、未導入の機能だけをスキップする。
@@ -27,6 +29,9 @@ for(const name of ['security','inspection','tasks','design','implementation','kn
 const front = new URL('../../front/', import.meta.url);
 // 公開するファイルだけを登録し、画面の URL と保存場所を分ける。
 const pages = new Map([
+  ['/shared/attachments.js', ['shared/attachments.js','text/javascript']],
+  ['/static/pages/projects/setup.js', ['pages/projects/setup.js','text/javascript']],
+  ['/static/pages/projects/git-selection.js', ['pages/projects/git-selection.js','text/javascript']],
   ['/shared/nav.js', ['layouts/nav.js', 'text/javascript']],
   ['/shared/nav.css', ['styles/nav.css', 'text/css']],
   ['/static/components/project-selector.js', ['components/project-selector.js', 'text/javascript']],
@@ -69,6 +74,7 @@ export function server(c,port,routes=handlers) {
     const json=(status,data)=>send(status,'application/json; charset=utf-8',JSON.stringify(data));
     if(req.headers.host!==host+':'+srv.address().port || req.headers['sec-fetch-site']==='cross-site')return json(403,{error:'許可されていない接続です。'});
     try {
+      if(req.method==='GET' && pages.has(req.url)&&!existsSync(new URL(pages.get(req.url)[0],front)))return json(404,{error:'????????'});
       if(req.method==='GET' && pages.has(req.url)&&existsSync(new URL(pages.get(req.url)[0],front))){
         const [file,type]=pages.get(req.url);
         return send(200,type+'; charset=utf-8',readFileSync(new URL(file,front)));
@@ -86,30 +92,41 @@ export function server(c,port,routes=handlers) {
       const name=/^\/api\/([^/]+)(?:\/|$)/.exec(url.pathname)?.[1];
       const handle=routes.get(name);
       const applying=req.url==='/api/apply';
+      const attachment=url.pathname==='/api/attachments';
       let body;
-      if(method==='POST'&&(applying||handle)){
-        if(req.headers.origin!==origin || !/^application\/json(?:;|$)/.test(req.headers['content-type']??''))return json(403,{error:'同じローカル画面から操作してください。'});
-        // action は JSON の解析後に確定するため、検査以外は下で元の受信バイト数を再確認する。
-        const security=url.pathname==='/api/security';
-        const design=url.pathname==='/api/design';
-        let limit=MAX_BODY;
-        if(security)limit=MAX_INSPECTION_BODY;
-        if(design)limit=MAX_DESIGN_UPDATE;
-        if(largeInputs.has(url.pathname))limit=2*1024*1024;
+      const tooLarge=limit=>json(413,{error:'?????'+limit+'??????'});
+      if(attachment && method==='GET'){
+        const data=await attachments(c,url);
+        if(Buffer.isBuffer(data)){
+          res.setHeader('Content-Disposition','attachment');
+          return send(200,'application/octet-stream',data);
+        }
+        return json(200,data);
+      }
+      if(method==='POST'&&(applying||handle||attachment)){
+        const type=attachment?'application/octet-stream':'application/json';
+        if(req.headers.origin!==origin || (req.headers['content-type']??'').split(';')[0]!==type)return json(403,{error:'???????????????????'});
+        const path=url.pathname;
+        const limit=requestLimit(path);
+        if(Number(req.headers['content-length'])>limit)return tooLarge(limit);
         let n=0; const chunks=[];
-        for await(const x of req){n+=x.length;if(n>limit)return json(413,{error:'リクエストが長すぎます。'});chunks.push(x);}
+        for await(const x of req){n+=x.length;if(n>limit)return tooLarge(limit);chunks.push(x);}
+        const bytes=Buffer.concat(chunks);
+        if(attachment)return json(200,await attachments(c,url,bytes));
         try {
-          body=parseJSON(Buffer.concat(chunks).toString('utf8'));
+          body=parseJSON(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
         } catch {
-          return json(400,{error:'JSONの形式が不正です。'});
+          return json(400,{error:'JSON?????????'});
         }
-        if(n>MAX_BODY && ((security && body?.action!=='inspect') || (design && !existingDocument(c,body)))){
-          return json(413,{error:'リクエストが長すぎます。'});
-        }
+        // ???????????????????????????????
+        if(n>MAX_BODY && (
+          (path==='/api/security' && body?.action!=='inspect') ||
+          (path==='/api/ai-rules' && !(['RULE','TEMPLATE'].includes(body?.kind)&&['create','update'].includes(body?.action)))
+        ))return tooLarge(MAX_BODY);
         if(applying){
           const {id,hash,approved}=body;
           if(approved!==true||typeof id!=='string'||typeof hash!=='string')return json(400,{error:'明示的な承認が必要です。'});
-          return json(200,{applied:apply(c,id,hash)});
+          return json(200,{applied:apply(c,id,hash,body)});
         }
       }
       if(handle&&(method==='GET'||method==='POST')){

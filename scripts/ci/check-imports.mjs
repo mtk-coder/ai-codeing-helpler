@@ -14,11 +14,13 @@ for (const file of source) {
       return fail(file, 'ブラウザから Node.js を参照しています ' + spec);
     if (!spec.startsWith('.') && !spec.startsWith('/')) return;
     const path = posix.normalize(
-      spec.startsWith('/static/')
-        ? 'front/' + spec.slice(8)
-        : spec.startsWith('/')
-          ? spec.slice(1)
-          : posix.join(posix.dirname(file), spec),
+      spec === '/shared/attachments.js'
+        ? 'front' + spec
+        : spec.startsWith('/static/')
+          ? 'front/' + spec.slice(8)
+          : spec.startsWith('/')
+            ? spec.slice(1)
+            : posix.join(posix.dirname(file), spec),
     );
     if (!path.startsWith(layer + '/')) fail(file, '層をまたぐ直接 import ' + spec);
     else if (!files.has(path)) fail(file, '参照先がありません ' + spec);
