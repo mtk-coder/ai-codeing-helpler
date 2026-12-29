@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { fixture } from '../../helpers/ai-provider.mjs';
 import {
   snapshotTargets,
@@ -8,6 +9,7 @@ import {
   listAiResults,
   assertAiResultCurrent,
   assertStoredPolicySafe,
+  assertStoredInstructionSafe,
   safeStoredInstructionForDisplay,
 } from '../../../app/core/ai-results.mjs';
 
@@ -66,9 +68,37 @@ test('成功結果だけをプロジェクト・タスク単位で参照し、�
   assert.throws(() => assertAiResultCurrent(project, 'R'));
   getAiResult(project, 'R').targetPaths.push('b');
   assert.deepEqual(getAiResult(project, 'R').targetPaths, ['a']);
+  project.aiRules.instructions[0].instruction = 'sk-' + 'synthetic-example';
+  assert.equal(getAiResult(project, 'R'), undefined);
+  assert.deepEqual(listAiResults(project, 'T'), []);
   project.aiRules.instructions.length = 0;
   assert.equal(getAiResult(project, 'R'), undefined);
   assert.deepEqual(listAiResults(project, 'T'), []);
+});
+
+test('保存された本文中のタスクIDは一致する定型欄1回だけを区別する', () => {
+  const taskId = 'TASK-' + randomUUID();
+  const policy = { allowedPaths: ['src/'], deniedPaths: ['.env'], maxFiles: 2, maxLines: 5 };
+  const text = '雛形\n\nタスク ' + taskId + ' 編集\n\n変更\n\n規約 標準\n短く';
+  const row = { taskId, policy, instruction: text };
+  assertStoredInstructionSafe(row);
+  const marker = 'sk-' + 'synthetic-value12345';
+  for (const instruction of [
+    undefined,
+    42,
+    '',
+    marker,
+    text + marker,
+    text + '\n\nタスク ' + taskId + ' 別件',
+    text.replace(taskId, 'TASK-' + randomUUID()),
+  ]) {
+    const unsafe = { ...row, instruction };
+    assert.throws(
+      () => assertStoredInstructionSafe(unsafe),
+      (e) => !e.message.includes(marker),
+    );
+    assert.equal(safeStoredInstructionForDisplay(unsafe), null);
+  }
 });
 
 test('保存済み指示はパスを照合してから複製し、検査不能時も元データや値を返さない', () => {

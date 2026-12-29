@@ -184,6 +184,19 @@ test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信し
     await post(path, { ...draft, request }, 409);
     await post(path, { ...send, request }, 409);
   }
+  for (const ai of ['Codex', 'Claude']) {
+    const manual = { ...draft, ai };
+    const verified = await post(path, manual);
+    for (const request of [secret, taskId, 'タスク ' + taskId + ' 編集']) {
+      await post(path, { ...manual, request }, 409);
+      await post(path, { ...manual, action: 'record', request }, 409);
+      await post(
+        path,
+        { ...manual, action: 'record', request, previewId: verified.previewId },
+        409,
+      );
+    }
+  }
   assert.equal(calls.length, 0);
   assert.equal(readProjects(c).projects[0].aiRules.instructions.length, 0);
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
@@ -256,6 +269,11 @@ test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信し
   assert.equal(calls.length, 1);
   for (const value of [secret, key])
     assert.ok(!JSON.stringify([logs, readProjects(c), calls]).includes(value));
+  const manual = { ...draft, ai: 'Codex', request: '手渡しの確認' };
+  const preview = await post(path, manual);
+  const saved = await post(path, { ...manual, action: 'record', previewId: preview.previewId });
+  assert.ok(saved.instruction.includes(taskId));
+  const legacyId = createId('INSTRUCTION');
   // 旧版は手動指示本文にも禁止パスを書き込んでいた。正常な指示だけを表示する。
   updateProjects(c, (db) => {
     const stored = db.projects[0].aiRules.instructions;
@@ -264,16 +282,39 @@ test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信し
     legacy.policy.deniedPaths.push(secret);
     legacy.instruction += '\n禁止 ' + JSON.stringify(legacy.policy.deniedPaths);
     stored.push(legacy);
+    stored.push({
+      ...saved,
+      id: legacyId,
+      instruction: saved.instruction.replace(manual.request, secret),
+    });
   });
   const before = readFileSync(join(c.dir, 'projects.json'));
   const history = page.waitForResponse((r) => r.url().includes('/api/ai-rules/instructions?'));
   if (new URL(page.url()).pathname === '/ai-rules.html') await page.reload();
   else await page.goto(url.origin + '/ai-rules.html' + url.hash);
-  assert.ok(!(await (await history).text()).includes(secret));
+  const visible = await (await history).json();
+  assert.ok(!JSON.stringify(visible).includes(secret));
+  assert.equal(visible.hiddenCount, 2);
+  assert.ok(
+    visible.instructions.some((i) => i.id === saved.id && i.instruction === saved.instruction),
+  );
   await $('history')
     .getByText(/非表示にしました/)
     .waitFor();
-  assert.equal(await page.locator('#history summary').count(), 1);
+  assert.equal(await page.locator('#history summary').count(), 2);
+  if (existsSync(new URL('../../app/services/review/ai-result.mjs', import.meta.url))) {
+    await post(
+      'implementation/propose',
+      {
+        taskId,
+        instructionId: legacyId,
+        checklistId,
+        patch: JSON.parse(project.aiResults[0].text).patch,
+        annotations: [{ itemId, reason: '確認' }],
+      },
+      409,
+    );
+  }
   assert.ok(!JSON.stringify(logs).includes(secret));
   assert.ok(readFileSync(join(c.dir, 'projects.json')).equals(before));
   assert.equal(calls.length, 1);

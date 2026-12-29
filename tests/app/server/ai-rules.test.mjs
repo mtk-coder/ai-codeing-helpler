@@ -431,6 +431,14 @@ test('旧パスを含む手動・送信履歴と関連変更案を保護し、�
   updateProjects(c, (db) => {
     const p = db.projects[0];
     const [sent] = p.aiRules.instructions;
+    const oldBody = {
+      ...structuredClone(sent),
+      id: 'INSTRUCTION-body',
+      ai: 'Codex',
+      instruction: '依頼 ' + marker,
+    };
+    p.aiRules.instructions.push(oldBody);
+    p.records.push({ id: 'CHANGE-body', instruction: oldBody });
     const manual = structuredClone(sent);
     manual.id = 'INSTRUCTION-old';
     manual.policy.allowedPaths.push(marker);
@@ -448,12 +456,17 @@ test('旧パスを含む手動・送信履歴と関連変更案を保護し、�
   const { request, url } = await launch(t, c.root);
   const history = await (await request('/api/ai-rules/instructions?taskId=TASK-a')).json();
   assert.ok(!JSON.stringify(history).includes(marker));
-  assert.equal(history.hiddenCount, 2);
+  assert.equal(history.hiddenCount, 3);
   assert.deepEqual(history.instructions, []);
   assert.deepEqual(history.results, []);
   const related = await (await request('/api/related?projectId=PROJECT-a&id=CHANGE-old')).json();
   assert.equal(related.records[0].id, 'CHANGE-old');
   assert.ok(!JSON.stringify(related).includes(marker));
+  const bodyRelated = await (
+    await request('/api/related?projectId=PROJECT-a&id=CHANGE-body')
+  ).json();
+  assert.equal(bodyRelated.records[0].id, 'CHANGE-body');
+  assert.ok(!JSON.stringify(bodyRelated).includes(marker));
   assert.equal(getAiResult(project(), resultId), undefined);
   assert.deepEqual(listAiResults(project(), 'TASK-a'), []);
   assert.throws(() => assertAiInstructionCurrent(project(), resultId));

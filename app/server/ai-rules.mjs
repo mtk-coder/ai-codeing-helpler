@@ -4,7 +4,9 @@ import { digest } from '../core/patch.mjs';
 import {
   snapshotTargets,
   instructionVersion,
-  assertStoredPolicySafe,
+  assertStoredInstructionSafe,
+  taskUuid,
+  manualPolicyText,
   safeStoredInstructionForDisplay,
 } from '../core/ai-results.mjs';
 import {
@@ -58,7 +60,7 @@ function issuedTask(project, task) {
   const tasks = project.tasks?.filter((t) => t.id === task.id);
   const links = project.links.filter((l) => l.toId === task.id && l.relation === 'hasTask');
   return (
-    /^TASK-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(task.id) &&
+    taskUuid.test(task.id) &&
     tasks?.length === 1 &&
     tasks[0].planId === planId &&
     plans?.length === 1 &&
@@ -88,15 +90,8 @@ function instruct(project, data, task, input, trace) {
     ...rules.map((rule) => '規約 ' + rule.title + '\n' + rule.text),
   ];
   const prefix = prefixFor(task.id);
-  if (ai === 'Claude') {
-    checkPublic((issuedTask(project, task) ? prefixFor('') : prefix).join('\n\n'));
-  }
-  const instruction = [
-    ...prefix,
-    '許可（末尾 / は配下全体） ' + JSON.stringify(allowedPaths),
-    '禁止（許可より優先） ' + JSON.stringify(deniedPaths),
-    '上限 ' + maxFiles + ' ファイル、追加と削除の合計 ' + maxLines + ' 行',
-  ].join('\n\n');
+  checkPublic((issuedTask(project, task) ? prefixFor('') : prefix).join('\n\n'));
+  const instruction = [...prefix, manualPolicyText(policy)].join('\n\n');
   // 本文を二重送信せず、確認した内容と選択先を再生成時に照合する。
   const previewId = digest(
     JSON.stringify([
@@ -211,6 +206,7 @@ function saveInstruction(
     instruction,
     createdAt: new Date().toISOString(),
   };
+  assertStoredInstructionSafe(record);
   trace.upsertRecord(project, { id, title: ai + ' ' + task.title, specIds: record.specIds });
   for (const toId of [task.id, templateId, ...ruleIds]) {
     trace.linkRecords(project, {
@@ -310,7 +306,7 @@ export function handle({ c, method, url, body }, storage, trace, request) {
     if (instructions && body.action === 'check') {
       const record = find(data.instructions, body.id);
       if (record.taskId !== body.taskId) throw new Error('タスクが一致しません。');
-      assertStoredPolicySafe(record.policy);
+      assertStoredInstructionSafe(record);
       if (Array.isArray(body.changes))
         for (const change of body.changes) checkPolicyPath(required(change?.path));
       return checkChanges(record.policy, body.changes);

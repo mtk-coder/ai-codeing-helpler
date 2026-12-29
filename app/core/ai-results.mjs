@@ -14,11 +14,39 @@ export function assertStoredPolicySafe(policy) {
   }
 }
 
-// 手動指示は本文にもパスを含む。危険な行は丸ごと表示対象から外す。
+export const taskUuid =
+  /^TASK-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+export function manualPolicyText({ allowedPaths, deniedPaths, maxFiles, maxLines }) {
+  return [
+    '許可（末尾 / は配下全体） ' + JSON.stringify(allowedPaths),
+    '禁止（許可より優先） ' + JSON.stringify(deniedPaths),
+    '上限 ' + maxFiles + ' ファイル、追加と削除の合計 ' + maxLines + ' 行',
+  ].join('\n\n');
+}
+
+export function assertStoredInstructionSafe(record) {
+  try {
+    const { taskId, policy, instruction } = record;
+    assertStoredPolicySafe(policy);
+    if (typeof instruction !== 'string' || !instruction.isWellFormed()) throw new Error();
+    // パス専用の検査を通った規約と完全一致する末尾だけを分離する。
+    const suffix = '\n\n' + manualPolicyText(policy);
+    let text = instruction.endsWith(suffix) ? instruction.slice(0, -suffix.length) : instruction;
+    if (!text.trim()) throw new Error();
+    // 旧版の組立済み本文では保存済みIDと一致する定型欄を1回だけ区別する。
+    // 依頼や規約に同じIDを複写した場合は、残ったIDも通常どおり検査する。
+    if (typeof taskId === 'string' && taskUuid.test(taskId))
+      text = text.replace('\n\nタスク ' + taskId + ' ', '\n\nタスク ');
+    checkPublic(text);
+  } catch {
+    throw new Error('保存済みの指示本文またはパスを安全に確認できません。');
+  }
+}
+
 export function safeStoredInstructionForDisplay(instruction) {
   try {
-    assertStoredPolicySafe(instruction.policy);
-    if (typeof instruction.instruction !== 'string') return null;
+    assertStoredInstructionSafe(instruction);
     return structuredClone(instruction);
   } catch {
     return null;
