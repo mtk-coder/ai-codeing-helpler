@@ -251,7 +251,7 @@ function stop(message) {
 }
 
 async function save(remove = false) {
-  if (busy) return;
+  if (busy || $('workspace').hidden) return;
   let data;
   try {
     data = remove ? { action: 'delete', id: editing.id } : payload();

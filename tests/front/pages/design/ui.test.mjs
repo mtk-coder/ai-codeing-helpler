@@ -125,6 +125,9 @@ test('図は仕様に紐付く出典を必須とし、保存応答を失った�
   ]);
   assert.equal(get('workspace').hidden, true);
   assert.match(get('status').textContent, /保存結果/);
+  get('editor').requestSubmit();
+  await settle();
+  assert.equal(state.posts.length, 1);
 });
 
 test('並べ替えで依存先を維持し、先行工程番号で送信して保存済みIDを表示する', async (t) => {
