@@ -2,7 +2,13 @@ import { createRequire } from 'node:module';
 import { validatePolicy, checkChanges } from '../core/ai-rules.mjs';
 import { digest } from '../core/patch.mjs';
 import { snapshotTargets, instructionVersion } from '../core/ai-results.mjs';
-import { callClaude, checkPublic, endpoint, message } from '../integrations/claude.mjs';
+import {
+  callClaude,
+  checkPolicyPath,
+  checkPublic,
+  endpoint,
+  message,
+} from '../integrations/claude.mjs';
 
 const require = createRequire(import.meta.url);
 const base = '/api/ai-rules';
@@ -40,12 +46,22 @@ function edit(project, data, input, trace) {
 // TASK-UUID の SK- は鍵の接頭辞にも一致する。タスクAPIの登録と計画への
 // 紐付けを確認できた ID 欄だけを検査から外し、自由入力には置換を行わない。
 function issuedTask(project, task) {
+  const { planId } = task;
+  if (typeof planId !== 'string' || !planId.startsWith('PLAN-')) return false;
+  const plans = project.plans?.filter((p) => p.id === planId);
+  const records = project.records.filter((r) => r.id === planId);
+  const tasks = project.tasks?.filter((t) => t.id === task.id);
+  const links = project.links.filter((l) => l.toId === task.id && l.relation === 'hasTask');
   return (
     /^TASK-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(task.id) &&
-    project.tasks?.some((t) => t.id === task.id && t.planId === task.planId) &&
-    project.links.some(
-      (link) => link.fromId === task.planId && link.toId === task.id && link.relation === 'hasTask',
-    )
+    tasks?.length === 1 &&
+    tasks[0].planId === planId &&
+    plans?.length === 1 &&
+    records.length === 1 &&
+    (plans[0].title === undefined || plans[0].title === records[0].title) &&
+    JSON.stringify(plans[0].specIds ?? []) === JSON.stringify(records[0].specIds ?? []) &&
+    links.length === 1 &&
+    links[0].fromId === planId
   );
 }
 
@@ -59,6 +75,7 @@ function instruct(project, data, task, input, trace) {
   const { allowedPaths, deniedPaths, maxFiles, maxLines } = input.policy ?? {};
   const policy = { allowedPaths, deniedPaths, maxFiles, maxLines };
   validatePolicy(policy);
+  for (const path of [...allowedPaths, ...deniedPaths]) checkPolicyPath(path);
   const prefixFor = (id) => [
     template.text,
     'タスク ' + id + ' ' + task.title,
@@ -91,6 +108,9 @@ function instruct(project, data, task, input, trace) {
   if (action === 'providerPreview' || action === 'send') {
     if (ai !== 'Claude' || input.previewId !== previewId)
       throw new Error('Claude の指示を再確認してください。');
+    // 範囲違反のメッセージに未検査のパスを含めない。
+    if (Array.isArray(input.targetPaths))
+      for (const path of input.targetPaths) checkPolicyPath(required(path));
     const { files, ...target } = snapshotTargets(project, task.id, policy, input.targetPaths);
     const actual = [
       ...prefix,
@@ -280,6 +300,8 @@ export function handle({ c, method, url, body }, storage, trace, request) {
     if (instructions && body.action === 'check') {
       const record = find(data.instructions, body.id);
       if (record.taskId !== body.taskId) throw new Error('タスクが一致しません。');
+      if (Array.isArray(body.changes))
+        for (const change of body.changes) checkPolicyPath(required(change?.path));
       return checkChanges(record.policy, body.changes);
     }
     const result = instructions

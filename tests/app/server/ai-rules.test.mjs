@@ -392,3 +392,31 @@ test('旧指示版は依存なしでも履歴だけ保持し、取込と部分�
     assert.throws(() => assertAiInstructionCurrent(p, resultId));
   }
 });
+
+test('許可・禁止パスの秘密値はプレビューも手動記録も拒否し、通常の除外名は維持', () => {
+  for (const ai of ['Codex', 'Claude']) {
+    const { input, instruct, project } = setup();
+    const policy = {
+      ...input.policy,
+      deniedPaths: ['.env', 'src/secrets/', 'credentials.json', 'token.txt', 'private.key'],
+    };
+    const { previewId } = instruct({ ai, policy });
+    for (const field of ['deniedPaths', 'allowedPaths']) {
+      const secret = 'sk-' + 'synthetic-key-12345678';
+      const unsafe = { ...policy, [field]: [secret] };
+      for (const params of [
+        { action: 'preview' },
+        { action: 'record' },
+        { action: 'record', previewId },
+      ]) {
+        assert.throws(
+          () => instruct({ ai, policy: unsafe, ...params }),
+          (e) => /秘密/.test(e.message) && !e.message.includes(secret),
+        );
+      }
+      assert.equal(project.aiRules.instructions.length, 0);
+    }
+    const saved = instruct({ ai, policy, action: 'record', previewId });
+    assert.deepEqual(saved.policy, policy);
+  }
+});

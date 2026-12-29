@@ -64,7 +64,7 @@ test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信し
       directory: repo,
       records: [{ id: planId, title: '計画', specIds: [] }],
       links: [],
-      plans: [{ id: planId, steps: [], specIds: [] }],
+      plans: [{ id: planId, title: '計画', steps: [], specIds: [] }],
       checklists: [
         {
           id: checklistId,
@@ -130,6 +130,54 @@ test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信し
   const review = { ...draft, action: 'providerPreview', previewId, targetPaths: ['note.txt'] };
   const { confirmation } = await post(path, review);
   const send = { ...review, action: 'send', approved: true, confirmation };
+  const originalProject = readProjects(c).projects[0];
+  for (const mutate of [
+    (p) => {
+      p.plans = [];
+      p.records = p.records.filter((r) => r.id !== planId);
+    },
+    (p) => {
+      p.plans = [];
+    },
+    (p) => {
+      p.records = p.records.filter((r) => r.id !== planId);
+    },
+    (p) => {
+      p.plans[0].id = createId('PLAN');
+    },
+    (p) => {
+      p.records[0].title = '別計画';
+    },
+    (p) => {
+      p.links.find((l) => l.toId === taskId).fromId = createId('PLAN');
+    },
+    (p) => {
+      p.tasks[0].planId = createId('PLAN');
+    },
+  ]) {
+    updateProjects(c, (db) => mutate(db.projects[0]));
+    await post(path, send, 409);
+    assert.equal(calls.length, 0);
+    assert.equal(readProjects(c).projects[0].aiRules.instructions.length, 0);
+    updateProjects(c, (db) => {
+      db.projects[0] = originalProject;
+    });
+  }
+  for (const field of ['allowedPaths', 'deniedPaths']) {
+    const policy = { ...draft.policy, [field]: [...draft.policy[field], 'src/' + secret + '.txt'] };
+    for (const body of [
+      draft,
+      review,
+      send,
+      { ...draft, action: 'record', previewId },
+      { ...draft, action: 'record' },
+      { ...draft, action: 'send', approved: true },
+    ]) {
+      const { error } = await post(path, { ...body, policy }, 409);
+      assert.match(error, /秘密/);
+    }
+  }
+  await post(path, { ...review, targetPaths: [secret] }, 409);
   await post(path, { ...review, targetPaths: ['extra.txt'] }, 409);
   await post(path, { ...send, targetPaths: ['extra.txt'] }, 409);
   for (const request of [secret, taskId, createId('TASK')]) {

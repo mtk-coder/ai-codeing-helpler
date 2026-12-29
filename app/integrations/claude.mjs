@@ -3,14 +3,26 @@ import { normalizePatch } from '../core/patch.mjs';
 export const endpoint = 'https://api.anthropic.com/v1/messages';
 const model = 'claude-haiku-5-5';
 const limit = 128 * 1024;
+const credentialName =
+  /password|passwd|secret|token|api[_. -]?key|authorization|cookie|private[_. -]?key|credentials?|パスワード|秘密鍵|認証情報/iu;
+const assignment = new RegExp('(?:' + credentialName.source + ')\\s*=', 'iu');
 
-export function checkPublic(text, key = process.env.ANTHROPIC_API_KEY) {
+// 規約には secrets/ や credentials.json など、除外したい名前も記述する。
+// 名前だけでは拒否せず、鍵の形状・値の代入・非表示文字は共通で拒否する。
+export function checkPolicyPath(text, key = process.env.ANTHROPIC_API_KEY) {
   if (
     (key && text.includes(key)) ||
-    /(?![\t\n\r])\p{Cc}|[\p{Cf}\ufffd]|password|passwd|secret|token|api[_. -]?key|authorization|cookie|bearer\s|private[_. -]?key|credentials?|BEGIN .*KEY|sk-[\w-]{8}|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|ASIA[A-Z0-9]{16}|AIza[\w-]{30}|xox[baprs]-|:\/\/[^/\s]+:[^/\s]+@|パスワード|秘密鍵|認証情報|[a-zA-Z0-9+/=_-]{48,}/iu.test(
+    /(?![\t\n\r])\p{Cc}|[\p{Cf}\ufffd]|bearer\s|BEGIN .*KEY|sk-[\w-]{8}|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|ASIA[A-Z0-9]{16}|AIza[\w-]{30}|xox[baprs]-|:\/\/[^/\s]+:[^/\s]+@|[a-zA-Z0-9+/=_-]{48,}/iu.test(
       text,
-    )
+    ) ||
+    assignment.test(text)
   )
+    throw new Error('秘密情報または非表示文字の疑いがあります。送信できません。');
+}
+
+export function checkPublic(text, key = process.env.ANTHROPIC_API_KEY) {
+  checkPolicyPath(text, key);
+  if (credentialName.test(text))
     throw new Error('秘密情報または非表示文字の疑いがあります。送信できません。');
 }
 
