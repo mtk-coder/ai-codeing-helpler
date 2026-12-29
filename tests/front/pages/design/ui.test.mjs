@@ -15,7 +15,7 @@ const spec = {
   specIds: ['SPEC-1'],
 };
 
-async function page(t, { documents = [], active = 'a', post } = {}) {
+async function page(t, { documents = [], active = 'a', post, navState = 'ready', catalog } = {}) {
   const dom = new JSDOM(readFileSync(new URL('pages/design/design.html', root), 'utf8'), {
     url: 'http://localhost/design#sample',
   });
@@ -33,11 +33,22 @@ async function page(t, { documents = [], active = 'a', post } = {}) {
     delete globalThis.document;
     delete globalThis.location;
   });
-  const state = { active, requests: [], posts: [] };
+  const state = { active, requests: [], posts: [], resync: 0 };
+  const { document } = dom.window;
+  const publish = (projectState, activeProjectId = '') => {
+    Object.assign(document.getElementById('app-nav').dataset, { projectState, activeProjectId });
+    document.dispatchEvent(new dom.window.Event('ach:project-state'));
+  };
+  publish(navState, active ?? '');
+  document.addEventListener('ach:project-resync', () => {
+    state.resync++;
+    publish('loading');
+  });
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     state.requests.push(url);
     assert.equal(options.headers.Authorization, 'Bearer sample');
-    if (url === '/api/projects')
+    if (url === '/api/projects') {
+      assert.equal(options.cache, 'no-store');
       return Response.json({
         activeProjectId: state.active,
         projects: [
@@ -45,15 +56,22 @@ async function page(t, { documents = [], active = 'a', post } = {}) {
           { id: 'b', name: 'B' },
         ],
       });
-    if (url === '/api/design?projectId=a') return Response.json({ documents, plans: [] });
-    assert.equal(url, '/api/design');
+    }
+    if (url === '/api/design?projectId=a')
+      return catalog ?? Response.json({ documents, plans: [] });
+    assert.equal(url, '/api/design?expectedProjectId=a');
     const data = JSON.parse(options.body);
     state.posts.push(data);
     return post(data);
   });
   await import(new URL('pages/design/ui.js?' + encodeURIComponent(t.name), root));
   await settle();
-  return { get: (id) => dom.window.document.getElementById(id), state };
+  return {
+    get: (id) => dom.window.document.getElementById(id),
+    state,
+    publish,
+    window: dom.window,
+  };
 }
 
 test('未選択なら資料を読まずプロジェクト管理へ案内する', async (t) => {
@@ -74,6 +92,66 @@ test('切替後は編集中の資料を送らず、古い一覧を隠す', async
   assert.equal(get('workspace').hidden, true);
   assert.equal(state.posts.length, 0);
   assert.match(get('status').textContent, /変わりました/);
+  assert.equal(state.resync, 1);
+});
+
+test('ナビ確認前は取得せず、切替後の遅延一覧を表示しない', async (t) => {
+  const catalog = Promise.withResolvers();
+  const { get, state, publish } = await page(t, { navState: 'loading', catalog: catalog.promise });
+  assert.equal(state.requests.length, 0);
+  publish('ready', 'a');
+  await settle();
+  assert.equal(state.requests.at(-1), '/api/design?projectId=a');
+  publish('switching');
+  publish('error');
+  publish('ready', 'a');
+  catalog.resolve(Response.json({ documents: [spec], plans: [] }));
+  await settle();
+  assert.equal(get('workspace').hidden, true);
+  assert.equal(get('list').childElementCount, 0);
+});
+
+test('保存中の切替で操作を停止し、遅れて届いた成功を反映しない', async (t) => {
+  const response = Promise.withResolvers();
+  const { get, state, publish } = await page(t, {
+    documents: [spec],
+    post: () => response.promise,
+  });
+  get('save').click();
+  await settle();
+  assert.equal(state.posts.length, 1);
+  publish('switching');
+  assert.equal(get('workspace').hidden, true);
+  response.resolve(Response.json({ ...spec, title: '遅延' }));
+  await settle();
+  assert.doesNotMatch(get('list').textContent, /遅延/);
+  assert.doesNotMatch(get('status').textContent, /保存しました/);
+});
+
+test('復帰時に作業対象の不一致を検出して再同期を一度だけ求める', async (t) => {
+  const { get, state, window } = await page(t, { documents: [spec] });
+  state.active = 'b';
+  window.dispatchEvent(new window.Event('focus'));
+  await settle();
+  assert.equal(get('workspace').hidden, true);
+  assert.equal(state.resync, 1);
+});
+
+test('確認後の切替で保存が拒否されたら古い画面を閉じる', async (t) => {
+  const { get, state } = await page(t, {
+    documents: [spec],
+    post: () =>
+      Response.json(
+        { error: '作業中のプロジェクトが変わりました。再読み込みしてください。' },
+        { status: 409 },
+      ),
+  });
+  get('content').value = '変更';
+  get('save').click();
+  await settle();
+  assert.equal(state.posts.length, 1);
+  assert.equal(get('workspace').hidden, true);
+  assert.equal(get('reload').hidden, false);
 });
 
 test('更新は差分のみ。連打とバイト超過を防ぎ、拒否時は入力を維持する', async (t) => {

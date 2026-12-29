@@ -24,7 +24,7 @@ const installed = existsSync(new URL('../../../app/storage/projects.mjs', import
 const integration = { skip: installed ? false : '共通基盤 #7 が必要' };
 
 async function api(t) {
-  const { repo } = setup(t);
+  const { repo, aux } = setup(t);
   const { url, request } = await launch(t, repo);
   const send = async (path, body, expected = 200) => {
     const response = await request(path, {
@@ -43,12 +43,49 @@ async function api(t) {
   });
   const get = async (path) => (await request(path)).json();
   return {
+    aux,
+    send,
+    get,
     projectId,
     post: (body, expected) => send('/api/design', { projectId, ...body }, expected),
     list: () => get('/api/design?projectId=' + projectId),
     related: (id) => get('/api/related?projectId=' + projectId + '&id=' + id),
   };
 }
+
+test(
+  'HTTPで保存前に対象が切り替わったら全操作を拒否し、旧APIの明示指定は維持する',
+  integration,
+  async (t) => {
+    const { aux, send, get, projectId, post, list } = await api(t);
+    const create = { action: 'create', type: 'SPEC', title: '仕様', content: '条件' };
+    const guarded = '/api/design?expectedProjectId=' + projectId;
+    const spec = await send(guarded, { projectId, ...create });
+    const { activeProjectId: other } = await send('/api/projects', {
+      action: 'create',
+      name: '別',
+      directory: aux,
+    });
+    const snapshot = async () =>
+      Promise.all([list(), get('/api/design?projectId=' + other), get('/api/projects')]);
+    const before = await snapshot();
+    for (const body of [
+      create,
+      { action: 'update', id: spec.id, title: '変更' },
+      { action: 'delete', id: spec.id },
+      { action: 'plan', title: '計画', sourceIds: [spec.id], steps: [{ title: '検証' }] },
+    ]) {
+      assert.match((await send(guarded, { projectId, ...body }, 409)).error, /プロジェクト/);
+    }
+    await send(guarded, { projectId: other, ...create }, 409);
+    await send('/api/design?expectedProjectId=' + other, { projectId, ...create }, 409);
+    await send('/api/design?expectedProjectId=', { projectId: other, ...create }, 409);
+    await send(guarded + '&expectedProjectId=' + other, { projectId: other, ...create }, 409);
+    assert.deepEqual(await snapshot(), before);
+    await post({ action: 'update', id: spec.id, content: '互換' });
+    assert.equal((await list()).documents[0].content, '互換');
+  },
+);
 
 test(
   'HTTPで未関連の計画を拒否し、関連付け後は仕様と工程の双方から追跡できる',
@@ -78,43 +115,47 @@ test(
   },
 );
 
-test(
-  'HTTPで同長の日本語本文を更新し、作成4096・更新4224バイトの境界を守る',
-  integration,
-  async (t) => {
-    const { projectId, post, list } = await api(t);
-    const bytes = (body) => Buffer.byteLength(JSON.stringify({ projectId, ...body }));
-    const fill = (body, size) => ({
-      ...body,
-      content: body.content + 'x'.repeat(size - bytes(body)),
-    });
-    const create = { action: 'create', type: 'SPEC', title: 'x', content: 'あ'.repeat(1320) };
-    assert.equal(bytes(create), 4077);
-    const { id } = await post(create);
-    const readContent = async () => (await list()).documents.find((doc) => doc.id === id).content;
-    assert.equal(await readContent(), create.content);
-    const update = { action: 'update', id, content: 'い'.repeat(1320) };
-    assert.equal(bytes(update), 4100);
-    assert.equal((await post(update)).content, update.content);
-    assert.equal(await readContent(), update.content);
-    const max = await post(fill(create, 4096));
-    await post({
-      action: 'update',
-      id: max.id,
-      title: max.title,
-      content: max.content,
-      sourceIds: max.sourceIds,
-    });
-    const limit = fill(update, 4224);
-    assert.equal((await post(limit)).content, limit.content);
-    assert.equal(await readContent(), limit.content);
-    const before = await list();
-    await post(fill(create, 4097), 413);
-    assert.deepEqual(await list(), before);
-    await post(fill(update, 4225), 413);
-    assert.deepEqual(await list(), before);
-  },
-);
+for (const guarded of [false, true])
+  test(
+    (guarded ? '期待対象あり' : '旧API') +
+      'で同長の日本語本文を更新し、作成4096・更新4224バイトの境界を守る',
+    integration,
+    async (t) => {
+      const { projectId, send, list } = await api(t);
+      const path = guarded ? '/api/design?expectedProjectId=' + projectId : '/api/design';
+      const post = (body, status) => send(path, { projectId, ...body }, status);
+      const bytes = (body) => Buffer.byteLength(JSON.stringify({ projectId, ...body }));
+      const fill = (body, size) => ({
+        ...body,
+        content: body.content + 'x'.repeat(size - bytes(body)),
+      });
+      const create = { action: 'create', type: 'SPEC', title: 'x', content: 'あ'.repeat(1320) };
+      assert.equal(bytes(create), 4077);
+      const { id } = await post(create);
+      const readContent = async () => (await list()).documents.find((doc) => doc.id === id).content;
+      assert.equal(await readContent(), create.content);
+      const update = { action: 'update', id, content: 'い'.repeat(1320) };
+      assert.equal(bytes(update), 4100);
+      assert.equal((await post(update)).content, update.content);
+      assert.equal(await readContent(), update.content);
+      const max = await post(fill(create, 4096));
+      await post({
+        action: 'update',
+        id: max.id,
+        title: max.title,
+        content: max.content,
+        sourceIds: max.sourceIds,
+      });
+      const limit = fill(update, 4224);
+      assert.equal((await post(limit)).content, limit.content);
+      assert.equal(await readContent(), limit.content);
+      const before = await list();
+      await post(fill(create, 4097), 413);
+      assert.deepEqual(await list(), before);
+      await post(fill(update, 4225), 413);
+      assert.deepEqual(await list(), before);
+    },
+  );
 
 test('共通登録簿から計画を再読込し、仕様と工程を双方向に追跡する', integration, async (t) => {
   const { readProjects, updateProjects } = await import('../../../app/storage/projects.mjs');
