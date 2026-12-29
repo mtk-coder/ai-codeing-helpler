@@ -33,7 +33,7 @@ function prepare(t) {
     },
   ) =>
     handle(
-      { c, url: new URL('http://localhost/api/ai-rules/instructions'), method: 'POST', body },
+      { c, url: new URL('http://localhost/api/ai-rules/instructions?chat'), method: 'POST', body },
       undefined,
       undefined,
       async (_, options) => {
@@ -43,18 +43,22 @@ function prepare(t) {
     );
   const preview = (request, choice = {}, ai = 'Claude', connection) => {
     const draft = { ...input, ai, request };
-    const { previewId } = post({ ...draft, action: 'preview' });
     const body = {
       ...draft,
-      previewId,
       targetPaths: ['note.txt'],
       action: 'providerPreview',
       chatStage: choice.comparisonId ? 'generate' : 'compare',
       ...choice,
     };
+    body.previewId = post({ ...body, action: 'preview' }).previewId;
     const result = connection
       ? handle(
-          { c, url: new URL('http://localhost/api/ai-rules/instructions'), method: 'POST', body },
+          {
+            c,
+            url: new URL('http://localhost/api/ai-rules/instructions?chat'),
+            method: 'POST',
+            body,
+          },
           undefined,
           undefined,
           undefined,
@@ -180,7 +184,7 @@ test('模擬Codexの会話で2回の明示確認と選択案の応答を検証�
   assert.equal((await client.settings()).state, 'ready');
   const send = (body) =>
     handle(
-      { c, method: 'POST', url: new URL('http://localhost/api/ai-rules/instructions'), body },
+      { c, method: 'POST', url: new URL('http://localhost/api/ai-rules/instructions?chat'), body },
       undefined,
       undefined,
       undefined,

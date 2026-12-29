@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -151,6 +152,45 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   await $('targets').locator('input').check();
   await $('rules').locator('input').check();
   assert.equal(await input.inputValue(), initial);
+  // 履歴のある検証環境では旧画面の2ファイルだけを差し替える。共通JSは現行版。
+  const previous = 'f7a23ffa0eeb9b7a43e71c083c54227fefacc7d6';
+  let assets;
+  try {
+    assets = ['implementation-chat.html', 'ui.js'].map((file) =>
+      execFileSync('git', ['show', previous + ':front/pages/implementation-chat/' + file], {
+        stdio: 'pipe',
+      }),
+    );
+  } catch {
+    t.diagnostic('旧画面のコミットがないため、旧画面の差し替えのみ省略');
+  }
+  if (assets) {
+    const oldPage = await browserContext.newPage();
+    await oldPage.route(url.origin + path, (r) =>
+      r.fulfill({ body: assets[0], contentType: 'text/html; charset=utf-8' }),
+    );
+    await oldPage.route('**/static/pages/implementation-chat/ui.js', (r) =>
+      r.fulfill({ body: assets[1], contentType: 'text/javascript; charset=utf-8' }),
+    );
+    await oldPage.goto(url.origin + path + url.hash);
+    await oldPage.locator('#request').fill('旧依頼');
+    await oldPage.locator('#ai').selectOption('Claude');
+    await oldPage.locator('#targets input').check();
+    await oldPage.locator('#rules input').check();
+    const refused = oldPage.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().includes('/api/ai-rules/instructions'),
+    );
+    await oldPage.locator('#preview').click();
+    const response = await refused;
+    assert.equal(new URL(response.url()).search, '?chat');
+    assert.equal(response.status(), 409);
+    assert.equal(response.request().postDataJSON().chatStage, undefined);
+    assert.equal(await oldPage.locator('#confirmation').isHidden(), true);
+    assert.deepEqual(readProjects(c).projects[0].aiResults ?? [], []);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(state(), before);
+    await oldPage.close();
+  }
   await input.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
   assert.ok(await $('confirmation').isHidden());
   await input.press('Control+Enter');
@@ -173,6 +213,71 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   await $('preview').click();
   await $('payload').waitFor();
   const confirmed = JSON.parse(await $('payload').textContent());
+  const instructions = url.origin + '/api/ai-rules/instructions';
+  const post = async (route, data, status = 409) => {
+    const response = await page.request.post(instructions + route, {
+      headers: { Authorization: 'Bearer ' + url.hash.slice(1), Origin: url.origin },
+      data,
+    });
+    assert.equal(response.status(), status);
+    return response.json();
+  };
+  const plain = {
+    action: 'preview',
+    projectId: 'PROJECT-a',
+    taskId: 'TASK-a',
+    ai: 'Claude',
+    ruleIds: [rule.id],
+    templateId: template.id,
+    request: '経路の確認',
+    policy: { allowedPaths: ['note.txt'], deniedPaths: [], maxLines: 99, maxFiles: 1 },
+  };
+  const chat = { ...plain, chatStage: 'compare', targetPaths: ['note.txt'] };
+  await post('?chat', plain);
+  for (const field of ['chatStage', 'comparisonId', 'candidateId', 'evidenceRequired'])
+    await post('', { ...plain, [field]: 'unexpected' });
+  const ordinary = (await post('', plain, 200)).previewId;
+  const scoped = (await post('?chat', chat, 200)).previewId;
+  assert.notEqual(ordinary, scoped);
+  const direct = {
+    ...plain,
+    action: 'providerPreview',
+    previewId: ordinary,
+    targetPaths: chat.targetPaths,
+  };
+  const compare = { ...chat, action: 'providerPreview', previewId: scoped };
+  await post('', { ...direct, previewId: scoped });
+  await post('?chat', { ...compare, previewId: ordinary });
+  await post('?chat', { ...compare, chatStage: 'generate' });
+  const ordinaryCheck = await post('', direct, 200);
+  const chatCheck = await post('?chat', compare, 200);
+  await post('', {
+    ...direct,
+    action: 'send',
+    approved: true,
+    confirmation: chatCheck.confirmation,
+  });
+  await post('?chat', {
+    ...compare,
+    action: 'send',
+    approved: true,
+    confirmation: ordinaryCheck.confirmation,
+  });
+  await post('?chat', {
+    ...direct,
+    action: 'send',
+    approved: true,
+    confirmation: ordinaryCheck.confirmation,
+  });
+  await post('', {
+    ...compare,
+    action: 'send',
+    approved: true,
+    confirmation: chatCheck.confirmation,
+  });
+  assert.deepEqual(readProjects(c).projects[0].aiResults ?? [], []);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(state(), before);
   await $('send').click();
   await $('comparison')
     .getByText(/矛盾なし/)
@@ -240,8 +345,12 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
       await page.unroute('**/api/state');
       await $('reload').click();
       await approval.getByText(/保留 2 ブロック/).waitFor();
+      const accepted = page.waitForRequest((request) =>
+        request.url().endsWith('/api/implementation/apply'),
+      );
       await boxes.first().check();
       await approval.getByRole('button', { name: /選択分を承認/ }).click();
+      const displayed = (await accepted).postDataJSON();
       await approval.getByText(/保留 1 ブロック/).waitFor();
       const partial = original.replace('one', 'first');
       assert.deepEqual(state(), [before[0], partial, partial]);
@@ -259,7 +368,8 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
               digest: saved.digest,
               approved: true,
               blockIds: [saved.blocks[0].id],
-              gitRoot: c.root,
+              gitRoot: displayed.gitRoot,
+              selectionRevision: displayed.selectionRevision,
             },
           });
         assert.ok(await boxes.first().isEnabled());

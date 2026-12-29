@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { createHmac, randomBytes } from 'node:crypto';
 import { codex, codexMessage, endpoint as codexEndpoint } from '../integrations/codex.mjs';
 import { validatePolicy, checkChanges } from '../core/ai-rules.mjs';
 import { digest } from '../core/patch.mjs';
@@ -33,6 +34,13 @@ import {
 
 const require = createRequire(import.meta.url);
 const base = '/api/ai-rules';
+
+// 画面の識別は認証とは別。サーバー再起動や経路・段階変更後は再確認が必要。
+const confirmationKey = randomBytes(32);
+const proof = (...fields) =>
+  createHmac('sha256', confirmationKey).update(JSON.stringify(fields)).digest('hex');
+const instructionPreview = (value) => proof('instructions', 'preview', value);
+const instructionConfirmation = (value) => proof('instructions', 'send', value);
 
 function required(value) {
   if (typeof value !== 'string' || !value.trim()) throw new Error('必須項目を入力してください。');
@@ -107,7 +115,7 @@ function instruct(project, data, task, input, trace, client) {
   checkPublic((issuedTask(project, task) ? prefixFor('') : prefix).join('\n\n'));
   const instruction = [...prefix, manualPolicyText(policy)].join('\n\n');
   // 本文を二重送信せず、確認した内容と選択先を再生成時に照合する。
-  const previewId = digest(
+  const previewId = instructionPreview(
     JSON.stringify([
       project.id,
       task.id,
@@ -136,7 +144,7 @@ function instruct(project, data, task, input, trace, client) {
     const body = message(actual, files);
     const payload = client ? codexMessage(body) : body;
     const version = instructionVersion(project, { taskId: task.id, ruleIds, templateId });
-    const confirmation = digest(
+    const confirmation = instructionConfirmation(
       JSON.stringify([
         previewId,
         version,
@@ -346,11 +354,16 @@ function chat(db, project, data, task, input, trace, client) {
   );
   ensure(ai !== 'Codex' || client);
   const draft = instruct(project, data, task, { ...input, action: 'preview' }, trace, client);
-  ensure(draft.previewId === input.previewId);
   const snapshot = collect(db, input);
   const full = snapshotTargets(project, task.id, policy, input.targetPaths);
   const version = instructionVersion(project, { taskId: task.id, ruleIds, templateId });
-  const binding = fingerprint([input.previewId, version, full.targetVersion, snapshot.version]);
+  const binding = fingerprint([
+    draft.instruction,
+    ai,
+    version,
+    full.targetVersion,
+    snapshot.version,
+  ]);
   let candidate, review;
   if (!compare) {
     ({ row: review, candidate } = chosen(project, comparisonId, candidateId));
@@ -358,6 +371,18 @@ function chat(db, project, data, task, input, trace, client) {
     ensure(review.taskId === task.id && !review.selectedResultId);
     validateSnapshot(db, review.snapshot);
   }
+  const previewId = proof(
+    'chat',
+    'preview',
+    chatStage,
+    draft.previewId,
+    binding,
+    comparisonId,
+    candidateId,
+    latest(project, task.id)?.resultId,
+  );
+  if (input.action === 'preview') return { ...draft, previewId };
+  ensure(input.previewId === previewId);
   const paths = compare
     ? full.targetPaths
     : [...new Set(candidate.targets.map((t) => t.path))].sort();
@@ -380,7 +405,7 @@ function chat(db, project, data, task, input, trace, client) {
   const payload = client ? codexMessage(body) : body;
   ensure(Buffer.byteLength(JSON.stringify(payload)) <= 128 * 1024);
   const deliveryId = fingerprint([binding, endpoint, payload]);
-  const confirmation = fingerprint([
+  const confirmation = proof('chat', 'send', chatStage, previewId, [
     deliveryId,
     comparisonId,
     candidateId,
@@ -543,6 +568,19 @@ export function handle({ c, method, url, body }, storage, trace, request, connec
     if (key && JSON.stringify(body)?.includes(key)) throw new Error('認証情報は入力できません。');
     if (body?.projectId !== project.id) throw new Error('作業対象を再確認してください。');
     trace ??= require('../core/trace.mjs');
+    if (instructions) {
+      if (url.searchParams.has('chat')) {
+        ensure(
+          url.search === '?chat' && ['preview', 'providerPreview', 'send'].includes(body.action),
+        );
+        return chat(db, project, data, find(tasks, body.taskId), body, trace, client);
+      }
+      ensure(
+        !Object.keys(body).some((key) =>
+          /^(?:chat|candidate|comparison|evidence|snapshot|selectionRevision)/i.test(key),
+        ),
+      );
+    }
     if (instructions && body.action === 'check') {
       const record = find(data.instructions, body.id);
       if (record.taskId !== body.taskId) throw new Error('タスクが一致しません。');
@@ -550,11 +588,6 @@ export function handle({ c, method, url, body }, storage, trace, request, connec
       if (Array.isArray(body.changes))
         for (const change of body.changes) checkPolicyPath(required(change?.path));
       return checkChanges(record.policy, body.changes);
-    }
-    if (instructions && ['providerPreview', 'send'].includes(body.action)) {
-      if ('chatStage' in body)
-        return chat(db, project, data, find(tasks, body.taskId), body, trace, client);
-      ensure(!('comparisonId' in body || 'candidateId' in body));
     }
     const result = instructions
       ? instruct(project, data, find(tasks, body.taskId), body, trace, client)

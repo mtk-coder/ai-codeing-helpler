@@ -3,6 +3,7 @@ import { api as request } from '/static/api/client.js';
 const $ = (id) => document.getElementById(id);
 const nav = $('app-nav');
 const endpoint = '/api/ai-rules/instructions';
+const chatEndpoint = endpoint + '?chat';
 const statuses = {
   compared: '意味照合済み',
   success: '成功',
@@ -417,7 +418,7 @@ async function run(kind, choice) {
       return;
     }
     if (sendingNow) {
-      const result = await post(endpoint, { ...body, action: 'send', approved: true });
+      const result = await post(chatEndpoint, { ...body, action: 'send', approved: true });
       sending.delete(key);
       if (version !== generation) {
         if (JSON.stringify(scope()) === key && active && nav.dataset.projectState === 'ready')
@@ -456,16 +457,16 @@ async function run(kind, choice) {
         maxLines: Number($('limit').value),
       },
     };
-    const { previewId } = await post(endpoint, { ...draft, action: 'preview' });
-    if (version !== generation) return;
     const input = {
       ...draft,
-      previewId,
       targetPaths,
       chatStage: choice ? 'generate' : 'compare',
       ...choice,
     };
-    const review = await post(endpoint, { ...input, action: 'providerPreview' });
+    const { previewId } = await post(chatEndpoint, { ...input, action: 'preview' });
+    if (version !== generation) return;
+    input.previewId = previewId;
+    const review = await post(chatEndpoint, { ...input, action: 'providerPreview' });
     if (!(await verify(version, ids.projectId)) || version !== generation) return;
     if (review.reused) {
       showComparison(review);

@@ -39,3 +39,16 @@ test('client stops before sending a request when the URL has no token', async t 
   await assert.rejects(api('/api/state'), /URL/);
   assert.equal(request.mock.callCount(), 0);
 });
+
+test('旧チャットの指示POSTだけを専用経路に送り履歴と通常AI指示を維持する',async t=>{
+ const api=await loadClient(t,'#local');
+ const path='/api/ai-rules/instructions';
+ t.mock.method(globalThis,'fetch',async url=>Response.json(url));
+ globalThis.location.pathname='/implementation-chat';
+ assert.equal(await api(path,{method:'POST'}),path+'?chat');
+ assert.equal(await api(path+'?chat',{method:'POST'}),path+'?chat');
+ assert.equal(await api(path+'?taskId=a'),path+'?taskId=a');
+ assert.equal(await api('/api/implementation/apply',{method:'POST'}),'/api/implementation/apply');
+ globalThis.location.pathname='/ai-rules.html';
+ assert.equal(await api(path,{method:'POST'}),path);
+});
