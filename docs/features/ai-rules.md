@@ -22,7 +22,9 @@
 
 2026-12-29 確認。[App Server](https://developers.openai.com/codex/app-server/) の stdio JSONL で initialize / initialized、account/login/start・completed・cancel、account/read、account/logout を使用します。[構成リファレンス](https://developers.openai.com/codex/config-reference/) に沿って毎回新しい一時 CODEX_HOME と作業ディレクトリ、メモリ専用の ephemeral 認証を使用し、親環境の鍵や通常の CLI 設定を渡しません。強制終了時には一時ファイルが残る場合があります。
 
-送信時は config/read と mcpServerStatus/list で設定と MCP を検査します。[公式の実験的 thread/start 仕様](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server-protocol/src/protocol/v2/thread.rs) と [隔離テスト](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/tests/suite/v2/dynamic_tools.rs) に合わせ、isolatedDynamicTools を有効化し、environments と dynamicTools を空にして明示指示だけを与えます。読み取り専用・一時スレッド・隔離の適用が確認できない場合は turn/start を中止します。これは公式サーバーの機能による制限です。OS の仮想マシン隔離は行いません。アプリからの自動再送はありません。公式サーバー内部の通信は同製品が管理します。
+0.180.0 の [機能定義](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/features/src/lib.rs) にある `host_skills_read` は [旧形式の起動引数の許可一覧](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/utils/cli/src/legacy_fields.rs) に含まれません。専用の `CODEX_HOME/config.toml` に `host_skills_read = false` などの固定設定を書き込みます。ログイン開始前と送信前に config/read でファイルの所在と設定内容、ホストスキルの無効化を照合し、mcpServerStatus/list で MCP が空であることを確認します。接続先は `chatgpt_base_url` が `https://chatgpt.com/backend-api/`、`openai_base_url` が null の場合だけ許可します。値が欠けている場合も停止します。
+
+[公式の実験的 thread/start 仕様](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server-protocol/src/protocol/v2/thread.rs) と [隔離テスト](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/tests/suite/v2/dynamic_tools.rs) に合わせ、isolatedDynamicTools を有効化し、environments と dynamicTools を空にして明示指示だけを与えます。読み取り専用・一時スレッド・隔離の適用が確認できない場合は turn/start を中止します。これは公式サーバーの機能による制限です。OS の仮想マシン隔離は行いません。アプリからの自動再送はありません。公式サーバー内部の通信は同製品が管理します。
 
 模擬検証は `node --test tests/app/integrations/codex.test.mjs tests/app/server/ai-settings.test.mjs tests/e2e/ai-settings.e2e.mjs` を実行します。実 Chrome の場合は CHROMIUM_PATH に実行ファイルを指定します。tests/helpers/codex.mjs の模擬 stdio とブラウザーの外部通信遮断を使い、実アカウントや実モデルは使用しません。
 

@@ -9,7 +9,9 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { isAbsolute, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
@@ -20,7 +22,7 @@ export const model = 'gpt-6.2-sol';
 const hash = '18a9ac0a102050885511ed79ddf52617c18343a04a10887230f542ab410a4ccc';
 const binary = process.env.ACH_CODEX_APP_SERVER;
 const unavailable = 'Codex の接続を確認できません。AI接続設定から再ログインしてください。';
-export const disabled = [
+const disabled = [
   'apps',
   'plugins',
   'hooks',
@@ -35,6 +37,40 @@ export const disabled = [
   'shell_snapshot',
   'host_skills_read',
 ];
+
+// 0.180.0 は features.host_skills_read を -c から受け付けない。
+// 専用ホームの固定設定と、config/read が返す層を同じ定義から照合する。
+const fixedConfig = {
+  project_root_markers: ['.ach-root'],
+  cli_auth_credentials_store: 'ephemeral',
+  mcp_oauth_credentials_store: 'disabled',
+  mcp_servers: {},
+  model_provider: 'openai',
+  web_search: 'disabled',
+  analytics: { enabled: false },
+  features: {
+    skip_host_skill_discovery: true,
+    ...Object.fromEntries(disabled.map((key) => [key, false])),
+  },
+};
+
+export function prepareLaunch(home) {
+  mkdirSync(join(home, '.ach-root'));
+  const { features, analytics, ...root } = fixedConfig;
+  // 固定値は文字列、文字列配列、真偽値、空の表に限定する。
+  const lines = (values) =>
+    Object.entries(values).map(([key, value]) => key + ' = ' + JSON.stringify(value));
+  const text = [
+    ...lines(root),
+    '[analytics]',
+    ...lines(analytics),
+    '[features]',
+    ...lines(features),
+    '',
+  ].join('\n');
+  writeFileSync(join(home, 'config.toml'), text, { flag: 'wx', mode: 0o600 });
+  return ['--forced-login-method', 'chatgpt'];
+}
 export function launchOptions(home) {
   return {
     cwd: home,
@@ -77,23 +113,7 @@ function launch() {
     const exe = join(home, 'codex-app-server.exe');
     copyFileSync(binary, exe);
     guard(createHash('sha256').update(readFileSync(exe)).digest('hex') === hash);
-    mkdirSync(join(home, '.ach-root'));
-    const settings = [
-      'project_root_markers=[".ach-root"]',
-      'cli_auth_credentials_store="ephemeral"',
-      'mcp_oauth_credentials_store="disabled"',
-      'mcp_servers={}',
-      'model_provider="openai"',
-      'web_search="disabled"',
-      'analytics.enabled=false',
-      'features.skip_host_skill_discovery=true',
-      ...disabled.map((k) => 'features.' + k + '=false'),
-    ];
-    const child = spawn(
-      exe,
-      ['--forced-login-method', 'chatgpt', ...settings.flatMap((s) => ['-c', s])],
-      launchOptions(home),
-    );
+    const child = spawn(exe, prepareLaunch(home), launchOptions(home));
     child.once('close', () => {
       try {
         clean();
@@ -194,19 +214,35 @@ export function transport({ child, home }, notify, onClose) {
 
 async function isolation(rpc) {
   const { config, layers } = await rpc.call('config/read', { includeLayers: true, cwd: rpc.home });
-  guard(layers.every((l) => l.name.type === 'sessionFlags' || Object.keys(l.config).length === 0));
+  // 公式単体版が返す空の system 層以外、独自の設定層は受け付けない。
+  const user = layers.find((l) => l.name.type === 'user');
+  const flags = layers.find((l) => l.name.type === 'sessionFlags');
+  const system = layers.find((l) => l.name.type === 'system');
+  guard(
+    layers.length === 3 &&
+      layers.every((layer) => layer.disabledReason == null) &&
+      user?.name.profile === null &&
+      user.name.file === join(rpc.home, 'config.toml') &&
+      isDeepStrictEqual(user.config, fixedConfig) &&
+      isDeepStrictEqual(flags?.config, { forced_login_method: 'chatgpt' }) &&
+      isDeepStrictEqual(system?.config, {}),
+  );
   guard(
     config.cli_auth_credentials_store === 'ephemeral' &&
       config.mcp_oauth_credentials_store === 'disabled' &&
       config.model_provider === 'openai' &&
       config.web_search === 'disabled' &&
-      !config.chatgpt_base_url &&
-      !config.openai_base_url &&
+      config.chatgpt_base_url === 'https://chatgpt.com/backend-api/' &&
+      config.openai_base_url === null &&
+      config.forced_login_method === 'chatgpt' &&
+      config.analytics?.enabled === false &&
+      isDeepStrictEqual(config.project_root_markers, fixedConfig.project_root_markers) &&
+      config.features.skip_host_skill_discovery === true &&
       disabled.every((k) => config.features[k] === false) &&
-      !Object.keys(config.mcp_servers ?? {}).length,
+      isDeepStrictEqual(config.mcp_servers, {}),
   );
   const list = await rpc.call('mcpServerStatus/list');
-  guard(list.data.length === 0 && !list.nextCursor);
+  guard(isDeepStrictEqual(list.data, []) && list.nextCursor === null);
 }
 
 // ブラウザー認証開始に必要な項目だけを許可し、コールバックやトークンは受け付けない。
