@@ -29,6 +29,9 @@ async function fixture(t, chat) {
   if (!chat) {
     result.resultId = 'RESULT-1';
     delete result.evidenceRequired;
+    delete result.chatStage;
+    delete result.comparisonId;
+    delete result.candidateId;
   }
   const other = setup(t);
   updateProjects(c, (db) => {
@@ -71,6 +74,7 @@ async function fixture(t, chat) {
       };
       delete review.text;
       delete review.evidenceRequired;
+      delete review.comparisonId;
       const checked = generated(
         JSON.stringify(
           answer(
@@ -155,6 +159,30 @@ for (const chat of [false, true]) {
     async (t) => {
       const { edit, read, propose, apply, snapshot, from, to } = await fixture(t, chat);
       const [head] = snapshot();
+      // 送信するのは選択 ID のみ。段階や候補の省略で旧形式に戻さない。
+      const initial = read();
+      const incomplete = chat
+        ? [
+            (row) => delete row.chatStage,
+            (row) => delete row.evidenceRequired,
+            (row) => delete row.comparisonId,
+            (row) => delete row.candidateId,
+            (row) => delete row.chatBlocks,
+          ]
+        : [
+            (row) => (row.chatStage = 'generate'),
+            (row) => (row.chatBlocks = []),
+            (row) => (row.candidateId = 'C1'),
+            (row) => (row.evidenceRequired = false),
+            (row) => (row.binding = 'test'),
+          ];
+      for (const damage of incomplete) {
+        edit((p) => damage(p.aiResults.at(-1)));
+        const saved = snapshot();
+        await propose(409);
+        assert.deepEqual(snapshot(), saved);
+        edit((_, db) => (db.projects[0] = structuredClone(initial)));
+      }
       const change = await propose();
       const partial = await apply(change);
       assert.notEqual(partial.digest, change.digest);
@@ -170,13 +198,13 @@ for (const chat of [false, true]) {
         edit((_, db) => (db.projects[0] = structuredClone(original)));
       }
       const edits = [
+        ...incomplete.map((damage) => (p) => damage(p.aiResults.at(-1))),
         (p) => (p.documents[0].content += '\n末尾の変更は禁止'),
         (p) => (p.documents[0].version = 2),
         (p) => (p.aiRules.instructions[0].instruction = '改訂'),
       ];
       if (chat)
         edits.push(
-          (p) => delete p.aiResults[1].evidenceRequired,
           (p) => (p.aiResults[0].candidateId = 'C2'),
           (p) => (p.aiResults[0].comparison.status = 'ambiguous'),
           (p) => (p.aiResults[0].comparison.status = 'conflict'),

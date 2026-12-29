@@ -110,6 +110,7 @@ test('A→B→A は旧取込・残承認を拒否し、選び直した新候補�
   await assert.rejects(propose(), /候補/);
   candidate.snapshot = collect();
   candidate.candidateId = 'new';
+  project.aiResults[0].candidateId = 'new';
   const partial = await approve(await propose());
   const before = state();
   switchBack();

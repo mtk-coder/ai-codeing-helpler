@@ -195,23 +195,37 @@ export function checkChatEvidence(db, project, change, tools, importing = false)
 
 function verify(db, project, change, tools, importing) {
   const { resultId } = change;
-  const saved = project.aiResults?.find((row) => row.resultId === resultId);
+  const rows = (project.aiResults ?? []).filter((row) => row.resultId === resultId);
+  requireMatch(text(resultId) && rows.length <= 1);
+  const [saved] = rows;
   const result = tools.getAiResult(project, resultId);
-  if (
-    !resultId?.startsWith('RESULT-CHAT-') &&
-    !saved?.evidenceRequired &&
-    !change.chatCandidate &&
-    !change.blocks.some((b) => b.chat) &&
-    !result?.evidenceRequired
-  )
+  // 一部の識別情報が失われても、新しいチャット結果を通常の旧結果として扱わない。
+  const chatFields = [
+    'chatStage',
+    'evidenceRequired',
+    'comparisonId',
+    'candidateId',
+    'chatBlocks',
+    'binding',
+    'seal',
+    'snapshot',
+  ];
+  const chat =
+    resultId.startsWith('RESULT-CHAT-') ||
+    chatFields.some((key) => Object.hasOwn(saved ?? {}, key) || Object.hasOwn(result ?? {}, key)) ||
+    project.aiResults?.some((row) => row.selectedResultId === resultId);
+  if (!chat && !change.chatCandidate && !change.blocks.some((b) => b.chat))
     return verifyLegacy(db, project, change, result, importing);
   requireMatch(
     typeof tools.assertChatCandidateCurrent === 'function' &&
       typeof tools.validateChatEvidence === 'function',
   );
   requireMatch(
-    saved?.evidenceRequired === true &&
+    resultId.startsWith('RESULT-CHAT-') &&
+      saved?.chatStage === 'generate' &&
+      saved.evidenceRequired === true &&
       result?.evidenceRequired === true &&
+      result.resultId === resultId &&
       result.projectId === project.id &&
       result.taskId === change.taskId &&
       result.instructionId === change.instructionId &&
@@ -227,6 +241,8 @@ function verify(db, project, change, tools, importing) {
       db.selectionRevision === snapshot.selectionRevision &&
       text(comparisonId) &&
       text(candidateId) &&
+      saved.comparisonId === comparisonId &&
+      saved.candidateId === candidateId &&
       snapshot.projectId === project.id &&
       text(snapshot.version) &&
       Array.isArray(snapshot.ruleIds) &&

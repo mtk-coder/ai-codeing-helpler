@@ -305,6 +305,8 @@ function approve(c, project, task, body, tools) {
     throw new Error('先行作業が未完了です。先行タスク ID: ' + blockedBy.join(', '));
   // 元の対象版は部分適用で変わるが、送信時の指示版は最後の承認まで固定する。
   // 版違いは blockedReason も書き込まず、ロック内の更新全体を中止する。
+  if (!('resultId' in record) && (record.responseDigest || record.sourceVersion || record.chatCandidate))
+    throw new Error('保存結果との対応を確認できません。再提案してください。');
   if ('resultId' in record) {
     if (typeof tools.assertAiInstructionCurrent !== 'function')
       throw new Error('AI 指示の版を確認できません。');
