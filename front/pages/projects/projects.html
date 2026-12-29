@@ -17,7 +17,7 @@
         <a id="back">変更レビューに戻る</a>
         <p class="eyebrow">PROJECTS</p>
         <h1>プロジェクト管理</h1>
-        <p>設計資料・タスク・設定を切り替えます。変更レビューはサーバーの起動先で行います。</p>
+        <p>① 名前とフォルダを登録 → ② 必要な資料を設定 → ③ 設計で実装計画を作成</p>
       </header>
       <p id="message" role="status">登録情報を読み込み中…</p>
       <button id="retry" hidden>再読み込み</button>
@@ -32,33 +32,46 @@
           <section>
             <h2 id="heading">新規登録</h2>
             <p id="identity"></p>
+            <p>
+              必須はプロジェクト名と既存フォルダの絶対パスです。言語・フレームワークは任意です。
+            </p>
             <form id="editor">
-              <label>プロジェクト名<input name="name" required /></label>
+              <label>プロジェクト名<input name="name" placeholder="例：顧客管理" required /></label>
               <div class="directory">
-                <label>ディレクトリの絶対パス<input name="directory" required /></label>
+                <label
+                  >ディレクトリの絶対パス<input
+                    name="directory"
+                    placeholder="例：C:\dev\customers"
+                    required
+                /></label>
                 <button type="button" id="pick">フォルダを選択</button>
               </div>
               <p id="folder" role="status"></p>
               <p id="picker-status" role="status"></p>
               <div class="pair">
-                <label>言語<input name="language" /></label
-                ><label>フレームワーク<input name="framework" /></label>
+                <label>言語<input name="language" placeholder="例：TypeScript" /></label
+                ><label>フレームワーク<input name="framework" placeholder="例：React" /></label>
               </div>
-              <label
-                >観点表・規約の初期設定（JSON）<textarea
-                  aria-describedby="example"
-                  name="defaults"
-                  rows="4"
-                >
-{}</textarea>
-              </label>
-              <p id="example">入力例 <code>{"checklists":["観点表ID"],"rules":["規約ID"]}</code></p>
+              <details id="advanced">
+                <summary>詳細設定（任意・JSON）</summary>
+                <label>初期設定オブジェクト<textarea name="defaults" rows="4">{}</textarea></label>
+                <p>
+                  既存設定を直接編集するときだけ使用します。下のフォームを使う前に変更を保存してください。
+                </p>
+              </details>
               <div class="actions">
                 <button class="primary" id="save">登録して切替</button
                 ><button type="button" id="cancel" hidden>登録をやめる</button
                 ><button type="button" id="remove" hidden>登録解除</button>
               </div>
             </form>
+          </section>
+          <section>
+            <h2>資料の初期設定（任意）</h2>
+            <p id="setup-hint">登録して切り替えると、仕様書・観点表・規約を設定できます。</p>
+            <div id="setup"></div>
+            <h3>次の操作</h3>
+            <div id="next" class="actions"></div>
           </section>
           <section id="trace" hidden>
             <h2>設計資料・タスクと関連情報</h2>

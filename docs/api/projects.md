@@ -41,7 +41,7 @@ POST /api/projects/pick-folder は下記の認証・Origin・本文制限を適�
 
 - GET /api/pages は配信許可リストのうち HTML が存在する画面のパスを配列で返す。共通ナビはこの一覧にある画面のみ表示する。
 - GET /api/projects は `{activeProjectId,projects}` を返す。各項目は id、name、directory、language、framework、defaults、records。records は選択中のみ id、title、status、specIds を含む概要を返す。
-- POST /api/projects は action に create、update、switch、remove を指定し、更新後の一覧を返す。create は name と既存の絶対パス directory が必須。language、framework と初期設定 defaults は任意。defaults は例として `{"checklists":["一覧ID"],"rules":["規約ID"]}` のように保存する JSON オブジェクト。update は id と変更する項目、switch と remove は id を渡す。
+- POST /api/projects は action に create、update、switch、remove を指定し、更新後の一覧を返す。create は name と既存の絶対パス directory が必須。language、framework と初期設定 defaults は任意。defaults は例として `{"specIds":["仕様ID"],"checklistIds":{"implementation":"表ID","review":null},"ruleIds":["規約ID"]}` のように保存する JSON オブジェクト。update は id と変更する項目、switch と remove は id を渡す。
 - 管理画面の POST /api/projects は任意クエリ expectedProjectId に操作前の選択 ID（未選択は空文字）を指定する。保存ロック内で不一致なら409で拒否する。省略した既存クライアントは従来どおり動作する。
 - GET /api/related?projectId=対象プロジェクトID&id=対象ID は起点を含む上流・下流の records と意味付きの links を返す。specIds も仕様から対象への辺として探索する。別仕様の無関係な作業に広がらないよう探索途中で向きを反転しない。
 
@@ -61,7 +61,7 @@ POST /api/security は JSON 本文全体の UTF-8 受信バイト数が5 MiB（5
 
 ### プロジェクトと設計資料の更新
 
-プロジェクト画面では変更した項目だけを送る。UTF-8 の JSON 本文が4096バイトを超える場合は送信せず、項目を分けて保存するよう案内する。初期設定はオブジェクト全体で1項目として扱う。
+プロジェクト画面では変更した項目だけを送る。POST /api/projects の UTF-8 の JSON 本文が16 MiB（16777216バイト）を超える場合は送信せず、項目を分けて保存するよう案内する。初期設定はオブジェクト全体で1項目として扱う。16 MiB の受信とフォーム配信には共通配信の更新（#58）が必要。旧サーバーの上限は4096バイト。[初期設定の操作と再試行](../screens/project-setup.md) を参照。
 
 POST /api/design では、本文直下の action が `update` で、projectId が示すプロジェクトの既存資料を空でない文字列 id で指定した場合に限り、ID の追加分を考慮して4224バイトまで許可する。作成、削除、計画作成、未登録IDは4096バイトまでとする。
 
