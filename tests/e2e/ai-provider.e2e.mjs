@@ -256,5 +256,25 @@ test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信し
   assert.equal(calls.length, 1);
   for (const value of [secret, key])
     assert.ok(!JSON.stringify([logs, readProjects(c), calls]).includes(value));
+  // 旧版は手動指示本文にも禁止パスを書き込んでいた。正常な指示だけを表示する。
+  updateProjects(c, (db) => {
+    const stored = db.projects[0].aiRules.instructions;
+    const legacy = structuredClone(stored[0]);
+    legacy.id = createId('INSTRUCTION');
+    legacy.policy.deniedPaths.push(secret);
+    legacy.instruction += '\n禁止 ' + JSON.stringify(legacy.policy.deniedPaths);
+    stored.push(legacy);
+  });
+  const before = readFileSync(join(c.dir, 'projects.json'));
+  const history = page.waitForResponse((r) => r.url().includes('/api/ai-rules/instructions?'));
+  await page.goto(url.origin + '/ai-rules.html' + url.hash);
+  assert.ok(!(await (await history).text()).includes(secret));
+  await $('history')
+    .getByText(/非表示にしました/)
+    .waitFor();
+  assert.equal(await page.locator('#history summary').count(), 1);
+  assert.ok(!JSON.stringify(logs).includes(secret));
+  assert.ok(readFileSync(join(c.dir, 'projects.json')).equals(before));
+  assert.equal(calls.length, 1);
   assert.deepEqual(leaks, []);
 });

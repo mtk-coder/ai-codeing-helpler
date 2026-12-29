@@ -7,6 +7,8 @@ import {
   getAiResult,
   listAiResults,
   assertAiResultCurrent,
+  assertStoredPolicySafe,
+  safeStoredInstructionForDisplay,
 } from '../../../app/core/ai-results.mjs';
 
 test('分析と規約の積集合、秘密・バイナリ・版違いを拒否', (t) => {
@@ -42,6 +44,16 @@ test('成功結果だけをプロジェクト・タスク単位で参照し、�
   };
   const project = {
     id: 'P',
+    aiRules: {
+      instructions: [
+        {
+          id: 'I',
+          taskId: 'T',
+          instruction: '変更',
+          policy: { allowedPaths: ['a'], deniedPaths: [], maxFiles: 1, maxLines: 2 },
+        },
+      ],
+    },
     aiResults: [
       { ...row, status: 'success', text: '{}', targetPaths: ['a'] },
       { ...row, resultId: 'bad', status: 'unknown', text: 'x' },
@@ -54,4 +66,36 @@ test('成功結果だけをプロジェクト・タスク単位で参照し、�
   assert.throws(() => assertAiResultCurrent(project, 'R'));
   getAiResult(project, 'R').targetPaths.push('b');
   assert.deepEqual(getAiResult(project, 'R').targetPaths, ['a']);
+  project.aiRules.instructions.length = 0;
+  assert.equal(getAiResult(project, 'R'), undefined);
+  assert.deepEqual(listAiResults(project, 'T'), []);
+});
+
+test('保存済み指示はパスを照合してから複製し、検査不能時も元データや値を返さない', () => {
+  const policy = {
+    allowedPaths: ['src/'],
+    deniedPaths: ['.env', 'credentials.json'],
+    maxFiles: 2,
+    maxLines: 20,
+  };
+  const original = { instruction: '変更', policy };
+  const copy = safeStoredInstructionForDisplay(original);
+  assert.deepEqual(copy, original);
+  copy.policy.allowedPaths.push('more/');
+  assert.deepEqual(policy.allowedPaths, ['src/']);
+  const marker = 'sk-' + 'synthetic-123456789';
+  for (const bad of [
+    undefined,
+    {},
+    { ...policy, allowedPaths: [marker] },
+    { ...policy, deniedPaths: [marker] },
+    { ...policy, allowedPaths: [null] },
+    { ...policy, deniedPaths: undefined },
+  ]) {
+    assert.throws(
+      () => assertStoredPolicySafe(bad),
+      (error) => !error.message.includes(marker),
+    );
+    assert.equal(safeStoredInstructionForDisplay({ instruction: marker, policy: bad }), null);
+  }
 });

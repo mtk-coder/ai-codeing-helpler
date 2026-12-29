@@ -1,11 +1,14 @@
 import test from 'node:test';
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { launch } from '../../helpers/review.mjs';
 import assert from 'node:assert/strict';
 import { fixture, reply, answer } from '../../helpers/ai-provider.mjs';
 import { readProjects, updateProjects } from '../../../app/storage/projects.mjs';
 import {
   assertAiResultCurrent,
   assertAiInstructionCurrent,
+  instructionVersion,
   getAiResult,
   listAiResults,
 } from '../../../app/core/ai-results.mjs';
@@ -419,4 +422,68 @@ test('許可・禁止パスの秘密値はプレビューも手動記録も拒�
     const saved = instruct({ ai, policy, action: 'record', previewId });
     assert.deepEqual(saved.policy, policy);
   }
+});
+
+test('旧パスを含む手動・送信履歴と関連変更案を保護し、結果の取込を拒否して登録簿を維持', async (t) => {
+  const { api, prepare, c, project } = sendingFixture(t, async () => reply());
+  const { resultId } = await api(prepare(['note.txt']));
+  const marker = 'sk-' + 'synthetic-legacy-12345';
+  updateProjects(c, (db) => {
+    const p = db.projects[0];
+    const [sent] = p.aiRules.instructions;
+    const manual = structuredClone(sent);
+    manual.id = 'INSTRUCTION-old';
+    manual.policy.allowedPaths.push(marker);
+    manual.instruction += '\n許可 ' + JSON.stringify(manual.policy.allowedPaths);
+    p.aiRules.instructions.push(manual);
+    sent.policy.deniedPaths.push(marker);
+    p.aiResults[0].instructionVersion = instructionVersion(p, sent);
+    p.records.push({ id: 'CHANGE-old', instruction: manual });
+    p.checklists = [
+      { id: 'CHECKLIST-old', purpose: 'implementation', items: [{ id: 'ITEM-old' }] },
+    ];
+  });
+  const file = join(c.dir, 'projects.json');
+  const before = readFileSync(file);
+  const { request, url } = await launch(t, c.root);
+  const history = await (await request('/api/ai-rules/instructions?taskId=TASK-a')).json();
+  assert.ok(!JSON.stringify(history).includes(marker));
+  assert.equal(history.hiddenCount, 2);
+  assert.deepEqual(history.instructions, []);
+  assert.deepEqual(history.results, []);
+  const related = await (await request('/api/related?projectId=PROJECT-a&id=CHANGE-old')).json();
+  assert.equal(related.records[0].id, 'CHANGE-old');
+  assert.ok(!JSON.stringify(related).includes(marker));
+  assert.equal(getAiResult(project(), resultId), undefined);
+  assert.deepEqual(listAiResults(project(), 'TASK-a'), []);
+  assert.throws(() => assertAiInstructionCurrent(project(), resultId));
+  const instructionId = project().aiResults[0].instructionId;
+  assert.throws(
+    () =>
+      api({
+        projectId: 'PROJECT-a',
+        taskId: 'TASK-a',
+        action: 'check',
+        id: instructionId,
+        changes: [{ path: 'note.txt', added: 1, removed: 1 }],
+      }),
+    (e) => !e.message.includes(marker),
+  );
+  if (existsSync(new URL('../../../app/services/review/ai-result.mjs', import.meta.url))) {
+    const proposed = await request('/api/implementation/propose', {
+      method: 'POST',
+      headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId: 'PROJECT-a',
+        taskId: 'TASK-a',
+        resultId,
+        instructionId,
+        checklistId: 'CHECKLIST-old',
+        itemId: 'ITEM-old',
+      }),
+    });
+    assert.equal(proposed.status, 409);
+    assert.ok(!(await proposed.text()).includes(marker));
+  }
+  assert.ok(readFileSync(file).equals(before));
 });

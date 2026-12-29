@@ -247,6 +247,15 @@ async function history() {
           return details;
         }),
       );
+    if (result.hiddenCount) {
+      if (!result.instructions.length) list.replaceChildren();
+      const warning = document.createElement('p');
+      warning.textContent =
+        'パスの安全性を確認できない指示と関連する結果を非表示にしました（指示 ' +
+        result.hiddenCount +
+        ' 件）。保存内容は変更していません。';
+      list.append(warning);
+    }
   } catch (error) {
     if (version === historyVersion) report(error, 'history');
   } finally {

@@ -1,9 +1,29 @@
 import { lstatSync, realpathSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkChanges } from './ai-rules.mjs';
+import { checkChanges, validatePolicy } from './ai-rules.mjs';
 import { digest } from './patch.mjs';
 import { assertBase, context, git, gitHead } from '../integrations/git.mjs';
-import { checkPublic } from '../integrations/claude.mjs';
+import { checkPublic, checkPolicyPath } from '../integrations/claude.mjs';
+
+export function assertStoredPolicySafe(policy) {
+  try {
+    validatePolicy(policy);
+    for (const path of [...policy.allowedPaths, ...policy.deniedPaths]) checkPolicyPath(path);
+  } catch {
+    throw new Error('保存済みの指示のパスを安全に確認できません。');
+  }
+}
+
+// 手動指示は本文にもパスを含む。危険な行は丸ごと表示対象から外す。
+export function safeStoredInstructionForDisplay(instruction) {
+  try {
+    assertStoredPolicySafe(instruction.policy);
+    if (typeof instruction.instruction !== 'string') return null;
+    return structuredClone(instruction);
+  } catch {
+    return null;
+  }
+}
 
 function stale() {
   throw new Error('作業対象・影響分析・規約・対象ファイルの版を確認してください。');
@@ -75,9 +95,12 @@ function metadata({ resultId, projectId, taskId, instructionId, ai, analysisId, 
 }
 
 function successful(project) {
-  return (project.aiResults ?? []).filter(
-    (r) => r.projectId === project.id && r.status === 'success' && r.text,
-  );
+  const instructions = new Map((project.aiRules?.instructions ?? []).map((i) => [i.id, i]));
+  return (project.aiResults ?? []).filter((r) => {
+    if (r.projectId !== project.id || r.status !== 'success' || !r.text) return false;
+    const instruction = instructions.get(r.instructionId);
+    return instruction?.taskId === r.taskId && safeStoredInstructionForDisplay(instruction);
+  });
 }
 
 export function getAiResult(project, resultId) {

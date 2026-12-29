@@ -1,7 +1,12 @@
 import { createRequire } from 'node:module';
 import { validatePolicy, checkChanges } from '../core/ai-rules.mjs';
 import { digest } from '../core/patch.mjs';
-import { snapshotTargets, instructionVersion } from '../core/ai-results.mjs';
+import {
+  snapshotTargets,
+  instructionVersion,
+  assertStoredPolicySafe,
+  safeStoredInstructionForDisplay,
+} from '../core/ai-results.mjs';
 import {
   callClaude,
   checkPolicyPath,
@@ -218,9 +223,11 @@ function saveInstruction(
   return record;
 }
 
-function history(project, taskId) {
+function history(project, taskId, visibleIds) {
   return (project.aiResults ?? [])
-    .filter((r) => r.taskId === taskId && r.projectId === project.id)
+    .filter(
+      (r) => r.taskId === taskId && r.projectId === project.id && visibleIds.has(r.instructionId),
+    )
     .map(
       ({
         resultId,
@@ -287,10 +294,13 @@ export function handle({ c, method, url, body }, storage, trace, request) {
           templates: data.templates,
         };
       const taskId = required(url.searchParams.get('taskId'));
+      const stored = data.instructions.filter((item) => item.taskId === taskId);
+      const visible = stored.map(safeStoredInstructionForDisplay).filter(Boolean);
       return {
         projectId: project.id,
-        results: history(project, taskId),
-        instructions: data.instructions.filter((item) => item.taskId === taskId),
+        results: history(project, taskId, new Set(visible.map((i) => i.id))),
+        instructions: visible,
+        hiddenCount: stored.length - visible.length,
       };
     }
     const key = process.env.ANTHROPIC_API_KEY;
@@ -300,6 +310,7 @@ export function handle({ c, method, url, body }, storage, trace, request) {
     if (instructions && body.action === 'check') {
       const record = find(data.instructions, body.id);
       if (record.taskId !== body.taskId) throw new Error('タスクが一致しません。');
+      assertStoredPolicySafe(record.policy);
       if (Array.isArray(body.changes))
         for (const change of body.changes) checkPolicyPath(required(change?.path));
       return checkChanges(record.policy, body.changes);
