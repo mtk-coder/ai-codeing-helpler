@@ -23,7 +23,7 @@ function requestLimit(path){
 
 // ルート名は固定し、未導入の機能だけをスキップする。
 const handlers=new Map([['projects',projects],['related',projects]]);
-for(const name of ['security','inspection','tasks','design','implementation','knowledge','ai-rules','ai-settings','consistency','testing']){
+for(const name of ['security','inspection','tasks','design','implementation','knowledge','ai-rules','ai-settings','consistency','testing','github']){
  const file=new URL('./'+name+'.mjs',import.meta.url);
  if(existsSync(file))handlers.set(name,async args=>(await import(file.href)).handle(args));
 }
@@ -47,7 +47,7 @@ const pages = new Map([
   ['/static/components/markdown.js', ['components/markdown.js', 'text/javascript']],
   ['/static/utils/dom.js', ['utils/dom.js', 'text/javascript']]
 ]);
-for (const name of ['projects', 'inspection', 'knowledge', 'design', 'tasks', 'security', 'testing', 'consistency', 'ai-settings', 'implementation-chat']) {
+for (const name of ['projects', 'inspection', 'knowledge', 'design', 'tasks', 'security', 'testing', 'consistency', 'ai-settings', 'implementation-chat', 'github']) {
   const dir = 'pages/' + name;
   pages.set('/' + name, [dir + '/' + name + '.html', 'text/html']);
   pages.set('/static/' + dir + '/ui.js', [dir + '/ui.js', 'text/javascript']);
@@ -58,8 +58,8 @@ export function availablePages(exists=existsSync) {
   return [...pages]
     .filter(([path, [file, type]]) => {
       if(type!=='text/html'||!exists(new URL(file, front)))return false;
-      return path!=='/implementation-chat'||['ui.js','ui.css'].every(asset=>
-        exists(new URL('pages/implementation-chat/'+asset,front)));
+      return !['/implementation-chat','/github'].includes(path)||['ui.js','ui.css'].every(asset=>
+        exists(new URL('pages'+path+'/'+asset,front)));
     })
     .map(([path]) => path);
 }
@@ -102,6 +102,8 @@ export function server(c,port,routes=handlers,applyChange=apply) {
       const method=req.method;
       const url=new URL(req.url,origin);
       const name=/^\/api\/([^/]+)(?:\/|$)/.exec(url.pathname)?.[1];
+      if(name==='github' && (url.origin!==origin||pathname!==url.pathname||
+        (req.headers.origin!==undefined&&req.headers.origin!==origin)))return json(403,{error:'同じローカル画面から操作してください。'});
       const handle=routes.get(name);
       const applying=req.url==='/api/apply';
       const attachment=url.pathname==='/api/attachments';

@@ -174,7 +174,9 @@ test('セキュリティ検査だけJSON本文を5 MiBまで受け付ける', as
   }
 });
 
-import { existsSync } from 'node:fs';
+import { existsSync, cpSync, writeFileSync, mkdirSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 test('登録画面だけクエリ付きで開き、専用JSは導入時だけ公開する', async (t) => {
   const { repo } = setup(t);
   const { url } = await launch(t, repo);
@@ -329,4 +331,82 @@ test('規約とテンプレートの保存のみ1 MiB、観点表16 MiB、指示
   const before = await get('inspection');
   await send('inspection', table, 16 * mb + 1, 413);
   assert.deepEqual(await get('inspection'), before);
+});
+
+test('GitHub画面の3部品を判定し、正規パスと認証・送信元を確認後だけAPIを呼ぶ', async (t) => {
+  const { aux } = setup(t);
+  const dir = join(aux, 'front/pages/github');
+  mkdirSync(dir, { recursive: true });
+  // 実サービスの実装はコピーせず、合成ハンドラだけで導入前後を確認する。
+  cpSync(new URL('../../../app/', import.meta.url), join(aux, 'app'), {
+    recursive: true,
+    filter: (source) => !source.endsWith('github.mjs'),
+  });
+  const module = pathToFileURL(join(aux, 'app/server/web.mjs'));
+  let base;
+  t.mock.method(console, 'log', (line) => {
+    base = new URL(line.split('Dashboard: ')[1]);
+  });
+  const start = async (stage) => {
+    const { server } = await import(module.href + '?' + stage);
+    const srv = server({}, 0);
+    t.after(() => srv.close());
+    await once(srv, 'listening');
+  };
+  const get = (path, options = {}) =>
+    fetch(new URL(path, base), {
+      ...options,
+      headers: { Authorization: 'Bearer ' + base.hash.slice(1), ...options.headers },
+    });
+  await start('absent');
+  assert.equal((await get('/api/github')).status, 404);
+  assert.equal((await get('/github')).status, 404);
+  const files = ['github.html', 'ui.js', 'ui.css'];
+  for (let mask = 0; mask < 8; mask++) {
+    files.forEach((file, i) => {
+      const path = join(dir, file);
+      if (mask & (1 << i)) writeFileSync(path, file);
+      else if (existsSync(path)) unlinkSync(path);
+    });
+    const pages = await (await get('/api/pages')).json();
+    assert.equal(pages.includes('/github'), mask === 7);
+  }
+  for (const [i, route] of [
+    '/github',
+    '/static/pages/github/ui.js',
+    '/static/pages/github/ui.css',
+  ].entries())
+    assert.equal(await (await fetch(new URL(route, base))).text(), files[i]);
+  writeFileSync(
+    join(aux, 'app/server/github.mjs'),
+    'let n=0; export function handle({method,url,body}){return {n:++n,method,path:url.pathname,body};}',
+  );
+  await start('present');
+  const post = (origin, headers = {}) =>
+    get('/api/github/items', {
+      method: 'POST',
+      body: '{}',
+      headers: { Origin: origin, 'Content-Type': 'application/json', ...headers },
+    });
+  assert.equal((await fetch(new URL('/api/github', base))).status, 403);
+  assert.equal(
+    (await get('/api/github', { headers: { Origin: 'https://example.invalid' } })).status,
+    403,
+  );
+  assert.equal((await post('https://example.invalid')).status, 403);
+  assert.equal((await post(base.origin, { Authorization: 'invalid' })).status, 403);
+  assert.equal((await post(base.origin, { 'Content-Type': 'text/plain' })).status, 403);
+  for (const path of ['/api/github-other', '/api/github2', '/api/github%2Fitems'])
+    assert.equal((await get(path)).status, 404);
+  assert.deepEqual(await (await get('/api/github?x=1')).json(), {
+    n: 1,
+    method: 'GET',
+    path: '/api/github',
+  });
+  assert.deepEqual(await (await post(base.origin)).json(), {
+    n: 2,
+    method: 'POST',
+    path: '/api/github/items',
+    body: {},
+  });
 });
