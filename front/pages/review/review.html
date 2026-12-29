@@ -5,32 +5,56 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>変更レビュー</title>
   <link rel="stylesheet" href="/shared/base.css">
+  <link rel="stylesheet" href="/shared/nav.css">
   <link rel="stylesheet" href="/ui.css">
+  <script type="module" src="/shared/nav.js"></script>
   <script type="module" src="/ui.js"></script>
 </head>
-<body><main>
-<header><p class="eyebrow">LOCAL CODE REVIEW</p><h1>変更レビュー</h1><p>修正の理由と差分を確認し、工程ごとに適用できます。</p><p><a id="projects" href="/projects">プロジェクト管理へ</a></p></header>
-<section id="implementation"><details><summary>実装支援 · 影響分析と AI 差分の承認</summary>
-<button id="load-project">選択中のプロジェクトを読み込む</button>
-<p id="impl-message" role="status"></p>
+<body>
+<div id="app-nav"></div>
+<main>
+<header>
+  <p class="eyebrow">LOCAL CODE REVIEW</p>
+  <h1>変更レビュー</h1>
+  <p>承認した差分を作業ツリーと Git インデックスに反映します。コミットは手動で行ってください。</p>
+  <nav class="destinations" aria-label="変更レビュー内の移動">
+    <button data-target="impl-title">実装支援<span>選択中のプロジェクト · ブロック単位</span></button>
+    <button data-target="cli-title">工程承認<span>CLI の計画 · 1工程ずつ</span></button>
+    <button data-target="summary-label">Git 状態<span>サーバー起動時のリポジトリ</span></button>
+  </nav>
+</header>
+<section id="implementation" aria-labelledby="impl-title">
+<h2 id="impl-title" tabindex="-1">実装支援</h2>
+<p>タスクごとに差分を提案し、選択したブロックだけをプロジェクトに反映します。</p>
+<div class="actions"><button id="load-project">選択中のプロジェクトを読み込む</button>
+<a id="projects" href="/projects">プロジェクト管理へ</a></div>
+<p id="impl-message" tabindex="-1" role="status"></p>
+<h3 id="project-name"></h3>
 <div id="impl-work" hidden>
-<h2 id="project-name"></h2>
 <label>タスクと工程<select id="task"></select></label>
+<div class="actions"><button data-target="proposal-title">変更案の登録へ</button><button data-target="blocks-title">部分承認へ</button></div>
 <h3>1. 影響範囲を確認</h3>
 <label>対象ファイルと関数名（1行に1ファイル、タブ区切り、新規は先頭に「+ 」）<textarea rows="3" id="targets" placeholder="src/save.js&#9;save,validate"></textarea></label>
 <button id="analyze">影響を分析</button>
-<pre id="impact"></pre>
-<h3>2. AI の変更案を登録</h3>
+<pre id="impact" tabindex="0"></pre>
+<h3 id="proposal-title" tabindex="-1">2. AI の変更案を登録</h3>
+<p>別の作業ツリーで作成した差分を取り込みます。登録時にファイルは変更されません。</p>
 <label>AI 指示<select id="instruction"></select></label>
 <pre id="prompt"></pre>
 <label>実装観点表<select id="checklist"></select></label>
 <label>今回の観点<select id="item"></select></label>
-<label>Codex / Claude が作成した Git 差分（UTF-8）<input id="patch-file" type="file"></label>
+<label>Codex / Claude が作成した Git 差分（UTF-8、512 KiB 以下）<input id="patch-file" type="file"></label>
 <label>変更内容と理由（差分の順に1ブロック1行）<textarea rows="3" id="reasons"></textarea></label>
-<button id="propose-ai">承認待ちにする</button>
-<h3>3. ブロックを確認して承認</h3>
+<p id="missing"></p>
+<button id="propose-ai" aria-describedby="missing">承認待ちにする</button>
+<h3 id="blocks-title" tabindex="-1">3. ブロックを確認して部分承認</h3>
+<p>削除行（−）と追加行（＋）を確認してください。選択しなかったブロックは承認待ちに残ります。</p>
 <div id="ai-review"></div>
-</div></details></section>
+</div>
+<button data-target="summary-label">起動時のリポジトリの Git 状態へ</button>
+</section>
+<h2 id="cli-title" tabindex="-1">工程承認</h2>
+<p>サーバー起動時のリポジトリで CLI の start と propose で準備した計画が対象です。プロジェクトを切り替えても対象は変わりません。</p>
 <div class="actions"><button id="refresh">表示を更新</button><button id="report">サマリーをダウンロード</button></div>
 <p id="message" role="status" aria-live="polite"></p>
 <details id="guide" open hidden><summary>計画の説明</summary><article id="description"></article></details>
@@ -38,7 +62,10 @@
 <section id="review" aria-labelledby="review-label" hidden><h2 id="review-label">次の工程の差分</h2><div id="proposal"></div>
 <label class="gate"><input id="confirmed" type="checkbox"> この差分を作業ツリーと Git インデックスに適用してよい</label>
 <button id="apply" class="primary" disabled>承認してこの工程を適用</button></section>
-<section id="summary" aria-labelledby="summary-label"><h2 id="summary-label">現在の Git 状態</h2><h3>変更ファイル</h3><pre id="status"></pre><h3>ステージ済み</h3><pre id="staged"></pre><h3>未ステージ</h3><pre id="unstaged"></pre>
+<section id="summary" aria-labelledby="summary-label"><h2 id="summary-label" tabindex="-1">現在の Git 状態</h2>
+<p>サーバー起動時のリポジトリを表示します。選択中のプロジェクトが別のリポジトリなら、そちらで git status を確認してください。</p>
+<button id="refresh-git">Git 状態と工程を更新</button>
+<h3>変更ファイル</h3><pre id="status"></pre><h3>ステージ済み</h3><pre id="staged"></pre><h3>未ステージ</h3><pre id="unstaged"></pre>
 <div class="actions"><button id="show-staged">ステージ済み差分を見る</button><button id="show-unstaged">未ステージ差分を見る</button></div><p id="current-diff-label"></p><pre id="current-diff" class="diff" hidden></pre></section>
 <footer>公開しないローカルツールです。適用後も自動コミットは行いません。</footer>
 </main></body></html>

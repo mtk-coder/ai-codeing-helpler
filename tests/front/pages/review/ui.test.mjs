@@ -44,17 +44,24 @@ function implementationPage(t){
   const report=file=>({id:file,direct:[{file,symbols:[]}],features:[],documents:[],tests:[],edges:[],reasons:[]});
   const impact=report('a.js');
   const change={taskId:'task',status:'proposed',impact,patch:'diff',instruction:{},checklist:{},approvals:[],blocks:[]};
-  const data={tasks:[{id:'task',blockedBy:[]}],instructions:[],checklists:[],impacts:{task:impact},changes:[change]};
-  return {root,data,report,get:id=>dom.window.document.getElementById(id)};
+  const data={projectId:'PROJECT-1',tasks:[{id:'task',blockedBy:[]}],instructions:[],checklists:[],impacts:{task:impact},changes:[change]};
+  const get=id=>dom.window.document.getElementById(id);
+  const nav=get('app-nav');
+  function notify(projectState,activeProjectId=''){
+    Object.assign(nav.dataset,{projectState,activeProjectId});
+    nav.dispatchEvent(new dom.window.CustomEvent('ach:project-state',{bubbles:true}));
+  }
+  notify('ready',data.projectId);
+  return {root,data,report,get,notify};
 }
 
 test('blocked tasks show predecessor IDs and reanalysis removes stale approval controls',async t=>{
   const {root,data,report,get}=implementationPage(t);
   t.mock.method(globalThis,'fetch',async path=>Response.json(
-    path==='/api/implementation'?data:path.endsWith('/impact')?report('b.js'):{plan:null,summary:{}}
+    path==='/api/projects'?{activeProjectId:data.projectId}:path==='/api/implementation'?data:path.endsWith('/impact')?report('b.js'):{plan:null,summary:{}}
   ));
   await import(new URL('pages/review/ui.js?impact',root));
-  await get('load-project').onclick();
+  await new Promise(resolve=>setImmediate(resolve));
   data.tasks[0].blockedBy=['TASK-early','TASK-next'];
   await get('load-project').onclick();
   assert.match(get('ai-review').textContent,/TASK-early.*TASK-next/);
@@ -81,6 +88,7 @@ for(const fails of [false,true])test('409 locks approval until fresh dependencie
   const reload=Promise.withResolvers();
   let reads=0,attempts=0,controlsAtReload;
   t.mock.method(globalThis,'fetch',async path=>{
+    if(path==='/api/projects')return Response.json({activeProjectId:data.projectId});
     if(path==='/api/implementation'){
       reads++;
       if(reads===2){
@@ -98,7 +106,7 @@ for(const fails of [false,true])test('409 locks approval until fresh dependencie
   });
   await import(new URL('pages/review/ui.js?conflict='+fails,root));
   const panel=get('ai-review');
-  await get('load-project').onclick();
+  await new Promise(resolve=>setImmediate(resolve));
   get('task').value='task';
   get('task').onchange();
   const button=panel.querySelector('button');
@@ -144,6 +152,7 @@ test('実装承認の応答喪失時に再送せず適用履歴とGit状態を�
     checklist:{items:[{id:'item',text:'確認'}]}});
   let attempts=0;
   t.mock.method(globalThis,'fetch',async path=>{
+    if(path==='/api/projects')return Response.json({activeProjectId:data.projectId});
     if(path==='/api/implementation')return Response.json(data);
     if(path.endsWith('/apply')){
       attempts++;
@@ -154,7 +163,7 @@ test('実装承認の応答喪失時に再送せず適用履歴とGit状態を�
     return Response.json({plan:null,summary:{staged:attempts?'a.js':''}});
   });
   await import(new URL('pages/review/ui.js?lost',root));
-  await get('load-project').onclick();
+  await new Promise(resolve=>setImmediate(resolve));
   const panel=get('ai-review');
   panel.querySelector('input').click();
   await panel.querySelector('button').onclick();
@@ -172,6 +181,7 @@ for(const lost of [true,false])test('部分承認後はGit状態の復旧と再�
   const sent=[];
   let offline=false;
   t.mock.method(globalThis,'fetch',async (path,options)=>{
+    if(path==='/api/projects')return Response.json({activeProjectId:data.projectId});
     if(path==='/api/implementation')return Response.json(data);
     if(path.endsWith('/apply')){
       const {blockIds}=JSON.parse(options.body);
@@ -190,7 +200,7 @@ for(const lost of [true,false])test('部分承認後はGit状態の復旧と再�
   });
   await import(new URL('pages/review/ui.js?partial='+lost,root));
   const panel=get('ai-review');
-  await get('load-project').onclick();
+  await new Promise(resolve=>setImmediate(resolve));
   panel.querySelector('input').click();
   const old=panel.querySelector('button');
   await old.onclick();
@@ -210,6 +220,139 @@ for(const lost of [true,false])test('部分承認後はGit状態の復旧と再�
   panel.querySelector('input').click();
   await panel.querySelector('button').onclick();
   assert.deepEqual(sent,[['first'],['last']]);
+});
+
+test('未選択、プロジェクト切替、タスクなし、再読込失敗時に旧入力や承認操作を残さない',async t=>{
+  const {root,data,get,notify}=implementationPage(t);
+  notify('ready');
+  let active=null;
+  t.mock.method(globalThis,'fetch',async path=>{
+    if(path==='/api/projects')return Response.json({activeProjectId:active?.projectId});
+    if(path==='/api/state')return Response.json({plan:null,summary:{}});
+    assert.equal(path,'/api/implementation');
+    if(!active)return Response.json({error:'プロジェクトを選択してください。'},{status:409});
+    return Response.json(active);
+  });
+  await import(new URL('pages/review/ui.js?switch',root));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(get('impl-message').textContent,/選択してください/);
+  assert.equal(get('impl-work').hidden,true);
+  active={...data,projectId:'A',name:'初期'};
+  notify('ready','A');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(get('propose-ai').disabled,true);
+  assert.match(get('missing').textContent,/AI 指示.*観点表/);
+  get('targets').value='old.js';
+  get('reasons').value='旧理由';
+  notify('loading');
+  assert.equal(get('impl-work').hidden,true);
+  assert.equal(get('ai-review').childElementCount,0);
+  notify('ready','A');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(get('targets').value,'old.js');
+  assert.equal(get('reasons').value,'旧理由');
+  notify('switching');
+  assert.equal(get('targets').value+get('reasons').value,'');
+  active={...data,projectId:'B',name:'次',tasks:[],changes:[]};
+  notify('ready','B');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(get('project-name').textContent,/次/);
+  assert.match(get('impl-message').textContent,/タスクがありません/);
+  assert.equal(get('impl-work').hidden,true);
+  assert.equal(get('targets').value+get('reasons').value,'');
+  assert.equal(get('ai-review').querySelector('button'),null);
+  active=null;
+  await get('load-project').onclick();
+  assert.equal(get('project-name').textContent,'');
+  assert.equal(get('ai-review').textContent,'');
+});
+
+test('切替中、切替失敗、旧読込の遅延完了、通知なしの対象不一致では承認を送信しない',async t=>{
+  const {root,data,get,notify}=implementationPage(t);
+  Object.assign(data.changes[0],{blocks:[{id:'b',file:'a.js',itemId:'i'}],checklist:{items:[{id:'i',text:'確認'}]}});
+  let posts=0,hold;
+  t.mock.method(globalThis,'fetch',async(path,options)=>{
+    if(path==='/api/projects')return Response.json({activeProjectId:data.projectId});
+    if(options.method==='POST')posts++;
+    if(path==='/api/implementation')return hold?.promise??Response.json(data);
+    return Response.json({plan:null,summary:{}});
+  });
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  await import(new URL('pages/review/ui.js?lock',root));
+  await tick();
+  const panel=get('ai-review');
+  panel.querySelector('input').click();
+  const old=panel.querySelector('button');
+  assert.equal(old.disabled,false);
+  notify('switching');
+  assert.equal(panel.childElementCount,0);
+  old.click();
+  notify('error');
+  await get('load-project').onclick();
+  assert.equal(panel.childElementCount,0);
+  hold=Promise.withResolvers();
+  notify('ready',data.projectId);
+  notify('switching');
+  notify('error');
+  hold.resolve(Response.json(data));
+  await tick();
+  assert.equal(panel.childElementCount,0);
+  hold=null;
+  for(const id of ['PROJECT-2','',undefined]){
+    notify('ready',data.projectId);
+    await tick();
+    assert.equal(panel.querySelector('input').checked,false);
+    panel.querySelector('input').click();
+    if(id===undefined)delete get('app-nav').dataset.projectState;
+    else get('app-nav').dataset.activeProjectId=id;
+    await panel.querySelector('button').onclick();
+    assert.equal(panel.childElementCount,0);
+  }
+  assert.equal(posts,0);
+});
+
+test('承認前の照合中に切替が始まった場合と、別タブで切替後に復帰した場合は旧対象を停止',async t=>{
+  const {root,data,get,notify}=implementationPage(t);
+  Object.assign(data.changes[0],{blocks:[{id:'b',file:'a.js',itemId:'i'}],checklist:{items:[{id:'i',text:'確認'}]}});
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  let activeProjectId=data.projectId,hold,posts=0,resyncs=0;
+  const {document}=globalThis;
+  document.addEventListener('ach:project-resync',()=>resyncs++);
+  t.mock.method(globalThis,'fetch',async(path,options)=>{
+    if(options.method==='POST')posts++;
+    if(path==='/api/projects'){
+      assert.equal(options.cache,'no-store');
+      assert.equal(options.headers.Authorization,'Bearer sample');
+      return hold?.promise??Response.json({activeProjectId});
+    }
+    if(path==='/api/implementation')return Response.json(data);
+    return Response.json({plan:null,summary:{}});
+  });
+  await import(new URL('pages/review/ui.js?preflight',root));
+  await tick();
+  const panel=get('ai-review');
+  hold=Promise.withResolvers();
+  panel.querySelector('input').click();
+  const sending=panel.querySelector('button').onclick();
+  await tick();
+  notify('switching');
+  hold.resolve(Response.json({activeProjectId}));
+  await sending;
+  assert.equal(panel.childElementCount,0);
+  assert.equal(resyncs,0);
+  hold=null;
+  notify('ready',activeProjectId);
+  await tick();
+  panel.querySelector('input').click();
+  activeProjectId='PROJECT-2';
+  document.defaultView.dispatchEvent(new document.defaultView.Event('focus'));
+  await tick();
+  assert.equal(panel.childElementCount,0);
+  assert.equal(resyncs,1);
+  await get('load-project').onclick();
+  assert.equal(panel.childElementCount,0);
+  assert.equal(resyncs,1);
+  assert.equal(posts,0);
 });
 
 test('proposed diff treats file headers and code lines differently', async t=>{
@@ -240,6 +383,8 @@ test('proposed diff treats file headers and code lines differently', async t=>{
   await new Promise(resolve=>setImmediate(resolve));
   dom.window.location.hash='';
   await import(new URL('pages/review/ui.js?without-fragment',root));
+  // 再初期化によるプロジェクトと Git 状態の読込が終わってから DOM を破棄する。
+  await new Promise(resolve=>setImmediate(resolve));
   assert.equal(dom.window.document.querySelector('#projects').getAttribute('href'),'/projects');
   const shown=dom.window.document.querySelector('#proposal .diff').textContent.split('\n');
   assert.equal(shown[0],'diff --git "a/設定.txt" "b/設定.txt"');
