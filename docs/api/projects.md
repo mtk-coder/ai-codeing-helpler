@@ -2,10 +2,17 @@
 
 [基本機能の共通方針と第9章](../requirements/基本機能.md) に対応する。起動時に表示された URL のパスを `/projects` に変え、末尾のハッシュを維持して開く。プロジェクトを登録するとその場で選択される。選択中のプロジェクトを解除すると未選択に戻る。解除するとその登録に含まれる設定、索引、機能別データは消える。対象ディレクトリと既存レビューの計画は変更しない。レビューと差分適用の対象はサーバーの起動先に固定される。
 
+## 共通ナビ
+
+ナビの「プロジェクト管理」から登録・編集・解除できる。同名の登録はディレクトリで区別する。上部の選択欄で切り替えると現在の画面を再読み込みする。入力中の内容は先に保存する。管理画面の「新規登録」を中止するときは「登録をやめる」で選択中の情報に戻る。
+
+各画面は head に `<link rel="stylesheet" href="/shared/nav.css">` と `<script type="module" src="/shared/nav.js"></script>`、body の先頭に `<div id="app-nav"></div>` を置く。現在地は pathname で判定し、画面間では起動 URL のフラグメントを保持する。認証情報はクエリ、ログ、ストレージへ記録しない。各画面は表示時に GET /api/projects で作業対象を取得し、未選択なら /projects を案内する。
+
 ## API
 
 既存の Bearer 認証を利用する。POST は同一 Origin の application/json で原則最大4096バイト。不正な JSON は入力を含まない固定メッセージで400、認証・送信元の違反は403、上限超過は413、入力・保存エラーは409。
 
+- GET /api/pages は配信許可リストのうち HTML が存在する画面のパスを配列で返す。共通ナビはこの一覧にある画面のみ表示する。
 - GET /api/projects は `{activeProjectId,projects}` を返す。各項目は id、name、directory、language、framework、defaults、records。records は選択中のみ id、title、status、specIds を含む概要を返す。
 - POST /api/projects は action に create、update、switch、remove を指定し、更新後の一覧を返す。create は name と既存の絶対パス directory が必須。language、framework と初期設定 defaults は任意。defaults は例として `{"checklists":["一覧ID"],"rules":["規約ID"]}` のように保存する JSON オブジェクト。update は id と変更する項目、switch と remove は id を渡す。
 - GET /api/related?projectId=対象プロジェクトID&id=対象ID は起点を含む上流・下流の records と意味付きの links を返す。specIds も仕様から対象への辺として探索する。別仕様の無関係な作業に広がらないよう探索途中で向きを反転しない。

@@ -5,7 +5,8 @@ import { JSDOM } from 'jsdom';
 
 test('現在地と導入済み画面のリンクだけを表示する', async (t) => {
   const dom = new JSDOM('<div id="app-nav"></div>', { url: 'http://localhost/tasks#sample' });
-  globalThis.document = dom.window.document;
+  const { document } = dom.window;
+  globalThis.document = document;
   globalThis.location = dom.window.location;
   const root = new URL('../../../front/', import.meta.url);
   const hooks = registerHooks({

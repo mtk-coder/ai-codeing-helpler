@@ -45,6 +45,28 @@ aside button,
   text-align: left;
   margin-bottom: 0.5rem;
 }
+#hint,
+#example,
+#identity {
+  font-size: 0.875rem;
+  margin-bottom: 1rem;
+}
+#list small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+#list [aria-current='true']::before {
+  content: '選択中';
+  display: block;
+  font-size: 0.75rem;
+}
+textarea:focus-visible,
+main a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
 #records {
   margin-top: 1rem;
 }

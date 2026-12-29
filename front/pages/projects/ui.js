@@ -1,23 +1,28 @@
 import { api } from '/static/api/client.js';
 
+import { initialProjects, showProjects } from '/static/components/project-selector.js';
+
 const $ = (id) => document.getElementById(id);
 const editor = $('editor');
 let active;
+let selected;
 let busy = false;
 $('back').href = '/' + location.hash;
 
-async function run(fn) {
+async function run(fn, loading = false) {
   if (busy) return;
   busy = true;
-  $('message').textContent = '';
+  if (!loading) $('message').textContent = '';
   document.querySelector('.columns').inert = true;
   try {
     await fn();
+    if (loading) $('message').textContent = '';
   } catch (e) {
     $('message').textContent = e.message;
+    $('retry').hidden = !loading;
   } finally {
     busy = false;
-    document.querySelector('.columns').inert = false;
+    document.querySelector('.columns').inert = !$('retry').hidden;
   }
 }
 
@@ -61,18 +66,30 @@ function edit(project) {
   editor.elements.namedItem('defaults').value = JSON.stringify(project?.defaults ?? {}, null, 2);
   $('save').textContent = project ? '変更を保存' : '登録して切替';
   $('remove').hidden = $('trace').hidden = !project;
+  $('cancel').hidden = !!project || !selected;
   renderTrace(project ?? { records: [] });
 }
 
 function render({ projects, activeProjectId }) {
+  selected = projects.find((p) => p.id === activeProjectId);
+  showProjects({ projects, activeProjectId });
+  $('hint').textContent = !projects.length
+    ? 'まだ登録がありません。'
+    : selected
+      ? '名前を選ぶと作業対象が切り替わります。'
+      : '作業対象を選択してください。';
   $('list').replaceChildren(
     ...projects.map((p) => {
       const item = button(p.name, () => submit({ action: 'switch', id: p.id }));
+      const folder = document.createElement('small');
+      folder.textContent = p.directory;
+      item.append(folder);
+      item.setAttribute('aria-label', p.name);
       item.setAttribute('aria-current', String(p.id === activeProjectId));
       return item;
     }),
   );
-  edit(projects.find((p) => p.id === activeProjectId));
+  edit(selected);
 }
 
 function submit(data) {
@@ -128,4 +145,10 @@ $('add').onclick = () => {
   $('message').textContent = '';
   editor.elements.namedItem('name').focus();
 };
-run(async () => render(await api('/api/projects')));
+$('cancel').onclick = () => {
+  edit(selected);
+  $('message').textContent = '';
+  $('add').focus();
+};
+$('retry').onclick = () => location.reload();
+run(async () => render(await initialProjects), true);

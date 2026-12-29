@@ -7,7 +7,8 @@ test('登録後に選択と名前を安全に反映する', async (t) => {
   const dom = new JSDOM('<select id="app-project"></select><span id="app-project-status"></span>', {
     url: 'http://localhost/tasks#sample',
   });
-  globalThis.document = dom.window.document;
+  const { document } = dom.window;
+  globalThis.document = document;
   globalThis.location = dom.window.location;
   const root = new URL('../../../front/', import.meta.url);
   const hooks = registerHooks({
