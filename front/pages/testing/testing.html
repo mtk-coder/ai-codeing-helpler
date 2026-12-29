@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>テスト管理</title>
+    <link rel="stylesheet" href="/shared/base.css" />
+    <link rel="stylesheet" href="/shared/nav.css" />
+    <link rel="stylesheet" href="/static/pages/testing/ui.css" />
+    <script type="module" src="/shared/nav.js"></script>
+    <script type="module" src="/static/pages/testing/ui.js"></script>
+  </head>
+  <body>
+    <div id="app-nav"></div>
+    <main>
+      <header>
+        <div>
+          <p class="eyebrow" id="project"></p>
+          <h1>テスト管理</h1>
+        </div>
+        <button id="reload">再読み込み</button>
+      </header>
+      <p role="status" id="status"></p>
+      <a id="projects" href="/projects" hidden>プロジェクトを選択</a>
+      <div id="workspace" hidden>
+        <p>テストは手動で行い、結果を記録します。入力や実測値に秘密情報を含めないでください。</p>
+        <details id="builder">
+          <summary>ケースを生成</summary>
+          <p id="missing"></p>
+          <form id="generate" autocomplete="off">
+            <p>共通の仕様または直接の関連がある変更案と設計資料を選んでください。</p>
+            <div class="pair">
+              <label>変更案<select name="changeId" required></select></label>
+              <label>設計資料<select name="designId" required></select></label>
+              <label>テスト観点表<select name="checklistId" required></select></label>
+              <label>確認項目<select name="itemId" required></select></label>
+            </div>
+            <label
+              ><input type="checkbox" name="importDesign" /> 設計資料の scenarios
+              から条件と種別を取り込む</label
+            >
+            <fieldset id="manual">
+              <legend>設計条件</legend>
+              <div class="actions">
+                <label><input type="checkbox" name="kind" value="unit" checked /> 単体</label>
+                <label><input type="checkbox" name="kind" value="integration" /> 結合</label>
+                <label><input type="checkbox" name="kind" value="regression" /> 回帰</label>
+              </div>
+              <label>ケース名<input name="title" required placeholder="空欄で保存" /></label>
+              <label
+                >前提条件<input name="precondition" required placeholder="設定画面を表示済み"
+              /></label>
+              <label
+                >手順（1行に1操作）<textarea
+                  name="steps"
+                  required
+                  placeholder="保存を押す"
+                ></textarea>
+              </label>
+              <div class="pair">
+                <label
+                  >入力（JSON）<textarea name="input" required placeholder='{"name":""}'></textarea>
+                </label>
+                <label
+                  >期待値（JSON）<textarea
+                    name="expected"
+                    required
+                    placeholder='{"calls":0}'
+                  ></textarea>
+                </label>
+              </div>
+            </fieldset>
+            <button class="primary">ケースを生成する</button>
+            <p role="alert"></p>
+          </form>
+        </details>
+        <h2>テストケース</h2>
+        <div id="counts" class="actions"></div>
+        <div id="cases"></div>
+      </div>
+      <template>
+        <details class="case">
+          <summary>
+            <span class="badge"></span> <span class="kind"></span> <strong></strong>
+          </summary>
+          <p class="meta"></p>
+          <p class="point"></p>
+          <p class="precondition"></p>
+          <ol></ol>
+          <div class="pair">
+            <div>
+              入力
+              <pre class="input"></pre>
+            </div>
+            <div>
+              期待値
+              <pre class="expected"></pre>
+            </div>
+          </div>
+          <form autocomplete="off">
+            <label
+              >実測値（JSON）<textarea
+                name="actual"
+                required
+                placeholder='例：{"calls":1} または "保存済み"'
+              ></textarea>
+            </label>
+            <button class="primary">実測値を記録</button>
+            <p role="alert"></p>
+          </form>
+          <h3>実行履歴</h3>
+          <div class="runs"></div>
+        </details>
+      </template>
+    </main>
+  </body>
+</html>
