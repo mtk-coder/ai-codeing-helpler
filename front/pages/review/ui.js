@@ -256,9 +256,25 @@ function showChange(change){
   for(const approval of change.approvals)panel.append(el('p','適用済み '+approval.appliedAt+' '+approval.blocks.map(b=>b.reason).join(' / ')));
   if(change.blockedReason)panel.append(el('p',change.blockedReason,'danger'));
   if(change.status!=='proposed')return;
-  const diff=el('pre',undefined,'diff');
-  for(const line of change.patch.split('\n'))diff.append(el('span',line+'\n',({'+':'add','-':'remove','@':'meta'})[line[0]]));
+  // 保存結果は検証済みの通常編集のみ。各 hunk の直後に対応する承認欄を置く。
+  const diffs=[];
+  let diff=el('pre',undefined,'diff');
   panel.append(diff);
+  for(const line of change.patch.split('\n')){
+    if(change.resultId){
+      const hunk=line.startsWith('@@ -');
+      if(diffs.at(-1)===diff&&(hunk||line.startsWith('diff --git '))){
+        diff=el('pre',undefined,'diff');
+        panel.append(diff);
+      }
+      if(hunk)diffs.push(diff);
+    }
+    diff.append(el('span',line+'\n',({'+':'add','-':'remove','@':'meta'})[line[0]]));
+  }
+  if(change.resultId&&diffs.length!==change.blocks.length){
+    panel.append(el('p','差分と変更理由の件数が一致しません。','danger'));
+    return;
+  }
   if(!change.impact?.id||change.impact.id!==project.impacts[taskId()]?.id){
     panel.append(el('p','最新の影響分析で再提案してください。','danger'));
     return;
@@ -271,7 +287,7 @@ function showChange(change){
   const ids=new Set();
   const updateCount=()=>{count.textContent=change.blocks.length+' ブロック中 '+ids.size+' 件を選択';};
   updateCount();
-  for(const block of change.blocks){
+  for(const [index,block] of change.blocks.entries()){
     const label=el('label');
     const input=el('input');input.type='checkbox';
     input.onchange=()=>{
@@ -281,7 +297,8 @@ function showChange(change){
     };
     const item=change.checklist.items.find(i=>i.id===block.itemId);
     label.append(input,readablePath(block.file)+' '+block.range+' · '+item.text+' · '+block.reason);
-    panel.append(label);
+    if(change.resultId)diffs[index].after(label);
+    else panel.append(label);
   }
   button.onclick=()=>runImplementation(async()=>{
     if(approvalLocked||button.disabled||!button.isConnected)return;
