@@ -82,6 +82,9 @@ export function collectChatEvidence(db, { projectId, taskId, ruleIds } = {}) {
   const task = project && one(project.tasks, taskId, projectId);
   const plan = task && one(project.plans, task.planId, projectId);
   const step = task && one(plan?.steps, task.stepId, projectId);
+  const selectionRevision = db?.selectionRevision;
+  if (!Number.isSafeInteger(selectionRevision) || selectionRevision < 0)
+    issues.push(issue('unchecked', 'spec', taskId, '案件の切替世代を確認できません。'));
   let choice;
   if (!task || (task.stepId && !step) || (task.planId && !plan)) {
     issues.push(
@@ -152,6 +155,7 @@ export function collectChatEvidence(db, { projectId, taskId, ruleIds } = {}) {
     readSources('rule', ruleIds, project.aiRules?.rules, 'text');
   }
   const version = hash([
+    selectionRevision,
     projectId,
     taskId,
     project?.directory,
@@ -166,6 +170,7 @@ export function collectChatEvidence(db, { projectId, taskId, ruleIds } = {}) {
     issues,
   ]);
   return {
+    selectionRevision,
     projectId,
     taskId,
     ruleIds: ids,
