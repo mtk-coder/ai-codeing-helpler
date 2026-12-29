@@ -224,8 +224,14 @@ test('タスクの設定リンクから手動指定を保持し、解除して�
     await page.route('**/inspection?taskId=*', (route) =>
       route.continue({ url: url.origin + '/inspection' }),
     );
-  await page.goto(url.origin + '/inspection?taskId=TASK-A&purpose=test' + url.hash);
   const el = (id) => page.locator('#' + id);
+  await page.goto(url.origin + '/inspection?taskId=TASK-A&purpose=implementation' + url.hash);
+  await el('resolution').filter({ hasText: '用途が一致する表が1件' }).waitFor();
+  assert.equal(await el('task').inputValue(), 'TASK-A');
+  assert.equal(await el('target').inputValue(), 'TASK-A');
+  assert.equal(await el('purpose').inputValue(), 'implementation');
+  assert.equal(await el('table').inputValue(), 'CHECKLIST-A');
+  await page.goto(url.origin + '/inspection?taskId=TASK-A&purpose=test' + url.hash);
   await el('resolution').filter({ hasText: '未設定' }).waitFor();
   await el('new').click();
   assert.equal(await el('title').evaluate((n) => n === n.ownerDocument.activeElement), true);
@@ -247,4 +253,40 @@ test('タスクの設定リンクから手動指定を保持し、解除して�
   await el('stepName').click();
   await el('assignStep').click();
   await el('resolution').filter({ hasText: '工程' }).waitFor();
+});
+
+test('添付の確認と長文保存を分け、再読込後もMarkdownを表示する', async (t) => {
+  const { page, c } = await fixture(t);
+  const attachment = page.locator('#attachments');
+  if (!existsSync(new URL('../../front/shared/attachments.js', import.meta.url))) {
+    await attachment.filter({ hasText: '直接入力' }).waitFor();
+    return;
+  }
+  const md = '**確認**\n' + '入力値を検証する。\n'.repeat(500) + '終端';
+  const choose = attachment.locator('input[type=file]');
+  await choose.setInputFiles({
+    name: '確認.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(md),
+  });
+  await attachment.getByText('原本を添付').click();
+  await attachment.getByRole('button', { name: 'プレビュー' }).click();
+  await attachment.locator('strong').filter({ hasText: '確認' }).waitFor();
+  const button = attachment.getByText('下書きに取り込む');
+  page.once('dialog', (d) => d.dismiss());
+  await button.click();
+  const items = page.locator('#items textarea');
+  assert.equal(await items.count(), 1);
+  page.once('dialog', (d) => d.accept());
+  await button.click();
+  await items.nth(1).waitFor();
+  assert.equal(await items.nth(1).inputValue(), md);
+  assert.equal(readProjects(c).projects[1].checklists[0].items.length, 1);
+  await page.getByRole('button', { name: '表を保存' }).click();
+  await page.locator('#message').filter({ hasText: '保存しました' }).waitFor();
+  await page.reload();
+  await items.nth(1).waitFor();
+  assert.equal(await items.nth(1).inputValue(), md);
+  await page.locator('#items summary').nth(1).click();
+  await page.locator('#items strong').filter({ hasText: '確認' }).waitFor();
 });

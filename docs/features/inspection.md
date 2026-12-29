@@ -7,6 +7,21 @@
 3. 対象を選んで確認を開始する。確認ごとに表の内容を複製するため、後の編集や削除で過去の項目は変わらない。
 4. 項目ごとに適合・不適合、ファイル名と行番号などの該当箇所、理由を入力して保存する。保存前は未確認となる。対象レコードが変わると以前の結果は読み取り専用になる。再度開始して確認する。
 
+## タスクと工程の設定
+
+タスクを選ぶか、タスク画面から設定リンク（例 `/inspection?taskId=TASK-A&purpose=test`）を開く。タスクと用途に対応する現在の表と選択理由を表示する。タスク選択時は確認対象にも同じタスクを選ぶ。別の変更案などを確認するときは「対象」を変更する。
+
+1. タスクの固定、同じ実装計画・工程の既定、案件の既定の順に調べる。工程名やタスク名から用途は推測しない。
+2. 指定がなければ同じ案件・用途の表が1件のときだけ自動選択する。複数なら表を選び、0件なら「新しい表を作成」で入力して保存する。
+3. 「選択した表を固定」でそのタスクの用途別設定を保存する。「自動に戻す」で固定を解除する。工程がある場合は工程の既定も設定・解除できる。表の閲覧、編集や確認開始だけでは固定を変更しない。
+4. 案件既定が明示的な「なし」の場合や、優先する指定が削除済み・別案件・異用途の場合は未設定と表示する。別の表を固定するか該当設定を見直す。表の削除だけでは指定を解除しない。
+
+### 長文と資料の取り込み
+
+観点ごとに「プレビュー」で Markdown を確認できる。資料は任意。保存済みの表ではその表の添付、新規作成中は案件の観点表用共通添付を使う。原本の添付と表の保存は別の操作。添付のプレビューで内容を確認し、Excel ではシートを選ぶ。取り込みを確認すると Markdown 本文または選択シートのタブ区切りテキストを1項目として下書きに追加する。必要なら項目に分けて「表を保存」を押す。
+
+設定リンクの直接配信、添付・Markdown、長文の受信には共通サーバーと `/shared/attachments.js` の導入が必要。添付部品を取得できないときも直接入力できる。サーバーが容量超過で拒否した場合は下書きを保持する。
+
 ## 履歴と再確認
 
 「確認履歴」は選択中の用途の全記録を新しい順に表示する。表や対象の選択を変えても履歴は絞り込まない。見出しに保存済みの未確認・適合・不適合の件数を表示する。Tab で見出しに移動して Enter で開閉できる。判定は矢印キーで選び、該当箇所と理由を入力して「結果を保存」を押す。
@@ -21,11 +36,12 @@
 
 ## API
 
-GET /api/inspection はアクティブなプロジェクトの projectId、name、targets、checklists、inspections を返す。クエリの projectId は指定時に照合する。
+GET /api/inspection はアクティブなプロジェクトの projectId、name、targets、checklists、inspections、taskSettings、taskChecklists を返す。クエリの projectId は指定時に照合する。
 POST は同じパスに projectId と action を含む JSON を渡す。
 
 | action | 引数 | 戻り値 |
 | --- | --- | --- |
+| assign | taskId、purpose、checklistId（null で解除）、任意の stepId（工程の既定を変更） | 変更後のタスクの解決結果 |
 | create | title、purpose、items（各要素に text） | 作成した表 |
 | update | checklistId、title、purpose、changes（または全件の items） | 更新した表 |
 | delete | checklistId | 削除した表の id を含むオブジェクト |
@@ -33,13 +49,15 @@ POST は同じパスに projectId と action を含む JSON を渡す。
 | select | checklistId、purpose、targetId、targetHash（targets の hash） | 確認記録 |
 | record | inspectionId、itemId、status（pass または fail）、location、reason | 更新した確認記録 |
 
+taskChecklists は新旧すべてのタスクについて4用途を取得時に解決した配列。各要素は taskId、purpose、checklistId、title、source（manual / auto / missing）、reason、settingsUrl。missing では ID と表名が null。taskSettings にはタスク名、工程、手動指定と工程既定の設定情報を返す。用途別の ID は task.checklistIds、plan.steps 内の step.checklistIds、project.defaults.checklistIds に保持する。assign は同じ案件・用途の有効な表に限り、工程指定時はタスクの所属計画と工程 ID を照合する。確認記録や承認済みの変更案を再計算して書き換えない。
+
 purpose は implementation、review、security、test のいずれか。addItem は同じプロジェクトの type が knowledge の出典を照合する。前後の空白を除いた本文が同じ表にあれば出典を変更せず created を false にする。
 
 ナレッジから項目を追加すると、ナレッジ → 観点表の関連（contributesToChecklist）を項目と同時に保存する。どちらからも関連検索でき、表の中では sourceKnowledgeId で該当項目を特定できる。同じ出典の最後の項目または表を削除すると、この関連を解除する。
 
 旧形式の項目と同じ本文を再追加した場合、元の sourceKnowledgeId が同じプロジェクトの有効なナレッジを指していれば、欠けている関連だけを補う。再追加時に別の出典を指定しても、元の項目と出典は変わらず、指定した別の出典への関連も作らない。他の項目は一括更新しない。
 
-画面では表の改名時に空の changes を送り、編集時には変更項目だけを送る。追加は text、変更は id と text、削除は id と remove（true）を指定する。送信する JSON が UTF-8 で 4096 バイトを超える場合は送信せず、サイズを表示する。
+画面では表の改名時に空の changes を送り、編集時には変更項目だけを送る。追加は text、変更は id と text、削除は id と remove（true）を指定する。表の作成・更新は送信 JSON 全体で UTF-8 の16 MiB（16,777,216 バイト）まで。その他の画面操作は4096バイトまで。超過時は送信せずサイズを表示する。
 
 変更検出は project.records の対象レコードと、同じ ID の project.documents の本文や版を含む資料全体を比較する。superseded の変更案は履歴だけを表示し、選択や判定を受け付けない。作業ファイルの直接監視、自動判定、テストの実行は行わない。
 
