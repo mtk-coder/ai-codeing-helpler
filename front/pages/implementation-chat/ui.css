@@ -1,0 +1,169 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  color-scheme: dark;
+  background: #0b1119;
+  color: #e5edf7;
+  font:
+    15px/1.65 system-ui,
+    sans-serif;
+}
+body {
+  margin: 0;
+}
+main {
+  max-width: 74rem;
+  margin: auto;
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+.bar {
+  display: flex;
+  gap: 0.6rem 1rem;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 0.6rem;
+}
+#task,
+.bar label:first-child {
+  flex: 1;
+}
+#links {
+  font-size: 0.9rem;
+}
+h1,
+h2,
+p {
+  margin: 0.6rem 0;
+}
+h1 {
+  font-size: 1.45rem;
+}
+h2 {
+  font-size: 1.1rem;
+}
+h1::before {
+  content: '>_ ';
+  color: #74e6bb;
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(18rem, 1fr);
+  gap: 1.4rem;
+}
+section,
+aside,
+label,
+fieldset {
+  min-width: 0;
+}
+fieldset,
+#history,
+#confirmation {
+  margin: 0 0 1rem;
+  border: 1px solid #384961;
+  background: #111c2b;
+  padding: 1rem;
+  border-radius: 0.6rem;
+}
+label {
+  display: block;
+  margin: 0.4rem 0;
+}
+input,
+select,
+textarea,
+button {
+  font: inherit;
+  max-width: 100%;
+  border: 1px solid #62738c;
+  background: #182639;
+  color: inherit;
+  padding: 0.42rem 0.7rem;
+  border-radius: 0.35rem;
+}
+select,
+textarea,
+input[type='number'] {
+  display: block;
+  width: 100%;
+}
+textarea {
+  resize: vertical;
+}
+textarea,
+pre,
+#history {
+  font:
+    0.94rem/1.6 Consolas,
+    monospace;
+}
+#history,
+pre {
+  overflow: auto;
+  background: #060c12;
+  max-height: 25rem;
+  white-space: pre-wrap;
+}
+#history {
+  min-height: 11rem;
+}
+article + article {
+  border-top: 1px solid #384961;
+  margin-top: 1rem;
+  padding-top: 1rem;
+}
+button,
+summary {
+  cursor: pointer;
+}
+button {
+  margin: 0.35rem 0;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+button:enabled:hover {
+  border-color: white;
+}
+:focus-visible {
+  outline: 3px solid #ffcf78;
+  outline-offset: 2px;
+}
+.primary {
+  background: #78e8c1;
+  color: #071f20;
+  font-weight: bold;
+}
+a,
+summary {
+  color: #93caff;
+}
+strong,
+legend,
+#connection {
+  color: #78e8c1;
+}
+small {
+  color: #bbcada;
+}
+#status,
+#missing {
+  color: #ffcf78;
+}
+#approval:empty {
+  display: none;
+}
+@media (max-width: 760px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bar label:first-child {
+    flex-basis: 100%;
+  }
+  main {
+    padding: 0.7rem;
+  }
+}

@@ -1,0 +1,452 @@
+import { api as request } from '/static/api/client.js';
+
+const $ = (id) => document.getElementById(id);
+const nav = $('app-nav');
+const endpoint = '/api/ai-rules/instructions';
+const statuses = {
+  success: '成功',
+  failed: '送信失敗',
+  invalid: '応答を検証できません',
+  pending: '送信中または結果不明',
+  unknown: '結果不明',
+};
+const checked = (id) => [...$(id).querySelectorAll('input:checked')].map((i) => i.value);
+const notice = (text) => ($('status').textContent = text);
+const node = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+const scope = () => ({ projectId: nav.dataset.activeProjectId, taskId: $('task').value });
+const sending = new Set();
+let generation = 0,
+  selection = 0,
+  dispose,
+  active,
+  settings,
+  outgoing,
+  selectedId,
+  followId,
+  manual = false;
+
+for (const a of $('links').querySelectorAll('a')) {
+  a.href += location.hash;
+  a.target = '_blank';
+  a.rel = 'noopener';
+}
+
+function api(path, { method = 'GET', body, signal } = {}) {
+  if (!path.startsWith('/api/') || new URL(path, location.origin).origin !== location.origin)
+    throw new Error();
+  return request(path, {
+    method,
+    signal,
+    cache: 'no-store',
+    redirect: 'error',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+const post = (path, body) => api(path, { method: 'POST', body });
+function resetApproval() {
+  selection++;
+  dispose?.();
+  dispose = undefined;
+  $('approval').replaceChildren();
+}
+function invalidate() {
+  outgoing = undefined;
+  $('confirmation').hidden = true;
+  $('payload').textContent = $('destination').textContent = '';
+}
+function clearFollow() {
+  followId = undefined;
+  $('context').value = '';
+  $('follow').hidden = true;
+  $('mode').textContent = '新しい依頼';
+  invalidate();
+}
+function stop() {
+  generation++;
+  resetApproval();
+  invalidate();
+  $('workspace').hidden = true;
+  $('task').disabled = true;
+  $('history').replaceChildren();
+  $('project').textContent = $('connection').textContent = '';
+  notice('作業対象を確認中…');
+}
+function resetDraft() {
+  active = selectedId = undefined;
+  manual = false;
+  clearFollow();
+  for (const id of ['files', 'request']) $(id).value = '';
+  $('limit').value = '100';
+  $('targets').replaceChildren();
+  $('template').replaceChildren();
+  $('rules').replaceChildren();
+}
+function busy(value) {
+  for (const id of ['ai', 'draft', 'scope', 'send', 'preview']) $(id).disabled = value;
+  if (!value) requirements();
+}
+function requirements() {
+  const codex = $('ai').value === 'Codex';
+  const connected = codex ? settings?.state === 'ready' : settings?.claudeConfigured;
+  $('connection').textContent = connected
+    ? codex
+      ? 'ログイン済み'
+      : 'キー設定済み'
+    : codex
+      ? 'AI接続設定で Codex にログインしてください'
+      : 'サーバーで ANTHROPIC_API_KEY を設定してください';
+  const missing = [];
+  if (!connected) missing.push('AI接続設定');
+  if (!$('template').value) missing.push('雛形');
+  if (!checked('rules').length) missing.push('規約');
+  if (!checked('targets').length)
+    missing.push($('targets').childElementCount ? '送信ファイルの選択' : '影響分析');
+  if (!$('request').value.trim()) missing.push('依頼文');
+  if (followId && !$('context').value.trim()) missing.push('前案の文脈');
+  if (!$('limit').value || !$('limit').validity.valid) missing.push('行数の上限');
+  $('missing').textContent = missing.length ? '必要な項目　' + missing.join('・') : '';
+  $('preview').disabled = !!missing.length || $('draft').disabled;
+  return !missing.length;
+}
+function choices(id, items, values) {
+  $(id).replaceChildren(
+    ...items.map(({ id, title }) => {
+      const label = node('label', '');
+      label.append(
+        Object.assign(document.createElement('input'), {
+          type: 'checkbox',
+          value: id,
+          checked: values.includes(id),
+        }),
+        ' ' + title,
+      );
+      return label;
+    }),
+  );
+}
+function configure(data, task, impact, same) {
+  const rules = same && manual ? checked('rules') : (task.ruleIds ?? []);
+  choices('rules', data.rules, rules);
+  $('source').textContent = manual
+    ? '手動'
+    : ({ project: '案件設定', task: 'タスク設定' }[task.ruleSource] ?? '手動で選択');
+  const previous = $('template').value;
+  $('template').replaceChildren(...data.templates.map((t) => new Option(t.title, t.id)));
+  if (previous) $('template').value = previous;
+  const files = data.targets[task.id] ?? [];
+  const unchanged = same && active.analysisId === impact?.id;
+  if (!same || !$('files').value) $('files').value = files.join('\n');
+  choices(
+    'targets',
+    files.map((id) => ({ id, title: id })),
+    unchanged ? checked('targets') : [],
+  );
+  $('impact').textContent = impact
+    ? [
+        impact.id,
+        'リスク ' + (impact.risk ?? '未評価'),
+        ...(impact.reasons ?? []),
+        ...(impact.features ?? []),
+        ...(impact.tests ?? []),
+      ].join(' · ')
+    : '未分析';
+  active = { ...scope(), analysisId: impact?.id };
+}
+
+async function approval(row) {
+  resetApproval();
+  selectedId = row.resultId;
+  const revision = selection;
+  const container = node('div', '承認機能を読み込み中…');
+  $('approval').replaceChildren(container);
+  try {
+    const { mountChatApproval } = await import('/shared/chat-approval.js');
+    if (revision !== selection) return;
+    container.replaceChildren();
+    dispose = mountChatApproval(container, {
+      ...scope(),
+      instructionId: row.instructionId,
+      resultId: row.resultId,
+      analysisId: row.analysisId,
+      api,
+      onChange: ({ resultId }) => {
+        if (revision === selection && resultId === row.resultId) refresh(resultId);
+      },
+    });
+  } catch {
+    if (revision === selection)
+      container.textContent =
+        '承認機能が未導入、または読み込めないため承認できません。履歴と追加指示は利用できます。';
+  }
+}
+function renderHistory(history, wanted) {
+  const list = $('history');
+  const rows = new Map();
+  for (const item of history.instructions) {
+    if (item.taskId !== active.taskId) continue;
+    const row = history.results.find((r) => r.instructionId === item.id);
+    const entry = node('article', '');
+    entry.append(
+      node('strong', 'YOU > ' + item.createdAt),
+      node('p', item.instruction),
+      node('small', item.id),
+    );
+    entry.append(node('p', item.ai + ' > ' + (row ? statuses[row.status] : '手渡し')));
+    if (row) {
+      entry.append(
+        node(
+          'small',
+          [row.resultId, row.analysisId, row.model, ...row.targetPaths, ...row.changeIds].join(
+            ' · ',
+          ),
+        ),
+      );
+      if (row.status === 'success') {
+        rows.set(row.resultId, row);
+        const details = node('details', '');
+        const answer = JSON.parse(row.text);
+        details.append(
+          node('summary', '未検証の差分と変更理由'),
+          node('pre', answer.patch),
+          node('ol', ''),
+        );
+        for (const block of answer.blocks) details.lastChild.append(node('li', block.reason));
+        const select = node('button', 'この結果の承認へ');
+        select.onclick = () => {
+          if (!entry.isConnected) return;
+          approval(row);
+          $('approval').scrollIntoView();
+        };
+        const follow = node('button', 'この案に追加指示');
+        follow.onclick = () => {
+          if (!entry.isConnected || $('draft').disabled) return;
+          invalidate();
+          followId = row.resultId;
+          $('mode').textContent = '追加指示　' + followId;
+          $('context').value = answer.blocks.map((b) => b.reason).join('\n');
+          $('follow').hidden = false;
+          requirements();
+          $('request').focus();
+        };
+        entry.append(details, select, ' ', follow);
+      }
+    }
+    list.append(entry);
+  }
+  if (!list.children.length) list.append('> このタスクの履歴はありません。');
+  if (history.hiddenCount)
+    list.append(node('p', history.hiddenCount + ' 件の指示を安全のため非表示にしました。'));
+  if (followId && !rows.has(followId)) clearFollow();
+  list.scrollTop = list.scrollHeight;
+  const row = rows.get(wanted) ?? [...rows.values()].at(-1);
+  if (row) approval(row);
+}
+
+async function verify(version, projectId) {
+  if (version !== generation) return false;
+  const data = await api('/api/projects');
+  if (version !== generation) return false;
+  if (
+    data.activeProjectId !== projectId ||
+    nav.dataset.activeProjectId !== projectId ||
+    nav.dataset.projectState !== 'ready'
+  ) {
+    stop();
+    resetDraft();
+    notice('案件が変わりました。ページを再読込してください。');
+    return false;
+  }
+  return true;
+}
+
+async function refresh(wanted = selectedId, message = '') {
+  stop();
+  const version = generation;
+  const { projectId, taskId } = scope();
+  if (nav.dataset.projectState !== 'ready' || !projectId) {
+    if (nav.dataset.projectState !== 'loading') resetDraft();
+    notice(
+      nav.dataset.projectState === 'ready'
+        ? '案件管理で案件を選んでください。'
+        : '案件を確認できるまで操作を停止します。',
+    );
+    return;
+  }
+  try {
+    const [data, impl, connection] = await Promise.all([
+      api('/api/ai-rules'),
+      api('/api/implementation'),
+      api('/api/ai-settings'),
+    ]);
+    if (version !== generation) return;
+    if (data.projectId !== projectId || impl.projectId !== projectId) throw new Error();
+    const tasks = data.tasks.filter((t) => impl.tasks.some((i) => i.id === t.id));
+    const task = tasks.find((t) => t.id === taskId) ?? tasks[0];
+    const same = active?.projectId === projectId && active.taskId === task?.id;
+    if (!same) resetDraft();
+    $('task').replaceChildren(...tasks.map((t) => new Option(t.title + ' · ' + t.id, t.id)));
+    $('project').textContent = data.name;
+    if (!task) {
+      notice('タスク管理でタスクを作成してください。');
+      return;
+    }
+    $('task').value = task.id;
+    $('task').disabled = false;
+    const history = await api(endpoint + '?taskId=' + encodeURIComponent(task.id));
+    if (!(await verify(version, projectId)) || generation !== version) return;
+    if (history.projectId !== projectId) throw new Error();
+    settings = connection;
+    configure(data, task, impl.impacts[task.id], same);
+    $('workspace').hidden = false;
+    renderHistory(history, same ? wanted : undefined);
+    const pending = sending.has(JSON.stringify(scope()));
+    busy(pending);
+    notice(pending ? '送信中です。再送しないでください。' : message || '履歴を確認しました。');
+  } catch {
+    if (version === generation)
+      notice('履歴・設定を取得できません。起動URLと案件を確認し、更新してください。');
+  }
+}
+
+async function run(kind) {
+  if ($('workspace').hidden || $('draft').disabled) return;
+  const version = generation;
+  const ids = scope();
+  const key = JSON.stringify(ids);
+  const sendingNow = kind === 'send';
+  const body = outgoing;
+  if (kind !== 'impact' && (!requirements() || (sendingNow && !body))) return;
+  busy(true);
+  invalidate();
+  if (sendingNow) sending.add(key);
+  notice(sendingNow ? '送信中です。再送しないでください。' : '確認中…');
+  try {
+    if (!(await verify(version, ids.projectId)) || version !== generation) return;
+    if (kind === 'impact') {
+      const targets = $('files')
+        .value.split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((file) => ({ file }));
+      await post('/api/implementation/impact', { ...ids, targets });
+      if (version === generation)
+        refresh(selectedId, '分析しました。対象ファイルを選択してください。');
+      return;
+    }
+    if (sendingNow) {
+      const result = await post(endpoint, { ...body, action: 'send', approved: true });
+      sending.delete(key);
+      if (version !== generation) {
+        if (JSON.stringify(scope()) === key && active && nav.dataset.projectState === 'ready')
+          refresh();
+        return;
+      }
+      if (result.status === 'success') {
+        $('request').value = '';
+        clearFollow();
+      }
+      refresh(
+        result.resultId,
+        statuses[result.status] + ' · ' + result.resultId + '。履歴を確認してください。',
+      );
+      return;
+    }
+    const targetPaths = checked('targets');
+    const draft = {
+      ...ids,
+      ai: $('ai').value,
+      templateId: $('template').value,
+      ruleIds: checked('rules'),
+      request:
+        (followId ? '前案の文脈\n' + $('context').value + '\n\n追加指示\n' : '') +
+        $('request').value,
+      policy: {
+        allowedPaths: targetPaths,
+        deniedPaths: [],
+        maxFiles: targetPaths.length,
+        maxLines: Number($('limit').value),
+      },
+    };
+    const { previewId } = await post(endpoint, { ...draft, action: 'preview' });
+    if (version !== generation) return;
+    const input = { ...draft, previewId, targetPaths };
+    const review = await post(endpoint, { ...input, action: 'providerPreview' });
+    if (!(await verify(version, ids.projectId)) || version !== generation) return;
+    if (review.analysisId !== active.analysisId) throw new Error();
+    outgoing = { ...input, confirmation: review.confirmation };
+    $('destination').textContent = [
+      review.endpoint,
+      review.payload.model,
+      review.analysisId,
+      review.targetVersion,
+      ...review.targetPaths,
+    ].join(' · ');
+    $('payload').textContent = JSON.stringify(review.payload, null, 2);
+    $('send').textContent = '確認した内容を ' + draft.ai + ' に送信';
+    $('confirmation').hidden = false;
+    $('payload').focus();
+    notice('まだ送信していません。');
+  } catch (error) {
+    if (sendingNow) sending.delete(key);
+    if (version !== generation) {
+      if (
+        sendingNow &&
+        JSON.stringify(scope()) === key &&
+        active &&
+        nav.dataset.projectState === 'ready'
+      )
+        refresh();
+      return;
+    }
+    notice(
+      sendingNow
+        ? '送信を確認できません。再送せず履歴・利用状況を確認してください。'
+        : error.status === 409
+          ? error.message
+          : '確認できません。入力と設定を見直し、履歴・設定を更新してください。',
+    );
+  } finally {
+    if (sendingNow) sending.delete(key);
+    if (version === generation) busy(false);
+  }
+}
+for (const id of ['draft', 'scope', 'ai'])
+  $(id).oninput = (event) => {
+    invalidate();
+    if ($('rules').contains(event.target)) {
+      manual = true;
+      $('source').textContent = '手動';
+    }
+    requirements();
+  };
+$('request').onkeydown = (event) => {
+  if (
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.repeat ||
+    event.key !== 'Enter' ||
+    !(event.ctrlKey || event.metaKey)
+  )
+    return;
+  event.preventDefault();
+  run('preview');
+};
+$('cancel').onclick = () => {
+  clearFollow();
+  requirements();
+};
+$('back').onclick = () => {
+  invalidate();
+  $('request').focus();
+};
+$('preview').onclick = () => run('preview');
+$('send').onclick = () => run('send');
+$('analyze').onclick = () => run('impact');
+$('task').onchange = () => {
+  resetDraft();
+  refresh();
+};
+$('reload').onclick = () => refresh();
+document.addEventListener('ach:project-state', () => refresh());
+refresh();

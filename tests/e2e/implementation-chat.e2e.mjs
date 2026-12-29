@@ -1,0 +1,236 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chromium } from 'playwright';
+import { setup, git } from '../helpers/review.mjs';
+import { reply } from '../helpers/ai-provider.mjs';
+import { context } from '../../app/integrations/git.mjs';
+import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
+import { server } from '../../app/server/web.mjs';
+
+test('実装チャットは確認した範囲だけ送信し、同じ結果の部分承認・追加指示と案件切替を分離する', async (t) => {
+  const original = 'one\n2\n3\n4\n5\n6\n7\n8\n9\nten\n';
+  const { repo, file } = setup(t, 'note.txt', original);
+  const second = setup(t);
+  const c = context(repo);
+  const state = () => [
+    git(repo, 'rev-parse', 'HEAD'),
+    git(repo, 'show', ':note.txt'),
+    readFileSync(file, 'utf8'),
+  ];
+  const before = state();
+  writeFileSync(file, original.replace('one', 'first').replace('ten', 'last'));
+  const patch = git(repo, 'diff', '--', 'note.txt');
+  writeFileSync(file, original);
+  const calls = [];
+  const old = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'synthetic-only';
+  t.after(() => {
+    if (old === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = old;
+  });
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://api.anthropic.com/v1/messages');
+    calls.push(JSON.parse(options.body));
+    return calls.length === 1
+      ? reply({ patch, blocks: [{ reason: '冒頭 <img src=x>' }, { reason: '末尾' }] })
+      : new Response('', { status: 400 });
+  });
+  let url;
+  t.mock.method(console, 'log', (line) => {
+    if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
+  });
+  const srv = server(c, 0);
+  t.after(() => srv.close());
+  await once(srv, 'listening');
+  const tasks = ['a', 'b'].map((id) => ({
+    id: 'TASK-' + id,
+    title: '編集' + id,
+    specIds: [],
+    stepId: null,
+    dependsOn: [],
+  }));
+  const rule = { id: 'RULE-a', title: '規約', text: '短くする' };
+  const template = { id: 'TEMPLATE-a', title: '雛形', text: '日本語で' };
+  updateProjects(c, (db) => {
+    db.activeProjectId = 'PROJECT-a';
+    db.projects.push(
+      {
+        id: 'PROJECT-a',
+        name: 'テスト',
+        directory: repo,
+        records: [...tasks, rule, template],
+        tasks,
+        links: [],
+        checklists: [
+          {
+            id: 'CHECKLIST-a',
+            purpose: 'implementation',
+            title: '範囲',
+            items: [{ id: 'ITEM-a', text: '確認' }],
+          },
+        ],
+        aiRules: { rules: [rule], templates: [template], instructions: [] },
+      },
+      { id: 'PROJECT-b', name: '別件', directory: second.repo, records: tasks, tasks, links: [] },
+    );
+  });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
+  page.setDefaultTimeout(45000);
+  t.after(async () => {
+    if (!t.passed && !page.isClosed())
+      t.diagnostic(
+        await page
+          .locator('main')
+          .innerText({ timeout: 1000 })
+          .catch(() => errors.join(' ')),
+      );
+  });
+  const $ = (id) => page.locator('#' + id);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.route('**/*', (route) =>
+    new URL(route.request().url()).origin === url.origin ? route.continue() : route.abort(),
+  );
+  const path = '/implementation-chat';
+  const asset = (name) => new URL('../../front/pages/implementation-chat/' + name, import.meta.url);
+  const deployed = readFileSync(
+    new URL('../../app/server/web.mjs', import.meta.url),
+    'utf8',
+  ).includes('implementation-chat');
+  if (!deployed) {
+    for (const [route, name, contentType] of [
+      [path, 'implementation-chat.html', 'text/html'],
+      ['/static/pages/implementation-chat/ui.js', 'ui.js', 'text/javascript'],
+      ['/static/pages/implementation-chat/ui.css', 'ui.css', 'text/css'],
+    ])
+      await page.route(url.origin + route, (r) =>
+        r.fulfill({ body: readFileSync(asset(name)), contentType }),
+      );
+  }
+  const nav =
+    deployed &&
+    readFileSync(new URL('../../front/layouts/nav.js', import.meta.url), 'utf8').includes(path);
+  if (nav) {
+    await page.goto(url.origin + '/ai-settings' + url.hash);
+    await page.getByRole('link', { name: '実装チャット' }).click();
+    await page
+      .locator('#app-nav [aria-current="page"]')
+      .filter({ hasText: '実装チャット' })
+      .waitFor();
+  } else await page.goto(url.origin + path + url.hash);
+  const input = $('request');
+  await input.fill('対象を修正\n実行しない');
+  assert.ok(await $('preview').isDisabled());
+  await $('ai').selectOption('Claude');
+  await $('files').fill('note.txt');
+  await $('analyze').click();
+  await $('targets').locator('input').check();
+  await $('rules').locator('input').check();
+  assert.equal(await input.inputValue(), '対象を修正\n実行しない');
+  await input.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
+  assert.ok(await $('confirmation').isHidden());
+  await input.press('Control+Enter');
+  await $('payload').waitFor();
+  const expected = JSON.parse(await $('payload').textContent());
+  assert.equal(calls.length, 0);
+  await $('limit').fill('99');
+  assert.ok(await $('confirmation').isHidden());
+  await $('preview').click();
+  await $('payload').waitFor();
+  const confirmed = JSON.parse(await $('payload').textContent());
+  await $('send').click();
+  await $('history').getByText(/成功/).waitFor();
+  const project = () => readProjects(c).projects[0];
+  const [result] = project().aiResults;
+  assert.equal(calls.length, 1);
+  assert.notDeepEqual(calls[0], expected);
+  assert.deepEqual(calls[0], confirmed);
+  assert.ok(JSON.stringify(calls[0]).includes('99'));
+  assert.deepEqual(state(), before);
+  assert.equal(await $('history').locator('img').count(), 0);
+  const component =
+    deployed && existsSync(new URL('../../front/shared/chat-approval.js', import.meta.url));
+  if (component) {
+    const approval = $('approval');
+    await approval.getByText('AI 結果 ' + result.resultId).waitFor();
+    await approval.getByRole('button', { name: /取り込む/ }).click();
+    await approval.getByText(/保留 2 ブロック/).waitFor();
+    assert.deepEqual(state(), before);
+    const boxes = approval.locator('input[type=checkbox]');
+    const change = () =>
+      project().records.find((r) => r.resultId === result.resultId && r.id.startsWith('CHANGE-'));
+    assert.equal(change().instructionId, result.instructionId);
+    if (existsSync(new URL('../../app/services/projects/git-selection.mjs', import.meta.url))) {
+      await page.route('**/api/state', async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), gitRoot: second.repo },
+        });
+      });
+      await $('reload').click();
+      await approval.getByText(/照合できない/).waitFor();
+      assert.ok(await boxes.first().isDisabled());
+      assert.deepEqual(state(), before);
+      await page.unroute('**/api/state');
+      await $('reload').click();
+      await approval.getByText(/保留 2 ブロック/).waitFor();
+      await boxes.first().check();
+      await approval.getByRole('button', { name: /選択分を承認/ }).click();
+      await approval.getByText(/保留 1 ブロック/).waitFor();
+      const partial = original.replace('one', 'first');
+      assert.deepEqual(state(), [before[0], partial, partial]);
+      assert.equal(change().blocks.length, 1);
+      assert.equal(change().approvals.length, 1);
+    } else assert.ok(await boxes.first().isDisabled());
+  } else
+    await $('approval')
+      .getByText(/承認できません/)
+      .waitFor();
+  await $('history')
+    .getByRole('button', { name: /追加指示/ })
+    .click();
+  await input.fill('別の表現に変更');
+  assert.match(await $('context').inputValue(), /冒頭/);
+  if (state()[1] !== before[1]) {
+    await $('analyze').click();
+    await $('targets').locator('input').check();
+  }
+  await $('preview').click();
+  await $('payload').waitFor();
+  const payload = await $('payload').textContent();
+  assert.match(payload, /冒頭/);
+  assert.match(payload, /別の表現/);
+  assert.doesNotMatch(JSON.parse(payload).messages[0].content, /diff --git|対象を修正/);
+  assert.equal(calls.length, 1);
+  await $('send').click();
+  await $('history')
+    .getByText(/送信失敗/)
+    .waitFor();
+  assert.equal(await input.inputValue(), '別の表現に変更');
+  await $('task').selectOption('TASK-b');
+  await $('history')
+    .getByText(/履歴はありません/)
+    .waitFor();
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await $('approval').textContent(), '');
+  await $('task').selectOption('TASK-a');
+  await $('history').getByText(/成功/).waitFor();
+  assert.ok(
+    await page.evaluate(
+      () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
+    ),
+  );
+  await $('app-project').selectOption('PROJECT-b');
+  await $('project').getByText('別件').waitFor();
+  await $('history')
+    .getByText(/履歴はありません/)
+    .waitFor();
+  assert.equal(await $('approval').textContent(), '');
+  assert.equal(calls.length, 2);
+  assert.deepEqual(errors, []);
+});
