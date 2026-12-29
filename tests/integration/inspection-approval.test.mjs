@@ -105,8 +105,10 @@ for (const partial of [true, false]) {
       const history = inspect().inspections;
       const approve = (record, blocks) =>
         implement('apply', {
+          gitRoot: c.root,
           changeId: record.id,
           digest: record.digest,
+          selectionRevision: 1,
           approved: true,
           blockIds: blocks.map((b) => b.id),
         });

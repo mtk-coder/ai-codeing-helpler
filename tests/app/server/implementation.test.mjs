@@ -43,7 +43,7 @@ function fixture(t) {
       ],
     },
   };
-  const db = { projects: [project], activeProjectId: project.id };
+  const db = { selectionRevision: 1, projects: [project], activeProjectId: project.id };
   let n = 0;
   const tools = {
     readProjects: () => db,
@@ -73,7 +73,9 @@ function fixture(t) {
   };
   const impact = () => call('impact', { targets: [{ file: 'note.txt' }] });
   const approval = (r) => ({
+    gitRoot: repo,
     changeId: r.id,
+    selectionRevision: 1,
     digest: r.digest,
     blockIds: [r.blocks[0].id],
     approved: true,

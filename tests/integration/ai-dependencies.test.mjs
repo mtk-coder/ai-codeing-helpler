@@ -37,7 +37,7 @@ async function prepare(t, initial, { pending = false, legacy = false } = {}) {
     const res = await request('/api/' + path, {
       method: 'POST',
       headers: { Origin: url.origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectId, ...body }),
+      body: JSON.stringify({ projectId, ...(path === 'implementation/apply' ? { selectionRevision: 1 } : {}), ...body }),
     });
     const data = await res.json();
     assert.equal(res.status, status, path + ' ' + (data.error ?? ''));
@@ -124,7 +124,7 @@ async function prepare(t, initial, { pending = false, legacy = false } = {}) {
   const apply = (r, status) =>
     post(
       'implementation/apply',
-      { taskId, changeId: r.id, digest: r.digest, approved: true, blockIds: [r.blocks[0].id] },
+      { gitRoot: c.root, taskId, changeId: r.id, digest: r.digest, approved: true, blockIds: [r.blocks[0].id] },
       status,
     );
   assert.equal(change.blocks.length, 2);
