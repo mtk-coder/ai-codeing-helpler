@@ -1,5 +1,5 @@
 import {execFileSync, spawn} from 'node:child_process';
-import {mkdtempSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, realpathSync, writeFileSync} from 'node:fs';
 import {rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -59,6 +59,6 @@ export async function launch(t,repo){
   const request=(path,opts={})=>fetch(new URL(path,url),{...opts,headers:{...headers,...opts.headers}});
   const apply=(id,hash,opts={})=>request('/api/apply',{method:'POST',
     headers:{Origin:url.origin,'Content-Type':'application/json',...opts.headers},
-    body:JSON.stringify({id,hash,approved:opts.approved??true})});
+    body:JSON.stringify({id,hash,approved:opts.approved??true,activeProjectId:null,gitRoot:realpathSync(repo),selectionRevision:0})});
   return {url,request,apply};
 }

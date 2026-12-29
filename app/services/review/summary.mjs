@@ -1,6 +1,8 @@
 import { changed, diffArgs, git, gitHead } from '../../integrations/git.mjs';
 import { state } from '../../storage/state.mjs';
 import { MAX_PATCH } from '../../core/patch.mjs';
+import { readProjects } from '../../storage/projects.mjs';
+import { selection, selectedContext } from '../projects/git-selection.mjs';
 
 // 保存した計画とは別に、表示時点の変更一覧とステージ済み・未ステージ別の統計を Git から取得する。
 function currentSummary(c) {
@@ -11,14 +13,34 @@ function currentSummary(c) {
   };
 }
 
-export function reviewState(c) {
-  return {plan:state(c),summary:currentSummary(c)};
+function reviewTarget(c, forState = false) {
+  const db = readProjects(c);
+  const target = selection(c, db);
+  if (forState) target.selectionRevision = db.selectionRevision;
+  if (!target.gitRoot && forState) return { repo: null, target };
+  if (!target.gitRoot) throw new Error('プロジェクト管理で Git ルートを選択してください。');
+  const repo = selectedContext(c, db, target.activeProjectId, target.gitRoot);
+  return { repo, target };
 }
 
-export function reviewDiff(c,staged) {
+export function reviewState(registry) {
+  const { repo: c, target } = reviewTarget(registry, true);
+  // 非 Git の案件名は表示できるようにし、起動先の計画や差分は返さない。
+  if (!c) return {
+    ...target, plan: null,
+    summary: {
+      status: 'プロジェクト管理で Git ルートを選択してください。',
+      staged: '未確認', unstaged: '未確認',
+    },
+  };
+  return {...target,plan:state(c),summary:currentSummary(c)};
+}
+
+export function reviewDiff(registry,staged) {
+  const { repo: c, target } = reviewTarget(registry);
   const opts=staged?['--cached']:[];
   const {text,truncated}=gitHead(c.root,['diff',...diffArgs,...opts,'--'],MAX_PATCH);
-  return {diff:text,truncated};
+  return {...target,diff:text,truncated};
 }
 
 function markdown(s,summary) {
@@ -35,6 +57,11 @@ function markdown(s,summary) {
   return lines.join('\n');
 }
 
-export function summary(c) {
+export function repositorySummary(c) {
   return markdown(state(c),currentSummary(c));
+}
+
+export function summary(c) {
+  const { repo } = reviewTarget(c);
+  return repositorySummary(repo);
 }

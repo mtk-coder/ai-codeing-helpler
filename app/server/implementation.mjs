@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { context, assertBase, git, snapshot } from '../integrations/git.mjs';
 import { digest, normalizePatch } from '../core/patch.mjs';
 import { describe, partition } from '../services/review/blocks.mjs';
+import { selection } from '../services/projects/git-selection.mjs';
 import { impact } from '../services/review/impact.mjs';
 
 // 結果参照モジュール未導入の手動登録でも、規約のパスと指示本文を別々に検査する。
@@ -271,6 +272,7 @@ function dependencyCheck(tasks) {
 }
 
 function approve(c, project, task, body, tools) {
+  if (body.gitRoot !== c.root) throw new Error('Git の承認先を再確認してください。');
   const record = project.records.find((r) => r.id === body.changeId && r.id.startsWith('CHANGE-'));
   if (
     body.approved !== true ||
@@ -379,6 +381,8 @@ export async function handle({ c, method, url, body }, injected) {
     const visibleIds = new Set(instructions.map((i) => i.id));
     return {
       projectId: project.id,
+      selectionRevision: db.selectionRevision,
+      gitRoot: selection(c, db).gitRoot,
       name: project.name,
       tasks: tasks.map((task) => ({ ...task, blockedBy: blockedBy(task) })),
       aiResults: tasks.flatMap((task) =>
@@ -414,6 +418,10 @@ export async function handle({ c, method, url, body }, injected) {
     const project = db.projects.find((p) => p.id === body.projectId && p.id === db.activeProjectId);
     const task = project?.tasks?.find((r) => r.id === body.taskId && r.id.startsWith('TASK-'));
     if (!task) throw new Error('対象プロジェクトとタスクを確認してください。');
+    if (url.pathname.endsWith('/apply') && (
+      !Number.isSafeInteger(body.selectionRevision) || body.selectionRevision < 0 ||
+      body.selectionRevision !== db.selectionRevision
+    )) throw new Error('作業対象が変わりました。提案を再確認してください。');
     const plan = project.plans?.find((p) => p.id === task.planId);
     if (
       task.stepId !== null &&

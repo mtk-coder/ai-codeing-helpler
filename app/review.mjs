@@ -28,7 +28,9 @@
  * 各コマンドとサーバーは Git 管理ディレクトリ内の state.json を共有する。
  */
 import { context } from './integrations/git.mjs';
-import { summary } from './services/review/summary.mjs';
+import { repositorySummary } from './services/review/summary.mjs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { start } from './services/review/start.mjs';
 import { propose } from './services/review/propose.mjs';
 import { archive } from './services/review/archive.mjs';
@@ -37,7 +39,9 @@ import { server } from './server/web.mjs';
 // 実行の入口。serve 以外は指定された処理の結果を出力して終了する。
 try {
   const [command, repo, ...args]=process.argv.slice(2);
-  if(!repo||!['start','propose','summary','serve','archive'].includes(command)){
+  if(command==='serve' && repo===undefined){
+    server({root:null,dir:join(homedir(),'.coding-change-review')},0);
+  }else if(!repo||!['start','propose','summary','serve','archive'].includes(command)){
     console.log('Usage: node review.mjs <start|propose|summary|serve|archive> <repo> [plan.json | step-id patch.diff | port | --unfinished]');
     if(command&&command!=='--help')process.exitCode=1;
   }else{
@@ -45,7 +49,7 @@ try {
     switch(command){
       case 'start':console.log('計画: '+start(c,args[0]));break;
       case 'propose':console.log('レビュー待ち SHA-256: '+propose(c,args[0],args[1]));break;
-      case 'summary':console.log(summary(c));break;
+      case 'summary':console.log(repositorySummary(c));break;
       case 'serve':server(c,args[0]===undefined?0:Number(args[0]));break;
       case 'archive':console.log('履歴: '+archive(c,args[0]==='--unfinished'));break;
     }

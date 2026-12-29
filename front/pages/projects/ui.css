@@ -8,6 +8,21 @@
   flex: 1 1 18rem;
   margin: 0;
 }
+dialog {
+  max-width: min(32rem, 90vw);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+dialog::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+dialog button {
+  margin: 0.25rem;
+}
+dialog p,
 #folder {
   white-space: pre-wrap;
 }
