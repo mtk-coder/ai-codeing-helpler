@@ -211,3 +211,226 @@ test(
     assert.equal(db.projects[0].inspections, undefined);
   },
 );
+
+async function supportSettingsUrl(page, url) {
+  // 共通配信の導入前はサーバーへのページ要求だけクエリを外す。
+  if (!existsSync(new URL('../../front/shared/attachments.js', import.meta.url)))
+    await page.route('**/inspection?taskId=*', (route) =>
+      route.continue({ url: url.origin + '/inspection' }),
+    );
+}
+
+test('タスクの設定リンクから手動指定を保持し、解除して未設定から作成へ進む', async (t) => {
+  const { page, c, url } = await fixture(t);
+  updateProjects(c, (db) => {
+    const project = db.projects[1];
+    project.tasks = [{ id: 'TASK-A', title: '保存', planId: 'P', stepId: 'S' }];
+    project.plans = [{ id: 'P', steps: [{ id: 'S', title: '確認' }] }];
+  });
+  await supportSettingsUrl(page, url);
+  const el = (id) => page.locator('#' + id);
+  await page.goto(url.origin + '/inspection?taskId=TASK-A&purpose=implementation' + url.hash);
+  await el('resolution').filter({ hasText: '用途が一致する表が1件' }).waitFor();
+  assert.equal(await el('task').inputValue(), 'TASK-A');
+  assert.equal(await el('target').inputValue(), 'TASK-A');
+  assert.equal(await el('purpose').inputValue(), 'implementation');
+  assert.equal(await el('table').inputValue(), 'CHECKLIST-A');
+  await page.goto(url.origin + '/inspection?taskId=TASK-A&purpose=test' + url.hash);
+  await el('resolution').filter({ hasText: '未設定' }).waitFor();
+  await el('new').click();
+  assert.equal(await el('title').evaluate((n) => n === n.ownerDocument.activeElement), true);
+  await el('purpose').selectOption('implementation');
+  await el('resolution').filter({ hasText: '自動' }).waitFor();
+  await el('assign').click();
+  await el('resolution').filter({ hasText: '手動' }).waitFor();
+  updateProjects(c, (db) => {
+    db.projects[1].defaults = { checklistIds: { implementation: null } };
+  });
+  await page.reload();
+  await el('resolution').waitFor();
+  await el('purpose').selectOption('implementation');
+  await el('resolution').filter({ hasText: '手動' }).waitFor();
+  await el('reset').click();
+  await el('resolution').filter({ hasText: '未設定' }).waitFor();
+  assert.equal(await el('table').inputValue(), '');
+  await el('table').selectOption('CHECKLIST-A');
+  await el('stepName').click();
+  await el('assignStep').click();
+  await el('resolution').filter({ hasText: '工程' }).waitFor();
+});
+
+test('添付の確認と長文保存を分け、再読込後もMarkdownを表示する', async (t) => {
+  const { page, c } = await fixture(t);
+  const attachment = page.locator('#attachments');
+  if (!existsSync(new URL('../../front/shared/attachments.js', import.meta.url))) {
+    await attachment.filter({ hasText: '直接入力' }).waitFor();
+    return;
+  }
+  const md = '**確認**\n' + '入力値を検証する。\n'.repeat(500) + '終端';
+  const choose = attachment.locator('input[type=file]');
+  await choose.setInputFiles({
+    name: '確認.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(md),
+  });
+  await attachment.getByText('原本を添付').click();
+  await attachment.getByRole('button', { name: 'プレビュー' }).click();
+  await attachment.locator('strong').filter({ hasText: '確認' }).waitFor();
+  const button = attachment.getByText('下書きに取り込む');
+  page.once('dialog', (d) => d.dismiss());
+  await button.click();
+  const items = page.locator('#items textarea');
+  assert.equal(await items.count(), 1);
+  page.once('dialog', (d) => d.accept());
+  await button.click();
+  await items.nth(1).waitFor();
+  assert.equal(await items.nth(1).inputValue(), md);
+  assert.equal(readProjects(c).projects[1].checklists[0].items.length, 1);
+  await page.getByRole('button', { name: '表を保存' }).click();
+  await page.locator('#message').filter({ hasText: '保存しました' }).waitFor();
+  await page.reload();
+  await items.nth(1).waitFor();
+  assert.equal(await items.nth(1).inputValue(), md);
+  await page.locator('#items summary').nth(1).click();
+  await page.locator('#items strong').filter({ hasText: '確認' }).waitFor();
+});
+
+test('無効なタスク指定では別対象の選択・履歴保存を拒否し、明示的に選び直せる', async (t) => {
+  const { page, c, url } = await fixture(t);
+  updateProjects(c, (db) => {
+    const project = db.projects[1];
+    project.tasks = [
+      { id: 'TASK-A', title: '先頭' },
+      { id: 'TASK-B', title: '別作業' },
+      { id: 'TASK-C', title: '対象なし' },
+    ];
+    project.records.push({ ...project.tasks[1] });
+  });
+  await supportSettingsUrl(page, url);
+  const el = (id) => page.locator('#' + id);
+  const open = async (query) => {
+    const href = url.origin + '/inspection' + query + url.hash;
+    const response = query ? await page.goto(href) : await page.reload();
+    assert.equal(response.status(), 200);
+    assert.equal(page.url(), href);
+    await el('workspace').waitFor();
+  };
+  const history = () => readProjects(c).projects[1].inspections;
+  await open('');
+  assert.equal(await el('target').inputValue(), 'TASK-A');
+  assert.ok(await el('start').isEnabled());
+  await open('?taskId=TASK-B&purpose=implementation');
+  assert.equal(await el('target').inputValue(), 'TASK-B');
+  await el('start').click();
+  await page.locator('#history summary').waitFor();
+  const before = history();
+  assert.deepEqual(
+    before.map((run) => run.targetId),
+    ['TASK-B'],
+  );
+  const posts = [];
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/inspection')
+      posts.push(req.postDataJSON());
+  });
+  for (const id of ['', 'TASK-C', 'TASK-A&taskId=TASK-B', 'UNKNOWN']) {
+    await open('?taskId=' + id + '&purpose=implementation');
+    assert.match(await el('message').innerText(), /選び直して/);
+    assert.equal(await el('target').inputValue(), '');
+    assert.ok(await el('start').isDisabled());
+    assert.ok(await page.locator('#history form button').isDisabled());
+    assert.ok(await page.locator('#editor .primary').isDisabled());
+    // disabled を迂回して既存の対象 ID を渡しても送信処理が拒否する。
+    await el('start').evaluate((button) => {
+      button.ownerDocument.getElementById('target').value = 'TASK-A';
+      button.onclick();
+    });
+  }
+  assert.deepEqual(posts, []);
+  assert.deepEqual(history(), before);
+  await el('task').selectOption('TASK-B');
+  assert.equal(await el('target').inputValue(), 'TASK-B');
+  assert.ok(await el('start').isEnabled());
+  await el('start').click();
+  await page.locator('#history summary').nth(1).waitFor();
+  assert.deepEqual(
+    posts.map((body) => body.targetId),
+    ['TASK-B'],
+  );
+  assert.deepEqual(
+    history().map((run) => run.targetId),
+    ['TASK-B', 'TASK-B'],
+  );
+});
+
+test(
+  '16 MiBちょうどで作成し同長変更の発行ID分を許可して超過時に下書きを保持する',
+  {
+    skip:
+      !existsSync(new URL('../../app/server/request-size.mjs', import.meta.url)) &&
+      '共通受信上限の導入後に実行',
+  },
+  async (t) => {
+    const { page, c } = await fixture(t);
+    page.setDefaultTimeout(90000);
+    const projectId = readProjects(c).projects[1].id;
+    const title = '上限の表';
+    const base = Buffer.byteLength(
+      JSON.stringify({
+        action: 'create',
+        purpose: 'implementation',
+        title,
+        items: [{ text: '旧\n' }],
+        projectId,
+      }),
+    );
+    const n = 16777216 - base;
+    await page.locator('#table').selectOption('');
+    await page.locator('#title').fill(title);
+    const area = page.locator('#items textarea');
+    const message = page.locator('#message');
+    let posts = 0;
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().endsWith('/api/inspection')) posts++;
+    });
+    const send = async (prefix, extra) => {
+      await area.evaluate(
+        (a, { prefix, n, extra }) => {
+          a.value = prefix + '\n' + '検'.repeat(Math.floor(n / 3)) + 'x'.repeat((n % 3) + extra);
+          a.form.requestSubmit();
+        },
+        { prefix, n, extra },
+      );
+      await message.filter({ hasText: /保存しました|上限/ }).waitFor();
+      assert.ok(
+        await area.evaluate(
+          (a, { prefix, n, extra }) =>
+            a.value ===
+            prefix + '\n' + '検'.repeat(Math.floor(n / 3)) + 'x'.repeat((n % 3) + extra),
+          { prefix, n, extra },
+        ),
+      );
+    };
+    await send('旧', 1);
+    assert.equal(posts, 0);
+    await send('旧', 0);
+    assert.equal(posts, 1);
+    assert.match(await message.innerText(), /保存しました/);
+    await send('新', 1);
+    assert.equal(posts, 1);
+    assert.match(await message.innerText(), /16777330.*16777331.*下書き/);
+    assert.ok(readProjects(c).projects[1].checklists.at(-1).items[0].text.startsWith('旧'));
+    await send('新', 0);
+    assert.equal(posts, 2);
+    assert.match(await message.innerText(), /保存しました/);
+    const id = await page.locator('#table').inputValue();
+    await page.reload();
+    await page.locator('#table').selectOption(id);
+    assert.ok(
+      await area.evaluate(
+        (a, n) => a.value === '新\n' + '検'.repeat(Math.floor(n / 3)) + 'x'.repeat(n % 3),
+        n,
+      ),
+    );
+  },
+);
