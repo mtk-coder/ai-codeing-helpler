@@ -1,0 +1,418 @@
+import { api } from '/static/api/client.js';
+import { el } from '/static/utils/dom.js';
+
+const $ = (id) => document.getElementById(id);
+const statuses = {
+  pending: '未着手',
+  in_progress: '作業中',
+  awaiting_approval: '承認待ち',
+  done: '完了',
+};
+const option = (value, label) => Object.assign(el('option', label), { value });
+for (const [key, label] of Object.entries(statuses)) $('status').append(option(key, label));
+$('projects').href = '/projects' + location.hash;
+
+let projectId,
+  planId,
+  selected,
+  tasks = [];
+let busy = false,
+  dirty = false,
+  edited = false;
+const discard = () => !dirty || confirm('保存していない入力を破棄しますか？');
+const nav = $('app-nav').dataset;
+let revision = 0,
+  verified = false,
+  resyncRequested = false,
+  displayed,
+  pending;
+
+function matches() {
+  return nav.projectState === 'ready' && nav.activeProjectId === projectId;
+}
+function stop(message) {
+  // 切替前の非同期処理が finally まで進んでも操作を再開させない。
+  revision++;
+  verified = busy = false;
+  $('workspace').hidden = $('workspace').inert = true;
+  $('recovery').hidden = $('projects').hidden = true;
+  $('refresh').disabled = false;
+  $('project').textContent = '';
+  notify(message, true);
+}
+function mismatch() {
+  stop('プロジェクトが切り替わりました。再同期できない場合は再読込してください。');
+  if (!resyncRequested) {
+    resyncRequested = true;
+    document.dispatchEvent(new document.defaultView.Event('ach:project-resync'));
+  }
+}
+function sync() {
+  stop(
+    nav.projectState === 'error'
+      ? 'プロジェクトを確認できません。再読込してください。'
+      : 'プロジェクトを確認中…',
+  );
+  if (nav.projectState !== 'ready') return;
+  projectId = nav.activeProjectId;
+  run(load);
+}
+function notify(text, error = false) {
+  $('message').classList.toggle('error', error);
+  $('message').textContent = text;
+}
+async function run(operation) {
+  if (busy || !matches() || (operation !== load && !verified)) return;
+  if (!$('recovery').hidden && ![recover, confirmResult, recheck].includes(operation)) return;
+  const version = revision;
+  busy = true;
+  $('workspace').inert = true;
+  $('recovery').inert = true;
+  $('refresh').disabled = true;
+  if (operation !== recheck) notify('読み込み中…');
+  let focus;
+  try {
+    focus = await operation(version);
+  } catch (error) {
+    if (version === revision) notify(error.message, true);
+    focus = 'message';
+  } finally {
+    if (version === revision) {
+      busy = false;
+      $('workspace').inert = !verified || !$('recovery').hidden;
+      $('recovery').inert = false;
+      $('refresh').disabled = false;
+      if (focus) $(focus).focus();
+    }
+  }
+}
+
+function showNotes(notes, paused) {
+  $('record').hidden = !notes;
+  if (!notes) return;
+  $('checkpoint').textContent = paused ? '中断中' : '再開時の記録';
+  $('resume').hidden = !paused;
+  $('notes').replaceChildren();
+  for (const [label, items] of [
+    ['確認済みの項目', notes.checked],
+    ['残作業', notes.remaining],
+  ]) {
+    const list = el('ul');
+    for (const text of items) list.append(el('li', text));
+    $('notes').append(el('strong', label), items.length ? list : el('p', 'なし'));
+  }
+}
+function edit(task, resumed) {
+  selected = task;
+  dirty = edited = false;
+  for (const button of $('list').children)
+    button.setAttribute('aria-current', String(button.value === task?.id));
+  $('heading').textContent = task ? 'タスク編集' : '新規タスク';
+  $('identity').textContent = task
+    ? [task.id, task.stepId, ...task.specIds].filter(Boolean).join(' ・ ')
+    : '';
+  $('title').value = task?.title ?? '';
+  $('state').hidden = !task;
+  $('status').value = task?.status ?? 'pending';
+  $('status').disabled = !!task?.checkpoint;
+  $('remove').hidden = !task;
+  $('dependencies').replaceChildren();
+  for (const other of tasks) {
+    if (other === task) continue;
+    const box = Object.assign(el('input'), {
+      type: 'checkbox',
+      value: other.id,
+      checked: task?.dependsOn.includes(other.id) ?? false,
+    });
+    const label = el('label');
+    label.append(box, ' ' + other.title + '（' + statuses[other.status] + '） ' + other.id);
+    $('dependencies').append(label);
+  }
+  if (!$('dependencies').childElementCount)
+    $('dependencies').textContent = '選択できるタスクはありません。';
+  $('pause').reset();
+  $('pause').hidden = task?.status !== 'in_progress' || !!task.checkpoint;
+  showNotes(task?.checkpoint ?? resumed, !!task?.checkpoint);
+}
+function choose(task) {
+  if (busy || !verified || !matches() || !$('recovery').hidden || !discard()) return;
+  notify('');
+  edit(task);
+  $(task ? 'heading' : 'title').focus();
+}
+function render(data, id) {
+  displayed = { projectId, planId };
+  tasks = data.tasks;
+  $('summary').textContent =
+    '完了 ' + data.counts.done + ' / ' + data.total + ' 件（' + data.percent + '%）';
+  document.querySelector('#content progress').value = data.percent;
+  $('counts').textContent =
+    Object.entries(statuses)
+      .map(([key, label]) => label + ' ' + data.counts[key])
+      .join('　') +
+    '　中断中 ' +
+    data.resume.length;
+  const names = new Map(tasks.map((t) => [t.id, t.title]));
+  $('list').replaceChildren();
+  for (const task of tasks) {
+    const button = el('button');
+    button.value = task.id;
+    button.append(
+      el('small', task.id),
+      el('strong', task.title),
+      el('span', task.checkpoint ? '中断中' : statuses[task.status], task.status),
+    );
+    if (task.blockedBy.length)
+      button.append(
+        el(
+          'span',
+          '完了待ち：' + task.blockedBy.map((key) => names.get(key)).join('、'),
+          'blocked',
+        ),
+      );
+    button.onclick = () => choose(task);
+    $('list').append(button);
+  }
+  if (!tasks.length)
+    $('list').textContent = 'タスクはありません。工程から生成するか、新規作成してください。';
+  edit(tasks.find((t) => t.id === id) ?? tasks.find((t) => t.checkpoint) ?? tasks[0], data.resumed);
+  $('content').hidden = false;
+}
+
+// 別タブからの切替も考慮し、送信前と結果表示前の両方で照合する。
+async function current(version) {
+  if (version !== revision) return;
+  let data;
+  try {
+    data = await api('/api/projects', { cache: 'no-store' });
+  } catch {
+    if (version === revision) stop('プロジェクトを確認できません。再読込してください。');
+    return;
+  }
+  if (version !== revision) return;
+  if (!matches() || (data.activeProjectId ?? '') !== projectId) {
+    mismatch();
+    return;
+  }
+  resyncRequested = false;
+  return data;
+}
+function readTasks() {
+  const query = new URLSearchParams({ projectId, planId });
+  return api('/api/tasks?' + query, { cache: 'no-store' });
+}
+async function loadTasks(version) {
+  verified = false;
+  $('content').hidden = true;
+  planId = $('plan').value;
+  const result = await readTasks();
+  if (!(await current(version))) return;
+  // 同じ対象へのフォーカス復帰では、一覧に変更がなければ未保存の入力も維持する。
+  const unchanged =
+    displayed?.projectId === projectId &&
+    displayed.planId === planId &&
+    JSON.stringify(tasks) === JSON.stringify(result.tasks);
+  if (!unchanged) render(result);
+  $('content').hidden = false;
+  verified = true;
+  $('workspace').hidden = false;
+  notify('');
+}
+async function load(version) {
+  const data = await current(version);
+  if (!data) return;
+  const project = data.projects.find((p) => p.id === projectId);
+  if (!projectId || !project) {
+    $('projects').hidden = false;
+    notify('プロジェクトが選択されていません。');
+    return;
+  }
+  const { plans } = await api('/api/design?' + new URLSearchParams({ projectId }), {
+    cache: 'no-store',
+  });
+  if (!(await current(version))) return;
+  $('project').textContent = project.name;
+  if (!plans.length) {
+    notify('実装計画がありません。先に設計資料から計画を作成してください。');
+    return;
+  }
+  $('plan').replaceChildren(...plans.map((p) => option(p.id, p.title + ' ・ ' + p.id)));
+  if (displayed?.projectId === projectId && plans.some((p) => p.id === displayed.planId))
+    $('plan').value = displayed.planId;
+  if (pending?.projectId === projectId) {
+    $('plan').value = planId = pending.planId;
+    verified = true;
+    return recover(version);
+  }
+  return loadTasks(version);
+}
+
+// POST の応答がなくても保存済みの可能性がある。再試行は同じ計画の読取だけに限定する。
+async function recover(version) {
+  $('target').textContent = pending.label;
+  $('workspace').hidden = true;
+  $('recovery').hidden = false;
+  $('retry').disabled = true;
+  $('confirm-result').hidden = true;
+  $('latest').replaceChildren();
+  notify('保存結果が不明です。再送せずに一覧を再取得しています。', true);
+  try {
+    await pending.finished;
+    if (version !== revision) return;
+    const data = await readTasks();
+    if (!(await current(version))) return;
+    const known = pending.known;
+    for (const task of data.tasks) {
+      const prefix = known.has(task.id) ? '' : '一覧に追加：';
+      $('latest').append(
+        el('li', prefix + [task.title, task.id, statuses[task.status]].join(' ・ ')),
+      );
+    }
+    if (!data.tasks.length) $('latest').append(el('li', 'タスクはありません。'));
+    $('confirm-result').hidden = false;
+    pending.data = data;
+    notify('保存結果が不明です。再取得した一覧のタスク名と ID を確認してください。', true);
+  } catch {
+    if (version !== revision) return;
+    notify(
+      '保存結果が不明です。一覧の取得に失敗しました。「一覧を再取得」で保存結果を確認してください。',
+      true,
+    );
+  } finally {
+    if (version === revision) $('retry').disabled = false;
+  }
+  return 'message';
+}
+async function confirmResult(version) {
+  if ($('confirm-result').hidden || !pending?.data || !(await current(version))) return;
+  render(pending.data, pending.taskId);
+  pending = undefined;
+  $('recovery').hidden = true;
+  $('workspace').hidden = false;
+  notify('一覧を反映しました。必要な場合だけ改めて操作してください。');
+  return 'message';
+}
+$('confirm-result').onclick = () => run(confirmResult);
+$('retry').onclick = () => run(recover);
+
+function save(action, fields = {}, message = '保存しました。') {
+  const taskId = selected?.id;
+  const body = JSON.stringify({ projectId, planId, action, ...fields });
+  run(async (version) => {
+    if (!(await current(version)) || !matches() || version !== revision) return;
+    const request = api('/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    });
+    pending = {
+      projectId,
+      planId,
+      taskId,
+      known: new Set(tasks.map((task) => task.id)),
+      label: [
+        $('plan').selectedOptions[0].textContent,
+        fields.title ?? selected?.title,
+        fields.taskId,
+      ]
+        .filter(Boolean)
+        .join(' ・ '),
+      // 同じ対象へ復帰した場合も、この更新が終わってから一覧を取得する。
+      finished: Promise.allSettled([request]),
+    };
+    let result;
+    try {
+      result = await request;
+      if (!(await current(version))) return;
+      render(result, action === 'create' ? result.tasks.at(-1).id : taskId);
+      pending = undefined;
+    } catch (error) {
+      if (version !== revision) return;
+      if (!result && error.status >= 400 && error.status < 500) {
+        pending = undefined;
+        if (await current(version)) throw error;
+        return;
+      }
+      return recover(version);
+    }
+    notify(message);
+    return action === 'resume' || action === 'pause' ? 'checkpoint' : 'message';
+  });
+}
+$('checkpoint').tabIndex = -1;
+$('refresh').onclick = () => {
+  if (pending?.projectId === projectId && matches()) {
+    sync();
+    return;
+  }
+  if (discard()) location.reload();
+};
+$('generate').onclick = () => {
+  if (discard()) save('generate', {}, '工程を反映しました。');
+};
+$('add').onclick = () => choose();
+$('plan').onchange = () => {
+  if (!discard()) {
+    $('plan').value = planId;
+    return;
+  }
+  run(loadTasks);
+};
+$('edit').oninput = () => {
+  dirty = edited = true;
+};
+$('pause').oninput = () => {
+  dirty = true;
+};
+$('edit').onsubmit = (event) => {
+  event.preventDefault();
+  const title = $('title').value.trim();
+  if (!title) {
+    notify('タスク名を入力してください。', true);
+    $('title').focus();
+    return;
+  }
+  const dependsOn = Array.from($('dependencies').querySelectorAll(':checked'), (box) => box.value);
+  if (!selected) return save('create', { title, dependsOn });
+  const fields = { taskId: selected.id };
+  if (title !== selected.title) fields.title = title;
+  if (JSON.stringify(dependsOn) !== JSON.stringify(selected.dependsOn))
+    fields.dependsOn = dependsOn;
+  if ($('status').value !== selected.status) fields.status = $('status').value;
+  if (($('checked').value || $('remaining').value) && !discard()) return;
+  save('update', fields);
+};
+$('remove').onclick = () => {
+  if (confirm(selected.title + ' を削除しますか？'))
+    save('delete', { taskId: selected.id }, '削除しました。');
+};
+const lines = (id) =>
+  $(id)
+    .value.split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
+$('pause').onsubmit = (event) => {
+  event.preventDefault();
+  if (edited && !confirm('タスクの未保存の変更を破棄し、中断記録だけを保存しますか？')) return;
+  save(
+    'pause',
+    { taskId: selected.id, checked: lines('checked'), remaining: lines('remaining') },
+    '中断記録を保存しました。',
+  );
+};
+$('resume').onclick = () => {
+  if (discard()) save('resume', { taskId: selected.id }, '作業を再開しました。');
+};
+async function recheck(version) {
+  await current(version);
+}
+function resumePage() {
+  if (document.visibilityState !== 'hidden' && verified) run(recheck);
+}
+document.addEventListener('ach:project-state', sync);
+document.addEventListener('visibilitychange', resumePage);
+document.defaultView.addEventListener('focus', resumePage);
+document.defaultView.addEventListener('pageshow', (event) => {
+  if (event.persisted) resumePage();
+});
+sync();
