@@ -138,7 +138,7 @@ async function configure(project) {
         if (Array.from(editor.elements).some((el) => el.name && el.value !== el.defaultValue))
           throw new Error('先に登録情報の変更を保存してください。');
         const check = async () => !!(await verify(current, expected)) && current === revision;
-        const saved = await operation(check);
+        const saved = await operation(check, projectBody);
         if (saved && version === setupVersion) {
           project = { ...project, defaults: saved };
           setupKey = JSON.stringify([project.id, saved]);
@@ -250,13 +250,24 @@ function render({ projects, activeProjectId }) {
   edit(selected);
 }
 
+// 登録情報と初期設定で同じUTF-8上限を使う。更新時のID欄は両端の波括弧を除き、区切りのカンマを含める。
+export function projectBody(data) {
+  const body = JSON.stringify(data);
+  const encoder = new TextEncoder();
+  const extra =
+    data.action === 'update' && typeof data.id === 'string' && data.id
+      ? encoder.encode(JSON.stringify({ id: data.id })).length - 1
+      : 0;
+  if (encoder.encode(body).length > 16777216 + extra)
+    throw new Error(
+      '変更内容が16 MiB（16777216バイト、更新時の発行ID欄を除く）を超えています。入力を短くするか、項目を分けて保存してください。',
+    );
+  return body;
+}
+
 function submit(data) {
   return run(async (current, expected) => {
-    const body = JSON.stringify(data);
-    if (new TextEncoder().encode(body).length > 16777216)
-      throw new Error(
-        '変更内容が16 MiB（16777216バイト）を超えています。入力を短くするか、項目を分けて保存してください。',
-      );
+    const body = projectBody(data);
     let result;
     try {
       result = await api('/api/projects?' + new URLSearchParams({ expectedProjectId: expected }), {

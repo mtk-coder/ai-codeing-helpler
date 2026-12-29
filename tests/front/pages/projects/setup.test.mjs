@@ -43,7 +43,7 @@ test('別案件の候補を拒否して再取得し、用途ごとの選択と�
     id: 'P',
     defaults: { rules: ['legacy'], checklistIds: { review: null, extra: 1 } },
   };
-  const dispose = mountSetup(main, project, (op) => op(async () => true));
+  const dispose = mountSetup(main, project, (op) => op(async () => true, JSON.stringify));
   const tick = () => new Promise((resolve) => setImmediate(resolve));
   await tick();
   assert.match(main.textContent, /取得できません/);

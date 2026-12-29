@@ -322,7 +322,7 @@ export function mountSetup(root, project, run) {
     load();
   };
   save.onclick = () =>
-    run(async (check) => {
+    run(async (check, projectBody) => {
       try {
         const out = pending;
         const current = await catalog(projectId);
@@ -346,9 +346,7 @@ export function mountSetup(root, project, run) {
             throw new Error('観点表が変更されました。再取得してください。');
         }
         if (!(await check())) return;
-        const body = JSON.stringify({ action: 'update', id: projectId, defaults: out });
-        if (new TextEncoder().encode(body).length > 16777216)
-          throw new Error('16 MiBを超えています。');
+        const body = projectBody({ action: 'update', id: projectId, defaults: out });
         await api('/api/projects' + expected, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
