@@ -334,7 +334,8 @@ test('復帰時の照合中は送信できず、通信障害で入力を破棄�
   const form = doc.getElementById('record');
   form.elements.title.value = '確認前の入力';
   checking = true;
-  doc.defaultView.dispatchEvent(new doc.defaultView.Event('focus'));
+  navigation(doc, '', 'loading');
+  navigation(doc);
   assert.equal(doc.getElementById('workspace').inert, true);
   await submit(form);
   pending.reject(new Error('失敗'));
@@ -364,4 +365,26 @@ test('登録応答を待つ間に別タブが切り替わっても送信先を�
   assert.equal(doc.getElementById('workspace').hidden, true);
   assert.equal(form.elements.title.value, '');
   assert.doesNotMatch(doc.getElementById('status').textContent, /登録しました/);
+});
+test('復帰で再照合中は凍結し、同一対象なら下書きを維持、切替失敗の復旧後は空欄から再開する', async (t) => {
+  const doc = await mount(t, async (path) =>
+    path === '/api/projects' ? projects() : { projectId: 'P', entries: [], checklists: [] },
+  );
+  const workspace = doc.getElementById('workspace');
+  const input = doc.getElementById('record').elements.title;
+  input.value = '下書き';
+  navigation(doc, '', 'loading');
+  assert.equal(workspace.inert, true);
+  navigation(doc);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(workspace.inert, false);
+  assert.equal(input.value, '下書き');
+  navigation(doc, '', 'switching');
+  navigation(doc, '', 'error');
+  navigation(doc, '', 'loading');
+  navigation(doc);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(input.value, '');
+  assert.equal(workspace.hidden, false);
+  assert.equal(workspace.inert, false);
 });

@@ -119,12 +119,12 @@ export async function start(doc, request) {
   const { category, sourceId } = record.elements;
   const nav = get('app-nav').dataset;
   let projectId,
-    verifying = 0,
+    revision = 0,
+    verifying = false,
+    needsRefresh = true,
     busy = false,
     retired = false;
-  function stop(message) {
-    if (retired) return;
-    retired = true;
+  function clear(message) {
     if (dialog.open) dialog.close();
     workspace.hidden = true;
     workspace.inert = true;
@@ -138,6 +138,11 @@ export async function start(doc, request) {
     dialog.querySelector('p').textContent = '';
     status.textContent = message;
     get('retry').hidden = false;
+  }
+  function stop(message) {
+    if (retired) return;
+    retired = true;
+    clear(message);
   }
   get('retry').onclick = () => doc.defaultView.location.reload();
   get('projects').href = '/projects' + doc.defaultView.location.hash;
@@ -153,26 +158,23 @@ export async function start(doc, request) {
   }
   function aligned() {
     if (retired || projectId === undefined) return false;
-    if (nav.projectState !== 'ready') {
-      stop('作業対象が未確定です。再読み込みしてください。');
-      return false;
-    }
+    if (nav.projectState !== 'ready') return false;
     if (nav.activeProjectId !== projectId) {
       mismatch();
       return false;
     }
     return true;
   }
-  async function current() {
-    if (!aligned()) return;
+  async function current(version) {
+    if (version !== revision || !aligned()) return;
     let data;
     try {
       data = await request('/api/projects', { cache: 'no-store' });
     } catch {
-      stop('プロジェクトを確認できません。再読み込みしてください。');
+      if (version === revision) stop('プロジェクトを確認できません。再読み込みしてください。');
       return;
     }
-    if (!aligned()) return;
+    if (version !== revision || !aligned()) return;
     if ((data.activeProjectId ?? '') !== projectId) {
       mismatch();
       return;
@@ -185,46 +187,54 @@ export async function start(doc, request) {
     return project;
   }
   function lock() {
-    workspace.inert = retired || busy || verifying > 0;
-    dialog.inert = retired || verifying > 0;
+    const disabled = retired || nav.projectState !== 'ready' || verifying;
+    workspace.inert = disabled || busy;
+    dialog.inert = disabled;
   }
   async function verify() {
     if (!aligned()) return;
-    verifying++;
+    const version = revision;
+    verifying = true;
     lock();
     try {
-      await current();
+      if (await current(version)) status.textContent = '';
     } finally {
-      verifying--;
-      lock();
+      if (version === revision) {
+        verifying = false;
+        lock();
+      }
     }
   }
-  doc.addEventListener('visibilitychange', () => {
-    if (doc.visibilityState === 'visible') verify();
-  });
-  doc.defaultView.addEventListener('focus', verify);
   // ナビによる切替は再読み込みを伴う。旧ページの処理は再開しない。
   async function run(work, message = status) {
     if (busy || verifying || !aligned()) return;
+    const version = revision;
     busy = true;
     const previousFocus = doc.activeElement;
     lock();
     status.textContent = '読み込み中…';
     try {
-      const project = await current();
-      if (project && aligned()) {
+      const project = await current(version);
+      if (project && version === revision && aligned()) {
         status.textContent = '';
-        await work();
+        await work(version);
       }
     } catch (error) {
-      if (retired) return;
+      if (retired || version !== revision) return;
       status.textContent = '';
       if (workspace.hidden || error.status === 403) stop(error.message);
-      else if (await current()) message.textContent = error.message;
+      else if (await current(version)) message.textContent = error.message;
     } finally {
-      busy = false;
-      lock();
-      if (!retired && doc.activeElement === doc.body && workspace.contains(previousFocus)) {
+      if (version === revision) {
+        busy = false;
+        lock();
+      }
+      if (
+        version === revision &&
+        !retired &&
+        doc.activeElement === doc.body &&
+        workspace.contains(previousFocus)
+      ) {
         if (record.contains(previousFocus) && !get('create').open)
           get('create').querySelector('summary').focus();
         else previousFocus.focus();
@@ -243,7 +253,7 @@ export async function start(doc, request) {
     dialog.querySelector('.primary').onclick = () => {
       if (!dialog.open) return;
       dialog.close();
-      return run(async () => {
+      return run(async (version) => {
         const { created, item } = await request(
           '/api/inspection',
           post({
@@ -254,7 +264,7 @@ export async function start(doc, request) {
             sourceKnowledgeId: entry.id,
           }),
         );
-        if (!(await current())) return;
+        if (!(await current(version))) return;
         showItem(list, item);
         message.textContent =
           (created ? '追加しました。' : '登録済みです。既存の出典を保持しました。') +
@@ -301,9 +311,9 @@ export async function start(doc, request) {
   function searchSource(id) {
     search.elements.q.value = id;
     search.elements.q.focus();
-    return run(() => refresh(id), get('count'));
+    return run((version) => refresh(version, id), get('count'));
   }
-  async function refresh(sourceFilter = '') {
+  async function refresh(version, sourceFilter = '') {
     const q = search.elements.q.value.trim();
     results.replaceChildren();
     get('count').textContent = '検索中…';
@@ -323,7 +333,7 @@ export async function start(doc, request) {
       load('security', 'セキュリティ結果'),
       load('testing', 'テスト結果'),
     ]);
-    const project = await current();
+    const project = await current(version);
     if (!project) return;
     if ([data, inspection, security, testing].some((row) => row && row.projectId !== projectId)) {
       mismatch();
@@ -359,46 +369,52 @@ export async function start(doc, request) {
   }
   search.onsubmit = (event) => {
     event.preventDefault();
-    return run(() => refresh(), get('count'));
+    return run(refresh, get('count'));
   };
   get('clear').onclick = () => searchSource('');
   record.onsubmit = (event) => {
     event.preventDefault();
     const error = record.querySelector('[role=alert]');
     error.textContent = '';
-    return run(async () => {
+    return run(async (version) => {
       const input = Object.fromEntries(new doc.defaultView.FormData(record));
       await request('/api/knowledge', post({ ...input, projectId }));
-      if (!(await current())) return;
+      if (!(await current(version))) return;
       record.reset();
       category.onchange();
       search.reset();
       get('create').open = false;
       status.textContent = '登録しました。';
       try {
-        await refresh();
+        await refresh(version);
       } catch {
-        stop('登録済みです。再取得に失敗しました。');
+        if (version === revision) stop('登録済みです。再取得に失敗しました。');
       }
     }, error);
   };
   function synchronize() {
     if (retired) return;
-    if (projectId !== undefined) {
-      return verify();
-    }
+    // 再照合のたびに前の照合や保存処理の応答を無効にする。
+    revision++;
+    if (busy) needsRefresh = true;
+    busy = verifying = false;
+    lock();
     if (!nav.projectState || nav.projectState === 'loading') {
       status.textContent = '作業プロジェクトの確定を待っています。';
       get('retry').hidden = !!nav.projectState;
       return;
     }
     if (nav.projectState !== 'ready' || nav.activeProjectId === undefined) {
-      stop('作業対象が未確定です。再読み込みしてください。');
+      clear('作業対象が未確定です。再読み込みしてください。');
+      needsRefresh = true;
       return;
     }
     get('retry').hidden = true;
-    projectId = nav.activeProjectId;
-    return run(() => refresh());
+    projectId ??= nav.activeProjectId;
+    if (!aligned()) return;
+    if (!needsRefresh) return verify();
+    needsRefresh = false;
+    return run(refresh);
   }
   doc.addEventListener('ach:project-state', synchronize);
   await synchronize();
