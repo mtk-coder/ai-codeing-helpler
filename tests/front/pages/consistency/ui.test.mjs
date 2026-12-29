@@ -37,13 +37,29 @@ async function setup(t) {
     ],
   };
   const state = { id: 'a', project, requests: [] };
+  const nav = document.getElementById('app-nav');
+  function publish(status, id = '') {
+    nav.dataset.projectState = status;
+    nav.dataset.activeProjectId = id;
+    nav.dispatchEvent(new dom.window.Event('ach:project-state', { bubbles: true }));
+  }
+  publish('ready', 'a');
+  let resyncs = 0;
+  document.addEventListener('ach:project-resync', () => {
+    resyncs++;
+    publish('ready', state.navOverride ?? state.id ?? '');
+  });
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     state.requests.push({ url, options });
-    if (url === '/api/projects')
-      return Response.json({
+    if (url === '/api/projects') {
+      const response = Response.json({
         activeProjectId: state.id,
         projects: [project, { id: 'b', name: '別案件' }],
       });
+      if (state.failGet) throw new Error('test-secret');
+      await state.holdGet?.();
+      return response;
+    }
     if (url === '/api/design?projectId=a') return Response.json(project);
     if (url === '/api/design?projectId=b') return Response.json({ documents: [] });
     if (state.error) return Response.json({ error: 'test-secret' }, { status: state.error });
@@ -63,7 +79,15 @@ async function setup(t) {
     input.value = value;
     input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   };
-  return { state, find, click, fill };
+  return {
+    state,
+    find,
+    click,
+    fill,
+    publish,
+    resyncs: () => resyncs,
+    focus: () => dom.window.dispatchEvent(new dom.window.Event('focus')),
+  };
 }
 
 test('設計書・図からコードへの複数比較と、変更後の根拠を区別する', async (t) => {
@@ -162,4 +186,98 @@ test('関連資料なしでもコードを比較でき、エラー本文を表�
   state.error = 0;
   await click('#compare');
   assert.ok(find('.match'));
+});
+
+for (const stage of ['POST', '最終GET']) {
+  test(stage + '保留時の切替通知で旧表示と遅延応答を破棄する', async (t) => {
+    const { state, find, click, publish } = await setup(t);
+    await click('#extract');
+    await click('#compare');
+    assert.ok(find('.different'));
+    const gate = Promise.withResolvers();
+    let calls = 0;
+    if (stage === 'POST') state.wait = gate.promise;
+    else state.holdGet = () => (++calls === 2 ? gate.promise : undefined);
+    await click('#again');
+    if (stage === '最終GET') assert.equal(calls, 2);
+    publish('switching');
+    assert.equal(find('#project').textContent, '');
+    assert.equal(find('#selection').hidden, true);
+    assert.equal(find('#checks').textContent, '');
+    assert.equal(find('#related').textContent, '');
+    assert.equal(find('#reload').disabled, true);
+    publish('error');
+    await click('#reload');
+    assert.equal(find('#project').textContent, '');
+    state.id = 'b';
+    publish('ready', 'b');
+    await tick();
+    gate.resolve();
+    await tick();
+    assert.equal(find('#app-nav').dataset.activeProjectId, 'b');
+    assert.match(find('#project').textContent, /別案件/);
+    assert.equal(find('#spec').textContent, '');
+    assert.equal(find('#results').textContent, '');
+    assert.ok(
+      state.requests
+        .filter((r) => r.url === '/api/projects')
+        .every((r) => r.options.cache === 'no-store'),
+    );
+  });
+}
+
+test('初期資料取得の最終確認待ちに復帰した場合も古い題名を表示しない', async (t) => {
+  const { state, find, click, focus, resyncs } = await setup(t);
+  const gate = Promise.withResolvers();
+  let calls = 0;
+  state.holdGet = () => (++calls === 2 ? gate.promise : undefined);
+  await click('#reload');
+  assert.equal(calls, 2);
+  state.id = 'b';
+  focus();
+  await tick();
+  gate.resolve();
+  await tick();
+  assert.equal(resyncs(), 1);
+  assert.equal(find('#app-nav').dataset.activeProjectId, 'b');
+  assert.match(find('#project').textContent, /別案件/);
+  assert.equal(find('#spec').textContent, '');
+});
+
+test('不一致の再同期は一度に限り、確認失敗時も操作を止める', async (t) => {
+  const { state, find, click, resyncs, publish } = await setup(t);
+  await click('#extract');
+  state.id = 'b';
+  state.navOverride = 'a';
+  await click('#compare');
+  assert.equal(resyncs(), 1);
+  assert.equal(find('#selection').hidden, true);
+  assert.equal(find('#checks').textContent, '');
+  assert.equal(state.requests.filter((r) => r.url === '/api/consistency').length, 1);
+  state.failGet = true;
+  publish('ready', 'b');
+  await tick();
+  assert.equal(find('#project').textContent, '');
+  assert.doesNotMatch(find('#message').textContent, /test-secret/);
+  state.failGet = false;
+  await click('#reload');
+  assert.match(find('#project').textContent, /別案件/);
+});
+
+test('復帰時の確認中は入力と結果を外し、同じ対象と資料の入力だけを復元する', async (t) => {
+  const { state, find, click, fill, publish, focus } = await setup(t);
+  await click('#extract');
+  fill('.expected', '確認中の記述');
+  await click('#compare');
+  publish('loading');
+  assert.equal(find('#checks').textContent, '');
+  assert.equal(find('#results').textContent, '');
+  publish('ready', 'a');
+  await tick();
+  assert.equal(find('.expected').value, '確認中の記述');
+  assert.equal(find('#results').textContent, '');
+  state.project.documents[0].content = '変更';
+  focus();
+  await tick();
+  assert.equal(find('.expected'), null);
 });

@@ -90,7 +90,8 @@ test(
       assert.equal(await page.locator('fieldset').count(), 0);
       assert.equal(leaked, false);
     } catch (error) {
-      assert.fail(error.message.replaceAll(url.hash.slice(1), '[redacted]'));
+      const line = /\.e2e\.mjs:(\d+):/.exec(error.stack)?.[1];
+      assert.fail('ブラウザ操作の検証に失敗しました。テスト行 ' + line);
     }
   },
 );

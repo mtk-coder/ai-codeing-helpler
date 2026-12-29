@@ -21,6 +21,9 @@ let project;
 let documents = new Map();
 let related = [];
 let revision = 0;
+let resyncPending = false;
+let draft;
+const nav = $('app-nav').dataset;
 
 $('projects').href = '/projects' + location.hash;
 
@@ -48,9 +51,57 @@ function clearChecks() {
   related = [];
 }
 
-async function active() {
-  const { projects, activeProjectId } = await api('/api/projects');
-  return projects.find((item) => item.id === activeProjectId);
+function reset(message) {
+  clearChecks();
+  project = undefined;
+  documents.clear();
+  $('spec').replaceChildren();
+  $('selection').hidden = $('projects').hidden = true;
+  $('project').textContent = '';
+  $('message').textContent = message;
+  $('reload').disabled = nav.projectState !== 'ready';
+}
+
+// コードをコピーするために離れた場合、同じ対象・資料と確認できるまで入力欄をDOMから外す。
+function synchronize() {
+  if (nav.projectState === 'switching' || nav.projectState === 'error') draft = undefined;
+  else if (project && !$('editor').hidden) {
+    draft = {
+      projectId: project.id,
+      specId: $('spec').value,
+      documents: JSON.stringify([...documents.values()]),
+      related,
+      rows: Array.from($('checks').children),
+    };
+  }
+  return load();
+}
+
+// 古い確認応答自体も、切替・復帰やその後の操作をまたいで採用しない。
+async function verify(current, expectedId) {
+  if (nav.projectState !== 'ready') return;
+  try {
+    const { projects, activeProjectId } = await api('/api/projects', { cache: 'no-store' });
+    if (current !== revision || nav.projectState !== 'ready') return;
+    const id = activeProjectId ?? '';
+    const selected = projects.find((item) => item.id === id);
+    if (id !== nav.activeProjectId || id !== expectedId || (id && !selected)) {
+      draft = undefined;
+      reset('作業対象が一致しません。同期できない場合はページを再読み込みしてください。');
+      if (!resyncPending) {
+        resyncPending = true;
+        document.dispatchEvent(new window.Event('ach:project-resync'));
+      }
+      return;
+    }
+    resyncPending = false;
+    return selected ?? null;
+  } catch (error) {
+    if (current === revision) {
+      draft = undefined;
+      reset(errorText(error));
+    }
+  }
 }
 
 function errorText(error) {
@@ -64,28 +115,32 @@ function errorText(error) {
 }
 
 async function load() {
-  clearChecks();
+  if (nav.projectState !== 'ready') {
+    reset(
+      nav.projectState === 'error'
+        ? '作業対象を確認できません。ページを再読み込みしてください。'
+        : '作業対象を確認中…',
+    );
+    return;
+  }
+  reset('資料を取得中…');
   const current = revision;
-  project = undefined;
-  documents.clear();
-  $('spec').replaceChildren();
-  $('selection').hidden = $('projects').hidden = true;
-  $('project').textContent = '';
-  $('message').textContent = '資料を取得中…';
   try {
-    const selected = await active();
-    if (current !== revision) return;
+    const selected = await verify(current, nav.activeProjectId);
+    if (current !== revision || selected === undefined) return;
     if (!selected) {
+      draft = undefined;
       $('projects').hidden = false;
       $('message').textContent = '作業対象が選択されていません。';
       return;
     }
-    const data = await api('/api/design?' + new URLSearchParams({ projectId: selected.id }));
+    const data = await api('/api/design?' + new URLSearchParams({ projectId: selected.id }), {
+      cache: 'no-store',
+    });
     if (current !== revision) return;
-    const latest = await active();
-    if (current !== revision) return;
-    if (latest?.id !== selected.id) return load();
-    project = selected;
+    const latest = await verify(current, selected.id);
+    if (current !== revision || !latest) return;
+    project = latest;
     $('project').textContent = '作業対象　' + project.name;
     documents = new Map(data.documents.map((doc) => [doc.id, doc]));
     const specs = data.documents.filter((doc) => doc.type === 'SPEC');
@@ -94,8 +149,19 @@ async function load() {
     $('message').textContent = specs.length
       ? ''
       : '仕様書がありません。設計機能で登録後、資料を再取得してください。';
+    if (draft?.projectId === project.id && draft.documents === JSON.stringify(data.documents)) {
+      $('spec').value = draft.specId;
+      related = draft.related;
+      renderRelated();
+      $('checks').append(...draft.rows);
+      $('editor').hidden = false;
+    }
+    draft = undefined;
   } catch (error) {
-    if (current === revision) $('message').textContent = errorText(error);
+    if (current === revision) {
+      draft = undefined;
+      reset(errorText(error));
+    }
   }
 }
 
@@ -264,6 +330,7 @@ function renderResults({ results, uncheckedIds }, checks) {
 }
 
 async function request(checks) {
+  if (!project || nav.projectState !== 'ready') return;
   const comparing = !!checks;
   if (comparing) clearReport();
   else clearChecks();
@@ -275,19 +342,18 @@ async function request(checks) {
   button.disabled = true;
   notice.textContent = comparing ? '照合中…' : '抽出中…';
   try {
-    const selected = await active();
-    if (current !== revision) return;
-    if (selected?.id !== projectId) return load();
+    const selected = await verify(current, projectId);
+    if (current !== revision || !selected) return;
     const data = await api('/api/consistency', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ projectId, specId, checks }),
     });
     if (current !== revision) return;
-    const latest = await active();
-    if (current !== revision) return;
-    if (latest?.id !== projectId || data.projectId !== projectId || data.specId !== specId)
-      return load();
+    const latest = await verify(current, projectId);
+    if (current !== revision || !latest) return;
+    if (data.projectId !== projectId || data.specId !== specId) return load();
+    $('project').textContent = '作業対象　' + latest.name;
     const ids = data.related.map((doc) => doc.id);
     if (
       ids.some((id) => !documents.has(id)) ||
@@ -312,7 +378,10 @@ async function request(checks) {
   }
 }
 
-$('reload').onclick = $('refresh').onclick = load;
+$('reload').onclick = $('refresh').onclick = () => {
+  draft = undefined;
+  return load();
+};
 $('spec').onchange = clearChecks;
 $('extract').onclick = () => request();
 $('add').onclick = addRow;
@@ -325,16 +394,11 @@ $('editor').onsubmit = (event) => {
 };
 $('again').onclick = () => $('editor').requestSubmit();
 window.addEventListener('pageshow', (event) => {
-  if (event.persisted) load();
+  if (event.persisted) synchronize();
 });
-window.addEventListener('focus', async () => {
-  if (!project) return;
-  const current = revision;
-  try {
-    const selected = await active();
-    if (current === revision && selected?.id !== project.id) load();
-  } catch {
-    if (current === revision) load();
-  }
+document.addEventListener('ach:project-state', synchronize);
+window.addEventListener('focus', synchronize);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') synchronize();
 });
 load();
