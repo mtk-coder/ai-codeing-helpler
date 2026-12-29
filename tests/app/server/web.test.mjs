@@ -302,7 +302,7 @@ test('実装チャットの画面一覧にはHTML・JS・CSSが必要で承認�
   }
 });
 
-test('規約とテンプレートの保存のみ1 MiB、観点表16 MiB、指示と割当は4096バイト', async (t) => {
+test('規約とテンプレートの保存のみ1 MiB、観点表16 MiB、対象外操作と割当は4096バイト', async (t) => {
   const { repo } = setup(t);
   const { url, request } = await launch(t, repo);
   const send = async (path, body, size, status = 200) => {
@@ -325,10 +325,19 @@ test('規約とテンプレートの保存のみ1 MiB、観点表16 MiB、指示
   const mb = 1024 * 1024;
   for (const kind of ['RULE', 'TEMPLATE']) {
     const data = { action: 'create', kind, projectId, title: '確認', text: '日本語'.repeat(8000) };
+    data.text += 'x'.repeat(mb - Buffer.byteLength(JSON.stringify(data)));
     const saved = await send(rules, data, mb);
     assert.equal(saved.text, data.text);
-    const update = { ...data, action: 'update', id: saved.id, text: data.text + '末尾' };
-    assert.equal((await send(rules, update, mb)).text, update.text);
+    const update = {
+      ...data,
+      action: 'update',
+      id: saved.id,
+      text: data.text.replace('日本語', '同じ長'),
+    };
+    assert.equal(
+      (await send(rules, update, mb + JSON.stringify({ id: saved.id }).length - 1)).text,
+      update.text,
+    );
     const before = await get(rules);
     for (const body of [data, update]) {
       const extra = body.id ? JSON.stringify({ id: body.id }).length - 1 : 0;
@@ -364,7 +373,24 @@ test('規約とテンプレートの保存のみ1 MiB、観点表16 MiB、指示
   };
   const saved = await send('inspection', table, 16 * mb);
   assert.equal(saved.items[0].text, table.items[0].text);
+  const edited = {
+    action: 'update',
+    projectId,
+    purpose: 'test',
+    title: '表',
+    checklistId: saved.id,
+    changes: [{ id: saved.items[0].id, text: '変更'.repeat(4000) }],
+  };
+  const changed = await send('inspection', edited, 16 * mb + 114);
+  assert.equal(changed.items[0].text, edited.changes[0].text);
   const before = await get('inspection');
+  await send('inspection', { ...edited, title: '超過' }, 16 * mb + 115, 413);
+  await send(
+    'inspection',
+    { ...edited, changes: [...edited.changes, ...edited.changes] },
+    16 * mb + 1,
+    413,
+  );
   await send('inspection', table, 16 * mb + 1, 413);
   assert.deepEqual(await get('inspection'), before);
 });
