@@ -11,6 +11,7 @@ const statuses = {
 const option = (value, label) => Object.assign(el('option', label), { value });
 for (const [key, label] of Object.entries(statuses)) $('status').append(option(key, label));
 $('projects').href = '/projects' + location.hash;
+$('design').href = '/design' + location.hash;
 
 let projectId,
   planId,
@@ -35,7 +36,8 @@ function stop(message) {
   revision++;
   verified = busy = false;
   $('workspace').hidden = $('workspace').inert = true;
-  $('recovery').hidden = $('projects').hidden = true;
+  $('recovery').hidden = $('projects').hidden = $('design').hidden = true;
+  clearGuidance();
   $('refresh').disabled = false;
   $('project').textContent = '';
   notify(message, true);
@@ -102,6 +104,89 @@ function showNotes(notes, paused) {
     $('notes').append(el('strong', label), items.length ? list : el('p', 'なし'));
   }
 }
+const purposes = {
+  implementation: '実装',
+  review: 'レビュー',
+  security: 'セキュリティ',
+  test: 'テスト',
+};
+const sources = { manual: '手動指定', auto: '自動選択', missing: '未設定' };
+let guidanceVersion = 0;
+
+function clearGuidance() {
+  guidanceVersion++;
+  $('checklists').replaceChildren();
+  $('implement').hidden = true;
+  $('implement').removeAttribute('href');
+}
+function follow(event) {
+  if (busy || !verified || !matches() || !$('recovery').hidden || !discard())
+    event.preventDefault();
+}
+$('implement').onclick = follow;
+
+function showChecklists(taskId, rows) {
+  const list = $('checklists');
+  list.replaceChildren();
+  for (const [purpose, label] of Object.entries(purposes)) {
+    const row = rows.find((item) => item?.taskId === taskId && item.purpose === purpose);
+    const group = el('div');
+    list.append(group);
+    if (
+      !row ||
+      !Object.hasOwn(sources, row.source) ||
+      !row.reason ||
+      (row.source !== 'missing' && (!row.title || !row.checklistId))
+    ) {
+      group.append(el('strong', label + '：判定結果を確認できません。'));
+      continue;
+    }
+    const missing = row.source === 'missing';
+    const title = missing ? '' : ' ・ ' + row.title;
+    group.append(
+      el('strong', label + '：' + sources[row.source] + title, missing ? 'blocked' : ''),
+      el('p', row.reason, 'hint'),
+    );
+    // 応答中の URL に認証情報を付けず、許可したパスと引数だけで組み立てる。
+    const link = el('a', label + '観点表を' + (missing ? '設定する' : '見直す'));
+    link.href = '/inspection?' + new URLSearchParams({ taskId, purpose }) + location.hash;
+    link.onclick = follow;
+    group.append(link);
+  }
+}
+
+async function guidance(task) {
+  clearGuidance();
+  const list = $('checklists');
+  if (!task) {
+    list.textContent = 'タスク名を入力して保存すると、用途ごとの観点表と選択理由を確認できます。';
+    return;
+  }
+  const taskId = task.id;
+  $('implement').href = '/?' + new URLSearchParams({ taskId }) + location.hash;
+  $('implement').hidden = false;
+  list.textContent = '観点表を確認中…';
+  const version = guidanceVersion;
+  try {
+    const data = await api('/api/inspection?' + new URLSearchParams({ projectId }), {
+      cache: 'no-store',
+    });
+    if (version !== guidanceVersion || !matches()) return;
+    if (data.projectId !== projectId) {
+      list.textContent = '観点表のプロジェクトを確認できません。再読込してください。';
+      return;
+    }
+    if (!Array.isArray(data.taskChecklists)) {
+      list.textContent = '観点表の判定結果がありません。サーバーの対応状況を確認してください。';
+      return;
+    }
+    showChecklists(taskId, data.taskChecklists);
+  } catch {
+    if (version === guidanceVersion && matches())
+      list.textContent = '観点表を取得できませんでした。入力を保存してから再読込してください。';
+  }
+}
+
 function edit(task, resumed) {
   selected = task;
   dirty = edited = false;
@@ -133,6 +218,7 @@ function edit(task, resumed) {
   $('pause').reset();
   $('pause').hidden = task?.status !== 'in_progress' || !!task.checkpoint;
   showNotes(task?.checkpoint ?? resumed, !!task?.checkpoint);
+  guidance(task);
 }
 function choose(task) {
   if (busy || !verified || !matches() || !$('recovery').hidden || !discard()) return;
@@ -202,6 +288,7 @@ function readTasks() {
   return api('/api/tasks?' + query, { cache: 'no-store' });
 }
 async function loadTasks(version) {
+  clearGuidance();
   verified = false;
   $('content').hidden = true;
   planId = $('plan').value;
@@ -213,6 +300,7 @@ async function loadTasks(version) {
     displayed.planId === planId &&
     JSON.stringify(tasks) === JSON.stringify(result.tasks);
   if (!unchanged) render(result);
+  else guidance(selected);
   $('content').hidden = false;
   verified = true;
   $('workspace').hidden = false;
@@ -233,6 +321,7 @@ async function load(version) {
   if (!(await current(version))) return;
   $('project').textContent = project.name;
   if (!plans.length) {
+    $('design').hidden = false;
     notify('実装計画がありません。先に設計資料から計画を作成してください。');
     return;
   }
