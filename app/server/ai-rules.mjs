@@ -20,6 +20,7 @@ import {
 
 const require = createRequire(import.meta.url);
 const base = '/api/ai-rules';
+const instructionLimit = 1024 * 1024;
 
 function required(value) {
   if (typeof value !== 'string' || !value.trim()) throw new Error('必須項目を入力してください。');
@@ -182,9 +183,9 @@ function instruct(project, data, task, input, trace, client) {
       if (
         Buffer.byteLength(
           JSON.stringify({ ...input, action: 'send', confirmation, approved: true }),
-        ) > 4096
+        ) > instructionLimit
       )
-        throw new Error('依頼やパスを短くしてください。');
+        throw new Error('送信操作の JSON は 1 MiB までです。依頼やパスを短くしてください。');
       return { endpoint, payload, confirmation, ...target };
     }
     if (input.approved !== true || input.confirmation !== confirmation)
@@ -212,8 +213,8 @@ function instruct(project, data, task, input, trace, client) {
   }
   if (action === 'preview') {
     const recordBody = { ...input, action: 'record', previewId };
-    // 共通サーバーの通常 POST 上限。AI に渡す前に記録リクエストのサイズを検査する。
-    if (Buffer.byteLength(JSON.stringify(recordBody)) > 4096)
+    // 依頼用 JSON の上限。AI に渡す前に記録リクエストのサイズを検査する。
+    if (Buffer.byteLength(JSON.stringify(recordBody)) > instructionLimit)
       throw new Error('記録できる長さを超えています。依頼やパスを短くしてください。');
     return { instruction, previewId, ruleIds, ruleSource };
   }

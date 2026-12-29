@@ -370,3 +370,54 @@ test('タスクを往復しても遅延したプレビューは復活しない',
   assert.equal($('preview').value, '');
   assert.ok($('copy').disabled);
 });
+
+test('復帰時は別タブの明示解除を反映し、手動選択と下書きを保ち遅延した初期値を捨てる', async (t) => {
+  const task = { id: 'TASK-a', title: '作業', ruleSource: 'project', ruleIds: ['R'] };
+  const { window, $, posts } = await setup(t, 'ready', { tasks: [task] });
+  const original = window.fetch;
+  const held = Promise.withResolvers();
+  const focus = async () => {
+    window.dispatchEvent(new window.Event('focus'));
+    await setImmediate();
+  };
+  const box = () => $('rules').querySelector('input');
+  $('request').value = '変更';
+  $('allowed').value = 'src/';
+  $('text').value = '未保存の本文';
+  $('compose').requestSubmit();
+  await setImmediate();
+  assert.equal($('preview').value, '確認本文');
+  window.fetch = (path, options) =>
+    path === '/api/ai-rules' ? held.promise : original(path, options);
+  await focus();
+  window.fetch = original;
+  const old = { ...task };
+  Object.assign(task, { ruleSource: 'task', ruleIds: [] });
+  await focus();
+  held.resolve(
+    Response.json({ projectId: 'P', tasks: [old], rules: [{ id: 'R' }], templates: [{ id: 'T' }] }),
+  );
+  await setImmediate();
+  assert.ok(!box().checked);
+  assert.match($('reason').textContent, /タスクの初期値。適用なし/);
+  assert.equal($('preview').value, '');
+  assert.ok($('record').disabled);
+  assert.equal($('text').value, '未保存の本文');
+  $('compose').requestSubmit();
+  await setImmediate();
+  assert.equal(posts.length, 1);
+  assert.match($('feedback').textContent, /規約を選択/);
+  box().click();
+  await focus();
+  assert.ok(box().checked);
+  assert.match($('reason').textContent, /手動/);
+  $('compose').requestSubmit();
+  await setImmediate();
+  assert.deepEqual(posts.at(-1).ruleIds, ['R']);
+  box().click();
+  Object.assign(task, old);
+  await focus();
+  assert.ok(!box().checked);
+  $('resetRules').click();
+  assert.ok(box().checked);
+});

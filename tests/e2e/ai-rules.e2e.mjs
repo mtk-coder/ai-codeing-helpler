@@ -316,7 +316,12 @@ test('案件既定から明示解除を保存し、案件継承へ戻す。添�
       id: projectId,
       name: '対象A',
       directory: repo,
-      records: [task],
+      records: [
+        task,
+        { id: 'RULE-a', title: '規約A', specIds: [] },
+        { id: 'RULE-b', title: '規約B', specIds: [] },
+        { id: 'TEMPLATE-a', title: '雛形', specIds: [] },
+      ],
       links: [],
       tasks: [{ ...task, dependsOn: [] }],
       defaults: { ruleIds: ['RULE-a'] },
@@ -332,8 +337,8 @@ test('案件既定から明示解除を保存し、案件継承へ戻す。添�
   });
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
-  const page = await browser.newPage();
-  page.setDefaultTimeout(7000);
+  const page = await (await browser.newContext()).newPage();
+  page.setDefaultTimeout(15000);
   const $ = (id) => page.locator('#' + id);
   const posts = [];
   page.on('request', (req) => {
@@ -356,6 +361,38 @@ test('案件既定から明示解除を保存し、案件継承へ戻す。添�
     .getByText(/案件の初期値/)
     .waitFor();
   assert.ok(await first.isChecked());
+  const second = await page.context().newPage();
+  await second.goto(url.origin + '/ai-rules.html' + url.hash);
+  await second.locator('#rules input').first().uncheck();
+  await second.locator('#storeRules').click();
+  await second
+    .locator('#reason')
+    .getByText(/タスクの初期値/)
+    .waitFor();
+  await page.bringToFront();
+  await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+  await $('reason')
+    .getByText(/タスクの初期値。適用なし/)
+    .waitFor();
+  assert.ok(!(await first.isChecked()));
+  await $('allowed').fill('src/');
+  await $('request').fill('確認');
+  await $('generate').click();
+  await $('feedback')
+    .getByText(/規約を選択/)
+    .waitFor();
+  assert.equal(await $('preview').inputValue(), '');
+  await first.check();
+  await $('request').fill('あ'.repeat(shared ? 1800 : 10));
+  await $('generate').click();
+  await $('feedback')
+    .getByText(/作成しました/)
+    .waitFor();
+  const instruction = await $('preview').inputValue();
+  assert.match(instruction, /元の規約/);
+  await $('record').click();
+  await $('history').locator('summary').waitFor();
+  assert.equal(await $('history').locator('textarea').inputValue(), instruction);
   posts.length = 0;
   await $('item').selectOption('RULE-a');
   const md = '# 範囲\n<img src=x onerror=alert(1)>';
@@ -419,12 +456,25 @@ test('案件既定から明示解除を保存し、案件継承へ戻す。添�
   zip.end();
   const chunks = [];
   for await (const chunk of zip.outputStream) chunks.push(chunk);
+  // 返却順に依存しないよう、旧不具合の再現順に固定する。
+  const listPattern = '**/api/attachments?*';
+  const xlsxFirst = async (route) => {
+    const response = await route.fetch();
+    if (route.request().method() === 'GET') {
+      const rows = await response.json();
+      if (Array.isArray(rows))
+        return route.fulfill({ response, json: rows.sort((a, b) => b.name.localeCompare(a.name)) });
+    }
+    await route.fulfill({ response });
+  };
+  await page.route(listPattern, xlsxFirst);
   await upload('test.xlsx', Buffer.concat(chunks));
+  await panel.getByText(/^test\.xlsx（/).waitFor();
+  await page.unroute(listPattern, xlsxFirst);
+  // 子孫全体の先頭テキストで親の一覧まで拾うと、添付順次第で別の行を開く。
   await panel
-    .locator('div')
-    .filter({ hasText: /^test.xlsx/ })
+    .getByText(/^test\.xlsx（/)
     .getByRole('button', { name: 'プレビュー' })
-    .last()
     .click();
   await panel.locator('select').selectOption('B');
   await apply(true);
@@ -453,3 +503,58 @@ test('案件既定から明示解除を保存し、案件継承へ戻す。添�
   assert.equal(await $('text').inputValue(), '別の規約');
   assert.doesNotMatch(await panel.textContent(), /test.md|test.xlsx/);
 });
+
+test(
+  '規約と雛形の上限ちょうどの作成、同長更新、1バイト超過で本文維持',
+  { skip: !shared },
+  async (t) => {
+    const { repo } = setup(t);
+    const { url, request } = await launch(t, repo);
+    const { activeProjectId: projectId } = await (
+      await request('/api/projects', {
+        method: 'POST',
+        headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'create', name: '長文', directory: repo }),
+      })
+    ).json();
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM_PATH || undefined,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const $ = (id) => page.locator('#' + id);
+    await page.goto(url.origin + '/ai-rules.html' + url.hash);
+    for (const kind of ['RULE', 'TEMPLATE']) {
+      await $('kind').selectOption(kind);
+      await $('title').fill(kind);
+      const bytes =
+        1048576 -
+        Buffer.byteLength(
+          JSON.stringify({ action: 'create', kind, projectId, title: kind, text: '' }),
+        );
+      const original = '文'.repeat(Math.floor(bytes / 3)) + '.'.repeat(bytes % 3);
+      const updated = original.replace('文', '改');
+      async function save(text, expected) {
+        await $('text').fill(text);
+        const sent = page.waitForResponse(
+          (r) => r.url().endsWith('/api/ai-rules') && r.request().method() === 'POST',
+        );
+        await $('save').click();
+        assert.equal((await sent).status(), expected);
+        await $('status')
+          .getByText(expected === 200 ? /変更を保存/ : /上限/)
+          .waitFor();
+      }
+      await save(original, 200);
+      await $('item').selectOption({ index: 1 });
+      assert.ok((await $('text').inputValue()) === original);
+      await save(updated, 200);
+      await $('item').selectOption({ index: 1 });
+      await save(updated + 'x', 413);
+      await page.reload();
+      await $('kind').selectOption(kind);
+      await $('item').selectOption({ index: 1 });
+      assert.ok((await $('text').inputValue()) === updated);
+    }
+  },
+);

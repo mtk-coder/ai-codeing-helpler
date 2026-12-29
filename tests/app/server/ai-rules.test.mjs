@@ -63,13 +63,13 @@ function setup() {
   return { api, rule, template, instruct, project, input };
 }
 
-test('日本語700文字を再送なしで記録し、記録用JSONの上限超過はプレビュー前に拒否', () => {
+test('日本語1800文字を再送なしで記録し、記録用JSONの上限超過はプレビュー前に拒否', () => {
   const { api, input } = setup();
   const path = '/instructions';
-  const preview = { ...input, projectId: 'P', action: 'preview', request: 'あ'.repeat(700) };
+  const preview = { ...input, projectId: 'P', action: 'preview', request: 'あ'.repeat(1800) };
   function post(body) {
     const json = JSON.stringify(body);
-    assert.ok(Buffer.byteLength(json) <= 4096);
+    assert.ok(Buffer.byteLength(json) <= 1048576);
     return api(JSON.parse(json), path);
   }
   const { previewId, instruction } = post(preview);
@@ -90,7 +90,7 @@ test('日本語700文字を再送なしで記録し、記録用JSONの上限超�
   const history = api(null, path + '?taskId=TASK-a').instructions;
   assert.equal(history.length, 1);
   assert.equal(history[0].instruction, instruction);
-  const request = preview.request + '.'.repeat(4096 - Buffer.byteLength(JSON.stringify(record)));
+  const request = preview.request + '.'.repeat(1048576 - Buffer.byteLength(JSON.stringify(record)));
   const boundary = post({ ...preview, request });
   assert.equal(
     post({ ...record, request, previewId: boundary.previewId }).instruction,
@@ -539,7 +539,7 @@ test('案件既定、タスク指定、手動を区別し、解除後は継承�
 });
 
 test(
-  '共通配信で規約・雛形の保存だけ1 MiB、指示と初期値は4096バイト',
+  '共通配信で作成と指示は1 MiB、更新は発行ID分を許容、初期値と検査は4096バイト',
   { skip: !existsSync(new URL('../../../app/server/attachments.mjs', import.meta.url)) },
   async (t) => {
     const { c, input } = fixture(t);
@@ -555,20 +555,62 @@ test(
       return response.json();
     }
     for (const kind of ['RULE', 'TEMPLATE']) {
-      const body = { kind, action: 'create', title: '長文', text: '規約'.repeat(30000) };
+      const body = { projectId: input.projectId, kind, action: 'create', title: '長文', text: '' };
+      const bytes = 1048576 - Buffer.byteLength(JSON.stringify(body));
+      body.text = '文'.repeat(Math.floor(bytes / 3)) + '.'.repeat(bytes % 3);
       const saved = await post('', body, 1048576, 200);
       assert.equal(saved.text, body.text);
-      await post('', body, 1048577, 413);
-      const update = { ...body, id: saved.id, action: 'update', text: body.text + '改訂' };
-      assert.equal((await post('', update, 1048576, 200)).text, update.text);
-      await post('', update, 1048577, 413);
+      await post('', { ...body, text: body.text + 'x' }, 1048577, 413);
+      const update = {
+        ...body,
+        id: saved.id,
+        action: 'update',
+        text: body.text.replace('文', '改'),
+      };
+      const limit = 1048576 + (kind === 'RULE' ? 49 : 53);
+      assert.equal(Buffer.byteLength(JSON.stringify(update)), limit);
+      assert.equal((await post('', update, limit, 200)).text, update.text);
+      await post('', { ...update, text: update.text + 'x' }, limit + 1, 413);
+      const data = await (await request('/api/ai-rules')).json();
+      assert.equal(
+        (kind === 'RULE' ? data.rules : data.templates).find((row) => row.id === saved.id).text,
+        update.text,
+      );
     }
-    for (const [path, body] of [
-      ['/instructions', { ...input, action: 'preview' }],
+    const path = '/instructions';
+    const draft = { ...input, request: 'あ'.repeat(1800), action: 'preview' };
+    const { previewId, instruction } = await post(path, draft, 1048576, 200);
+    const record = { ...draft, previewId, action: 'record' };
+    const stored = await post(path, record, 1048576, 200);
+    assert.equal(stored.instruction, instruction);
+    const prepare = {
+      ...draft,
+      previewId,
+      action: 'providerPreview',
+      targetPaths: ['note.txt'],
+      chatStage: 'generate',
+      comparisonId: 'example',
+      candidateId: 'example',
+    };
+    const { payload } = await post(path, prepare, 1048576, 200);
+    assert.ok(payload.messages[0].content.includes(draft.request));
+    const unapproved = { ...prepare, action: 'send', approved: false };
+    await post(path, unapproved, 1048576, 409);
+    for (const body of [draft, record, prepare, unapproved]) await post(path, body, 1048577, 413);
+    for (const [endpoint, body] of [
+      [
+        path,
+        {
+          action: 'check',
+          taskId: input.taskId,
+          id: stored.id,
+          changes: [{ path: 'note.txt', added: 1, removed: 0 }],
+        },
+      ],
       ['', { taskId: input.taskId, action: 'setTaskRules', ruleIds: input.ruleIds }],
     ]) {
-      await post(path, body, 4096, 200);
-      await post(path, body, 4097, 413);
+      await post(endpoint, body, 4096, 200);
+      await post(endpoint, body, 4097, 413);
     }
   },
 );

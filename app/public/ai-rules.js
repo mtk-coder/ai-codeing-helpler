@@ -29,21 +29,25 @@ function detach() {
 }
 
 function editorInput(action = $('item').value ? 'update' : 'create') {
-  const target = { action, id: $('item').value, kind: $('kind').value };
+  const target = { action, kind: $('kind').value };
+  if (action !== 'create') target.id = $('item').value;
   if (action !== 'delete')
     Object.assign(target, { title: $('title').value, text: $('text').value });
   return target;
 }
 
 function showDraft() {
-  const size = new globalThis.Blob([
-    JSON.stringify({ ...editorInput(), projectId: data.projectId }),
-  ]).size;
+  const input = editorInput();
+  const bytes = (value) => new globalThis.Blob([JSON.stringify(value)]).size;
+  const size = bytes({ ...input, projectId: data.projectId });
+  const limit = 1048576 + (input.id ? bytes({ id: input.id }) - 1 : 0);
   $('size').textContent =
     '保存用 JSON 全体 ' +
     size.toLocaleString('ja-JP') +
-    ' バイト / 上限 1 MiB（1,048,576 バイト）。共通の長文保存に未対応のサーバーでは 4,096 バイトまでです。' +
-    (size > 1048576 ? '。本文を短くしてください。' : '');
+    ' バイト / 上限 ' +
+    limit.toLocaleString('ja-JP') +
+    ' バイト（1 MiB、更新時のみ ID 欄の増分を加算）。旧サーバーでは 4,096 バイトまでです。' +
+    (size > limit ? '。本文を短くしてください。' : '');
   const target = $('markdown');
   target.replaceChildren();
   if (!$('render').open) return;
@@ -276,7 +280,7 @@ async function post(path, body) {
 function report(error, output) {
   if (error.status === 413) {
     $(output).textContent =
-      '操作用 JSON の上限は 4,096 バイトです。依頼・パス・選択件数を減らしてください。';
+      '依頼用 JSON の上限は 1 MiB です。依頼・パス・選択件数を減らしてください。旧サーバーでは 4,096 バイトまでです。';
     return;
   }
   if (error.status === 403 || error.message.includes('作業対象') || error.message.includes('URL')) {
@@ -425,22 +429,27 @@ async function saveRules(inherit) {
     renderRules();
     $('feedback').textContent = 'タスクの初期値を更新しました。指示を再確認してください。';
   } catch (error) {
-    report(error, 'feedback');
+    if (error.status === 413)
+      $('feedback').textContent =
+        '初期値の保存は 4,096 バイトまでです。選択件数を減らしてください。';
+    else report(error, 'feedback');
     if (!error.status) stop('初期値の保存結果を再読込して確認してください。');
   } finally {
     lock(false);
   }
 }
 
-async function load(projectId, version = revision) {
-  const next = await api(base);
-  if (!(await verify(version)) || version !== revision) return;
+async function load(projectId, version = revision, refresh = false) {
+  const current = draft;
+  const next = await api(base, { cache: 'no-store' });
+  if (!(await verify(version)) || version !== revision || (refresh && current !== draft)) return;
   if (projectId !== next.projectId) return mismatch();
   if (data && $('task').value && !next.tasks.some((task) => task.id === $('task').value))
     return stop('タスクが削除されました。再読込してください。');
   data = next;
   $('project').textContent = data.name;
-  edit();
+  // 復帰時にも初期値を読み直す。規約編集中の本文や手動選択は上書きしない。
+  if (!refresh) edit();
   options('task', data.tasks);
   options('template', data.templates);
   renderRules();
@@ -453,7 +462,7 @@ async function load(projectId, version = revision) {
   $('generate').disabled = !data.templates.length;
   $('workspace').hidden = false;
   $('state').textContent = '';
-  history();
+  if (!refresh || historyPending) history();
 }
 
 function lock(busy) {
@@ -545,6 +554,15 @@ async function preview(event) {
     $('feedback').textContent = input.ai + ' に渡す指示を作成しました。';
     $('preview').focus();
   } catch (error) {
+    if (draft !== input) return;
+    if (!input.ruleIds && error.status === 409) {
+      try {
+        await load(data.projectId, revision, true);
+      } catch {
+        if (draft === input) stop('初期値を確認できません。再読込してください。');
+        return;
+      }
+    }
     if (draft !== input) return;
     invalidate();
     report(error, 'feedback');
@@ -766,18 +784,14 @@ async function resume() {
     return;
   }
   if (!(await verify(version)) || version !== revision) return;
-  if (!data) {
-    try {
-      await load(nav.activeProjectId, version);
-    } catch (error) {
-      if (version === revision) {
-        stop('読込に失敗しました。再読込してください。');
-        report(error, 'state');
-      }
-      return;
+  try {
+    await load(nav.activeProjectId, version, Boolean(data));
+  } catch (error) {
+    if (version === revision) {
+      stop('読込に失敗しました。再読込してください。');
+      report(error, 'state');
     }
-  } else if (historyPending) {
-    history();
+    return;
   }
   if (version !== revision) return;
   if (copied) await recheckCopy(version);
