@@ -88,7 +88,8 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   });
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
+  const browserContext = await browser.newContext({ viewport: { width: 360, height: 800 } });
+  const page = await browserContext.newPage();
   page.setDefaultTimeout(45000);
   t.after(async () => {
     if (!t.passed && !page.isClosed())
@@ -102,7 +103,7 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   const $ = (id) => page.locator('#' + id);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.route('**/*', (route) =>
+  await browserContext.route('**/*', (route) =>
     new URL(route.request().url()).origin === url.origin ? route.continue() : route.abort(),
   );
   const path = '/implementation-chat';
@@ -238,6 +239,43 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
       assert.equal(change().approvals.length, 1);
       if (evidenceApproval) {
         const saved = change();
+        const applyRemaining = () =>
+          page.request.post(url.origin + '/api/implementation/apply', {
+            headers: { Authorization: 'Bearer ' + url.hash.slice(1), Origin: url.origin },
+            data: {
+              projectId: 'PROJECT-a',
+              taskId: 'TASK-a',
+              changeId: saved.id,
+              digest: saved.digest,
+              approved: true,
+              blockIds: [saved.blocks[0].id],
+              gitRoot: c.root,
+            },
+          });
+        assert.ok(await boxes.first().isEnabled());
+        const previous = project();
+        for (const edit of [
+          (p) => {
+            p.documents[0].content += '\n末尾の変更を禁止';
+          },
+          (p) => {
+            delete p.aiResults.at(-1).evidenceRequired;
+          },
+          (p) => {
+            delete p.aiResults[0].snapshot;
+          },
+          (p) => {
+            p.aiResults[0].candidateId = 'C2';
+          },
+        ]) {
+          updateProjects(c, (db) => edit(db.projects[0]));
+          assert.equal((await applyRemaining()).status(), 409);
+          assert.deepEqual(state(), [before[0], partial, partial]);
+          assert.deepEqual(change(), saved);
+          updateProjects(c, (db) => {
+            db.projects[0] = structuredClone(previous);
+          });
+        }
         const other = await page.context().newPage();
         await other.goto(url.origin + '/ai-settings' + url.hash);
         for (const [id, name] of [
@@ -253,18 +291,7 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
         await other.close();
         await approval.getByText(/承認保留中/).waitFor();
         assert.ok(await boxes.first().isDisabled());
-        const denied = await page.request.post(url.origin + '/api/implementation/apply', {
-          headers: { Authorization: 'Bearer ' + url.hash.slice(1), Origin: url.origin },
-          data: {
-            projectId: 'PROJECT-a',
-            taskId: 'TASK-a',
-            changeId: saved.id,
-            digest: saved.digest,
-            approved: true,
-            blockIds: [saved.blocks[0].id],
-            gitRoot: c.root,
-          },
-        });
+        const denied = await applyRemaining();
         assert.equal(denied.status(), 409);
         assert.deepEqual(state(), [before[0], partial, partial]);
         assert.equal(change().approvals.length, 1);
