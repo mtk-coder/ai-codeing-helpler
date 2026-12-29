@@ -14,7 +14,7 @@ for (const file of source) {
       return fail(file, 'ブラウザから Node.js を参照しています ' + spec);
     if (!spec.startsWith('.') && !spec.startsWith('/')) return;
     const path = posix.normalize(
-      spec === '/shared/attachments.js'
+      ['/shared/attachments.js', '/shared/chat-approval.js'].includes(spec)
         ? 'front' + spec
         : spec.startsWith('/static/')
           ? 'front/' + spec.slice(8)

@@ -203,6 +203,21 @@ test('登録画面だけクエリ付きで開き、専用JSは導入時だけ公
     '/static/pages/projects/unknown.js',
   ])
     assert.equal((await get(path)).status, 403);
+  for (const [route, file, type] of [
+    ['/implementation-chat', 'pages/implementation-chat/implementation-chat.html', 'text/html'],
+    [
+      '/static/pages/implementation-chat/ui.js',
+      'pages/implementation-chat/ui.js',
+      'text/javascript',
+    ],
+    ['/static/pages/implementation-chat/ui.css', 'pages/implementation-chat/ui.css', 'text/css'],
+    ['/shared/chat-approval.js', 'shared/chat-approval.js', 'text/javascript'],
+  ]) {
+    const response = await get(route);
+    const installed = existsSync(new URL('../../../front/' + file, import.meta.url));
+    assert.equal(response.status, installed ? 200 : 404);
+    if (installed) assert.ok(response.headers.get('content-type').startsWith(type));
+  }
   for (const file of ['setup.js', 'git-selection.js']) {
     const response = await get('/static/pages/projects/' + file);
     const installed = existsSync(new URL('../../../front/pages/projects/' + file, import.meta.url));

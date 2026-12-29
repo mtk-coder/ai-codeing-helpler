@@ -30,6 +30,7 @@ for(const name of ['security','inspection','tasks','design','implementation','kn
 const front = new URL('../../front/', import.meta.url);
 // 公開するファイルだけを登録し、画面の URL と保存場所を分ける。
 const pages = new Map([
+  ['/shared/chat-approval.js', ['shared/chat-approval.js','text/javascript']],
   ['/shared/attachments.js', ['shared/attachments.js','text/javascript']],
   ['/static/pages/projects/setup.js', ['pages/projects/setup.js','text/javascript']],
   ['/static/pages/projects/git-selection.js', ['pages/projects/git-selection.js','text/javascript']],
@@ -46,7 +47,7 @@ const pages = new Map([
   ['/static/components/markdown.js', ['components/markdown.js', 'text/javascript']],
   ['/static/utils/dom.js', ['utils/dom.js', 'text/javascript']]
 ]);
-for (const name of ['projects', 'inspection', 'knowledge', 'design', 'tasks', 'security', 'testing', 'consistency', 'ai-settings']) {
+for (const name of ['projects', 'inspection', 'knowledge', 'design', 'tasks', 'security', 'testing', 'consistency', 'ai-settings', 'implementation-chat']) {
   const dir = 'pages/' + name;
   pages.set('/' + name, [dir + '/' + name + '.html', 'text/html']);
   pages.set('/static/' + dir + '/ui.js', [dir + '/ui.js', 'text/javascript']);
