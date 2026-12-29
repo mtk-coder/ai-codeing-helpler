@@ -5,69 +5,100 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>ナレッジ管理</title>
     <link rel="stylesheet" href="/shared/base.css" />
+    <link rel="stylesheet" href="/shared/nav.css" />
     <link rel="stylesheet" href="/static/pages/knowledge/ui.css" />
+    <script type="module" src="/shared/nav.js"></script>
     <script type="module" src="/static/pages/knowledge/ui.js"></script>
   </head>
   <body>
+    <div id="app-nav"></div>
     <main>
       <header>
         <p id="project" class="eyebrow"></p>
         <h1>ナレッジ管理</h1>
+        <p>過去の指摘や失敗を調べ、再発防止の観点を残します。</p>
       </header>
-      <details>
-        <summary>事例を登録</summary>
-        <form id="record">
+      <p id="status" role="status">プロジェクトを確認しています…</p>
+      <a id="projects" hidden>プロジェクト管理へ</a>
+      <button id="retry" hidden>再読み込み</button>
+      <aside id="recovery" hidden>
+        <p id="outcome" role="status"></p>
+        <button type="button" id="recover" hidden>保存結果を再取得</button>
+        <button type="button" id="acknowledge" hidden>保存結果を確認しました</button>
+      </aside>
+      <div id="workspace" hidden>
+        <details id="create">
+          <summary>事例を登録</summary>
+          <form id="record" autocomplete="off">
+            <label
+              >種別<select name="category">
+                <option value="review">レビュー指摘</option>
+                <option value="security">セキュリティ指摘</option>
+                <option value="test">テスト失敗</option>
+                <option value="bug">不具合</option>
+                <option value="ai">AI の反復ミス</option>
+              </select></label
+            >
+            <label>出典<select name="sourceId" aria-describedby="hint"></select></label>
+            <p id="hint" role="status"></p>
+            <label>現象・指摘<input name="title" required /></label>
+            <label>原因<textarea name="cause" required></textarea></label>
+            <label>対策・対応内容<textarea name="solution" required></textarea></label>
+            <button class="primary">登録する</button>
+            <p role="alert"></p>
+          </form>
+        </details>
+        <form id="search" autocomplete="off">
           <label
-            >種別<select name="category">
-              <option value="review">レビュー指摘</option>
-              <option value="security">セキュリティ指摘</option>
-              <option value="test">テスト失敗</option>
-              <option value="bug">不具合</option>
-              <option value="ai">AI の反復ミス</option>
-            </select></label
-          >
-          <label
-            >出典 ID（元の指摘・テストなど。不具合と AI の反復ミスは省略可）<input name="sourceId"
+            >類似事例を検索<input
+              type="search"
+              name="q"
+              placeholder="タスクの内容、現象、仕様 ID など"
           /></label>
-          <label>現象・指摘<input name="title" required /></label>
-          <label>原因<textarea name="cause" required></textarea></label>
-          <label>対策・対応内容<textarea name="solution" required></textarea></label>
-          <button class="primary" disabled>登録する</button>
+          <button class="primary">検索</button>
+          <button type="button" id="clear">全件表示</button>
         </form>
-      </details>
-      <form id="search">
-        <label
-          >類似事例を検索<input
-            type="search"
-            name="q"
-            placeholder="タスクの内容、症状、仕様 ID など" /></label
-        ><button disabled>検索</button>
-      </form>
-      <p id="status" role="status"></p>
-      <p id="warning" role="alert"></p>
-      <div id="results"></div>
+        <p id="warning" role="alert"></p>
+        <p id="count" role="status"></p>
+        <div id="results"></div>
+      </div>
       <template>
         <section>
           <p class="eyebrow"></p>
           <h2></h2>
-          <p class="source"></p>
+          <details class="trace">
+            <summary></summary>
+            <p class="source"></p>
+            <button type="button">同じ出典の事例を検索</button>
+          </details>
           <h3>原因</h3>
           <p class="cause"></p>
           <h3>対策</h3>
           <p class="solution"></p>
           <div class="added"></div>
-          <form>
-            <label>再発防止の確認項目案<textarea required name="text" rows="3"></textarea></label>
-            <label
-              >追加先<select name="checklistId" required>
-                <option value="">観点表を選択</option>
-              </select></label
-            >
-            <button disabled>内容と追加先を確認して追加</button>
-            <p role="status"></p>
-          </form>
+          <details class="proposal">
+            <summary>再発防止の観点を追加</summary>
+            <form autocomplete="off">
+              <label>確認項目案<textarea required name="text" rows="3"></textarea></label>
+              <label
+                >追加先<select name="checklistId" required>
+                  <option value="">観点表を選択</option>
+                </select></label
+              >
+              <button>追加内容を確認</button>
+              <p role="status"></p>
+            </form>
+          </details>
         </section>
       </template>
+      <dialog aria-labelledby="confirmation">
+        <h2 id="confirmation">観点を追加しますか？</h2>
+        <p></p>
+        <div class="actions">
+          <button type="button" autofocus>編集に戻る</button
+          ><button type="button" class="primary">確認して追加</button>
+        </div>
+      </dialog>
     </main>
   </body>
 </html>
