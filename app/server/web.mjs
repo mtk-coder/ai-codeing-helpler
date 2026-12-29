@@ -27,14 +27,9 @@ for(const name of ['security','inspection','tasks','design','implementation','kn
 const front = new URL('../../front/', import.meta.url);
 // 公開するファイルだけを登録し、画面の URL と保存場所を分ける。
 const pages = new Map([
-  ['/projects', ['pages/projects/projects.html', 'text/html']],
-  ['/static/pages/projects/ui.js', ['pages/projects/ui.js', 'text/javascript']],
-  ['/static/pages/projects/ui.css', ['pages/projects/ui.css', 'text/css']],
-  ['/inspection', ['pages/inspection/inspection.html', 'text/html']],
-  ['/static/pages/inspection/ui.js', ['pages/inspection/ui.js', 'text/javascript']],
-  ['/knowledge', ['pages/knowledge/knowledge.html', 'text/html']],
-  ['/static/pages/knowledge/ui.js', ['pages/knowledge/ui.js', 'text/javascript']],
-  ['/static/pages/knowledge/ui.css', ['pages/knowledge/ui.css', 'text/css']],
+  ['/shared/nav.js', ['layouts/nav.js', 'text/javascript']],
+  ['/shared/nav.css', ['styles/nav.css', 'text/css']],
+  ['/static/components/project-selector.js', ['components/project-selector.js', 'text/javascript']],
   ['/ai-rules.html', ['../app/public/ai-rules.html', 'text/html']],
   ['/ai-rules.js', ['../app/public/ai-rules.js', 'text/javascript']],
   ['/', ['pages/review/review.html', 'text/html']],
@@ -45,6 +40,19 @@ const pages = new Map([
   ['/static/components/markdown.js', ['components/markdown.js', 'text/javascript']],
   ['/static/utils/dom.js', ['utils/dom.js', 'text/javascript']]
 ]);
+for (const name of ['projects', 'inspection', 'knowledge', 'design', 'tasks', 'security', 'testing', 'consistency']) {
+  const dir = 'pages/' + name;
+  pages.set('/' + name, [dir + '/' + name + '.html', 'text/html']);
+  pages.set('/static/' + dir + '/ui.js', [dir + '/ui.js', 'text/javascript']);
+  pages.set('/static/' + dir + '/ui.css', [dir + '/ui.css', 'text/css']);
+}
+
+function availablePages() {
+  return [...pages]
+    .filter(([, [file, type]]) => type === 'text/html' && existsSync(new URL(file, front)))
+    .map(([path]) => path);
+}
+
 
 // serve の処理。自分の PC から接続するための URL を発行し、リクエストを待ち続ける。
 export function server(c,port,routes=handlers) {
@@ -67,6 +75,7 @@ export function server(c,port,routes=handlers) {
       }
       // 各 API では、URL の # 以降から client.js が取得したトークンを確認する。
       if(req.headers.authorization!=='Bearer '+token)return json(403,{error:'この画面をサーバーが表示した URL から開いてください。'});
+      if(req.method==='GET'&&req.url==='/api/pages')return json(200,availablePages());
       if(req.method==='GET'&&req.url==='/api/state')return json(200,reviewState(c));
       if(req.method==='GET'&&['/api/diff/staged','/api/diff/unstaged'].includes(req.url)){
         return json(200,reviewDiff(c,req.url.endsWith('/staged')));
