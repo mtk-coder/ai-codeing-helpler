@@ -193,7 +193,8 @@ test('AI 成功結果を明示選択し、理由と差分を確認して部分�
   const {id:analysisId}=await handle({c,url:new URL('/api/implementation/impact',url),method:'POST',
     body:{projectId:ids.projectId,taskId:task.id,targets:[{file:'note.txt'}]}});
   const row={...ids,ai:'Claude',analysisId,targetVersion:'v1'};
-  const tools={...trace,readProjects,updateProjects,checkChanges,listAiResults:()=>[row],
+  const tools={...trace,readProjects,updateProjects,checkChanges,assertStoredPolicySafe:()=>{},
+    safeStoredInstructionForDisplay:structuredClone,listAiResults:()=>[row],
     getAiResult:()=>({...row,targetPaths:['note.txt'],text:JSON.stringify({patch:diff,
       blocks:[{reason:'先頭 <img src=x>'},{reason:'末尾'}]})}),assertAiResultCurrent:()=>{},assertAiInstructionCurrent:()=>{}};
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true});

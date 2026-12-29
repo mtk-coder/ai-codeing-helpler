@@ -51,6 +51,8 @@ function fixture(t) {
     upsertRecord: (p, r) => p.records.push(r),
     linkRecords: (p, l) => p.links.push(l),
     checkChanges: () => {},
+    assertStoredPolicySafe: () => {},
+    safeStoredInstructionForDisplay: structuredClone,
   };
   const call = (path, data = {}) =>
     handle(
@@ -457,3 +459,103 @@ test(
     assert.equal(git(repo, 'show', ':note.txt'), to);
   },
 );
+
+test('保存済み指示の検査不能時に生データや検査例外を返さない', async (t) => {
+  const { project, tools, call, save, propose } = await aiFixture(t);
+  const before = structuredClone(project);
+  const marker = 'synthetic-hidden-value';
+  for (const checker of [
+    undefined,
+    () => {
+      throw new Error(marker);
+    },
+  ]) {
+    tools.assertStoredPolicySafe = checker;
+    const view = await call();
+    assert.deepEqual(view.instructions, []);
+    assert.deepEqual(view.aiResults, []);
+    for (const action of [() => save(), () => call('propose', propose)])
+      await assert.rejects(
+        action(),
+        (e) => e.message.includes('規約パス') && !e.message.includes(marker),
+      );
+    assert.deepEqual(project, before);
+  }
+  tools.assertStoredPolicySafe = () => {};
+  tools.safeStoredInstructionForDisplay = () => null;
+  await assert.rejects(save(), /規約パス/);
+  assert.deepEqual(project, before);
+});
+
+test('旧指示と CHANGE の複製は独立して検査し、表示・再保存・適用で漏らさない', async (t) => {
+  const { project, task, repo, file, propose, approval } = fixture(t);
+  const c = context(repo);
+  task.specIds = [];
+  const secret = 'sk-' + 'synthetic-key-12345678';
+  const instruction = project.aiRules.instructions[0];
+  instruction.policy = {
+    allowedPaths: ['note.txt'],
+    deniedPaths: ['secrets/', 'credentials.json'],
+    maxFiles: 1,
+    maxLines: 3,
+  };
+  updateProjects(c, (db) => {
+    db.activeProjectId = project.id;
+    db.projects.push(project);
+  });
+  const { url, request } = await launch(t, repo);
+  const api = async (action, data, status = 200) => {
+    const res = await request(
+      '/api/implementation' + (action ? '/' + action : ''),
+      action
+        ? {
+            method: 'POST',
+            headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ projectId: project.id, taskId: task.id, ...data }),
+          }
+        : {},
+    );
+    const raw = await res.text();
+    assert.ok(!raw.includes(secret));
+    assert.equal(res.status, status);
+    return JSON.parse(raw);
+  };
+  await api('impact', { targets: [{ file: 'note.txt' }] });
+  const change = await api('propose', propose);
+  const state = () => [readFileSync(join(c.dir, 'projects.json')), snapshot(c), readFileSync(file)];
+  const clean = readProjects(c).projects[0];
+  for (const field of ['allowedPaths', 'deniedPaths']) {
+    for (const copy of [true, false]) {
+      updateProjects(c, (db) => {
+        const p = (db.projects[0] = structuredClone(clean));
+        const r = p.records.find((r) => r.id === change.id);
+        const old = copy ? r.instruction : p.aiRules.instructions[0];
+        old.policy[field].push(secret);
+        old.instruction += ' ' + secret;
+      });
+      const before = state();
+      const view = await api();
+      assert.equal(view.instructions.length, copy ? 1 : 0);
+      assert.equal(view.changes.length, copy ? 0 : 1);
+      if (!copy) {
+        await api('propose', propose, 409);
+        await api(
+          'propose',
+          {
+            instructionId: instruction.id,
+            resultId: 'RESULT-1',
+            checklistId: propose.checklistId,
+            itemId: 'ITEM-1',
+          },
+          409,
+        );
+      }
+      await api('apply', approval(change), 409);
+      assert.deepEqual(state(), before);
+    }
+  }
+  updateProjects(c, (db) => {
+    db.projects[0] = clean;
+  });
+  assert.equal((await api('apply', approval(change))).approvals.length, 1);
+});
