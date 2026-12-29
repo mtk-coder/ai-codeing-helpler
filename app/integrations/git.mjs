@@ -29,14 +29,22 @@ export function gitHead(repo,args,limit) {
   // stream:true により、上限で途中まで切れた文字は出力に含めない。
   return {text:new TextDecoder().decode(bytes.subarray(0,limit),{stream:truncated}),truncated};
 }
+// パス末尾の空白も名前の一部。Git が付けた行末だけを除く。
+function gitPath(dir, flag) {
+  return git(dir, ['rev-parse', flag]).replace(process.platform === 'win32' ? /\r?\n$/ : /\n$/, '');
+}
+
+export function gitRoot(dir) {
+  return realpathSync(gitPath(dir, '--show-toplevel'));
+}
+
 // サブフォルダを指定しても、リポジトリのルートと Git 管理情報の場所を取得する。
 // 以下の関数で使う c は、この関数が返すパスの組み合わせ。
 export function context(dir) {
-  let top;
-  try {top=git(dir,['rev-parse','--show-toplevel']).trimEnd();}
+  let root;
+  try {root=gitRoot(dir);}
   catch(e) {throw new Error('Git リポジトリを開けません: '+dir+'\n'+e.message,{cause:e});}
-  const root = realpathSync(top);
-  const gd = git(root,['rev-parse','--absolute-git-dir']).trimEnd();
+  const gd = gitPath(root, '--absolute-git-dir');
   return {root, dir:join(gd,'coding-change-review'),file:join(gd,'coding-change-review','state.json')};
 }
 

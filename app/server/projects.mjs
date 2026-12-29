@@ -1,9 +1,48 @@
+import { pickFolder } from '../integrations/folder-picker.mjs';
+import { gitRoot } from '../integrations/git.mjs';
 import { readProjects, updateProjects } from '../storage/projects.mjs';
 import { related } from '../core/trace.mjs';
 import { safeStoredInstructionForDisplay } from '../core/ai-results.mjs';
-import { change, overview, projectById } from '../services/projects/registry.mjs';
+import { change, overview, projectById, projectDirectory } from '../services/projects/registry.mjs';
 
-export function handle({ c, method, url, body }) {
+let picking = false;
+
+async function choose(c, body, pick) {
+  if (typeof body?.expectedProjectId !== 'string' || Object.keys(body).length !== 1)
+    throw new Error('作業対象を指定してください。');
+  const check = () => {
+    if ((readProjects(c).activeProjectId ?? '') !== body.expectedProjectId)
+      throw new Error('作業対象が変わりました。再読み込みしてください。');
+  };
+  check();
+  if (picking) throw new Error('別のフォルダ選択が進行中です。');
+  picking = true;
+  try {
+    let directory;
+    try {
+      const path = await pick();
+      if (path !== null) directory = projectDirectory(path);
+    } catch (cause) {
+      throw new Error('フォルダを選択できません。絶対パスを手入力してください。', { cause });
+    }
+    check();
+    if (directory === undefined) return { cancelled: true };
+    let root = null;
+    try {
+      root = gitRoot(directory);
+    } catch {
+      // Git で確認できない既存フォルダも手入力と同様に登録できる。
+    }
+    check();
+    return { directory, gitRoot: root };
+  } finally {
+    picking = false;
+  }
+}
+
+export function handle({ c, method, url, body }, pick = pickFolder) {
+  if (method === 'POST' && url.pathname === '/api/projects/pick-folder')
+    return choose(c, body, pick);
   if (url.pathname === '/api/projects') {
     if (method === 'GET') return overview(readProjects(c));
     if (method === 'POST') {

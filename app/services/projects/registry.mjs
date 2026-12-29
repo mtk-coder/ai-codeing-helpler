@@ -39,6 +39,21 @@ function field(value) {
   return value.trim();
 }
 
+// テキスト欄で消える改行や、Windows が別名に解決する末尾の半角空白・ピリオドは拒否する。
+export function projectDirectory(path) {
+  if (
+    typeof path !== 'string' ||
+    !path.isWellFormed() ||
+    /[\r\n\0]/.test(path) ||
+    !isAbsolute(path) ||
+    (process.platform === 'win32' &&
+      path.split(/[\\/]/).some((part) => part !== '.' && part !== '..' && /[ .]$/.test(part))) ||
+    !statSync(path, { throwIfNoEntry: false })?.isDirectory()
+  )
+    throw new Error('既存ディレクトリの絶対パスを確認してください。');
+  return realpathSync(path);
+}
+
 export function change(db, input) {
   const { action, id } = input;
   if (action === 'create' || action === 'update') {
@@ -54,10 +69,8 @@ export function change(db, input) {
           }
         : projectById(db, id);
     const name = field(input.name === undefined ? p.name : input.name);
-    const path = field(input.directory === undefined ? p.directory : input.directory);
-    if (!name || !isAbsolute(path) || !statSync(path, { throwIfNoEntry: false })?.isDirectory())
-      throw new Error('名前と既存ディレクトリの絶対パスを入力してください。');
-    const directory = realpathSync(path);
+    if (!name) throw new Error('名前を入力してください。');
+    const directory = projectDirectory(input.directory === undefined ? p.directory : input.directory);
     if (db.projects.some((other) => other !== p && !relative(other.directory, directory)))
       throw new Error('登録済みのディレクトリです。');
     const defaults = input.defaults === undefined ? p.defaults : input.defaults;

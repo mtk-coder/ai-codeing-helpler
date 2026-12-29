@@ -34,7 +34,12 @@
             <p id="identity"></p>
             <form id="editor">
               <label>プロジェクト名<input name="name" required /></label>
-              <label>ディレクトリの絶対パス<input name="directory" required /></label>
+              <div class="directory">
+                <label>ディレクトリの絶対パス<input name="directory" required /></label>
+                <button type="button" id="pick">フォルダを選択</button>
+              </div>
+              <p id="folder" role="status"></p>
+              <p id="picker-status" role="status"></p>
               <div class="pair">
                 <label>言語<input name="language" /></label
                 ><label>フレームワーク<input name="framework" /></label>
