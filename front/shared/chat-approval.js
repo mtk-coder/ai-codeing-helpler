@@ -255,7 +255,9 @@ export function mountChatApproval(
           if (active()) load();
         } catch {
           if (active())
-            load('処理結果を確認できません。履歴と Git 状態、指示・対象版を確認してください。');
+            load(
+              '処理結果を確認できません。履歴と Git 状態を確認し、案件・候補・資料と指示の版を再照合してください。',
+            );
         }
       }
       if (change) {
@@ -353,6 +355,7 @@ export function mountChatApproval(
         gitRoot &&
         !task.blockedBy.length &&
         !change.blockedReason &&
+        (!resultId.startsWith('RESULT-CHAT-') || change.chatCandidate) &&
         (!change.chatCandidate || change.blocks.every((b) => b.chat)) &&
         JSON.stringify(lists.find((c) => c.id === change.checklistId)) ===
           JSON.stringify(change.checklist);

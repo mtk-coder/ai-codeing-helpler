@@ -101,7 +101,7 @@ export async function chatFixture(t, consistency) {
     projectId,
     taskId,
     instructionId: instruction.id,
-    resultId: 'RESULT-1',
+    resultId: 'RESULT-CHAT-1',
     analysisId: impact.id,
   };
   const blocks = [{ reason: '先頭の追加' }, { reason: '末尾の置換' }];

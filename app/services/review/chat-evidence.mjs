@@ -138,10 +138,11 @@ function replay(change, patch, blocks) {
     const rest = blocks.filter((b) => !ids.includes(b.id));
     requireMatch(
       pending &&
-        isDeepStrictEqual(
-          approval.pendingBlockIds,
-          rest.map((b) => b.id),
-        ),
+        (!change.chatCandidate ||
+          isDeepStrictEqual(
+            approval.pendingBlockIds,
+            rest.map((b) => b.id),
+          )),
     );
     blocks = describe(pending, reasons).map((b, i) => ({ ...rest[i], ...b }));
     patch = pending;
@@ -153,7 +154,35 @@ function replay(change, patch, blocks) {
   );
 }
 
-// マーカーは要求本文から受け取らない。旧形式は従来の検証をそのまま通す。
+// 旧形式には生成時の根拠がないため、取込時の関連仕様と選択先を固定する。
+// 取込時の記録がない提案を現在の資料で遡及承認しない。
+function verifyLegacy(db, project, change, result, importing) {
+  const task = project.tasks.find((row) => row.id === change.taskId);
+  const specs = (task.specIds ?? []).map((id) => {
+    const rows = (project.documents ?? []).filter((row) => row.id === id);
+    return [id, rows];
+  });
+  const version = digest(
+    JSON.stringify([
+      project.id,
+      db.selectionRevision,
+      specs,
+      change.checklistId,
+      change.blocks[0].itemId,
+      change.responseDigest,
+    ]),
+  );
+  if (importing) change.sourceVersion = version;
+  requireMatch(change.sourceVersion === version && change.responseDigest === digest(result.text));
+  const parsed = parseResponse(result.text);
+  const blocks = describe(
+    parsed.patch,
+    parsed.blocks.map((b) => b.reason),
+  ).map((b) => ({ ...b, itemId: change.blocks[0].itemId }));
+  replay(change, parsed.patch, blocks);
+}
+
+// マーカーは要求本文から受け取らない。
 export function checkChatEvidence(db, project, change, tools, importing = false) {
   try {
     verify(db, project, change, tools, importing);
@@ -167,18 +196,19 @@ export function checkChatEvidence(db, project, change, tools, importing = false)
 function verify(db, project, change, tools, importing) {
   const { resultId } = change;
   const saved = project.aiResults?.find((row) => row.resultId === resultId);
+  const result = tools.getAiResult(project, resultId);
   if (
+    !resultId?.startsWith('RESULT-CHAT-') &&
     !saved?.evidenceRequired &&
     !change.chatCandidate &&
     !change.blocks.some((b) => b.chat) &&
-    !(importing && tools.getAiResult(project, resultId)?.evidenceRequired)
+    !result?.evidenceRequired
   )
-    return;
+    return verifyLegacy(db, project, change, result, importing);
   requireMatch(
     typeof tools.assertChatCandidateCurrent === 'function' &&
       typeof tools.validateChatEvidence === 'function',
   );
-  const result = tools.getAiResult(project, resultId);
   requireMatch(
     saved?.evidenceRequired === true &&
       result?.evidenceRequired === true &&
@@ -209,6 +239,10 @@ function verify(db, project, change, tools, importing) {
       !snapshot.issues.length,
   );
   const parsed = parseResponse(result.text);
+  const items = project.checklists
+    .find((row) => row.id === change.checklistId)
+    ?.items.filter((item) => item.id === change.blocks[0].itemId);
+  requireMatch(items?.length === 1 && !items[0].deleted && !items[0].deletedAt);
   const original = bind(candidate, parsed, change.checklistId, change.blocks[0].itemId);
   const evidenceIds = [...new Set(blocks.flatMap((b) => b.evidenceIds))];
   const validation = tools.validateChatEvidence(db, { snapshot, evidenceIds });

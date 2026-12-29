@@ -38,6 +38,47 @@ test('A→B→A の切替開始時に送信中の承認と選択を破棄し、�
 });
 
 const ids = { projectId: 'p', taskId: 't', instructionId: 'i', resultId: 'r', analysisId: 'a' };
+test('候補の関数・前後行・根拠と分岐をブロック別に安全に描画する', async () => {
+  const f = fixture();
+  const graph = {
+    nodes: [
+      { id: 's', label: '判定', changed: false },
+      { id: 'a', label: '<img>', changed: true },
+    ],
+    edges: [
+      { from: 's', to: 'a', label: '一致' },
+      { from: 's', to: 's', label: '不一致' },
+    ],
+  };
+  f.change.chatCandidate = { comparisonId: 'comparison', candidateId: 'C1' };
+  for (const b of f.change.blocks)
+    b.chat = {
+      functionName: 'format',
+      beforeFlow: graph,
+      afterFlow: graph,
+      impact: '表示',
+      tests: ['境界確認'],
+      references: ['spec', 'viewpoint', 'rule'].map((kind) => ({
+        kind,
+        sourceId: kind,
+        location: '節',
+        excerpt: '本文',
+      })),
+    };
+  f.mount();
+  await f.wait(f.button);
+  const details = f.container.querySelector('fieldset details');
+  details.querySelector('summary').click();
+  assert.ok(details.open);
+  assert.match(
+    details.textContent,
+    /format.*旧 1〜1 行.*新 1〜1 行.*仕様.*観点.*規約.*影響.*境界確認/,
+  );
+  assert.equal(details.querySelectorAll('table').length, 2);
+  assert.match(details.textContent, /分岐 一致.*分岐 不一致/);
+  assert.equal(details.querySelector('mark').textContent, '変更 <img>');
+  assert.equal(details.querySelector('img'), null);
+});
 const patch =
   'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+<img>\n@@ -22 +22 @@\n-z\n+Z\n';
 function fixture() {

@@ -3,6 +3,26 @@ import assert from 'node:assert/strict';
 import { chatFixture } from '../../../helpers/chat-evidence.mjs';
 import { digest } from '../../../../app/core/patch.mjs';
 
+test('RESULT-CHAT- はマーカー欠落・候補機能未導入でも旧結果に戻さない', async (t) => {
+  const { project, propose, approve, tools, state } = await chatFixture(t);
+  const result = project.aiResults[0];
+  delete result.evidenceRequired;
+  await assert.rejects(propose(), /候補/);
+  result.evidenceRequired = true;
+  const verify = tools.assertChatCandidateCurrent;
+  delete tools.assertChatCandidateCurrent;
+  await assert.rejects(propose(), /候補/);
+  tools.assertChatCandidateCurrent = verify;
+  const change = await propose();
+  const before = state();
+  delete result.evidenceRequired;
+  await assert.rejects(approve(change), /候補/);
+  result.evidenceRequired = true;
+  delete tools.assertChatCandidateCurrent;
+  await assert.rejects(approve(change), /候補/);
+  assert.deepEqual(state(), before);
+});
+
 test('直接取込でも不明な根拠、別項目、曖昧な対応、矛盾を拒否する', async (t) => {
   const { candidate, propose, project, state, tools } = await chatFixture(t);
   const before = state();
