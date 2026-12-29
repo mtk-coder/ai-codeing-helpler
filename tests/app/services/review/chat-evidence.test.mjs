@@ -94,7 +94,7 @@ test('正常な連続承認で行番号とIDを再計算し、資料改訂・候
   const final = await approve(partial);
   assert.equal(final.approvals.length, 2);
   assert.deepEqual(state().slice(0, 3), [head, to, to]);
-  for (const response of [change, partial, final, await api('/api/implementation')])
+  for (const response of [change, partial, final, (await api('/api/implementation')).changes])
     assert.doesNotMatch(JSON.stringify(response), /selectionRevision/);
 });
 
@@ -114,10 +114,13 @@ test('A→B→A は旧取込・残承認を拒否し、選び直した新候補�
   const partial = await approve(await propose());
   const before = state();
   switchBack();
-  await assert.rejects(approve(partial, { selectionRevision: 2, evidenceRequired: false }), /候補/);
+  await assert.rejects(
+    approve(partial, { selectionRevision: 2, evidenceRequired: false }),
+    /候補|作業対象/,
+  );
   const view = await api('/api/implementation');
   assert.equal(view.changes[0].approvals.length, 1);
   assert.ok(view.changes[0].blockedReason);
-  assert.doesNotMatch(JSON.stringify(view), /selectionRevision/);
+  assert.doesNotMatch(JSON.stringify(view.changes), /selectionRevision/);
   assert.deepEqual(state(), before);
 });

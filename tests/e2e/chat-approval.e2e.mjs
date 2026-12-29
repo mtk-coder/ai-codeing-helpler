@@ -108,6 +108,13 @@ test('チャット部品から保存結果を取り込み先頭だけをステ�
       });
     if (mockGit && ['/api/state', '/api/projects'].includes(pathname))
       return route.fulfill({ json: { activeProjectId: projectId, gitRoot: c.root } });
+    if (mockGit && pathname === '/api/implementation') {
+      const response = await route.fetch();
+      return route.fulfill({
+        response,
+        json: { ...(await response.json()), gitRoot: c.root, selectionRevision: 0 },
+      });
+    }
     return route.continue();
   });
   const open = async () => {

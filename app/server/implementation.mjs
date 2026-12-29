@@ -421,7 +421,9 @@ export async function handle({ c, method, url, body }, injected) {
           try {
             checkChatEvidence(db, project, r, tools);
           } catch {
-            return [{ ...r, instruction, blockedReason: '候補・根拠を再確認してください。' }];
+            const blockedReason =
+              '候補・根拠または取込時の版を確認できません。再分析し、新しい結果で提案してください。';
+            return [{ ...r, instruction, blockedReason }];
           }
         }
         return instruction ? [{ ...r, instruction }] : [];
@@ -434,9 +436,9 @@ export async function handle({ c, method, url, body }, injected) {
   const tools = injected ?? (await dependencies());
   const result = tools.updateProjects(c, (db) => {
     const project = db.projects.find((p) => p.id === body.projectId && p.id === db.activeProjectId);
+    tools.db = db;
     const task = project?.tasks?.find((r) => r.id === body.taskId && r.id.startsWith('TASK-'));
     if (!task) throw new Error('対象プロジェクトとタスクを確認してください。');
-    tools.db = db;
     const plan = project.plans?.find((p) => p.id === task.planId);
     if (
       task.stepId !== null &&

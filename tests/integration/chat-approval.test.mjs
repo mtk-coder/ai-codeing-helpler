@@ -99,6 +99,14 @@ async function fixture(t, chat) {
     });
   }
   const { url, request } = await launch(t, project.directory);
+  const display = async () => {
+    const response = await request('/api/implementation');
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.doesNotMatch(JSON.stringify(data.changes), /selectionRevision|snapshot/);
+    return data;
+  };
+  const initialView = await display();
   const post = async (path, body, status) => {
     const response = await request('/api/' + path, {
       method: 'POST',
@@ -123,13 +131,27 @@ async function fixture(t, chat) {
       },
       status,
     );
-  const apply = (change, status = 200) =>
+  const manual = () =>
+    post(
+      'implementation/propose',
+      {
+        projectId,
+        taskId,
+        instructionId,
+        checklistId: 'CL-1',
+        patch: JSON.parse(result.text).patch,
+        annotations: JSON.parse(result.text).blocks.map((b) => ({ ...b, itemId: 'IT-2' })),
+      },
+      200,
+    );
+  const apply = (change, status = 200, view = initialView) =>
     post(
       'implementation/apply',
       {
         projectId,
         taskId,
-        gitRoot: c.root,
+        gitRoot: view.gitRoot ?? c.root,
+        selectionRevision: view.selectionRevision,
         changeId: change.id,
         digest: change.digest,
         approved: true,
@@ -142,7 +164,19 @@ async function fixture(t, chat) {
       await post('projects', { action: 'switch', id }, 200);
   };
   const snapshot = () => [...state().slice(0, 3), read().records];
-  return { read, edit, propose, apply, switchBack, snapshot, from, to };
+  return {
+    read,
+    edit,
+    propose,
+    manual,
+    apply,
+    display,
+    initialView,
+    switchBack,
+    snapshot,
+    from,
+    to,
+  };
 }
 
 const integrated =
@@ -157,7 +191,8 @@ for (const chat of [false, true]) {
       skip: chat && !integrated ? '候補・根拠 API の結合時に実行' : false,
     },
     async (t) => {
-      const { edit, read, propose, apply, snapshot, from, to } = await fixture(t, chat);
+      const { edit, read, propose, apply, display, initialView, snapshot, from, to } =
+        await fixture(t, chat);
       const [head] = snapshot();
       // 送信するのは選択 ID のみ。段階や候補の省略で旧形式に戻さない。
       const initial = read();
@@ -184,6 +219,15 @@ for (const chat of [false, true]) {
         edit((_, db) => (db.projects[0] = structuredClone(initial)));
       }
       const change = await propose();
+      if (Number.isSafeInteger(initialView.selectionRevision)) {
+        const unchanged = snapshot();
+        await apply(change, 409, { gitRoot: initialView.gitRoot });
+        await apply(change, 409, {
+          ...initialView,
+          selectionRevision: initialView.selectionRevision + 1,
+        });
+        assert.deepEqual(snapshot(), unchanged);
+      }
       const partial = await apply(change);
       assert.notEqual(partial.digest, change.digest);
       assert.notEqual(partial.blocks[0].id, change.blocks[1].id);
@@ -193,6 +237,7 @@ for (const chat of [false, true]) {
       if (!chat) {
         edit((p) => delete p.records.find((row) => row.id === partial.id).sourceVersion);
         const unversioned = snapshot();
+        assert.match((await display()).changes[0].blockedReason, /再分析.*新しい結果/);
         await apply(partial, 409);
         assert.deepEqual(snapshot(), unversioned);
         edit((_, db) => (db.projects[0] = structuredClone(original)));
@@ -230,13 +275,53 @@ test(
   },
   async (t) => {
     for (const imported of [false, true]) {
-      const { propose, apply, snapshot, switchBack } = await fixture(t, true);
+      const { propose, apply, display, snapshot, switchBack } = await fixture(t, true);
       const pending = imported ? await apply(await propose()) : null;
       const before = snapshot();
       await switchBack();
-      if (imported) await apply(pending, 409);
-      else await propose(409);
+      if (imported) {
+        await apply(pending, 409);
+        const current = await display();
+        assert.match(current.changes[0].blockedReason, /再分析.*新しい結果/);
+        await apply(pending, 409, current);
+      } else await propose(409);
       assert.deepEqual(snapshot(), before);
     }
   },
 );
+
+test('表示時の選択世代を初回と残承認で要求し、往復後は手動案だけ再表示で承認できる', async (t) => {
+  for (const isManual of [true, false]) {
+    const { initialView, manual, propose, apply, display, switchBack, snapshot, from, to } =
+      await fixture(t, false);
+    if (!Number.isSafeInteger(initialView.selectionRevision)) {
+      t.skip('選択世代を返す実装 API との結合時に実行');
+      return;
+    }
+    const change = await (isManual ? manual() : propose());
+    const [head] = snapshot();
+    await apply(change, 409, { gitRoot: initialView.gitRoot });
+    let visible = initialView;
+    if (isManual) {
+      await switchBack();
+      await apply(change, 409, initialView);
+      visible = await display();
+      assert.deepEqual(snapshot().slice(0, 3), [head, from, from]);
+    }
+    const left = await apply(change, 200, visible);
+    const held = snapshot();
+    await switchBack();
+    await apply(left, 409, visible);
+    await apply(left, 409, { gitRoot: visible.gitRoot });
+    const fresh = await display();
+    assert.deepEqual(snapshot(), held);
+    if (isManual) {
+      await apply(left, 200, fresh);
+      assert.deepEqual(snapshot().slice(0, 3), [head, to, to]);
+    } else {
+      assert.match(fresh.changes[0].blockedReason, /再分析.*新しい結果/);
+      await apply(left, 409, fresh);
+      assert.deepEqual(snapshot(), held);
+    }
+  }
+});

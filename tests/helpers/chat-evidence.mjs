@@ -158,6 +158,7 @@ export async function chatFixture(t, consistency) {
       changeId: change.id,
       approved: true,
       gitRoot: root,
+      selectionRevision: db.selectionRevision,
       digest: change.digest,
       blockIds: [change.blocks[0].id],
       ...extra,

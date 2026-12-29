@@ -106,6 +106,8 @@ function fixture() {
   };
   const model = {
     projectId: 'p',
+    gitRoot: '/repo',
+    selectionRevision: 0,
     tasks: [{ id: 't', stepId: null, blockedBy: [] }],
     impacts: { t: impact },
     aiResults: [ids],
@@ -201,6 +203,7 @@ test('同一結果を取り込み、選択だけでは送らず、二重承認�
         projectId: 'p',
         taskId: 't',
         gitRoot: '/repo',
+        selectionRevision: 0,
         changeId: 'change',
         digest: digest(patch),
         approved: true,
@@ -219,6 +222,9 @@ test('同一結果を取り込み、選択だけでは送らず、二重承認�
 test('照合基盤の欠落や理由・ブロック対応の欠落は承認不可', async () => {
   for (const mutate of [
     (f) => delete f.state.gitRoot,
+    (f) => delete f.model.gitRoot,
+    (f) => delete f.model.selectionRevision,
+    (f) => (f.model.selectionRevision = -1),
     (f) => delete f.projects.gitRoot,
     (f) => (f.change.blocks[0].reason = ' '),
     (f) => f.change.blocks.reverse(),
@@ -238,6 +244,7 @@ test('表示後に案件・対象・版・提案が変わったら送信しな�
   for (const mutate of [
     (f) => (f.projects.activeProjectId = 'other'),
     (f) => (f.state.gitRoot = '/other'),
+    (f) => (f.model.selectionRevision = 2),
     (f) => (f.change.digest = 'new'),
     (f) => (f.change.status = 'superseded'),
     (f) => (f.model.impacts.t.id = 'new'),

@@ -187,9 +187,12 @@ export function mountChatApproval(
             present(change.id))),
     );
     const impact = data.impacts[taskId];
-    const root = state.gitRoot;
+    const { gitRoot: root, selectionRevision } = data;
     const gitRoot =
       state.activeProjectId === projectId &&
+      Number.isSafeInteger(selectionRevision) &&
+      selectionRevision >= 0 &&
+      state.gitRoot === root &&
       present(root) &&
       projects.gitRoot === root &&
       impact?.root === root &&
@@ -199,7 +202,7 @@ export function mountChatApproval(
     const lists = data.checklists.filter(
       (c) => c.purpose === 'implementation' && !c.deleted && !c.deletedAt && c.items.length,
     );
-    return { task, results, impact, proposals, change, gitRoot, lists };
+    return { task, results, impact, proposals, change, gitRoot, selectionRevision, lists };
   }
   function retry(message) {
     const button = el('button', '最新の状態を再取得');
@@ -414,6 +417,7 @@ export function mountChatApproval(
             approved: true,
             blockIds: [...selected],
             gitRoot,
+            selectionRevision: model.selectionRevision,
           });
       };
       panel.append(count, button);
