@@ -256,6 +256,33 @@ test('適用は検証後に照合用の本文を第4引数として渡す', asyn
   assert.equal(args, undefined);
   assert.equal((await send(body)).status, 200);
   assert.deepEqual(args, [c, body.id, body.hash, body]);
+  const displayed = { ...body, activeProjectId: 'p', gitRoot: 'C:/sample', selectionRevision: 13 };
+  args = undefined;
+  for (const invalid of [
+    undefined,
+    null,
+    NaN,
+    -1,
+    1.2,
+    '13',
+    true,
+    [],
+    {},
+    Number.MAX_SAFE_INTEGER + 1,
+  ]) {
+    assert.equal((await send({ ...displayed, selectionRevision: invalid })).status, 409);
+  }
+  for (const invalid of [
+    { gitRoot: '' },
+    { activeProjectId: undefined },
+    { activeProjectId: ' ' },
+    { gitRoot: null },
+  ]) {
+    assert.equal((await send({ ...displayed, ...invalid })).status, 409);
+  }
+  assert.equal(args, undefined);
+  assert.equal((await send(displayed)).status, 200);
+  assert.deepEqual(args, [c, body.id, body.hash, displayed]);
 });
 
 test('実装チャットの画面一覧にはHTML・JS・CSSが必要で承認部品は任意', () => {

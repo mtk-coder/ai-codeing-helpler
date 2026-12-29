@@ -125,8 +125,15 @@ export function server(c,port,routes=handlers,applyChange=apply) {
         const allowed=jsonLimit(c,path,body,n);
         if(n>allowed)return tooLarge(allowed);
         if(applying){
-          const {id,hash,approved}=body;
+          const {id,hash,approved}=body??{};
           if(approved!==true||typeof id!=='string'||typeof hash!=='string')return json(400,{error:'明示的な承認が必要です。'});
+          // 表示時の選択情報は一組で渡す。送信時点の値で補完しない。
+          const {activeProjectId,gitRoot,selectionRevision}=body;
+          if(['activeProjectId','gitRoot','selectionRevision'].some(key=>Object.hasOwn(body,key))&&(
+            !(activeProjectId===null||(typeof activeProjectId==='string'&&activeProjectId.trim()))||
+            typeof gitRoot!=='string'||!gitRoot.trim()||
+            !Number.isSafeInteger(selectionRevision)||selectionRevision<0
+          ))return json(409,{error:'作業対象を再確認してください。'});
           return json(200,{applied:applyChange(c,id,hash,body)});
         }
       }
