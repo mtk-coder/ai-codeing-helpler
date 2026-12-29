@@ -108,6 +108,52 @@ function renderTrace({ records, links = [] }) {
   );
 }
 
+let disposeSetup;
+let setupVersion = 0;
+let setupKey;
+async function configure(project) {
+  const key = JSON.stringify([project?.id, project?.defaults]);
+  if (key === setupKey) return;
+  setupKey = key;
+  const version = ++setupVersion;
+  disposeSetup?.();
+  $('setup').replaceChildren();
+  const hint = $('setup-hint');
+  if (!project) {
+    hint.textContent = '登録して切り替えると、仕様書・観点表・規約を設定できます。';
+    return;
+  }
+  hint.textContent = '資料を読み込み中…';
+  try {
+    const { mountSetup } = await import('./setup.js');
+    if (version !== setupVersion) return;
+    hint.textContent =
+      '既存の資料を選ぶか、新しい資料を作成してください。最後に「初期設定を保存」を押します。';
+    disposeSetup = mountSetup($('setup'), project, (operation) =>
+      run(async (current, expected, latest) => {
+        if (expected !== project.id || version !== setupVersion) return;
+        const fresh = latest.projects.find((p) => p.id === expected);
+        if (JSON.stringify(fresh.defaults) !== JSON.stringify(project.defaults))
+          throw new Error('初期設定が変更されました。内容を確認してください。');
+        if (Array.from(editor.elements).some((el) => el.name && el.value !== el.defaultValue))
+          throw new Error('先に登録情報の変更を保存してください。');
+        const check = async () => !!(await verify(current, expected)) && current === revision;
+        const saved = await operation(check);
+        if (saved && version === setupVersion) {
+          project = { ...project, defaults: saved };
+          setupKey = JSON.stringify([project.id, saved]);
+        }
+        changes?.postMessage('refresh');
+        resync();
+      }),
+    );
+  } catch {
+    if (version !== setupVersion) return;
+    hint.textContent =
+      '初期設定フォームを読み込めません。各画面で資料を作成し、詳細設定で指定できます。';
+  }
+}
+
 function clearFolder() {
   editorVersion++;
   $('folder').textContent = $('picker-status').textContent = '';
@@ -165,49 +211,6 @@ $('pick').onclick = (event) => {
     }
   });
 };
-
-let setup;
-let setupKey;
-async function configure(project) {
-  let key = JSON.stringify([project?.id, project?.defaults]);
-  if (key === setupKey) return;
-  setupKey = key;
-  setup?.();
-  $('setup').replaceChildren();
-  const hint = $('setup-hint');
-  if (!project) {
-    hint.textContent = '登録して切り替えると、仕様書・観点表・規約を設定できます。';
-    return;
-  }
-  hint.textContent = '資料を読み込み中…';
-  try {
-    const { mountSetup } = await import('./setup.js');
-    if (setupKey !== key) return;
-    hint.textContent =
-      '既存の資料を選ぶか、新しい資料を作成してください。最後に「初期設定を保存」を押します。';
-    setup = mountSetup($('setup'), project, (operation) =>
-      run(async (current, expected, latest) => {
-        if (expected !== project.id || setupKey !== key) return;
-        const fresh = latest.projects.find((p) => p.id === expected);
-        if (JSON.stringify(fresh.defaults) !== JSON.stringify(project.defaults))
-          throw new Error('初期設定が変更されました。内容を確認してください。');
-        if (Array.from(editor.elements).some((el) => el.name && el.value !== el.defaultValue))
-          throw new Error('先に登録情報の変更を保存してください。');
-        const check = async () => !!(await verify(current, expected)) && current === revision;
-        const saved = await operation(check);
-        if (saved && setupKey === key) {
-          project = { ...project, defaults: saved };
-          key = setupKey = JSON.stringify([project.id, saved]);
-        }
-        changes?.postMessage('refresh');
-        resync();
-      }),
-    );
-  } catch {
-    hint.textContent =
-      '初期設定フォームを読み込めません。各画面で資料を作成し、詳細設定で指定できます。';
-  }
-}
 
 function edit(project) {
   clearFolder();
