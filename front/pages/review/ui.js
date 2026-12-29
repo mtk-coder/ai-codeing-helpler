@@ -123,6 +123,7 @@ for(const kind of ['staged','unstaged']){
   });
 }
 $('projects').href='/projects'+location.hash;
+const requestedTasks=new URLSearchParams(location.search).getAll('taskId');
 let project;
 let lastSelection;
 let draft;
@@ -366,6 +367,13 @@ function clearInputs(){
 function showTask(restore=false){
   if(!project)return;
   const id=taskId();
+  $('task-work').hidden=!id;
+  $('task-note').textContent=id?'':'指定タスクが無効か、現在のプロジェクトにありません。プロジェクトを確認してタスクを選び直してください。';
+  if(!restore)clearInputs();
+  if(!id){
+    $('ai-review').replaceChildren();
+    return;
+  }
   options('instruction',project.instructions.filter(i=>i.taskId===id),i=>i.ai+' '+i.id);
   showInstruction();
   if(restore===true){
@@ -376,7 +384,7 @@ function showTask(restore=false){
     $('item').value=draft.item;
     showInstruction();
     draft=null;
-  }else clearInputs();
+  }
   proposalRequirements();
   $('impact').textContent=impactText(project.impacts[id]);
   showChange(project.changes.findLast(r=>r.taskId===id));
@@ -416,8 +424,9 @@ async function loadProject(){
   }
   $('project-name').textContent=project.name+' · '+project.projectId;
   options('task',project.tasks,t=>t.title+' / '+t.id+' / '+(t.stepId??'手動タスク'));
-  if(lastSelection?.projectId===project.projectId&&project.tasks.some(t=>t.id===lastSelection?.taskId))
-    $('task').value=lastSelection.taskId;
+  const selected=lastSelection?.projectId===project.projectId?lastSelection.taskId:
+    requestedTasks.length===1?requestedTasks[0]:requestedTasks.length?'':null;
+  if(selected!==null)$('task').value=project.tasks.some(t=>t.id===selected)?selected:'';
   if(draft)$('task').value=draft.taskId;
   options('checklist',project.checklists,c=>c.title);
   showChecklist();

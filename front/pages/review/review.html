@@ -32,6 +32,8 @@
 <h3 id="project-name"></h3>
 <div id="impl-work" hidden>
 <label>タスクと工程<select id="task"></select></label>
+<p id="task-note" role="status"></p>
+<div id="task-work" hidden>
 <div class="actions"><button data-target="proposal-title">変更案の登録へ</button><button data-target="blocks-title">部分承認へ</button></div>
 <h3>1. 影響範囲を確認</h3>
 <label>対象ファイルと関数名（1行に1ファイル、タブ区切り、新規は先頭に「+ 」）<textarea rows="3" id="targets" placeholder="src/save.js&#9;save,validate"></textarea></label>
@@ -54,6 +56,7 @@
 <h3 id="blocks-title" tabindex="-1">3. ブロックを確認して部分承認</h3>
 <p>削除行（−）と追加行（＋）を確認してください。選択しなかったブロックは承認待ちに残ります。</p>
 <div id="ai-review"></div>
+</div>
 </div>
 <button data-target="summary-label">起動時のリポジトリの Git 状態へ</button>
 </section>

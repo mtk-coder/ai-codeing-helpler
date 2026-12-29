@@ -420,3 +420,30 @@ test('proposed diff treats file headers and code lines differently', async t=>{
   const types=[...dom.window.document.querySelectorAll('#proposal .diff span')].map(node=>node.className);
   assert.deepEqual(types,['','meta','meta','meta','remove','add','remove','add']);
 });
+
+for(const query of ['taskId=%74ask','taskId=other-project','taskId=','taskId=task&taskId=other'])
+test('タスクのリンクは現在の案件にある単一のIDだけを選び、送信しない '+query,async t=>{
+  const {root,data,get}=implementationPage(t);
+  document.defaultView.history.replaceState(null,'','/?'+query+'#sample');
+  data.tasks.unshift({id:'other',blockedBy:[]});
+  const calls=[];
+  t.mock.method(globalThis,'fetch',async(path,options)=>{
+    calls.push([path,options.method]);
+    return Response.json(path==='/api/implementation'?data:
+      {activeProjectId:data.projectId,gitRoot:'/repo',plan:null,summary:{}});
+  });
+  await import(new URL('pages/review/ui.js?'+query,root));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(location.hash,'#sample');
+  assert.ok(calls.every(([path,method])=>!path.includes('sample')&&method!=='POST'));
+  const valid=query==='taskId=%74ask';
+  assert.equal(get('task').value,valid?'task':'');
+  assert.equal(get('task-work').hidden,!valid);
+  if(!valid){
+    assert.match(get('task-note').textContent,/選び直して/);
+    assert.equal(get('ai-review').childElementCount,0);
+    get('task').value='task';
+    get('task').onchange();
+    assert.equal(get('task-work').hidden,false);
+  }
+});
