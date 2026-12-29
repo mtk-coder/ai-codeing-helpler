@@ -508,6 +508,7 @@ async function loadProject(){
     if(Array.isArray(inspection.checklists))
       latest.checklists=latest.checklists.filter(table=>inspection.checklists.some(t=>t.id===table.id));
   }
+  if(!gitSelection)throw new Error(gitWarning);
   latest.gitRoot=await verifySelection(version,latest.projectId);
   checkSelection(version,latest.projectId);
   if(!latest.tasks.every(task=>Array.isArray(task.blockedBy)))throw new Error('先行タスクの状態を確認できません。');

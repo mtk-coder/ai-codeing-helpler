@@ -176,6 +176,22 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   await checks.first().waitFor();
   assert.match(await page.locator('#ai-review').innerText(),/確認[\s\S]*適用済み[\s\S]*範囲/);
   assert.doesNotMatch(await page.locator('#ai-review').innerText(),/新しい表/);
+  // 観点表 API が利用できなくても、実装側の候補に案件外や廃止表を復活させない。
+  updateProjects(context(repo),db=>{
+    const project=db.projects[0];
+    project.checklists[1].projectId='PROJECT-2';
+    project.checklists.push({...project.checklists[0],id:'CHECK-retired',title:'廃止表'});
+    project.retiredChecklistIds=['CHECK-retired'];
+  });
+  const saved=readProjects(context(repo));
+  await page.route('**/api/inspection?*',route=>route.fulfill({status:409,json:{error:'取得失敗'}}));
+  await page.locator('#load-project').click();
+  await page.locator('#checklist-note').filter({hasText:'紐付けを確認できません'}).waitFor();
+  assert.deepEqual(await page.locator('#checklist option').evaluateAll(options=>options.map(o=>o.value)),['','CHECKLIST-1']);
+  assert.equal(await page.locator('#checklist').inputValue(),'');
+  assert.match(await page.locator('#ai-review').innerText(),/確認[\s\S]*適用済み[\s\S]*範囲/);
+  assert.deepEqual(readProjects(context(repo)),saved);
+  assert.equal(git(repo,'show',':note.txt'),'first\n'+before);
   await jump('summary-label');
   await page.locator('#show-staged').press('Enter');
   await page.locator('#current-diff').filter({hasText:'+first'}).waitFor();
@@ -273,6 +289,7 @@ browserTest('案件・工程・タスクの実装観点を解決し、不明時�
       task('TASK-4',{...step,checklistIds:{implementation:'CHECKLIST-removed'}})],
     checklists:[1,2,3].map(n=>({id:'CHECKLIST-'+n,purpose:'implementation',title:'表'+n,items:[{id:'ITEM-'+n,text:'項目'+n}]}))
   };
+  project.records=project.tasks.map(({id,title})=>({id,title}));
   updateProjects(c,db=>{db.activeProjectId=project.id;db.projects.push(project);});
   const {url}=await launch(t,repo);
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true});
