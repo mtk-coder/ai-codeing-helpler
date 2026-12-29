@@ -1,10 +1,11 @@
 ﻿import { setupAiNavigation } from '../helpers/ai-navigation.mjs';
+import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { setup, launch } from '../helpers/review.mjs';
 import { context } from '../../app/integrations/git.mjs';
-import { updateProjects } from '../../app/storage/projects.mjs';
+import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 
 test('AI指示を狭幅で編集・確認・記録し、タスクやプロジェクト間で混在させない', async (t) => {
   const { repo, aux } = setup(t);
@@ -298,4 +299,157 @@ test('別タブのプロジェクト切替とコピー直前の通信失敗で�
   assert.ok(await $('copy').isDisabled());
   assert.equal(await $('preview').inputValue(), '');
   assert.equal(await page.evaluate(() => globalThis.navigator.clipboard.readText()), '変更前');
+});
+
+const shared = existsSync(new URL('../../front/shared/attachments.js', import.meta.url));
+
+test('案件既定から明示解除を保存し、案件継承へ戻す。添付の取込は下書きに限定', async (t) => {
+  const { repo } = setup(t);
+  const c = context(repo);
+  const { url } = await launch(t, repo);
+  const projectId = 'PROJECT-A',
+    taskId = 'TASK-a';
+  const task = { id: taskId, title: 'タスク', specIds: [] };
+  updateProjects(c, (db) => {
+    db.activeProjectId = projectId;
+    db.projects.push({
+      id: projectId,
+      name: '対象A',
+      directory: repo,
+      records: [task],
+      links: [],
+      tasks: [{ ...task, dependsOn: [] }],
+      defaults: { ruleIds: ['RULE-a'] },
+      aiRules: {
+        rules: [
+          { id: 'RULE-a', title: '規約A', text: '元の規約' },
+          { id: 'RULE-b', title: '規約B', text: '別の規約' },
+        ],
+        templates: [{ id: 'TEMPLATE-a', title: '雛形', text: '最小限' }],
+        instructions: [],
+      },
+    });
+  });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(7000);
+  const $ = (id) => page.locator('#' + id);
+  const posts = [];
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && !req.url().includes('/api/attachments?')) posts.push(req.url());
+  });
+  await page.goto(url.origin + '/ai-rules.html' + url.hash);
+  const first = page.locator('#rules input').first();
+  await first.uncheck();
+  await $('storeRules').click();
+  await $('reason')
+    .getByText(/タスクの初期値/)
+    .waitFor();
+  await page.reload();
+  await $('reason')
+    .getByText(/タスクの初期値/)
+    .waitFor();
+  assert.ok(!(await first.isChecked()));
+  await $('inheritRules').click();
+  await $('reason')
+    .getByText(/案件の初期値/)
+    .waitFor();
+  assert.ok(await first.isChecked());
+  posts.length = 0;
+  await $('item').selectOption('RULE-a');
+  const md = '# 範囲\n<img src=x onerror=alert(1)>';
+  await $('render').locator('summary').click();
+  const panel = $('attachments');
+  if (!shared) {
+    await panel.getByText(/共通添付を利用できません/).waitFor();
+    await $('text').fill(md);
+    assert.match(await $('markdown').textContent(), /<img/);
+    assert.equal(await $('markdown').locator('img').count(), 0);
+    assert.deepEqual(posts, []);
+    return;
+  }
+  const button = (name) => panel.getByRole('button', { name, exact: true });
+  async function upload(name, buffer) {
+    await panel
+      .locator('input')
+      .setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
+    await button('原本を添付').click();
+  }
+  await upload('invalid.md', Buffer.from([255]));
+  await panel.getByText(/Markdown/).waitFor();
+  await upload('test.md', Buffer.from(md));
+  await button('プレビュー').click();
+  await panel.locator('h2').waitFor();
+  assert.equal(await panel.locator('img').count(), 0);
+  const dialogs = [];
+  async function apply(accept) {
+    page.once('dialog', async (dialog) => {
+      dialogs.push(dialog.message());
+      if (accept) await dialog.accept();
+      else await dialog.dismiss();
+    });
+    await button('下書きに取り込む').click();
+  }
+  await apply(false);
+  assert.equal(await $('text').inputValue(), '元の規約');
+  await apply(true);
+  await $('markdown').locator('h2').waitFor();
+  assert.match(dialogs[0], /下書き/);
+  assert.equal(await $('markdown').locator('img').count(), 0);
+  assert.equal(await $('text').inputValue(), '元の規約\n\n' + md);
+  const { ZipFile } = await import('yazl');
+  const zip = new ZipFile();
+  const add = (name, xml) => zip.addBuffer(Buffer.from(xml), name);
+  add(
+    'xl/workbook.xml',
+    '<workbook><sheets><sheet name="A" r:id="a"/><sheet name="B" r:id="b"/></sheets></workbook>',
+  );
+  add(
+    'xl/_rels/workbook.xml.rels',
+    '<Relationships><Relationship Id="a" Type="x/worksheet" Target="worksheets/a.xml"/><Relationship Id="b" Type="x/worksheet" Target="worksheets/b.xml"/></Relationships>',
+  );
+  for (const id of ['a', 'b'])
+    add(
+      'xl/worksheets/' + id + '.xml',
+      '<worksheet><sheetData><row><c t="inlineStr"><is><t>' +
+        id +
+        '</t></is></c><c><v>3</v></c></row></sheetData></worksheet>',
+    );
+  zip.end();
+  const chunks = [];
+  for await (const chunk of zip.outputStream) chunks.push(chunk);
+  await upload('test.xlsx', Buffer.concat(chunks));
+  await panel
+    .locator('div')
+    .filter({ hasText: /^test.xlsx/ })
+    .getByRole('button', { name: 'プレビュー' })
+    .last()
+    .click();
+  await panel.locator('select').selectOption('B');
+  await apply(true);
+  await panel.getByText(/下書きに反映/).waitFor();
+  assert.equal(await $('text').inputValue(), '元の規約\n\n' + md + '\n\nb\t3');
+  assert.deepEqual(posts, []);
+  assert.equal(readProjects(c).projects[0].aiRules.rules[0].text, '元の規約');
+  // 取込確認後の再照合が返る前に編集対象を切り替える。
+  const held = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await page.route(
+    '**/api/attachments?*',
+    async (route) => {
+      const response = await route.fetch();
+      held.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await apply(true);
+  await held.promise;
+  await $('item').selectOption('RULE-b');
+  release.resolve();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await $('text').inputValue(), '別の規約');
+  assert.doesNotMatch(await panel.textContent(), /test.md|test.xlsx/);
 });

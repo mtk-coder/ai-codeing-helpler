@@ -213,9 +213,11 @@ test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信し
     )
       leaks.push(request.method());
   });
+  await post('ai-rules', { action: 'setTaskRules', taskId, ruleIds: [rule] });
   await page.goto(url.origin + '/ai-rules.html' + url.hash);
   await $('ai').selectOption('Claude');
-  await page.locator('#rules input').check();
+  assert.ok(await page.locator('#rules input').isChecked());
+  assert.match(await $('reason').innerText(), /タスクの初期値/);
   await $('allowed').fill('note.txt\nblocked.txt\nlocal.txt');
   await $('denied').fill('BLOCKED.txt');
   await $('request').fill('変更');
@@ -250,6 +252,10 @@ test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信し
     ),
   );
   const project = readProjects(c).projects[0];
+  const [stored] = project.aiRules.instructions;
+  assert.deepEqual(stored.ruleIds, [rule]);
+  assert.match(stored.instruction, /短くする/);
+  assert.equal(payload.messages[0].content.split('\n\n対象ファイル\n')[0], stored.instruction);
   assert.equal(project.aiResults.length, 1);
   const [{ resultId, instructionId }] = project.aiResults;
   if (existsSync(new URL('../../app/services/review/ai-result.mjs', import.meta.url))) {

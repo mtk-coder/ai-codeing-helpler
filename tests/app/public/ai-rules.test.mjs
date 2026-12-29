@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import { JSDOM } from 'jsdom';
 
-async function setup(t, state = 'ready') {
+async function setup(t, state = 'ready', overrides = {}) {
   const read = (ext) =>
     readFileSync(new URL('../../../app/public/ai-rules.' + ext, import.meta.url), 'utf8');
   const { window } = new JSDOM(read('html'), {
@@ -41,6 +41,7 @@ async function setup(t, state = 'ready') {
         instruction: '確認本文',
         previewId: 'preview-id',
         instructions: [],
+        ...overrides,
       }),
     };
   };
@@ -305,3 +306,67 @@ for (const state of ['switching', 'error']) {
     assert.deepEqual(copies, ['確認本文']);
   });
 }
+
+test('タスクの往復で手動解除と手動追加を維持し既定に戻せる', async (t) => {
+  const { window, $ } = await setup(t, 'ready', {
+    tasks: [
+      { id: 'TASK-a', title: 'A', ruleSource: 'project', ruleIds: ['R'] },
+      { id: 'TASK-b', title: 'B', ruleSource: 'task', ruleIds: [] },
+    ],
+  });
+  const box = () => $('rules').querySelector('input');
+  const choose = (id) => {
+    $('task').value = 'TASK-' + id;
+    $('task').dispatchEvent(new window.Event('change'));
+  };
+  assert.ok(box().checked);
+  assert.match($('reason').textContent, /案件/);
+  box().click();
+  choose('b');
+  assert.ok(!box().checked);
+  assert.match($('reason').textContent, /タスク/);
+  box().click();
+  choose('a');
+  assert.ok(!box().checked);
+  assert.match($('reason').textContent, /手動/);
+  $('resetRules').click();
+  assert.ok(box().checked);
+  choose('b');
+  assert.ok(box().checked);
+});
+
+test('規約の改訂をコピー前に検知し、古いプレビューを破棄する', async (t) => {
+  const { window, $, copies } = await prepared(t);
+  const original = window.fetch;
+  window.fetch = (path, options) =>
+    options.body
+      ? Response.json({ previewId: 'new', instruction: '改訂後' })
+      : original(path, options);
+  $('copy').click();
+  await setImmediate();
+  assert.deepEqual(copies, []);
+  assert.equal($('preview').value, '');
+  assert.ok($('record').disabled);
+  assert.match($('notice').textContent, /再確認/);
+});
+
+test('タスクを往復しても遅延したプレビューは復活しない', async (t) => {
+  const { window, $ } = await setup(t, 'ready', {
+    tasks: ['a', 'b'].map((id) => ({ id, title: id, ruleSource: 'project', ruleIds: ['R'] })),
+  });
+  const original = window.fetch;
+  const response = Promise.withResolvers();
+  window.fetch = (path, options) => (options.body ? response.promise : original(path, options));
+  $('request').value = '変更';
+  $('allowed').value = 'src/';
+  $('compose').requestSubmit();
+  await setImmediate();
+  for (const id of ['b', 'a']) {
+    $('task').value = id;
+    $('task').dispatchEvent(new window.Event('change'));
+  }
+  response.resolve(Response.json({ previewId: 'old', instruction: '旧版' }));
+  await setImmediate();
+  assert.equal($('preview').value, '');
+  assert.ok($('copy').disabled);
+});

@@ -45,6 +45,7 @@ function edit(project, data, input, trace) {
   const title = required(input.title).trim();
   const text = required(input.text);
   const item = action === 'create' ? { id: trace.createId(kind) } : find(items, id);
+  if (action === 'update') item.revision = (item.revision ?? 0) + 1;
   Object.assign(item, { title, text });
   if (action === 'create') items.push(item);
   trace.upsertRecord(project, { id: item.id, title, specIds: [] });
@@ -73,12 +74,31 @@ function issuedTask(project, task) {
   );
 }
 
-function instruct(project, data, task, input, trace, client) {
-  const { ai, ruleIds, templateId, action } = input;
-  if (!['Codex', 'Claude'].includes(ai)) throw new Error('AIを選択してください。');
-  if (!Array.isArray(ruleIds) || !ruleIds.length || new Set(ruleIds).size !== ruleIds.length)
+function selection(project, taskId, input = {}) {
+  const task = project.tasks?.find((row) => row.id === taskId);
+  for (const [ruleSource, owner] of [
+    ['manual', input],
+    ['task', task],
+    ['project', project.defaults],
+  ]) {
+    if (owner && Object.hasOwn(owner, 'ruleIds')) return { ruleSource, ruleIds: owner.ruleIds };
+  }
+  return { ruleSource: 'none', ruleIds: [] };
+}
+
+function resolveRules(data, ruleIds) {
+  if (!Array.isArray(ruleIds) || new Set(ruleIds).size !== ruleIds.length)
     throw new Error('適用する規約を重複なく選択してください。');
-  const rules = ruleIds.map((id) => find(data.rules, id));
+  return ruleIds.map((id) => find(data.rules, id));
+}
+
+function instruct(project, data, task, input, trace, client) {
+  const { ai, templateId, action } = input;
+  if (!['Codex', 'Claude'].includes(ai)) throw new Error('AIを選択してください。');
+  const { ruleIds, ruleSource } = selection(project, task.id, input);
+  const rules = resolveRules(data, ruleIds);
+  if (!rules.length) throw new Error('適用する規約を選択してください。');
+  const resolved = { ...input, ruleIds };
   const template = find(data.templates, templateId);
   const { allowedPaths, deniedPaths, maxFiles, maxLines } = input.policy ?? {};
   const policy = { allowedPaths, deniedPaths, maxFiles, maxLines };
@@ -100,8 +120,11 @@ function instruct(project, data, task, input, trace, client) {
       task.id,
       task.specIds,
       ai,
-      ruleIds,
+      ruleSource,
+      rules.map(({ id, revision }) => [id, revision]),
       templateId,
+      template.revision,
+      template.title,
       policy,
       instruction,
     ]),
@@ -122,6 +145,8 @@ function instruct(project, data, task, input, trace, client) {
     // 選択パスとファイル本文は snapshotTargets 内で個別に検査済み。
     const body = message(actual, files);
     const payload = client ? codexMessage(body) : body;
+    if (client && Buffer.byteLength(JSON.stringify(payload)) > 128 * 1024)
+      throw new Error('送信内容を128 KiB以内にしてください。');
     const version = instructionVersion(project, { taskId: task.id, ruleIds, templateId });
     const confirmation = digest(
       JSON.stringify([
@@ -166,7 +191,7 @@ function instruct(project, data, task, input, trace, client) {
       throw new Error('送信内容を再確認してください。');
     if (!client && !process.env.ANTHROPIC_API_KEY?.trim())
       throw new Error('サーバーの Claude API キーが未設定です。');
-    const record = saveInstruction(project, data, task, input, trace, policy, actual);
+    const record = saveInstruction(project, data, task, resolved, trace, policy, actual);
     const row = {
       resultId: trace.createId('RESULT'),
       projectId: project.id,
@@ -190,11 +215,11 @@ function instruct(project, data, task, input, trace, client) {
     // 共通サーバーの通常 POST 上限。AI に渡す前に記録リクエストのサイズを検査する。
     if (Buffer.byteLength(JSON.stringify(recordBody)) > 4096)
       throw new Error('記録できる長さを超えています。依頼やパスを短くしてください。');
-    return { instruction, previewId };
+    return { instruction, previewId, ruleIds, ruleSource };
   }
   if (action !== 'record' || input.previewId !== previewId || 'instruction' in input)
     throw new Error('指示を再確認してください。');
-  return saveInstruction(project, data, task, input, trace, policy, instruction);
+  return saveInstruction(project, data, task, resolved, trace, policy, instruction);
 }
 
 function saveInstruction(
@@ -302,7 +327,11 @@ export function handle({ c, method, url, body }, storage, trace, request, connec
         return {
           projectId: project.id,
           name: project.name,
-          tasks,
+          tasks: tasks.map((task) => ({
+            ...task,
+            ...selection(project, task.id),
+            canSetRules: Boolean(project.tasks?.some((row) => row.id === task.id)),
+          })),
           targets: Object.fromEntries(
             tasks.map((t) => [
               t.id,
@@ -325,6 +354,15 @@ export function handle({ c, method, url, body }, storage, trace, request, connec
     const key = process.env.ANTHROPIC_API_KEY;
     if (key && JSON.stringify(body)?.includes(key)) throw new Error('認証情報は入力できません。');
     if (body?.projectId !== project.id) throw new Error('作業対象を再確認してください。');
+    if (!instructions && body.action === 'setTaskRules') {
+      find(tasks, body.taskId);
+      const task = find(project.tasks ?? [], body.taskId);
+      if (Object.hasOwn(body, 'ruleIds')) {
+        resolveRules(data, body.ruleIds);
+        task.ruleIds = [...body.ruleIds];
+      } else delete task.ruleIds;
+      return selection(project, task.id);
+    }
     trace ??= require('../core/trace.mjs');
     if (instructions && body.action === 'check') {
       const record = find(data.instructions, body.id);
