@@ -52,6 +52,7 @@ function fixture(t) {
     linkRecords: (p, l) => p.links.push(l),
     checkChanges: () => {},
     assertStoredPolicySafe: () => {},
+    assertStoredInstructionSafe: () => {},
     safeStoredInstructionForDisplay: structuredClone,
   };
   const call = (path, data = {}) =>
@@ -482,6 +483,24 @@ test('保存済み指示の検査不能時に生データや検査例外を返�
     assert.deepEqual(project, before);
   }
   tools.assertStoredPolicySafe = () => {};
+  for (const checker of [
+    undefined,
+    () => {
+      throw new Error(marker);
+    },
+  ]) {
+    tools.assertStoredInstructionSafe = checker;
+    const view = await call();
+    assert.deepEqual(view.instructions, []);
+    assert.deepEqual(view.aiResults, []);
+    await assert.rejects(
+      save(),
+      (e) => e.message.includes('指示本文') && !e.message.includes(marker),
+    );
+    await assert.rejects(call('propose', propose), /指示本文/);
+    assert.deepEqual(project, before);
+  }
+  tools.assertStoredInstructionSafe = () => {};
   tools.safeStoredInstructionForDisplay = () => null;
   await assert.rejects(save(), /規約パス/);
   assert.deepEqual(project, before);
@@ -524,14 +543,14 @@ test('旧指示と CHANGE の複製は独立して検査し、表示・再保存
   const change = await api('propose', propose);
   const state = () => [readFileSync(join(c.dir, 'projects.json')), snapshot(c), readFileSync(file)];
   const clean = readProjects(c).projects[0];
-  for (const field of ['allowedPaths', 'deniedPaths']) {
+  for (const field of ['allowedPaths', 'deniedPaths', 'instruction']) {
     for (const copy of [true, false]) {
       updateProjects(c, (db) => {
         const p = (db.projects[0] = structuredClone(clean));
         const r = p.records.find((r) => r.id === change.id);
         const old = copy ? r.instruction : p.aiRules.instructions[0];
-        old.policy[field].push(secret);
-        old.instruction += ' ' + secret;
+        if (field === 'instruction') old.instruction += ' ' + secret;
+        else old.policy[field].push(secret);
       });
       const before = state();
       const view = await api();

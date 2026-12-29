@@ -7,23 +7,36 @@ import { digest, normalizePatch } from '../core/patch.mjs';
 import { describe, partition } from '../services/review/blocks.mjs';
 import { impact } from '../services/review/impact.mjs';
 
-// 結果参照モジュールを導入していない手動登録専用の構成でも、旧パスは再検査する。
+// 結果参照モジュール未導入の手動登録でも、規約のパスと指示本文を別々に検査する。
+function checkManualText(text) {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (
+    typeof text !== 'string' ||
+    !text.trim() ||
+    !text.isWellFormed() ||
+    (key && text.includes(key)) ||
+    /(?![\t\n\r])\p{Cc}|[\p{Cf}\ufffd]|bearer\s|BEGIN .*KEY|sk-[\w-]{8}|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|ASIA[A-Z0-9]{16}|AIza[\w-]{30}|xox[baprs]-|:\/\/[^/\s]+:[^/\s]+@|[a-zA-Z0-9+/=_-]{48,}|(?:password|passwd|secret|token|api[_. -]?key|authorization|cookie|private[_. -]?key|credentials?|パスワード|秘密鍵|認証情報)\s*=/iu.test(
+      text,
+    )
+  )
+    throw new Error('指示を確認してください。');
+}
+
 const manualPolicy = {
   assertStoredPolicySafe(policy) {
     validatePolicy(policy);
-    const key = process.env.ANTHROPIC_API_KEY;
-    for (const path of [...policy.allowedPaths, ...policy.deniedPaths]) {
-      if (
-        (key && path.includes(key)) ||
-        /[\p{Cf}\ufffd]|bearer\s|BEGIN .*KEY|sk-[\w-]{8}|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|ASIA[A-Z0-9]{16}|AIza[\w-]{30}|xox[baprs]-|[a-zA-Z0-9+/=_-]{48,}|(?:password|passwd|secret|token|api[_. -]?key|authorization|cookie|private[_. -]?key|credentials?|パスワード|秘密鍵|認証情報)\s*=/iu.test(
-          path,
-        )
-      )
-        throw new Error('規約パスを確認してください。');
-    }
+    for (const path of [...policy.allowedPaths, ...policy.deniedPaths]) checkManualText(path);
+  },
+  assertStoredInstructionSafe({ instruction, taskId }) {
+    // TASK-UUID の SK- を鍵と誤判定しない。検査用の本文から生成欄の一致分だけを除く。
+    const issued =
+      /^TASK-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(taskId);
+    checkManualText(
+      issued ? instruction.replace('\n\nタスク ' + taskId + ' ', '\n\nタスク ') : instruction,
+    );
   },
   safeStoredInstructionForDisplay(instruction) {
-    return typeof instruction.instruction === 'string' ? structuredClone(instruction) : null;
+    return structuredClone(instruction);
   },
 };
 
@@ -50,6 +63,7 @@ async function dependencies() {
 function displayInstruction(tools, instruction) {
   try {
     tools.assertStoredPolicySafe(instruction.policy);
+    tools.assertStoredInstructionSafe(instruction);
     return tools.safeStoredInstructionForDisplay(instruction);
   } catch {
     return null;
@@ -59,7 +73,7 @@ function displayInstruction(tools, instruction) {
 function checkedInstruction(tools, instruction) {
   const copy = displayInstruction(tools, instruction);
   if (copy) return copy;
-  throw new Error('保存済みの指示の規約パスを確認できません。指示を作り直してください。');
+  throw new Error('保存済みの指示本文または規約パスを確認できません。指示を作り直してください。');
 }
 
 function references(project, taskId, { instructionId, checklistId }) {
