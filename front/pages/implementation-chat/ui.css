@@ -156,6 +156,22 @@ small {
 #approval:empty {
   display: none;
 }
+#comparison .cards {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+}
+#comparison article {
+  padding: 1rem;
+  margin: 0;
+  background: #162335;
+  border: 1px solid #476383;
+  border-radius: 0.6rem;
+}
+#references,
+#status {
+  white-space: pre-wrap;
+}
 @media (max-width: 760px) {
   .layout {
     grid-template-columns: minmax(0, 1fr);

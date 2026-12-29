@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 const nav = $('app-nav');
 const endpoint = '/api/ai-rules/instructions';
 const statuses = {
+  compared: '意味照合済み',
   success: '成功',
   failed: '送信失敗',
   invalid: '応答を検証できません',
@@ -54,8 +55,14 @@ function invalidate() {
   outgoing = undefined;
   $('confirmation').hidden = true;
   $('payload').textContent = $('destination').textContent = '';
+  $('references').textContent = '';
+}
+function clearComparison() {
+  $('comparison').hidden = true;
+  $('comparison').replaceChildren();
 }
 function clearFollow() {
+  clearComparison();
   followId = undefined;
   $('context').value = '';
   $('follow').hidden = true;
@@ -64,6 +71,7 @@ function clearFollow() {
 }
 function stop() {
   generation++;
+  clearComparison();
   resetApproval();
   invalidate();
   $('workspace').hidden = true;
@@ -221,6 +229,7 @@ function renderHistory(history, wanted) {
         const follow = node('button', 'この案に追加指示');
         follow.onclick = () => {
           if (!entry.isConnected || $('draft').disabled) return;
+          clearComparison();
           invalidate();
           followId = row.resultId;
           $('mode').textContent = '追加指示　' + followId;
@@ -309,7 +318,67 @@ async function refresh(wanted = selectedId, message = '') {
   }
 }
 
-async function run(kind) {
+const verdicts = {
+  clear: '矛盾なし',
+  conflict: '矛盾',
+  ambiguous: '曖昧',
+  insufficient: '根拠不足',
+};
+function referenceText(references) {
+  return references
+    .map((r) => [r.ref, r.location, r.sourceId, r.itemId, r.id].filter(Boolean).join(' · '))
+    .join('\n');
+}
+function showComparison({ comparisonId, comparison, references }) {
+  const panel = $('comparison');
+  const cards = node('div', '');
+  cards.className = 'cards';
+  panel.replaceChildren(
+    node('h2', '意味照合　' + verdicts[comparison.status]),
+    node('small', comparisonId),
+    node('pre', referenceText(references)),
+    cards,
+  );
+  for (const f of comparison.findings) {
+    const card = node('article', '');
+    card.append(
+      node('strong', verdicts[f.status] + ' · ' + f.part),
+      node('p', '根拠　' + f.evidenceIds.join(' / ')),
+      node('p', '影響　' + f.impact),
+      node('p', '確認　' + f.question),
+      node('p', '解消案　' + f.resolution),
+    );
+    cards.append(card);
+  }
+  if (comparison.status !== 'clear')
+    panel.append(
+      node('p', '依頼や根拠を修正して再照合してください。未解決のまま差分は生成できません。'),
+    );
+  else
+    comparison.candidates.forEach((c, i) => {
+      const candidateId = 'C' + (i + 1);
+      const card = node('article', '');
+      const choose = node('button', candidateId + ' の差分生成内容を確認');
+      choose.onclick = () => {
+        if (card.isConnected) run('generate', { comparisonId, candidateId });
+      };
+      card.append(
+        node('strong', candidateId + ' · ' + c.approach),
+        node('p', c.targets.map((t) => t.path + ' › ' + t.functionName).join(' / ')),
+        node('p', '根拠　' + c.evidenceIds.join(' / ')),
+        node('p', '理由　' + c.reason),
+        node('p', 'リスク　' + c.risk),
+        node('p', '確認テスト　' + c.tests.join(' / ')),
+        node('p', '推奨判断　' + c.recommendation),
+        choose,
+      );
+      cards.append(card);
+    });
+  panel.hidden = false;
+  panel.focus();
+}
+
+async function run(kind, choice) {
   if ($('workspace').hidden || $('draft').disabled) return;
   const version = generation;
   const ids = scope();
@@ -318,6 +387,7 @@ async function run(kind) {
   const body = outgoing;
   if (kind !== 'impact' && (!requirements() || (sendingNow && !body))) return;
   busy(true);
+  if (kind === 'preview' || kind === 'impact') clearComparison();
   invalidate();
   if (sendingNow) sending.add(key);
   notice(sendingNow ? '送信中です。再送しないでください。' : '確認中…');
@@ -346,6 +416,12 @@ async function run(kind) {
         $('request').value = '';
         clearFollow();
       }
+      if (result.status === 'compared') {
+        if (!(await verify(version, ids.projectId)) || version !== generation) return;
+        showComparison(result);
+        notice('意味照合が完了しました。差分はまだ生成していません。');
+        return;
+      }
       refresh(
         result.resultId,
         statuses[result.status] + ' · ' + result.resultId + '。履歴を確認してください。',
@@ -370,9 +446,20 @@ async function run(kind) {
     };
     const { previewId } = await post(endpoint, { ...draft, action: 'preview' });
     if (version !== generation) return;
-    const input = { ...draft, previewId, targetPaths };
+    const input = {
+      ...draft,
+      previewId,
+      targetPaths,
+      chatStage: choice ? 'generate' : 'compare',
+      ...choice,
+    };
     const review = await post(endpoint, { ...input, action: 'providerPreview' });
     if (!(await verify(version, ids.projectId)) || version !== generation) return;
+    if (review.reused) {
+      showComparison(review);
+      notice('照合済みの同じ依頼を表示しています。再送していません。');
+      return;
+    }
     if (review.analysisId !== active.analysisId) throw new Error();
     outgoing = { ...input, confirmation: review.confirmation };
     $('destination').textContent = [
@@ -383,7 +470,14 @@ async function run(kind) {
       ...review.targetPaths,
     ].join(' · ');
     $('payload').textContent = JSON.stringify(review.payload, null, 2);
-    $('send').textContent = '確認した内容を ' + draft.ai + ' に送信';
+    const stage = choice
+      ? '選択案 ' + choice.candidateId + ' の差分生成'
+      : '意味照合・候補比較（差分なし）';
+    $('stage').textContent = stage + '　外部送信の確認';
+    $('references').textContent =
+      '抜粋の参照先（照合用のIDと位置はローカル表示のみ）\n' +
+      referenceText(review.references ?? []);
+    $('send').textContent = stage + ' を ' + draft.ai + ' に依頼する';
     $('confirmation').hidden = false;
     $('payload').focus();
     notice('まだ送信していません。');
@@ -413,6 +507,7 @@ async function run(kind) {
 }
 for (const id of ['draft', 'scope', 'ai'])
   $(id).oninput = (event) => {
+    clearComparison();
     invalidate();
     if ($('rules').contains(event.target)) {
       manual = true;

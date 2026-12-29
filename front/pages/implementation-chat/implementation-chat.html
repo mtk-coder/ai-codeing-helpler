@@ -56,7 +56,7 @@
                 で確認。シェル実行はしません。秘密情報を入力しないでください。</small
               >
               <p id="missing"></p>
-              <button class="primary" id="preview">送信内容を確認</button>
+              <button class="primary" id="preview">意味照合の送信内容を確認</button>
             </fieldset>
           </section>
           <aside>
@@ -83,8 +83,10 @@
             </fieldset>
           </aside>
         </div>
+        <section id="comparison" tabindex="-1" hidden></section>
         <section id="confirmation" hidden>
-          <h2>外部送信の確認</h2>
+          <h2 id="stage">外部送信の確認</h2>
+          <p id="references"></p>
           <p id="destination"></p>
           <p>
             以下が送信全文です。選択したファイルの全文を含みます。履歴や前案の差分は自動添付しません。権限・機密・料金や利用枠を確認してください。

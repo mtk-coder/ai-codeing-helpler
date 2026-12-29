@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { setup, git } from '../helpers/review.mjs';
 import { reply } from '../helpers/ai-provider.mjs';
+import { answer, clear, attachSpec } from '../helpers/chat-candidates.mjs';
 import { context } from '../../app/integrations/git.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { server } from '../../app/server/web.mjs';
@@ -33,8 +34,9 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url, 'https://api.anthropic.com/v1/messages');
     calls.push(JSON.parse(options.body));
-    return calls.length === 1
-      ? reply({ patch, blocks: [{ reason: '冒頭 <img src=x>' }, { reason: '末尾' }] })
+    if (calls.length === 1) return reply(clear);
+    return calls.length === 2
+      ? reply(answer(patch, ['冒頭 <img src=x>', '末尾']))
       : new Response('', { status: 400 });
   });
   let url;
@@ -73,8 +75,16 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
         ],
         aiRules: { rules: [rule], templates: [template], instructions: [] },
       },
-      { id: 'PROJECT-b', name: '別件', directory: second.repo, records: tasks, tasks, links: [] },
+      {
+        id: 'PROJECT-b',
+        name: '別件',
+        directory: second.repo,
+        records: structuredClone(tasks),
+        tasks: structuredClone(tasks),
+        links: [],
+      },
     );
+    attachSpec(db.projects[0]);
   });
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
@@ -134,6 +144,17 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   await input.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
   assert.ok(await $('confirmation').isHidden());
   await input.press('Control+Enter');
+  if (
+    !existsSync(new URL('../../app/services/consistency/chat-evidence.mjs', import.meta.url)) ||
+    !Number.isSafeInteger(readProjects(c).selectionRevision)
+  ) {
+    await $('status')
+      .getByText(/未導入|検査不能/)
+      .waitFor();
+    assert.equal(calls.length, 0);
+    assert.ok(await $('confirmation').isHidden());
+    return;
+  }
   await $('payload').waitFor();
   const expected = JSON.parse(await $('payload').textContent());
   assert.equal(calls.length, 0);
@@ -143,10 +164,26 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   await $('payload').waitFor();
   const confirmed = JSON.parse(await $('payload').textContent());
   await $('send').click();
+  await $('comparison')
+    .getByText(/矛盾なし/)
+    .waitFor();
+  assert.equal(calls.length, 1);
+  assert.equal(await $('comparison').locator('article').count(), 2);
+  await $('comparison').getByRole('button', { name: /C1/ }).click();
+  await $('payload').waitFor();
+  const selected = JSON.parse(await $('payload').textContent());
+  assert.doesNotMatch(
+    JSON.stringify(selected),
+    /別案の表現|原本を送信しない|selectionRevision|snapshot/,
+  );
+  assert.equal(calls.length, 1);
+  await $('send').click();
   await $('history').getByText(/成功/).waitFor();
   const project = () => readProjects(c).projects[0];
-  const [result] = project().aiResults;
-  assert.equal(calls.length, 1);
+  const [, result] = project().aiResults;
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], selected);
+  assert.equal(result.evidenceRequired, true);
   assert.notDeepEqual(calls[0], expected);
   assert.deepEqual(calls[0], confirmed);
   assert.ok(JSON.stringify(calls[0]).includes('99'));
@@ -198,7 +235,9 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   assert.match(await $('context').inputValue(), /冒頭/);
   if (state()[1] !== before[1]) {
     await $('analyze').click();
-    await $('status').getByText(/分析しました/).waitFor();
+    await $('status')
+      .getByText(/分析しました/)
+      .waitFor();
     await $('targets').locator('input').check();
   }
   await $('preview').click();
@@ -207,7 +246,7 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   assert.match(payload, /冒頭/);
   assert.match(payload, /別の表現/);
   assert.doesNotMatch(JSON.parse(payload).messages[0].content, /diff --git|対象を修正/);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   await $('send').click();
   await $('history')
     .getByText(/送信失敗/)
@@ -232,6 +271,6 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
     .getByText(/履歴はありません/)
     .waitFor();
   assert.equal(await $('approval').textContent(), '');
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   assert.deepEqual(errors, []);
 });
