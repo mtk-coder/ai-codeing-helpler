@@ -6,6 +6,7 @@ import { context, assertBase, git, snapshot } from '../integrations/git.mjs';
 import { digest, normalizePatch } from '../core/patch.mjs';
 import { describe, partition } from '../services/review/blocks.mjs';
 import { impact } from '../services/review/impact.mjs';
+import { checkChatEvidence } from '../services/review/chat-evidence.mjs';
 
 // 結果参照モジュール未導入の手動登録でも、規約のパスと指示本文を別々に検査する。
 function checkManualText(text) {
@@ -57,7 +58,14 @@ async function dependencies() {
     if (error.code !== 'ERR_MODULE_NOT_FOUND' || error.url !== url.href) throw error;
     results = manualPolicy;
   }
-  return { ...trace, ...storage, checkChanges, ...results };
+  let validateChatEvidence;
+  const evidence = new URL('../services/consistency/chat-evidence.mjs', import.meta.url);
+  try {
+    ({ validateChatEvidence } = await import(evidence));
+  } catch (error) {
+    if (error.code !== 'ERR_MODULE_NOT_FOUND' || error.url !== evidence.href) throw error;
+  }
+  return { ...trace, ...storage, checkChanges, ...results, validateChatEvidence };
 }
 
 function displayInstruction(tools, instruction) {
@@ -242,6 +250,7 @@ function proposal(c, project, task, body, tools) {
       targetPaths: [...targetPaths],
       responseDigest: digest(source.text),
     });
+    checkChatEvidence(tools.db, project, record, tools, true);
   }
   for (const previous of project.records) {
     if (
@@ -300,12 +309,13 @@ function approve(c, project, task, body, tools) {
     if (typeof tools.assertAiInstructionCurrent !== 'function')
       throw new Error('AI 指示の版を確認できません。');
     tools.assertAiInstructionCurrent(project, record.resultId);
+    checkChatEvidence(tools.db, project, record, tools);
   }
   const { accepted, pending, reasons } = partition(record.patch, record.blocks, body.blockIds);
   const selected = record.blocks.filter((b) => body.blockIds.includes(b.id));
   const remaining = record.blocks.filter((b) => !body.blockIds.includes(b.id));
   const blocks = pending
-    ? describe(pending, reasons).map((b, i) => ({ ...b, itemId: remaining[i].itemId }))
+    ? describe(pending, reasons).map((b, i) => ({ ...remaining[i], ...b }))
     : [];
   assertBase(c, record);
   const files = changes(c, accepted);
@@ -354,6 +364,7 @@ function approve(c, project, task, body, tools) {
     stepId: record.stepId,
     checklistId: record.checklistId,
     blocks: selected,
+    ...(record.chatCandidate ? { pendingBlockIds: remaining.map((b) => b.id) } : {}),
     files,
     appliedAt: new Date().toISOString(),
   });
@@ -366,6 +377,8 @@ function approve(c, project, task, body, tools) {
 }
 
 export async function handle({ c, method, url, body }, injected) {
+  // ロック内の db をこの要求に限って共有する。注入元には保持しない。
+  if (injected) injected = { ...injected };
   if (method === 'GET' && url.pathname === '/api/implementation') {
     const tools = injected ?? (await dependencies());
     const db = tools.readProjects(c);
@@ -402,6 +415,13 @@ export async function handle({ c, method, url, body }, injected) {
       changes: project.records.flatMap((r) => {
         if (!r.id.startsWith('CHANGE-')) return [];
         const instruction = displayInstruction(tools, r.instruction);
+        if (instruction && r.resultId && r.status === 'proposed') {
+          try {
+            checkChatEvidence(db, project, r, tools);
+          } catch {
+            return [{ ...r, instruction, blockedReason: '候補・根拠を再確認してください。' }];
+          }
+        }
         return instruction ? [{ ...r, instruction }] : [];
       }),
       impacts: project.impacts ?? {},
@@ -414,6 +434,7 @@ export async function handle({ c, method, url, body }, injected) {
     const project = db.projects.find((p) => p.id === body.projectId && p.id === db.activeProjectId);
     const task = project?.tasks?.find((r) => r.id === body.taskId && r.id.startsWith('TASK-'));
     if (!task) throw new Error('対象プロジェクトとタスクを確認してください。');
+    tools.db = db;
     const plan = project.plans?.find((p) => p.id === task.planId);
     if (
       task.stepId !== null &&

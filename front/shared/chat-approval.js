@@ -83,16 +83,83 @@ export function mountChatApproval(
   let version = 0;
   function dispose() {
     if (signal.aborted) return;
+    doc.removeEventListener('ach:project-state', dispose);
     controller.abort();
     mounts.delete(container);
     container.replaceChildren();
   }
   mounts.set(container, dispose);
+  doc.addEventListener('ach:project-state', dispose);
   function el(tag, text) {
     const node = doc.createElement(tag);
     if (text !== undefined) node.textContent = text;
     if (tag === 'button') node.type = 'button';
     return node;
+  }
+  // 分岐元ごとに矢印をまとめる。循環を含むフローでも各ノードを一度だけ展開する。
+  function flow(title, graph) {
+    const figure = el('figure');
+    figure.append(el('figcaption', title + '（強調は変更箇所）'));
+    const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+    function caption(id) {
+      const node = nodes.get(id);
+      return el(node.changed ? 'mark' : 'span', (node.changed ? '変更 ' : '') + node.label);
+    }
+    const table = el('table');
+    for (const node of nodes.values()) {
+      const edges = graph.edges.filter((edge) => edge.from === node.id);
+      const row = el('tr'),
+        from = el('th'),
+        paths = el('td');
+      from.scope = 'row';
+      from.append(caption(node.id));
+      if (!edges.length) paths.append('→ 終了');
+      for (const edge of edges) {
+        const branch = el('div');
+        if (edges.length > 1) branch.append(el('strong', '分岐 ' + edge.label));
+        else branch.append(edge.label);
+        branch.append(' → ', caption(edge.to));
+        paths.append(branch);
+      }
+      row.append(from, paths);
+      table.append(row);
+    }
+    figure.append(table);
+    return figure;
+  }
+  function evidence(block) {
+    const { functionName, references, impact, tests, beforeFlow, afterFlow } = block.chat;
+    const details = el('details');
+    const [, oldStart, oldCount = '1', newStart, newCount = '1'] = block.range.match(
+      /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/,
+    );
+    const span = (start, count) =>
+      Number(count)
+        ? start + '〜' + (Number(start) + Number(count) - 1) + ' 行'
+        : start + ' 行の後（0 行）';
+    details.append(
+      el(
+        'summary',
+        functionName +
+          ' ／ 旧 ' +
+          span(oldStart, oldCount) +
+          ' → 新 ' +
+          span(newStart, newCount) +
+          ' ／ 根拠とフロー',
+      ),
+    );
+    const kinds = { spec: '仕様', viewpoint: '観点', rule: '規約' };
+    for (const ref of references) {
+      details.append(
+        el('strong', kinds[ref.kind] + ' ' + ref.sourceId + ' · ' + ref.location),
+        el('p', ref.excerpt),
+      );
+    }
+    details.append(el('p', '影響 ' + impact), el('strong', '確認テスト'));
+    const list = el('ul');
+    for (const test of tests) list.append(el('li', test));
+    details.append(list, flow('変更前', beforeFlow), flow('変更後', afterFlow));
+    return details;
   }
   async function read() {
     check([projectId, taskId, instructionId, resultId, analysisId].every(present));
@@ -193,10 +260,35 @@ export function mountChatApproval(
       }
       if (change) {
         panel.append(el('p', '変更案 ' + change.id + ' ／ ' + change.checklist.title));
+        if (change.chatCandidate)
+          panel.append(
+            el(
+              'p',
+              '比較 ' +
+                change.chatCandidate.comparisonId +
+                ' ／ 採用候補 ' +
+                change.chatCandidate.candidateId,
+            ),
+          );
         for (const approval of change.approvals) {
           panel.append(el('h4', '適用済み ' + approval.appliedAt));
-          for (const b of approval.blocks)
+          if (approval.pendingBlockIds)
+            panel.append(
+              el(
+                'p',
+                '承認時の選択 ' +
+                  approval.blocks.length +
+                  ' 件 ／ 保留 ' +
+                  approval.pendingBlockIds.length +
+                  ' 件 ／ 反映 ' +
+                  approval.blocks.length +
+                  ' 件',
+              ),
+            );
+          for (const b of approval.blocks) {
             panel.append(el('p', b.file + ' ' + b.range + ' ' + b.reason));
+            if (b.chat) panel.append(evidence(b));
+          }
         }
         if (change.status !== 'proposed') {
           panel.append(
@@ -261,8 +353,10 @@ export function mountChatApproval(
         gitRoot &&
         !task.blockedBy.length &&
         !change.blockedReason &&
+        (!change.chatCandidate || change.blocks.every((b) => b.chat)) &&
         JSON.stringify(lists.find((c) => c.id === change.checklistId)) ===
           JSON.stringify(change.checklist);
+      if (change.blockedReason) panel.append(el('p', change.blockedReason));
       if (!allowed)
         panel.append(
           el('p', '承認保留中です。対象 Git、先行作業、観点表と規約を確認してください。'),
@@ -303,6 +397,7 @@ export function mountChatApproval(
           ]) {
             box.append(el('strong', title), el('pre', lines.join('\n') || '（なし）'));
           }
+          if (block.chat) box.append(evidence(block));
           box.append(label);
           panel.append(box);
         }

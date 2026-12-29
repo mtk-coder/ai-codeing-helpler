@@ -6,6 +6,37 @@ import { digest } from '../../../app/core/patch.mjs';
 import { describe, partition } from '../../../app/services/review/blocks.mjs';
 import { mountChatApproval } from '../../../front/shared/chat-approval.js';
 
+test('A→B→A の切替開始時に送信中の承認と選択を破棄し、旧応答を復活させない', async () => {
+  const f = fixture();
+  const gate = Promise.withResolvers();
+  let signal;
+  f.mount({
+    api: async (path, options) => {
+      if (options.body) {
+        signal = options.signal;
+        return gate.promise;
+      }
+      return f.api(path, options);
+    },
+  });
+  await f.wait(f.button);
+  f.inputs()[0].click();
+  f.button().click();
+  await f.wait(() => signal);
+  const doc = f.container.ownerDocument;
+  for (const id of ['B', 'p'])
+    doc.dispatchEvent(new doc.defaultView.CustomEvent('ach:project-state', { detail: id }));
+  assert.ok(signal.aborted);
+  assert.equal(f.container.textContent, '');
+  f.mount();
+  await f.wait(f.button);
+  gate.resolve(f.change);
+  await delay(5);
+  assert.equal(f.events.length, 0);
+  assert.ok(f.inputs().every((input) => !input.checked));
+  assert.ok(f.button().disabled);
+});
+
 const ids = { projectId: 'p', taskId: 't', instructionId: 'i', resultId: 'r', analysisId: 'a' };
 const patch =
   'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+<img>\n@@ -22 +22 @@\n-z\n+Z\n';
