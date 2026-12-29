@@ -1,23 +1,75 @@
 import { api } from '/static/api/client.js';
 
+import {
+  changes,
+  fetchProjects,
+  snapshot,
+  showProjects,
+} from '/static/components/project-selector.js';
+
 const $ = (id) => document.getElementById(id);
 const editor = $('editor');
 let active;
+let selected;
 let busy = false;
 $('back').href = '/' + location.hash;
 
+const nav = $('app-nav');
+const columns = document.querySelector('.columns');
+let revision = 0;
+let rendered;
+let failure = '';
+
+function synchronize() {
+  revision++;
+  const state = nav.dataset.projectState;
+  columns.inert = busy || state !== 'ready';
+  $('retry').hidden = state !== 'error';
+  if (state !== 'ready') {
+    $('message').textContent =
+      state === 'error' ? '作業対象を確認できません。' : '作業対象を確認中…';
+    return;
+  }
+  $('message').textContent = failure;
+  failure = '';
+  // フォーカス復帰時、同じ登録情報なら入力中の内容を維持する。
+  if (JSON.stringify(rendered) !== JSON.stringify(snapshot)) {
+    rendered = snapshot;
+    render(snapshot);
+  }
+}
+
+function resync() {
+  document.dispatchEvent(new Event('ach:project-resync'));
+}
+
+async function verify(current, expected) {
+  const data = await fetchProjects();
+  if (current !== revision) return;
+  if ((data.activeProjectId ?? '') !== expected) {
+    resync();
+    return;
+  }
+  return data;
+}
+
 async function run(fn) {
-  if (busy) return;
-  busy = true;
+  if (busy || columns.inert || nav.dataset.projectState !== 'ready') return;
+  const expected = selected?.id ?? '';
+  if (nav.dataset.activeProjectId !== expected) return resync();
+  const current = revision;
+  busy = columns.inert = true;
   $('message').textContent = '';
-  document.querySelector('.columns').inert = true;
   try {
-    await fn();
+    if ((await verify(current, expected)) && current === revision) await fn(current, expected);
   } catch (e) {
-    $('message').textContent = e.message;
+    if (current === revision) {
+      failure = e.message;
+      resync();
+    }
   } finally {
     busy = false;
-    document.querySelector('.columns').inert = false;
+    columns.inert = nav.dataset.projectState !== 'ready';
   }
 }
 
@@ -32,9 +84,10 @@ function renderTrace({ records, links = [] }) {
   $('records').replaceChildren(
     ...records.map((r) =>
       button([r.title, r.status, r.id].filter(Boolean).join(' ・ '), () =>
-        run(async () => {
+        run(async (current, expected) => {
           const query = new URLSearchParams({ projectId: active.id, id: r.id });
-          renderTrace(await api('/api/related?' + query));
+          const trace = await api('/api/related?' + query);
+          if ((await verify(current, expected)) && current === revision) renderTrace(trace);
         }),
       ),
     ),
@@ -61,34 +114,57 @@ function edit(project) {
   editor.elements.namedItem('defaults').value = JSON.stringify(project?.defaults ?? {}, null, 2);
   $('save').textContent = project ? '変更を保存' : '登録して切替';
   $('remove').hidden = $('trace').hidden = !project;
+  $('cancel').hidden = !!project || !selected;
   renderTrace(project ?? { records: [] });
 }
 
 function render({ projects, activeProjectId }) {
+  selected = projects.find((p) => p.id === activeProjectId);
+
+  $('hint').textContent = !projects.length
+    ? 'まだ登録がありません。'
+    : selected
+      ? '名前を選ぶと作業対象が切り替わります。'
+      : '作業対象を選択してください。';
   $('list').replaceChildren(
     ...projects.map((p) => {
       const item = button(p.name, () => submit({ action: 'switch', id: p.id }));
+      const folder = document.createElement('small');
+      folder.textContent = p.directory;
+      item.append(folder);
+      item.setAttribute('aria-label', p.name);
       item.setAttribute('aria-current', String(p.id === activeProjectId));
       return item;
     }),
   );
-  edit(projects.find((p) => p.id === activeProjectId));
+  edit(selected);
 }
 
 function submit(data) {
-  return run(async () => {
+  return run(async (current, expected) => {
     const body = JSON.stringify(data);
     if (new TextEncoder().encode(body).length > 4096)
       throw new Error(
         '変更内容が4096バイトを超えています。入力を短くするか、項目を分けて保存してください。',
       );
-    render(
-      await api('/api/projects', {
+    let result;
+    try {
+      result = await api('/api/projects?' + new URLSearchParams({ expectedProjectId: expected }), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body,
-      }),
-    );
+      });
+    } finally {
+      changes?.postMessage('refresh');
+    }
+    if (current !== revision) {
+      resync();
+      return;
+    }
+    const confirmed = await verify(current, result.activeProjectId ?? '');
+    if (!confirmed || current !== revision) return;
+    rendered = undefined;
+    showProjects(confirmed);
     $('message').textContent = {
       create: '登録しました。',
       update: '保存しました。',
@@ -128,4 +204,11 @@ $('add').onclick = () => {
   $('message').textContent = '';
   editor.elements.namedItem('name').focus();
 };
-run(async () => render(await api('/api/projects')));
+$('cancel').onclick = () => {
+  edit(selected);
+  $('message').textContent = '';
+  $('add').focus();
+};
+$('retry').onclick = () => location.reload();
+nav.addEventListener('ach:project-state', synchronize);
+synchronize();

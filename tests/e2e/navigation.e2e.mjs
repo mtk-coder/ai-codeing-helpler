@@ -1,0 +1,274 @@
+import { browserTest as test } from '../helpers/browser-test.mjs';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { setup, launch } from '../helpers/review.mjs';
+
+test('共通ナビで切替・再読込・画面遷移を行い、認証情報を外に出さない', async (t) => {
+  const { repo, aux } = setup(t);
+  const { url, request } = await launch(t, repo);
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 750 } });
+  page.setDefaultTimeout(7000);
+  await page.addInitScript(() => {
+    globalThis.states = [];
+    globalThis.document.addEventListener('ach:project-state', ({ target }) => {
+      if (target.id === 'app-nav')
+        globalThis.states.push([target.dataset.projectState, target.dataset.activeProjectId]);
+    });
+    const fetch = globalThis.fetch;
+    globalThis.fetch = (path, options) => {
+      if (
+        path === '/api/projects' &&
+        options?.method === 'POST' &&
+        JSON.parse(options.body).action === 'switch'
+      ) {
+        globalThis.states.push([
+          'POST',
+          globalThis.document.getElementById('app-nav').dataset.projectState,
+        ]);
+      }
+      return fetch(path, options);
+    };
+  });
+  const states = () => page.evaluate(() => globalThis.states);
+  const token = url.hash.slice(1);
+  let exposed = false;
+  page.on('console', (msg) => {
+    if (msg.text().includes(token)) exposed = true;
+  });
+  page.on('request', (req) => {
+    const target = new URL(req.url());
+    if (
+      target.origin !== url.origin ||
+      target.search.includes(token) ||
+      target.pathname.includes(token) ||
+      req.postData()?.includes(token) ||
+      req.headers().referer?.includes(token)
+    )
+      exposed = true;
+  });
+  const nav = page.locator('#app-nav');
+  const picker = nav.getByRole('combobox');
+  await page.goto(url.origin + '/projects' + url.hash);
+  await nav.getByText(/登録または選択/).waitFor();
+  assert.ok(await picker.isDisabled());
+  assert.deepEqual(await states(), [
+    ['loading', ''],
+    ['ready', ''],
+  ]);
+  await nav.getByRole('link', { name: 'ナレッジ' }).waitFor();
+  assert.equal(await nav.locator('[aria-current=page]').textContent(), 'プロジェクト管理');
+  const paths = await (await request('/api/pages')).json();
+  const links = await nav.locator('a').evaluateAll((items) => items.map((a) => a.pathname));
+  assert.deepEqual(links.sort(), paths.sort());
+  for (const [name, path] of [
+    ['青', repo],
+    ['緑', aux],
+  ]) {
+    await page.locator('#add').click();
+    await page.getByLabel('プロジェクト名').fill(name);
+    await page.getByLabel('ディレクトリの絶対パス').fill(path);
+    await page.locator('#save').click();
+    await page.getByRole('button', { name, exact: true }).waitFor();
+    assert.equal(await picker.inputValue(), await page.locator('#identity').textContent());
+  }
+  await page.locator('#add').click();
+  await page.locator('#cancel').click();
+  assert.equal(await page.getByLabel('プロジェクト名').inputValue(), '緑');
+  assert.ok(
+    await page.evaluate(
+      () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
+    ),
+  );
+  const selected = await picker.inputValue();
+  const held = Promise.withResolvers();
+  await page.route(
+    '**/api/projects',
+    (route) => {
+      held.resolve(route);
+    },
+    { times: 1 },
+  );
+  await picker.press('ArrowUp');
+  const post = await held.promise;
+  assert.deepEqual((await states()).slice(-2), [
+    ['switching', ''],
+    ['POST', 'switching'],
+  ]);
+  assert.equal(await nav.getAttribute('data-active-project-id'), '');
+  assert.ok(await picker.isDisabled());
+  await post.fulfill({ status: 409, json: { error: '競合' } });
+  await nav.getByText(/切り替えに失敗/).waitFor();
+  assert.equal(await picker.inputValue(), await page.locator('#identity').textContent());
+  assert.deepEqual((await states()).slice(-3), [
+    ['error', ''],
+    ['loading', ''],
+    ['ready', selected],
+  ]);
+  await page.route('**/api/projects', (route) => route.abort(), { times: 2 });
+  await picker.press('ArrowUp');
+  await nav.getByText(/取得できません/).waitFor();
+  assert.deepEqual((await states()).slice(-3), [
+    ['error', ''],
+    ['loading', ''],
+    ['error', ''],
+  ]);
+  assert.ok(await picker.isDisabled());
+  await page.reload();
+  await page.locator('#app-nav[data-project-state=ready]').waitFor();
+  await Promise.all([page.waitForEvent('load'), picker.press('ArrowUp')]);
+  await page.locator('#list button[aria-current=true]').waitFor();
+  assert.equal(await page.getByLabel('プロジェクト名').inputValue(), '青');
+  assert.deepEqual(await states(), [
+    ['loading', ''],
+    ['ready', await picker.inputValue()],
+  ]);
+  assert.equal(
+    await picker.inputValue(),
+    (await (await request('/api/projects')).json()).activeProjectId,
+  );
+  assert.ok(
+    await page.evaluate(
+      () => globalThis.localStorage.length === 0 && globalThis.sessionStorage.length === 0,
+    ),
+  );
+  await nav.getByRole('link', { name: 'ナレッジ' }).press('Enter');
+  await page.waitForURL((target) => target.pathname === '/knowledge');
+  assert.equal(new URL(page.url()).pathname, '/knowledge');
+  assert.ok(new URL(page.url()).hash === url.hash);
+  assert.equal(exposed, false);
+  // 遷移元のナレッジ画面も作業対象を再照合するため、新しい文書内だけで遮断する。
+  const outage = await page.addInitScript(() => {
+    if (globalThis.location.pathname !== '/projects') return;
+    const fetch = globalThis.fetch;
+    let pending = true;
+    globalThis.fetch = (path, options) => {
+      if (pending && path === '/api/projects' && (options?.method ?? 'GET') === 'GET') {
+        pending = false;
+        return fetch(path, { ...options, signal: globalThis.AbortSignal.abort() });
+      }
+      return fetch(path, options);
+    };
+  });
+  await page.goto(url.origin + '/projects' + url.hash);
+  await page.locator('#retry').waitFor();
+  assert.deepEqual(await states(), [
+    ['loading', ''],
+    ['error', ''],
+  ]);
+  assert.ok(await page.locator('.columns').evaluate((el) => el.inert));
+  await outage.dispose();
+  await page.locator('#retry').click();
+  await page.locator('#list button[aria-current=true]').waitFor();
+  assert.equal(await page.locator('.columns').evaluate((el) => el.inert), false);
+  assert.equal(await nav.getAttribute('data-project-state'), 'ready');
+  assert.equal(exposed, false);
+});
+
+test('応答喪失・別タブ切替・復帰・古い取得応答から旧対象を保護する', async (t) => {
+  const { repo, aux } = setup(t);
+  const { url, request } = await launch(t, repo);
+  const post = async (data) =>
+    (
+      await request('/api/projects', {
+        method: 'POST',
+        headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      })
+    ).json();
+  const a = (await post({ action: 'create', name: '甲', directory: repo })).activeProjectId;
+  const b = (await post({ action: 'create', name: '乙', directory: aux })).activeProjectId;
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  context.setDefaultTimeout(8000);
+  const page = await context.newPage();
+  const target = url.origin + '/projects' + url.hash;
+  const ready = async (tab, id) => {
+    await tab
+      .locator('#app-nav[data-project-state=ready][data-active-project-id="' + id + '"]')
+      .waitFor();
+    await tab.locator('#identity').filter({ hasText: id }).waitFor();
+    assert.equal(await tab.locator('.columns').evaluate((el) => el.inert), false);
+  };
+  const blocked = async () => page.locator('.columns').evaluate((el) => el.inert);
+  await page.goto(target);
+  await ready(page, b);
+  const hold = Promise.withResolvers();
+  await page.route(
+    '**/api/projects',
+    async (route) => {
+      const response = await route.fetch();
+      hold.resolve({ route, ok: response.ok() });
+    },
+    { times: 1 },
+  );
+  await page.locator('#app-project').selectOption(a);
+  const { route, ok } = await hold.promise;
+  assert.ok(ok);
+  assert.ok(await blocked());
+  await route.abort();
+  await ready(page, a);
+  const second = await context.newPage();
+  await second.goto(target);
+  await ready(second, a);
+  await second.locator('#app-project').selectOption(b);
+  await ready(second, b);
+  await ready(page, b);
+  await second.close();
+  await page.bringToFront();
+  await ready(page, b);
+  await page.evaluate(() => {
+    const fetch = globalThis.fetch;
+    globalThis.fetch = async (...args) => {
+      globalThis.fetch = fetch;
+      const response = await fetch(...args);
+      await new Promise((resolve) => {
+        globalThis.releaseStale = resolve;
+      });
+      return response;
+    };
+    globalThis.document.dispatchEvent(new Event('ach:project-resync'));
+  });
+  await page.waitForFunction(() => !!globalThis.releaseStale);
+  assert.ok(await blocked());
+  await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+  await ready(page, b);
+  const pending = Promise.withResolvers();
+  await page.route(
+    '**/api/projects',
+    (route) => {
+      pending.resolve(route);
+    },
+    { times: 1 },
+  );
+  await page.locator('#app-project').selectOption(a);
+  const switching = await pending.promise;
+  assert.equal(switching.request().method(), 'POST');
+  await page.evaluate(() => globalThis.releaseStale());
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve)),
+      ),
+  );
+  assert.ok(await blocked());
+  assert.equal(await page.locator('#app-nav').getAttribute('data-project-state'), 'switching');
+  await switching.abort();
+  await ready(page, b);
+  await post({ action: 'switch', id: a });
+  await page.evaluate(() =>
+    globalThis.dispatchEvent(new globalThis.PageTransitionEvent('pageshow', { persisted: true })),
+  );
+  await ready(page, a);
+  await post({ action: 'switch', id: b });
+  await page.getByLabel('プロジェクト名').fill('誤変更');
+  await page.locator('#save').click();
+  await ready(page, b);
+  const data = await (await request('/api/projects')).json();
+  assert.deepEqual(
+    data.projects.map((p) => p.name),
+    ['甲', '乙'],
+  );
+});

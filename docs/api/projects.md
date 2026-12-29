@@ -2,12 +2,37 @@
 
 [基本機能の共通方針と第9章](../requirements/基本機能.md) に対応する。起動時に表示された URL のパスを `/projects` に変え、末尾のハッシュを維持して開く。プロジェクトを登録するとその場で選択される。選択中のプロジェクトを解除すると未選択に戻る。解除するとその登録に含まれる設定、索引、機能別データは消える。対象ディレクトリと既存レビューの計画は変更しない。レビューと差分適用の対象はサーバーの起動先に固定される。
 
+## 共通ナビ
+
+ナビの「プロジェクト管理」から登録・編集・解除できる。同名の登録はディレクトリで区別する。上部の選択欄で切り替えると現在の画面を再読み込みする。入力中の内容は先に保存する。管理画面の「新規登録」を中止するときは「登録をやめる」で選択中の情報に戻る。
+
+各画面は head に `<link rel="stylesheet" href="/shared/nav.css">` と `<script type="module" src="/shared/nav.js"></script>`、body の先頭に `<div id="app-nav"></div>` を置く。現在地は pathname で判定し、画面間では起動 URL のフラグメントを保持する。認証情報はクエリ、ログ、ストレージへ記録しない。各画面は表示時に GET /api/projects で作業対象を取得し、未選択なら /projects を案内する。
+
+### 作業対象の状態通知
+
+`#app-nav` の `dataset.projectState` と `dataset.activeProjectId` を同期参照できる。属性の更新直後に同じ要素から `CustomEvent('ach:project-state', { bubbles: true })` を同期発火する。購読開始時にも属性を読み、承認前には `ready` かつ表示対象と同じ空でない ID であることを確認する。属性が未設定の間も承認を無効にする。
+
+| projectState | 意味 | activeProjectId |
+| --- | --- | --- |
+| loading | 初回取得・再取得中 | 空文字 |
+| ready | サーバーで確認済み | 選択中の ID、未選択なら空文字 |
+| switching | ナビの切替 POST 前から成功時の再読み込みまで | 空文字 |
+| error | 取得または切替失敗 | 空文字 |
+
+切替に失敗したら error を通知し、loading に戻して再取得する。再取得にも失敗した場合は error のまま操作を解除しない。古い応答からの復元は行わない。
+
+別タブの変更は BroadcastChannel で再取得の合図のみ通知する。復帰・フォーカス時にもキャッシュを使わず再照合し、作業対象が異なる場合は古い画面に ready を通知せず全体を再読み込みする。再取得失敗時は起動 URL から開き直す。
+
+各画面は初期表示・復帰・送信やコピー直前・応答反映時に、認証付き GET /api/projects（cache: no-store）の activeProjectId と表示対象、ナビの状態を照合する。未確認・不一致なら操作を止め、古い応答を破棄する。不一致時のみ `document.dispatchEvent(new Event('ach:project-resync'))` で再取得を要求する。状態通知から再帰的に要求しない。
+
 ## API
 
 既存の Bearer 認証を利用する。POST は同一 Origin の application/json で原則最大4096バイト。不正な JSON は入力を含まない固定メッセージで400、認証・送信元の違反は403、上限超過は413、入力・保存エラーは409。
 
+- GET /api/pages は配信許可リストのうち HTML が存在する画面のパスを配列で返す。共通ナビはこの一覧にある画面のみ表示する。
 - GET /api/projects は `{activeProjectId,projects}` を返す。各項目は id、name、directory、language、framework、defaults、records。records は選択中のみ id、title、status、specIds を含む概要を返す。
 - POST /api/projects は action に create、update、switch、remove を指定し、更新後の一覧を返す。create は name と既存の絶対パス directory が必須。language、framework と初期設定 defaults は任意。defaults は例として `{"checklists":["一覧ID"],"rules":["規約ID"]}` のように保存する JSON オブジェクト。update は id と変更する項目、switch と remove は id を渡す。
+- 管理画面の POST /api/projects は任意クエリ expectedProjectId に操作前の選択 ID（未選択は空文字）を指定する。保存ロック内で不一致なら409で拒否する。省略した既存クライアントは従来どおり動作する。
 - GET /api/related?projectId=対象プロジェクトID&id=対象ID は起点を含む上流・下流の records と意味付きの links を返す。specIds も仕様から対象への辺として探索する。別仕様の無関係な作業に広がらないよう探索途中で向きを反転しない。
 
 ## 機能を追加するとき
