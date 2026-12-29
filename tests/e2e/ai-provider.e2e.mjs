@@ -267,7 +267,8 @@ test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信し
   });
   const before = readFileSync(join(c.dir, 'projects.json'));
   const history = page.waitForResponse((r) => r.url().includes('/api/ai-rules/instructions?'));
-  await page.goto(url.origin + '/ai-rules.html' + url.hash);
+  if (new URL(page.url()).pathname === '/ai-rules.html') await page.reload();
+  else await page.goto(url.origin + '/ai-rules.html' + url.hash);
   assert.ok(!(await (await history).text()).includes(secret));
   await $('history')
     .getByText(/非表示にしました/)
