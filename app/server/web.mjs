@@ -20,7 +20,7 @@ function existingDocument(c,body){
 
 // ルート名は固定し、未導入の機能だけをスキップする。
 const handlers=new Map([['projects',projects],['related',projects]]);
-for(const name of ['security','inspection','tasks','design','implementation','knowledge','ai-rules','consistency','testing']){
+for(const name of ['security','inspection','tasks','design','implementation','knowledge','ai-rules','ai-settings','consistency','testing']){
  const file=new URL('./'+name+'.mjs',import.meta.url);
  if(existsSync(file))handlers.set(name,async args=>(await import(file.href)).handle(args));
 }
@@ -40,7 +40,7 @@ const pages = new Map([
   ['/static/components/markdown.js', ['components/markdown.js', 'text/javascript']],
   ['/static/utils/dom.js', ['utils/dom.js', 'text/javascript']]
 ]);
-for (const name of ['projects', 'inspection', 'knowledge', 'design', 'tasks', 'security', 'testing', 'consistency']) {
+for (const name of ['projects', 'inspection', 'knowledge', 'design', 'tasks', 'security', 'testing', 'consistency', 'ai-settings']) {
   const dir = 'pages/' + name;
   pages.set('/' + name, [dir + '/' + name + '.html', 'text/html']);
   pages.set('/static/' + dir + '/ui.js', [dir + '/ui.js', 'text/javascript']);

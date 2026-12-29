@@ -60,7 +60,11 @@ async function resultText(response, key) {
     typeof content[0].text !== 'string'
   )
     throw new Error();
-  const raw = content[0].text;
+  return validateAnswer(content[0].text, key);
+}
+
+export function validateAnswer(raw, key) {
+  if (typeof raw !== 'string' || Buffer.byteLength(raw) > limit) throw new Error();
   // 固定スキーマのキー数は patch、blocks と各 reason の合計。
   // JSON.parse が同名キーを上書きする前に、文字列外の区切りだけ数える。
   let members = 0;

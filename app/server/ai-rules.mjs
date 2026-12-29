@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { codex, codexMessage, endpoint as codexEndpoint } from '../integrations/codex.mjs';
 import { validatePolicy, checkChanges } from '../core/ai-rules.mjs';
 import { digest } from '../core/patch.mjs';
 import {
@@ -13,7 +14,7 @@ import {
   callClaude,
   checkPolicyPath,
   checkPublic,
-  endpoint,
+  endpoint as claudeEndpoint,
   message,
 } from '../integrations/claude.mjs';
 
@@ -72,7 +73,7 @@ function issuedTask(project, task) {
   );
 }
 
-function instruct(project, data, task, input, trace) {
+function instruct(project, data, task, input, trace, client) {
   const { ai, ruleIds, templateId, action } = input;
   if (!['Codex', 'Claude'].includes(ai)) throw new Error('AIを選択してください。');
   if (!Array.isArray(ruleIds) || !ruleIds.length || new Set(ruleIds).size !== ruleIds.length)
@@ -106,8 +107,9 @@ function instruct(project, data, task, input, trace) {
     ]),
   );
   if (action === 'providerPreview' || action === 'send') {
-    if (ai !== 'Claude' || input.previewId !== previewId)
-      throw new Error('Claude の指示を再確認してください。');
+    if (ai === 'Codex' && !client) throw new Error('AI接続設定をご確認ください。');
+    if (input.previewId !== previewId) throw new Error(ai + ' の指示を再確認してください。');
+    const endpoint = client ? codexEndpoint : claudeEndpoint;
     // 範囲違反のメッセージに未検査のパスを含めない。
     if (Array.isArray(input.targetPaths))
       for (const path of input.targetPaths) checkPolicyPath(required(path));
@@ -118,9 +120,19 @@ function instruct(project, data, task, input, trace) {
       '上限 ' + maxFiles + ' ファイル、追加と削除の合計 ' + maxLines + ' 行',
     ].join('\n\n');
     // 選択パスとファイル本文は snapshotTargets 内で個別に検査済み。
-    const payload = message(actual, files);
+    const body = message(actual, files);
+    const payload = client ? codexMessage(body) : body;
     const version = instructionVersion(project, { taskId: task.id, ruleIds, templateId });
-    const confirmation = digest(JSON.stringify([previewId, version, target, endpoint, payload]));
+    const confirmation = digest(
+      JSON.stringify([
+        previewId,
+        version,
+        target,
+        endpoint,
+        payload,
+        ...(client ? [client.ticket()] : []),
+      ]),
+    );
     // 確認は規約全体に結び付ける。予約は未選択パスなど送信されない入力に依存させない。
     const deliveryId = digest(
       JSON.stringify([project.id, task.id, target.targetVersion, endpoint, payload]),
@@ -152,7 +164,7 @@ function instruct(project, data, task, input, trace) {
     }
     if (input.approved !== true || input.confirmation !== confirmation)
       throw new Error('送信内容を再確認してください。');
-    if (!process.env.ANTHROPIC_API_KEY?.trim())
+    if (!client && !process.env.ANTHROPIC_API_KEY?.trim())
       throw new Error('サーバーの Claude API キーが未設定です。');
     const record = saveInstruction(project, data, task, input, trace, policy, actual);
     const row = {
@@ -255,6 +267,10 @@ function history(project, taskId, visibleIds) {
 // 通信の前に同一依頼をロック下で予約・永続化する。応答は元のプロジェクトだけに保存する。
 async function deliver(c, storage, { row, payload }, request) {
   const result = await callClaude(payload, process.env.ANTHROPIC_API_KEY, request);
+  return finish(c, storage, { row, result });
+}
+
+function finish(c, storage, { row, result }) {
   return storage.updateProjects(c, (db) => {
     const project = db.projects.find((p) => p.id === row.projectId);
     const current = project?.aiResults?.find(
@@ -266,10 +282,17 @@ async function deliver(c, storage, { row, payload }, request) {
   });
 }
 
-export function handle({ c, method, url, body }, storage, trace, request) {
+export function handle({ c, method, url, body }, storage, trace, request, connection) {
   const instructions = url.pathname === base + '/instructions';
   if ((!instructions && url.pathname !== base) || !['GET', 'POST'].includes(method)) return;
   storage ??= require('../storage/projects.mjs');
+  const client =
+    instructions &&
+    body?.ai === 'Codex' &&
+    ['preview', 'providerPreview', 'send'].includes(body.action) &&
+    c
+      ? (connection ?? codex(c))
+      : null;
   function run(db) {
     const project = find(db.projects, db.activeProjectId);
     const data = project.aiRules ?? { rules: [], templates: [], instructions: [] };
@@ -312,8 +335,9 @@ export function handle({ c, method, url, body }, storage, trace, request) {
       return checkChanges(record.policy, body.changes);
     }
     const result = instructions
-      ? instruct(project, data, find(tasks, body.taskId), body, trace)
+      ? instruct(project, data, find(tasks, body.taskId), body, trace, client)
       : edit(project, data, body, trace);
+    if (client?.ready && body.action === 'preview') result.codexReady = true;
     project.aiRules = data;
     return result;
   }
@@ -322,6 +346,14 @@ export function handle({ c, method, url, body }, storage, trace, request) {
     (instructions && ['preview', 'providerPreview', 'check'].includes(body?.action))
   )
     return run(storage.readProjects(c));
+  if (client) {
+    client.ticket();
+    // 隔離の準備前にも確認し、無効な入力では接続を使用しない。
+    run(storage.readProjects(c));
+    return client
+      .send(() => storage.updateProjects(c, run))
+      .then((result) => finish(c, storage, result));
+  }
   const reserved = storage.updateProjects(c, run);
   if (instructions && body.action === 'send') return deliver(c, storage, reserved, request);
   return reserved;

@@ -34,6 +34,7 @@ if (root) {
     ['/testing', 'テスト'],
     ['/consistency', '文書整合性'],
     ['/ai-rules.html', 'AI指示・規約'],
+    ['/ai-settings', 'AI接続設定'],
     ['/knowledge', 'ナレッジ'],
   ];
   function renderLinks(paths) {
