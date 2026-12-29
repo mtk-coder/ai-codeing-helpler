@@ -118,6 +118,11 @@ export async function start(doc, request) {
   const dialog = doc.querySelector('main dialog');
   const { category, sourceId } = record.elements;
   const nav = get('app-nav').dataset;
+  const recovery = get('recovery'),
+    recover = get('recover'),
+    acknowledge = get('acknowledge');
+  // ナビの再照合で破棄する表示処理と、サーバーに届いた登録の状態を分ける。
+  let registration;
   let projectId,
     revision = 0,
     verifying = false,
@@ -126,6 +131,8 @@ export async function start(doc, request) {
     retired = false;
   function clear(message) {
     if (dialog.open) dialog.close();
+    recovery.hidden = true;
+    get('outcome').textContent = '';
     workspace.hidden = true;
     workspace.inert = true;
     results.replaceChildren();
@@ -171,7 +178,8 @@ export async function start(doc, request) {
     try {
       data = await request('/api/projects', { cache: 'no-store' });
     } catch {
-      if (version === revision) stop('プロジェクトを確認できません。再読み込みしてください。');
+      if (version === revision && !registration)
+        stop('プロジェクトを確認できません。再読み込みしてください。');
       return;
     }
     if (version !== revision || !aligned()) return;
@@ -188,7 +196,14 @@ export async function start(doc, request) {
   }
   function lock() {
     const disabled = retired || nav.projectState !== 'ready' || verifying;
-    workspace.inert = disabled || busy;
+    workspace.inert = disabled || busy || !!registration?.sending;
+    record.inert = search.inert = !!registration;
+    record.querySelector('button').disabled = !!registration;
+    // 結果不明のときも、一覧と出典はキーボードで読めるようにする。
+    for (const control of results.querySelectorAll('.proposal, .trace button')) {
+      control.inert = !!registration;
+    }
+    recovery.inert = disabled;
     dialog.inert = disabled;
   }
   async function verify() {
@@ -207,7 +222,7 @@ export async function start(doc, request) {
   }
   // ナビによる切替は再読み込みを伴う。旧ページの処理は再開しない。
   async function run(work, message = status) {
-    if (busy || verifying || !aligned()) return;
+    if (registration || busy || verifying || !aligned()) return;
     const version = revision;
     busy = true;
     const previousFocus = doc.activeElement;
@@ -242,7 +257,7 @@ export async function start(doc, request) {
     }
   }
   function confirm(entry, list, value, message, showItem) {
-    if (busy || verifying || dialog.open || !aligned()) return;
+    if (registration || busy || verifying || dialog.open || !aligned()) return;
     dialog.querySelector('p').textContent = [
       entry.title,
       entry.id,
@@ -314,7 +329,7 @@ export async function start(doc, request) {
     return run((version) => refresh(version, id), get('count'));
   }
   async function refresh(version, sourceFilter = '') {
-    const q = search.elements.q.value.trim();
+    const q = registration ? '' : search.elements.q.value.trim();
     results.replaceChildren();
     get('count').textContent = '検索中…';
     get('warning').textContent = '';
@@ -328,7 +343,7 @@ export async function start(doc, request) {
       }
     };
     const [data, inspection, security, testing] = await Promise.all([
-      request('/api/knowledge?' + new URLSearchParams({ projectId, q })),
+      request('/api/knowledge?' + new URLSearchParams({ projectId, q }), { cache: 'no-store' }),
       load('inspection', '観点表・確認記録'),
       load('security', 'セキュリティ結果'),
       load('testing', 'テスト結果'),
@@ -366,30 +381,103 @@ export async function start(doc, request) {
         ? '該当する事例がありません。検索語を変えてください。'
         : 'まだ事例がありません。「事例を登録」から始めてください。';
     workspace.hidden = false;
+    return entries;
   }
   search.onsubmit = (event) => {
     event.preventDefault();
     return run(refresh, get('count'));
   };
   get('clear').onclick = () => searchSource('');
-  record.onsubmit = (event) => {
-    event.preventDefault();
-    const error = record.querySelector('[role=alert]');
-    error.textContent = '';
-    return run(async (version) => {
-      const input = Object.fromEntries(new doc.defaultView.FormData(record));
-      await request('/api/knowledge', post({ ...input, projectId }));
-      if (!(await current(version))) return;
+  function finishRegistration(reset) {
+    registration = undefined;
+    recovery.hidden = true;
+    get('outcome').textContent = '';
+    if (reset) {
       record.reset();
       category.onchange();
-      search.reset();
       get('create').open = false;
+    }
+    lock();
+  }
+  async function reconcile() {
+    if (!registration || registration.sending || !aligned()) return;
+    const version = revision;
+    const outcome = get('outcome');
+    recovery.hidden = false;
+    recover.hidden = acknowledge.hidden = true;
+    outcome.textContent = '保存結果を確認しています…';
+    status.textContent = '';
+    search.reset();
+    let entries;
+    try {
+      if (await current(version)) entries = await refresh(version);
+    } catch {
+      // 取得に失敗しても登録は再送しない。再試行は GET だけに限定する。
+    }
+    if (version !== revision || !aligned()) return;
+    if (!entries) {
+      get('count').textContent = '';
+      outcome.textContent = '保存結果を取得できません。再登録せず、保存結果を再取得してください。';
+      recover.hidden = false;
+      return;
+    }
+    needsRefresh = false;
+    if (registration.saved) {
+      finishRegistration(true);
       status.textContent = '登録しました。';
+      return;
+    }
+    const { input } = registration;
+    const matches = entries.filter((entry) =>
+      ['category', 'title', 'cause', 'solution', 'sourceId'].every(
+        (key) => (entry[key] ?? '') === input[key].trim(),
+      ),
+    );
+    registration.matched = matches.length > 0;
+    outcome.textContent =
+      '登録の応答を受け取れませんでした。' +
+      (matches.length
+        ? '同じ内容の事例が ' +
+          matches.length +
+          ' 件あります。最新の一致候補：' +
+          matches[0].id +
+          '（' +
+          matches[0].title +
+          '）。確認後は入力を消去します。'
+        : '同じ内容の事例は見つかりません。確認後に入力を編集できます。') +
+      '一覧を確認してください。自動で再送しません。';
+    acknowledge.hidden = false;
+    lock();
+  }
+  recover.onclick = () => {
+    if (!recover.hidden) return reconcile();
+  };
+  acknowledge.onclick = () => {
+    if (!registration || acknowledge.hidden || recovery.hidden || !aligned()) return;
+    finishRegistration(registration.matched);
+    get('create').querySelector('summary').focus();
+  };
+  record.onsubmit = (event) => {
+    event.preventDefault();
+    if (registration) return;
+    const error = record.querySelector('[role=alert]');
+    error.textContent = '';
+    return run(async () => {
+      const input = Object.fromEntries(new doc.defaultView.FormData(record));
+      registration = { input, sending: true };
+      lock();
+      status.textContent = '事例を登録しています…';
       try {
-        await refresh(version);
-      } catch {
-        if (version === revision) stop('登録済みです。再取得に失敗しました。');
+        await request('/api/knowledge', post({ ...input, projectId }));
+        registration.saved = true;
+      } catch (e) {
+        if ([400, 403, 409, 413].includes(e.status)) {
+          finishRegistration(false);
+          throw e;
+        }
       }
+      registration.sending = false;
+      await reconcile();
     }, error);
   };
   function synchronize() {
@@ -412,6 +500,13 @@ export async function start(doc, request) {
     get('retry').hidden = true;
     projectId ??= nav.activeProjectId;
     if (!aligned()) return;
+    if (registration) {
+      if (registration.sending) {
+        status.textContent = '事例を登録しています…';
+        return current(revision);
+      }
+      return reconcile();
+    }
     if (!needsRefresh) return verify();
     needsRefresh = false;
     return run(refresh);

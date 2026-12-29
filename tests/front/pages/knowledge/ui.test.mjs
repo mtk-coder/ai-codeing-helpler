@@ -28,7 +28,7 @@ test('登録、検索、提案の編集・確認、重複と別表、追加拒�
   let failure;
   const request = async (path, options) => {
     if (path === '/api/projects') return projects();
-    if (!options)
+    if (options?.method !== 'POST')
       return path.startsWith('/api/knowledge')
         ? { entries, projectId: 'P', name: 'demo' }
         : {
@@ -387,4 +387,126 @@ test('復帰で再照合中は凍結し、同一対象なら下書きを維持�
   assert.equal(input.value, '');
   assert.equal(workspace.hidden, false);
   assert.equal(workspace.inert, false);
+});
+
+async function registrationFixture(t) {
+  const entries = [];
+  const posts = [];
+  const fault = {};
+  const doc = await mount(t, async (path, options) => {
+    if (path === '/api/projects') return projects();
+    if (path === '/api/knowledge') {
+      const input = JSON.parse(options.body);
+      posts.push(input);
+      if (fault.before) throw new TypeError('未送信');
+      const saved = { ...input, id: 'K-' + posts.length, specIds: [], proposal: '案' };
+      entries.unshift(saved);
+      if (fault.lost) throw new TypeError('応答喪失');
+      if (fault.hold) await fault.hold.promise;
+      return saved;
+    }
+    if (path.startsWith('/api/knowledge?')) {
+      if (fault.offline) throw new Error('取得失敗');
+      return { projectId: 'P', entries };
+    }
+    return { projectId: 'P', checklists: [] };
+  });
+  const form = doc.getElementById('record');
+  function fill() {
+    form.elements.category.value = 'bug';
+    form.elements.category.onchange();
+    form.elements.title.value = '同じ現象';
+    form.elements.cause.value = '原因';
+    form.elements.solution.value = '対策';
+  }
+  fill();
+  async function retry() {
+    assert.equal(form.querySelector('button').disabled, true);
+    form.querySelector('button').click();
+    form.requestSubmit();
+    await submit(form);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(posts.length, 1);
+    assert.equal(entries.length, 1);
+  }
+  return { doc, form, entries, posts, fault, fill, retry };
+}
+
+test('登録成功の応答だけを失ったら全件を再取得し、明示確認後の新規登録まで再送を禁止する', async (t) => {
+  const { doc, form, entries, posts, fault, fill, retry } = await registrationFixture(t);
+  fault.lost = true;
+  doc.getElementById('search').elements.q.value = '別件';
+  await submit(form);
+  assert.match(doc.getElementById('outcome').textContent, /K-1/);
+  assert.equal(doc.getElementById('search').elements.q.value, '');
+  await retry();
+  navigation(doc, '', 'loading');
+  navigation(doc);
+  await new Promise((resolve) => setImmediate(resolve));
+  await retry();
+  const confirm = doc.getElementById('acknowledge');
+  assert.equal(confirm.hidden, false);
+  confirm.click();
+  assert.equal(posts.length, 1);
+  assert.equal(form.elements.title.value, '');
+  fault.lost = false;
+  fill();
+  await submit(form);
+  assert.equal(posts.length, 2);
+  assert.equal(entries.length, 2);
+});
+
+test('保存済みで応答を保留中、同一対象に復帰しても登録を二重送信しない', async (t) => {
+  const { doc, form, entries, posts, fault, retry } = await registrationFixture(t);
+  fault.hold = Promise.withResolvers();
+  const sending = submit(form);
+  await new Promise((resolve) => setImmediate(resolve));
+  navigation(doc, '', 'loading');
+  navigation(doc);
+  await retry();
+  assert.equal(form.elements.title.value, '同じ現象');
+  fault.hold.resolve();
+  await sending;
+  assert.equal(posts.length, 1);
+  assert.equal(entries.length, 1);
+  assert.equal(form.elements.title.value, '');
+  assert.equal(form.querySelector('button').disabled, false);
+  assert.match(doc.getElementById('status').textContent, /登録しました/);
+});
+
+test('結果不明で再取得に失敗し続けても登録はロックし、復旧後の明示確認で解除する', async (t) => {
+  const { doc, form, fault, retry } = await registrationFixture(t);
+  fault.lost = fault.offline = true;
+  await submit(form);
+  const recover = doc.getElementById('recover'),
+    confirm = doc.getElementById('acknowledge');
+  assert.equal(recover.hidden, false);
+  assert.equal(confirm.hidden, true);
+  confirm.click();
+  await retry();
+  await recover.onclick();
+  assert.equal(confirm.hidden, true);
+  await retry();
+  fault.offline = false;
+  await recover.onclick();
+  assert.equal(confirm.hidden, false);
+  await retry();
+  confirm.click();
+  assert.equal(form.querySelector('button').disabled, false);
+});
+
+test('送信前に通信が途絶えた場合は一致なしの確認後に下書きから登録できる', async (t) => {
+  const { doc, form, entries, posts, fault } = await registrationFixture(t);
+  fault.before = true;
+  await submit(form);
+  assert.match(doc.getElementById('outcome').textContent, /見つかりません/);
+  await submit(form);
+  assert.equal(posts.length, 1);
+  assert.equal(entries.length, 0);
+  doc.getElementById('acknowledge').click();
+  assert.equal(form.elements.title.value, '同じ現象');
+  fault.before = false;
+  await submit(form);
+  assert.equal(posts.length, 2);
+  assert.equal(entries.length, 1);
 });
