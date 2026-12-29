@@ -1,11 +1,9 @@
-import { realpathSync, statSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
 import { pickFolder } from '../integrations/folder-picker.mjs';
-import { git } from '../integrations/git.mjs';
+import { gitRoot } from '../integrations/git.mjs';
 import { readProjects, updateProjects } from '../storage/projects.mjs';
 import { related } from '../core/trace.mjs';
 import { safeStoredInstructionForDisplay } from '../core/ai-results.mjs';
-import { change, overview, projectById } from '../services/projects/registry.mjs';
+import { change, overview, projectById, projectDirectory } from '../services/projects/registry.mjs';
 
 let picking = false;
 
@@ -23,21 +21,20 @@ async function choose(c, body, pick) {
     let directory;
     try {
       const path = await pick();
-      if (path === null) return { cancelled: true };
-      if (!isAbsolute(path) || !statSync(path).isDirectory()) throw new Error();
-      directory = realpathSync(path);
+      if (path !== null) directory = projectDirectory(path);
     } catch (cause) {
       throw new Error('フォルダを選択できません。絶対パスを手入力してください。', { cause });
     }
     check();
-    let gitRoot = null;
+    if (directory === undefined) return { cancelled: true };
+    let root = null;
     try {
-      gitRoot = realpathSync(git(directory, ['rev-parse', '--show-toplevel']).trimEnd());
+      root = gitRoot(directory);
     } catch {
       // Git で確認できない既存フォルダも手入力と同様に登録できる。
     }
     check();
-    return { directory, gitRoot };
+    return { directory, gitRoot: root };
   } finally {
     picking = false;
   }

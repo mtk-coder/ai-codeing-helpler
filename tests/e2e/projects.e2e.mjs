@@ -8,29 +8,14 @@ import { server } from '../../app/server/web.mjs';
 import { handle } from '../../app/server/projects.mjs';
 import { context } from '../../app/integrations/git.mjs';
 import { readProjects } from '../../app/storage/projects.mjs';
-import { setup, launch } from '../helpers/review.mjs';
+import { setup, launch, git } from '../helpers/review.mjs';
 
-test('選択・取消・失敗・復帰・切替で登録候補だけを更新する', async (t) => {
-  const { repo, aux } = setup(t);
-  const c = context(repo);
-  const sub = join(c.root, '日本語 空白');
-  mkdirSync(sub);
+async function pickerPage(t, c, pick) {
   let url;
   const log = t.mock.method(console, 'log', (line) => {
     url = new URL(line.split('Dashboard: ')[1]);
   });
-  let pick = () => null;
-  let calls = 0;
-  const routes = new Map([
-    [
-      'projects',
-      (args) =>
-        handle(args, () => {
-          calls++;
-          return pick();
-        }),
-    ],
-  ]);
+  const routes = new Map([['projects', (args) => handle(args, pick)]]);
   const srv = server(c, 0, routes);
   t.after(() => srv.close());
   await once(srv, 'listening');
@@ -40,6 +25,76 @@ test('選択・取消・失敗・復帰・切替で登録候補だけを更新�
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
   await page.goto(url.origin + '/projects' + url.hash);
+  return page;
+}
+
+test('全角空白で終わるGitを選択・手入力し、保存・再読込・切替後も兄弟と区別する', async (t) => {
+  const { repo, aux } = setup(t);
+  const c = context(repo);
+  const plain = join(realpathSync(aux), 'git-test');
+  const exact = plain + '\u3000';
+  for (const path of [plain, exact]) {
+    mkdirSync(path);
+    git(path, 'init', '-q');
+  }
+  const page = await pickerPage(t, c, () => exact);
+  const directory = page.getByLabel('ディレクトリの絶対パス');
+  const name = page.getByLabel('プロジェクト名');
+  const save = async (message) => {
+    await page.locator('#save').click();
+    await page.getByText(message, { exact: true }).waitFor();
+  };
+  await name.fill('選択先');
+  await page.locator('#pick').click();
+  await page
+    .locator('#folder')
+    .getByText(/Git ルート/)
+    .waitFor();
+  assert.equal(
+    await page.locator('#folder').textContent(),
+    '選択先（登録候補） ' + exact + '\nGit ルート ' + exact,
+  );
+  assert.equal(await directory.inputValue(), exact);
+  assert.equal(readProjects(c).activeProjectId, null);
+  await save('登録しました。');
+  const id = readProjects(c).activeProjectId;
+  assert.equal(readProjects(c).projects[0].directory, exact);
+  await name.fill('改名');
+  await save('保存しました。');
+  await page.reload();
+  await page.getByText(id, { exact: true }).waitFor();
+  assert.equal(await directory.inputValue(), exact);
+  await directory.fill(plain);
+  await save('保存しました。');
+  assert.equal(readProjects(c).projects[0].directory, plain);
+  await page.locator('#add').click();
+  await name.fill('手入力');
+  await directory.fill(exact);
+  await save('登録しました。');
+  const manual = readProjects(c).activeProjectId;
+  assert.notEqual(manual, id);
+  await page.getByRole('button', { name: '改名', exact: true }).click();
+  await page.getByText(id, { exact: true }).waitFor();
+  assert.equal(await directory.inputValue(), plain);
+  await page.getByRole('button', { name: '手入力', exact: true }).click();
+  await page.getByText(manual, { exact: true }).waitFor();
+  const db = readProjects(c);
+  assert.equal(db.activeProjectId, manual);
+  assert.equal(db.projects.find((p) => p.id === manual).directory, exact);
+  assert.equal(await directory.inputValue(), exact);
+});
+
+test('選択・取消・失敗・復帰・切替で登録候補だけを更新する', async (t) => {
+  const { repo, aux } = setup(t);
+  const c = context(repo);
+  const sub = join(c.root, '日本語 空白');
+  mkdirSync(sub);
+  let pick = () => null;
+  let calls = 0;
+  const page = await pickerPage(t, c, () => {
+    calls++;
+    return pick();
+  });
   const directory = page.getByLabel('ディレクトリの絶対パス');
   const choose = () => page.getByRole('button', { name: 'フォルダを選択' }).click();
   await directory.fill('手入力');

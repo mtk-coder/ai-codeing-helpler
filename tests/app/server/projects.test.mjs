@@ -1,11 +1,54 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { setup, launch } from '../../helpers/review.mjs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { setup, launch, git } from '../../helpers/review.mjs';
 import { context } from '../../../app/integrations/git.mjs';
 import { updateProjects, readProjects } from '../../../app/storage/projects.mjs';
 import { related, upsertRecord } from '../../../app/core/trace.mjs';
 import { handle } from '../../../app/server/projects.mjs';
+
+test('APIで末尾の全角空白を保存し、切替後のGit操作は指定した兄弟だけを対象にする', async (t) => {
+  const { repo, aux } = setup(t);
+  const c = context(repo);
+  const plain = join(realpathSync(aux), 'git-test');
+  const exact = plain + '\u3000';
+  for (const path of [plain, exact]) {
+    mkdirSync(path);
+    git(path, 'init', '-q');
+    writeFileSync(join(path, 'note.txt'), path === plain ? 'other' : 'selected');
+  }
+  const { url, request } = await launch(t, repo);
+  const post = async (body, status = 200) => {
+    const response = await request('/api/projects', {
+      method: 'POST',
+      headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, status);
+    return response.json();
+  };
+  const { activeProjectId: id } = await post({ action: 'create', name: '対象', directory: exact });
+  assert.equal(readProjects(c).projects[0].directory, exact);
+  await post({ action: 'update', id, name: '改名' });
+  await post({ action: 'create', name: '兄弟', directory: plain });
+  await post({ action: 'switch', id });
+  const db = readProjects(c);
+  assert.equal(db.activeProjectId, id);
+  const directory = db.projects.find((p) => p.id === id).directory;
+  assert.equal(directory, exact);
+  const target = context(directory);
+  assert.equal(target.root, exact);
+  assert.equal(target.dir, join(exact, '.git', 'coding-change-review'));
+  git(target.root, 'add', '--', 'note.txt');
+  assert.equal(git(exact, 'show', ':note.txt'), 'selected');
+  assert.equal(git(plain, 'ls-files'), '');
+  assert.equal(readFileSync(join(plain, 'note.txt'), 'utf8'), 'other');
+  const before = readFileSync(join(c.dir, 'projects.json'));
+  for (const invalid of [exact + '\n', ...(process.platform === 'win32' ? [exact + ' '] : [])])
+    await post({ action: 'update', id, directory: invalid }, 409);
+  assert.deepEqual(readFileSync(join(c.dir, 'projects.json')), before);
+});
 
 test('フォルダ選択は認証・同一Origin・本文・作業対象を確認し重複と古い応答を拒否する', async (t) => {
   const { repo, aux } = setup(t);
@@ -45,6 +88,16 @@ test('フォルダ選択は認証・同一Origin・本文・作業対象を確�
     /作業対象/,
   );
   body.expectedProjectId = readProjects(c).activeProjectId;
+  const cancel = Promise.withResolvers();
+  const pending = handle(args, () => cancel.promise);
+  const next = handle({
+    ...args,
+    url: new URL('/api/projects', url),
+    body: { action: 'create', name: 'B', directory: aux },
+  });
+  cancel.resolve(null);
+  await assert.rejects(pending, /作業対象/);
+  body.expectedProjectId = next.activeProjectId;
   assert.deepEqual(await handle(args, () => null), { cancelled: true });
   assert.deepEqual(await handle(args, () => repo), { directory: c.root, gitRoot: c.root });
 });
