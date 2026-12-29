@@ -68,6 +68,7 @@ async function setup(t, cases = []) {
     if (options?.method === 'POST') {
       const body = JSON.parse(options.body);
       posts.push({ path, body });
+      if (mock.write) return mock.write;
       if (mock.failure) throw mock.failure;
       if (path === '/api/testing/generate') {
         cases.push(row);
@@ -313,3 +314,110 @@ test('復帰時は最新の照合が済むまで送信せず、旧照合の成�
   assert.equal(get('.case'), null);
   assert.ok(get('#workspace').hidden);
 });
+
+const settle = () => new Promise(setImmediate);
+test('タブ復帰では未完成の実測値をケースごとに照合し、並び替え後も元の欄だけに戻す', async (t) => {
+  const mock = await setup(t, [row, { ...row, id: 'TEST-2' }]);
+  const { doc, get, publish, cases, posts } = mock;
+  const fields = () => Array.from(doc.querySelectorAll('.case textarea'), (f) => f.value);
+  const partial = '  {"calls":';
+  get('.case textarea').value = partial;
+  publish('loading');
+  publish('loading');
+  assert.ok(get('#workspace').inert);
+  assert.deepEqual(fields(), []);
+  cases.reverse();
+  publish();
+  await settle();
+  assert.deepEqual(fields(), ['', partial]);
+  assert.equal(get('.case[open] textarea').value, partial);
+  assert.equal(posts.length, 0);
+  await get('#reload').onclick();
+  assert.deepEqual(fields(), ['', '']);
+});
+
+test('条件変更・失効・ケース差替え・案件切替後は同じ欄に古い値を戻さない', async (t) => {
+  const mock = await setup(t, [row]);
+  const { get, publish, cases, db } = mock;
+  for (const change of [
+    { expected: true },
+    { conditionsHash: 'new' },
+    { id: 'TEST-2' },
+    { needsReview: true },
+  ]) {
+    get('.case textarea').value = '123';
+    publish('loading');
+    cases[0] = { ...row, ...change };
+    publish();
+    await settle();
+    assert.equal(get('.case textarea')?.value, change.needsReview ? undefined : '');
+    cases[0] = row;
+    publish();
+    await settle();
+    assert.equal(get('.case textarea').value, '');
+  }
+  get('.case textarea').value = '456';
+  publish('loading');
+  db.activeProjectId = 'B';
+  mock.wait = { projectId: 'B', cases: [row] };
+  publish();
+  await settle();
+  assert.equal(get('.case textarea').value, '');
+});
+
+test('遅れた復帰応答は照合後の新しい入力を上書きしない', async (t) => {
+  const mock = await setup(t, [row]);
+  const { get, publish } = mock;
+  get('.case textarea').value = '1';
+  const old = Promise.withResolvers();
+  mock.wait = old.promise;
+  publish('loading');
+  publish();
+  await settle();
+  mock.wait = null;
+  publish('loading');
+  publish();
+  await settle();
+  assert.equal(get('.case textarea').value, '1');
+  get('.case textarea').value = '2';
+  old.resolve({ projectId: 'A', cases: [row] });
+  await settle();
+  assert.equal(get('.case textarea').value, '2');
+});
+
+for (const lost of [false, true]) {
+  test(
+    '送信中の復帰では実測値を再送せず、' +
+      (lost ? '応答喪失後に明示的な再取得を待つ' : '成功後に送信済みの値を破棄する'),
+    async (t) => {
+      const mock = await setup(t, [row]);
+      const { get, publish, posts } = mock;
+      const write = Promise.withResolvers();
+      mock.write = write.promise;
+      const form = get('.case form');
+      form.elements.actual.value = 'false';
+      const saving = submit(form);
+      await settle();
+      publish('loading');
+      publish();
+      await settle();
+      assert.equal(get('.case'), null);
+      assert.ok(get('#reload').disabled);
+      await submit(form);
+      if (lost) write.reject(new Error('切断'));
+      else write.resolve({ status: 'passed' });
+      await saving;
+      await settle();
+      if (lost) {
+        publish('loading');
+        publish();
+        await settle();
+        assert.equal(get('.case'), null);
+        assert.match(get('#status').textContent, /履歴を確認/);
+        await get('#reload').onclick();
+      }
+      assert.equal(get('.case textarea').value, '');
+      assert.equal(posts.length, 1);
+    },
+  );
+}

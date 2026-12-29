@@ -171,8 +171,11 @@ export async function start(doc, request) {
   const nav = get('app-nav').dataset;
   const projectsNow = () => request('/api/projects', { cache: 'no-store' });
   let revision = 0;
-  let resumeRevision = 0;
-  let activeId;
+  const editors = new Map();
+  const drafts = new Map();
+  let draftProject;
+  let pendingWrite;
+  let unknownProject;
   let resyncRequested = false;
   function confirmed(current, expected = current.activeProjectId) {
     if (nav.projectState !== 'ready') {
@@ -190,11 +193,19 @@ export async function start(doc, request) {
     }
     return true;
   }
-  function clear(message) {
+  function clear(message, preserve = false) {
     revision++;
-    activeId = undefined;
+    // loading と ready が連続しても、最初に退避した未送信値だけを引き継ぐ。
+    if (!preserve || (nav.projectState === 'ready' && nav.activeProjectId !== draftProject)) {
+      drafts.clear();
+    } else {
+      for (const [key, field] of editors) {
+        if (field.value) drafts.set(key, field.value);
+      }
+    }
+    editors.clear();
     workspace.hidden = true;
-    workspace.inert = false;
+    workspace.inert = true;
     get('project').textContent = '';
     get('cases').replaceChildren();
     get('counts').replaceChildren();
@@ -203,8 +214,8 @@ export async function start(doc, request) {
     reload.disabled = false;
     status.textContent = message;
   }
-  async function load(saved) {
-    clear('読み込み中…');
+  async function load(saved, preserve = false) {
+    clear('読み込み中…', preserve);
     if (nav.projectState !== 'ready') {
       status.textContent =
         nav.projectState === 'error'
@@ -215,11 +226,24 @@ export async function start(doc, request) {
     }
     const version = revision;
     try {
+      // 復帰後の再取得が実測値の保存を追い越さないようにする。
+      if (pendingWrite) {
+        reload.disabled = true;
+        status.textContent = '保存中…';
+        await pendingWrite;
+        if (version !== revision) return;
+        reload.disabled = false;
+      }
+      if (unknownProject && unknownProject === nav.activeProjectId) {
+        clear('保存結果を確認できません。再読み込みして一覧と履歴を確認してください。');
+        return;
+      }
       const current = await projectsNow();
       if (version !== revision || !confirmed(current)) return;
       const { projects, activeProjectId } = current;
       const project = projects.find((p) => p.id === activeProjectId);
       if (!project) {
+        drafts.clear();
         resyncRequested = false;
         status.textContent = '作業中のプロジェクトがありません。';
         get('projects').href = '/projects' + location.hash;
@@ -254,18 +278,25 @@ export async function start(doc, request) {
             return;
           }
           busy = true;
+          editors.clear();
           workspace.inert = true;
           reload.disabled = true;
           status.textContent = '保存中…';
           try {
             const beforeSave = await projectsNow();
             if (version !== revision || !confirmed(beforeSave, projectId)) return;
-            const result = await request('/api/testing/' + action, {
+            pendingWrite = request('/api/testing/' + action, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body,
+            }).catch((error) => {
+              if (error.status !== 409) unknownProject = projectId;
+              return { error };
             });
+            const result = await pendingWrite;
+            pendingWrite = undefined;
             if (version !== revision) return;
+            if (result.error) throw result.error;
             await load({
               projectId,
               id: result.cases?.[0].id ?? payload.caseId,
@@ -300,12 +331,24 @@ export async function start(doc, request) {
       for (const row of [...rows].reverse()) {
         const card = renderCase(doc, row, bind);
         get('cases').append(card);
+        const field = card.querySelector('[name=actual]');
+        if (field) {
+          // 旧形式には conditionsHash がない。実際の条件も照合し、判定と履歴だけは除く。
+          const key = JSON.stringify([projectId, { ...row, status: undefined, runs: undefined }]);
+          editors.set(key, field);
+          if (drafts.has(key)) {
+            field.value = drafts.get(key);
+            card.open = true;
+          }
+        }
         if (saved?.projectId === projectId && saved.id === row.id) {
           card.open = true;
           focus = card.querySelector('summary');
         }
       }
-      activeId = projectId;
+      drafts.clear();
+      draftProject = projectId;
+      workspace.inert = false;
       workspace.hidden = false;
       status.textContent = saved?.projectId === projectId ? saved.message : '';
       focus?.focus();
@@ -319,30 +362,19 @@ export async function start(doc, request) {
   }
   reload.onclick = () => {
     resyncRequested = false;
+    unknownProject = undefined;
     return load();
   };
-  doc.addEventListener('ach:project-state', () => load());
-  async function resume() {
-    if (nav.projectState !== 'ready') return;
-    if (!activeId) return load();
-    const version = revision;
-    const check = ++resumeRevision;
-    workspace.inert = true;
-    try {
-      const current = await projectsNow();
-      if (version !== revision || check !== resumeRevision || !confirmed(current, activeId)) return;
-      if (!reload.disabled) workspace.inert = false;
-    } catch {
-      if (version === revision && check === resumeRevision)
-        clear('プロジェクトを確認できません。再読み込みしてください。');
-    }
+  function resume() {
+    return load(undefined, nav.projectState === 'loading' || nav.projectState === 'ready');
   }
+  doc.addEventListener('ach:project-state', resume);
   doc.defaultView.addEventListener('focus', resume);
   doc.addEventListener('visibilitychange', () => {
     if (doc.visibilityState === 'visible') resume();
   });
   doc.defaultView.addEventListener('pageshow', (event) => {
-    if (event.persisted) load();
+    if (event.persisted) resume();
   });
   await load();
 }
