@@ -22,12 +22,7 @@ test('別案件の候補を拒否して再取得し、用途ごとの選択と�
   let projectId = 'other';
   let saved;
   const purposes = ['implementation', 'review', 'security', 'test'];
-  t.mock.method(globalThis, 'fetch', async (path, options) => {
-    if (options.method === 'POST') {
-      assert.equal(path, '/api/projects?expectedProjectId=P');
-      saved = JSON.parse(options.body);
-      return Response.json({});
-    }
+  t.mock.method(globalThis, 'fetch', async (path) => {
     if (path.startsWith('/api/design'))
       return Response.json({ documents: [{ id: 'D', type: 'DESIGN', title: '対象外' }] });
     if (path.startsWith('/api/inspection'))
@@ -43,7 +38,14 @@ test('別案件の候補を拒否して再取得し、用途ごとの選択と�
     id: 'P',
     defaults: { rules: ['legacy'], checklistIds: { review: null, extra: 1 } },
   };
-  const dispose = mountSetup(main, project, (op) => op(async () => true, JSON.stringify));
+  const setup = mountSetup(main, project, (op) =>
+    op(
+      async () => true,
+      (data) => {
+        saved = structuredClone(data);
+      },
+    ),
+  );
   const tick = () => new Promise((resolve) => setImmediate(resolve));
   await tick();
   assert.match(main.textContent, /取得できません/);
@@ -73,5 +75,5 @@ test('別案件の候補を拒否して再取得し、用途ごとの選択と�
       checklistIds: { extra: 1, ...Object.fromEntries(purposes.map((p) => [p, 'C-' + p])) },
     },
   });
-  dispose();
+  setup.dispose();
 });

@@ -45,6 +45,12 @@ POST /api/projects/pick-folder は下記の認証・Origin・本文制限を適�
 - 管理画面の POST /api/projects は任意クエリ expectedProjectId に操作前の選択 ID（未選択は空文字）を指定する。保存ロック内で不一致なら409で拒否する。省略した既存クライアントは従来どおり動作する。
 - GET /api/related?projectId=対象プロジェクトID&id=対象ID は起点を含む上流・下流の records と意味付きの links を返す。specIds も仕様から対象への辺として探索する。別仕様の無関係な作業に広がらないよう探索途中で向きを反転しない。
 
+### 初期設定の競合検出
+
+フォームと詳細 JSON で defaults を更新するときは、POST /api/projects のクエリに expectedProjectId と `expectedDefaultsHash` を指定する。照合値の基準は編集開始時に読み込んだ対象案件の defaults 全体で、独自キーも含める。`JSON.stringify(defaults ?? {})` をキーの並べ替えや整形なしで UTF-8 に変換し、SHA-256 の小文字16進64桁を送る。欠落時と null は空オブジェクトとして扱う。照合値は本文のバイト数に含めない。
+
+保存ロック内で action が update のとき、本文の id に対応する現在の設定を同じ方法で直列化し、照合値が一致した場合だけ更新する。値の不一致、空値、不正形式、重複指定、update 以外への指定は409で拒否し、ほかの項目も変更しない。照合値を省略した既存クライアントは従来どおり更新できるため、同時編集の保護には照合値を指定する。
+
 ## 機能を追加するとき
 
 `app/storage/projects.mjs` の readProjects(c) で参照し、更新は updateProjects(c, db => result) の同期処理内で行う。Git 管理領域の coding-change-review/projects.json に版番号1、起動先 root、activeProjectId、projects を保存する。既存ロックを共有し、一時ファイルから置換する。機能別の追加フィールドは該当プロジェクト内で管理する。

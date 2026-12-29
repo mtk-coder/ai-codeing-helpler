@@ -1,6 +1,7 @@
 import { pickFolder } from '../integrations/folder-picker.mjs';
 import { gitRoot } from '../integrations/git.mjs';
 import { readProjects, updateProjects } from '../storage/projects.mjs';
+import { digest } from '../core/patch.mjs';
 import { related } from '../core/trace.mjs';
 import { safeStoredInstructionForDisplay } from '../core/ai-results.mjs';
 import { change, overview, projectById, projectDirectory } from '../services/projects/registry.mjs';
@@ -50,6 +51,14 @@ export function handle({ c, method, url, body }, pick = pickFolder) {
       return updateProjects(c, (db) => {
         if (expected !== null && expected !== (db.activeProjectId ?? ''))
           throw new Error('作業対象が変わりました。再読み込みしてください。');
+        const hashes = url.searchParams.getAll('expectedDefaultsHash');
+        if (hashes.length) {
+          if (hashes.length !== 1 || !/^[a-f0-9]{64}$/.test(hashes[0]) || body?.action !== 'update')
+            throw new Error('初期設定の照合値が不正です。');
+          const current = projectById(db, body.id).defaults ?? {};
+          if (digest(JSON.stringify(current)) !== hashes[0])
+            throw new Error('初期設定が変更されました。下書きを確認してください。');
+        }
         return change(db, body);
       });
     }

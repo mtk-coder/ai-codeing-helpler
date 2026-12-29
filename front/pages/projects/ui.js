@@ -36,8 +36,9 @@ function synchronize() {
   failure = '';
   // フォーカス復帰時、同じ登録情報なら入力中の内容を維持する。
   if (JSON.stringify(rendered) !== JSON.stringify(snapshot)) {
+    const refreshing = !!rendered;
     rendered = snapshot;
-    render(snapshot);
+    render(snapshot, refreshing);
   }
 }
 
@@ -108,15 +109,20 @@ function renderTrace({ records, links = [] }) {
   );
 }
 
-let disposeSetup;
+let setup;
 let setupVersion = 0;
 let setupKey;
+function settingsKey(project) {
+  return JSON.stringify([project?.id, project?.defaults ?? {}]);
+}
+
 async function configure(project) {
-  const key = JSON.stringify([project?.id, project?.defaults]);
+  const key = settingsKey(project);
   if (key === setupKey) return;
   setupKey = key;
   const version = ++setupVersion;
-  disposeSetup?.();
+  setup?.dispose();
+  setup = undefined;
   $('setup').replaceChildren();
   const hint = $('setup-hint');
   if (!project) {
@@ -129,19 +135,21 @@ async function configure(project) {
     if (version !== setupVersion) return;
     hint.textContent =
       '既存の資料を選ぶか、新しい資料を作成してください。最後に「初期設定を保存」を押します。';
-    disposeSetup = mountSetup($('setup'), project, (operation) =>
+    setup = mountSetup($('setup'), project, (operation) =>
       run(async (current, expected, latest) => {
         if (expected !== project.id || version !== setupVersion) return;
         const fresh = latest.projects.find((p) => p.id === expected);
-        if (JSON.stringify(fresh.defaults) !== JSON.stringify(project.defaults))
+        if (settingsKey(fresh) !== setupKey)
           throw new Error('初期設定が変更されました。内容を確認してください。');
         if (Array.from(editor.elements).some((el) => el.name && el.value !== el.defaultValue))
           throw new Error('先に登録情報の変更を保存してください。');
         const check = async () => !!(await verify(current, expected)) && current === revision;
-        const saved = await operation(check, projectBody);
+        const saved = await operation(check, (data) =>
+          postProject(data, expected, project.defaults, current),
+        );
         if (saved && version === setupVersion) {
           project = { ...project, defaults: saved };
-          setupKey = JSON.stringify([project.id, saved]);
+          setupKey = settingsKey(project);
         }
         changes?.postMessage('refresh');
         resync();
@@ -153,6 +161,10 @@ async function configure(project) {
       '初期設定フォームを読み込めません。各画面で資料を作成し、詳細設定で指定できます。';
   }
 }
+
+$('reload-defaults').onclick = () => {
+  if (confirm('下書きと未保存の選択を破棄して最新の設定を読み込みますか？')) location.reload();
+};
 
 function clearFolder() {
   editorVersion++;
@@ -213,6 +225,7 @@ $('pick').onclick = (event) => {
 };
 
 function edit(project) {
+  $('defaults-conflict').hidden = true;
   clearFolder();
   active = project;
   $('heading').textContent = project ? '作業中のプロジェクト' : '新規登録';
@@ -228,7 +241,7 @@ function edit(project) {
   renderTrace(project ?? { records: [] });
 }
 
-function render({ projects, activeProjectId }) {
+function render({ projects, activeProjectId }, refreshing) {
   selected = projects.find((p) => p.id === activeProjectId);
 
   $('hint').textContent = !projects.length
@@ -247,6 +260,15 @@ function render({ projects, activeProjectId }) {
       return item;
     }),
   );
+  // 自動再取得で下書きの基準を新しい設定に付け替えない。保存後の明示的な再描画は除く。
+  if (refreshing && active && active.id === selected?.id) {
+    const json = editor.elements.namedItem('defaults');
+    const changed = setupKey !== settingsKey(selected);
+    if (json.value !== json.defaultValue || (changed && setup?.hasDraft())) {
+      $('defaults-conflict').hidden = !changed;
+      return;
+    }
+  }
   edit(selected);
 }
 
@@ -265,16 +287,30 @@ export function projectBody(data) {
   return body;
 }
 
+async function postProject(data, expected, baseline, current) {
+  const body = projectBody(data);
+  const query = new URLSearchParams({ expectedProjectId: expected });
+  if (data.action === 'update' && Object.hasOwn(data, 'defaults')) {
+    const bytes = new TextEncoder().encode(JSON.stringify(baseline ?? {}));
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    query.set(
+      'expectedDefaultsHash',
+      Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+    );
+    if (current !== revision) throw new Error('作業対象を再確認してください。');
+  }
+  return api('/api/projects?' + query, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body,
+  });
+}
+
 function submit(data) {
   return run(async (current, expected) => {
-    const body = projectBody(data);
     let result;
     try {
-      result = await api('/api/projects?' + new URLSearchParams({ expectedProjectId: expected }), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-      });
+      result = await postProject(data, expected, active?.defaults, current);
     } finally {
       changes?.postMessage('refresh');
     }

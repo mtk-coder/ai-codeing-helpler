@@ -84,7 +84,7 @@ function choices(container, kind, rows, defaults) {
       } else select.value = value === null ? 'none' : (value ?? '');
       let original = select.value;
       edits.push((out) => {
-        if (original === select.value || select.value === 'missing') return;
+        if (original === select.value) return;
         original = select.value;
         if (
           configured !== undefined &&
@@ -93,6 +93,7 @@ function choices(container, kind, rows, defaults) {
           throw new Error('既存の観点表設定を詳細設定で確認してください。');
         out.checklistIds = { ...out.checklistIds };
         if (select.value === '') delete out.checklistIds[purpose];
+        else if (select.value === 'missing') out.checklistIds[purpose] = value;
         else out.checklistIds[purpose] = select.value === 'none' ? null : select.value;
       });
     }
@@ -154,6 +155,7 @@ export function mountSetup(root, project, run) {
   save.className = 'primary';
   const retry = element('button', '資料を再取得');
   const dispose = [];
+  const drafts = [];
   let closed = false;
   const attachments = import(attachmentsPath).catch(() => null);
   const expected = '?' + new URLSearchParams({ expectedProjectId: projectId });
@@ -209,6 +211,7 @@ export function mountSetup(root, project, run) {
     const output = element('div');
     preview.append(element('summary', '下書きを確認'), output);
     const submit = element('button', name + 'を作成');
+    drafts.push(() => title.value || text.value || submit.disabled || purpose?.selectedIndex > 0);
     const status = element('p');
     status.setAttribute('role', 'status');
     form.append(files, preview, submit, status);
@@ -240,6 +243,7 @@ export function mountSetup(root, project, run) {
     };
     form.onsubmit = (event) => {
       event.preventDefault();
+      if (submit.disabled) return;
       if (!title.value.trim() || !text.value.trim()) {
         status.textContent = 'タイトルと内容を入力してください。';
         return;
@@ -263,13 +267,15 @@ export function mountSetup(root, project, run) {
       };
       run(async (check) => {
         status.textContent = '作成中…';
+        let accepted = false;
         try {
           const item = await api('/api/' + path + (kind === 'spec' ? expected : ''), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(data),
           });
-          if (!(await check()) || closed) {
+          accepted = true;
+          if (!item?.id || typeof item.id !== 'string' || !(await check()) || closed) {
             submit.disabled = true;
             status.textContent = '作成結果を再取得してください。';
             return;
@@ -289,9 +295,12 @@ export function mountSetup(root, project, run) {
           output.replaceChildren();
           status.textContent = '作成済み。下の「初期設定を保存」で選択を反映します。';
         } catch (error) {
-          if (!error.status) submit.disabled = true;
-          status.textContent =
-            '作成結果を確認してください。再送前に資料を再取得してください。' + error.message;
+          // サーバーが保存後に応答を失った可能性がある。再送や同名資料への自動紐付けを避ける。
+          if (accepted || ![400, 403, 409, 413].includes(error.status)) {
+            submit.disabled = true;
+            status.textContent =
+              '作成結果が不明です。下書きを控えて資料を再取得し、IDを確認してください。';
+          } else status.textContent = error.message;
         }
       });
     };
@@ -317,12 +326,13 @@ export function mountSetup(root, project, run) {
     if (forms.childElementCount && !confirm('下書きと未保存の選択を破棄して再取得しますか？'))
       return;
     dispose.splice(0).forEach((fn) => fn());
+    drafts.length = 0;
     pending = { ...defaults };
     forms.replaceChildren();
     load();
   };
   save.onclick = () =>
-    run(async (check, projectBody) => {
+    run(async (check, postProject) => {
       try {
         const out = pending;
         const current = await catalog(projectId);
@@ -346,12 +356,7 @@ export function mountSetup(root, project, run) {
             throw new Error('観点表が変更されました。再取得してください。');
         }
         if (!(await check())) return;
-        const body = projectBody({ action: 'update', id: projectId, defaults: out });
-        await api('/api/projects' + expected, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body,
-        });
+        await postProject({ action: 'update', id: projectId, defaults: out });
         if (await check()) {
           message.textContent = '初期設定を保存しました。';
           defaults = structuredClone(out);
@@ -364,8 +369,12 @@ export function mountSetup(root, project, run) {
       }
     });
   load();
-  return () => {
-    closed = true;
-    dispose.forEach((fn) => fn());
+  return {
+    hasDraft: () =>
+      JSON.stringify(pending) !== JSON.stringify(defaults) || drafts.some((hasInput) => hasInput()),
+    dispose() {
+      closed = true;
+      dispose.forEach((fn) => fn());
+    },
   };
 }

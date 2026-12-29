@@ -36,6 +36,12 @@
             <p>
               必須はプロジェクト名と既存フォルダの絶対パスです。言語・フレームワークは任意です。
             </p>
+            <div id="defaults-conflict" hidden>
+              <p role="alert">
+                別の操作で初期設定が変更されました。下書きを控えてから最新の設定を読み込んでください。
+              </p>
+              <button id="reload-defaults">最新の設定を読み込む</button>
+            </div>
             <form id="editor">
               <label>プロジェクト名<input name="name" placeholder="例：顧客管理" required /></label>
               <div class="directory">
