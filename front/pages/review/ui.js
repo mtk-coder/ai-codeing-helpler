@@ -236,10 +236,12 @@ async function sendImplementation(action,data){
   const version=selectionVersion;
   if(!project)throw new Error(switchMessage);
   const id=project.projectId;
+  // 表示した提案の選択情報を固定する。直前の再照合では置き換えない。
+  const target=action==='apply'?{selectionRevision:project.selectionRevision,gitRoot:project.gitRoot}:{};
   await verifySelection(version,id);
   checkSelection(version,id);
   const result=await api('/api/implementation/'+action,{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({projectId:id,taskId:taskId(),...data})});
+    body:JSON.stringify({projectId:id,taskId:taskId(),...data,...target})});
   await verifySelection(version,id);
   return result;
 }
