@@ -91,21 +91,46 @@ export function listAiResults(project, taskId) {
     .map(metadata);
 }
 
+// 保存・再読込でオブジェクトのキー順が変わっても同じ版とする。
+function orderedKeys(_, value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, value[key]]),
+  );
+}
+
 export function instructionVersion(project, record) {
   const { rules, templates } = project.aiRules;
+  const task = project.records.find((r) => r.id === record.taskId);
+  // 共通索引には依存先がない。先行タスクの完了状態は承認時に別途検査する。
+  const ids = project.tasks?.find((t) => t.id === record.taskId)?.dependsOn;
+  if (
+    !task ||
+    !Array.isArray(ids) ||
+    ids.some((id) => typeof id !== 'string' || !id.trim()) ||
+    new Set(ids).size !== ids.length
+  )
+    stale();
+  // 旧版には送信時の依存先がないため、現在の値で補完して承認しない。
   return digest(
-    JSON.stringify([
-      record,
-      record.ruleIds.map((id) => rules.find((r) => r.id === id)),
-      templates.find((t) => t.id === record.templateId),
-      project.records.find((r) => r.id === record.taskId),
-    ]),
+    JSON.stringify(
+      [
+        'instruction-v2',
+        record,
+        record.ruleIds.map((id) => rules.find((r) => r.id === id)),
+        templates.find((t) => t.id === record.templateId),
+        { ...task, dependsOn: [...ids].sort() },
+      ],
+      orderedKeys,
+    ),
   );
 }
 
 function currentInstruction(project, resultId) {
   const result = getAiResult(project, resultId);
-  if (!result || !resultId || !project.tasks?.some((t) => t.id === result.taskId)) stale();
+  if (!result || !resultId) stale();
   const row = project.aiResults.find((r) => r.resultId === resultId);
   const record = project.aiRules?.instructions.find((r) => r.id === row.instructionId);
   if (

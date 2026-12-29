@@ -83,7 +83,8 @@ function instruct(project, data, task, input, trace) {
     ].join('\n\n');
     checkPublic(actual);
     const payload = message(actual, files);
-    const confirmation = digest(JSON.stringify([previewId, target, endpoint, payload]));
+    const version = instructionVersion(project, { taskId: task.id, ruleIds, templateId });
+    const confirmation = digest(JSON.stringify([previewId, version, target, endpoint, payload]));
     // 確認は規約全体に結び付ける。予約は未選択パスなど送信されない入力に依存させない。
     const deliveryId = digest(
       JSON.stringify([project.id, task.id, target.targetVersion, endpoint, payload]),

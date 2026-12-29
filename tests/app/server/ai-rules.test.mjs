@@ -10,6 +10,8 @@ import {
   listAiResults,
 } from '../../../app/core/ai-results.mjs';
 import { handle } from '../../../app/server/ai-rules.mjs';
+import { handle as tasks } from '../../../app/server/tasks.mjs';
+import { digest } from '../../../app/core/patch.mjs';
 
 function setup() {
   const project = {
@@ -319,5 +321,74 @@ test('部分適用後も指示の照合だけは可能で規約・雛形・タ�
     const copy = project();
     change(copy);
     assert.throws(() => assertAiInstructionCurrent(copy, resultId));
+  }
+});
+
+test('送信時の依存先集合を照合し、順序・先行完了・承認進行は版に含めない', async (t) => {
+  const { c, api, prepare, project } = sendingFixture(t, async () => reply());
+  const planId = 'PLAN-a';
+  const taskId = 'TASK-a';
+  updateProjects(c, (db) => {
+    const p = db.projects[0];
+    p.plans = [{ id: planId, steps: [] }];
+    Object.assign(p.tasks[0], { planId, status: 'pending' });
+    for (const id of ['TASK-b', 'TASK-c', 'TASK-done'])
+      p.tasks.push({ ...p.tasks[0], id, status: 'done' });
+  });
+  const update = (changes) =>
+    tasks({
+      c,
+      method: 'POST',
+      url: new URL('http://local/api/tasks'),
+      body: { projectId: 'PROJECT-a', planId, taskId, action: 'update', ...changes },
+    });
+  update({ dependsOn: [] });
+  const before = prepare(['note.txt']);
+  update({ dependsOn: ['TASK-b', 'TASK-c'] });
+  assert.throws(() => api(before), /再確認/);
+  const send = prepare(['note.txt']);
+  update({ dependsOn: ['TASK-c', 'TASK-b'] });
+  const { resultId } = await api(send);
+  const check = () => assertAiInstructionCurrent(project(), resultId);
+  check();
+  for (const dependsOn of [
+    ['TASK-c'],
+    ['TASK-c', 'TASK-done'],
+    ['TASK-b', 'TASK-c', 'TASK-done'],
+  ]) {
+    update({ dependsOn });
+    assert.throws(check);
+  }
+  update({ dependsOn: ['TASK-b', 'TASK-c'] });
+  update({ taskId: 'TASK-c', status: 'pending' });
+  check();
+  update({ taskId: 'TASK-c', status: 'done' });
+  updateProjects(c, (db) => {
+    const p = db.projects[0];
+    p.records[0] = Object.fromEntries(Object.entries(p.records[0]).reverse());
+    p.records.push({ id: 'CHANGE-a', resultId, approvals: [{ blocks: ['first'] }] });
+  });
+  check();
+  assertAiResultCurrent(project(), resultId);
+});
+
+test('旧指示版は依存なしでも履歴だけ保持し、取込と部分承認を拒否する', async (t) => {
+  const { api, prepare, project } = sendingFixture(t, async () => reply());
+  const { resultId } = await api(prepare(['note.txt']));
+  const p = project();
+  const { instructions, rules, templates } = p.aiRules;
+  const row = p.aiResults[0];
+  const current = row.instructionVersion;
+  row.instructionVersion = digest(
+    JSON.stringify([instructions[0], rules, templates[0], p.records[0]]),
+  );
+  assert.notEqual(current, row.instructionVersion);
+  assert.equal(getAiResult(p, resultId).text, row.text);
+  assert.throws(() => assertAiResultCurrent(p, resultId));
+  assert.throws(() => assertAiInstructionCurrent(p, resultId));
+  row.instructionVersion = current;
+  for (const dependsOn of [undefined, null, 'TASK-b', [null], ['TASK-b', 'TASK-b']]) {
+    p.tasks[0].dependsOn = dependsOn;
+    assert.throws(() => assertAiInstructionCurrent(p, resultId));
   }
 });

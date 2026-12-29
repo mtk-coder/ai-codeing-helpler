@@ -48,7 +48,7 @@ export function fixture(t) {
     name: 'テスト',
     directory: repo,
     records: [task, rule, template],
-    tasks: [task],
+    tasks: [{ ...task, dependsOn: [] }],
     links: [],
     aiRules: { rules: [rule], templates: [template], instructions: [] },
     impacts: { [task.id]: analysis },
