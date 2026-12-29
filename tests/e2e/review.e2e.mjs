@@ -170,3 +170,66 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   await page.locator('#current-diff').filter({hasText:'+first'}).waitFor();
   assert.equal(await page.locator('html').evaluate(el=>el.scrollWidth),320);
 });
+
+test('AI 成功結果を明示選択し、理由と差分を確認して部分承認する',async t=>{
+  const {chromium}=createRequire(import.meta.url)('playwright');
+  const {handle}=await import('../../app/server/implementation.mjs');
+  const trace=await import('../../app/core/trace.mjs');
+  const {checkChanges}=await import('../../app/core/ai-rules.mjs');
+  const before=Array.from({length:24},(_,i)=>i+'\n').join('');
+  const {repo,aux,file}=setup(t,'note.txt',before);
+  const diff=readFileSync(patch(aux,repo,before,'first\n'+before.replace('23\n','last\n')),'utf8');
+  const c=context(repo);
+  const task={id:'TASK-1',title:'合成データ',stepId:null,planId:null};
+  const ids={projectId:'PROJECT-1',taskId:task.id,instructionId:'INSTRUCTION-1',resultId:'RESULT-1'};
+  updateProjects(c,db=>{
+    db.activeProjectId=ids.projectId;
+    db.projects.push({id:ids.projectId,name:'試験',directory:repo,tasks:[task],records:[task],links:[],
+      aiRules:{instructions:[{id:ids.instructionId,taskId:task.id,ai:'Claude',instruction:'先頭と末尾',
+        policy:{allowedPaths:['note.txt'],deniedPaths:[],maxFiles:1,maxLines:3}}]},
+      checklists:[{id:'CHECKLIST-1',purpose:'implementation',title:'確認',items:[{id:'ITEM-1',text:'範囲'}]}]});
+  });
+  const {url}=await launch(t,repo);
+  const {id:analysisId}=await handle({c,url:new URL('/api/implementation/impact',url),method:'POST',
+    body:{projectId:ids.projectId,taskId:task.id,targets:[{file:'note.txt'}]}});
+  const row={...ids,ai:'Claude',analysisId,targetVersion:'v1'};
+  const tools={...trace,readProjects,updateProjects,checkChanges,listAiResults:()=>[row],
+    getAiResult:()=>({...row,targetPaths:['note.txt'],text:JSON.stringify({patch:diff,
+      blocks:[{reason:'先頭 <img src=x>'},{reason:'末尾'}]})}),assertAiResultCurrent:()=>{}};
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:320,height:720}});
+  page.setDefaultTimeout(8000);
+  // HTTP の実装支援ルートだけに成功結果のローカル代役を注入する。
+  let sent;
+  await page.route('**/api/implementation**',async route=>{
+    const request=route.request();
+    const body=request.postDataJSON();
+    if(request.url().endsWith('/propose'))sent=body;
+    const json=await handle({c,url:new URL(request.url()),method:request.method(),body},tools);
+    await route.fulfill({json});
+  });
+  await page.goto(url.href);
+  if(!existsSync(new URL('../../front/layouts/nav.js',import.meta.url)))await page.locator('#app-nav').evaluate(nav=>{
+    Object.assign(nav.dataset,{projectState:'ready',activeProjectId:'PROJECT-1'});
+    nav.dispatchEvent(new globalThis.CustomEvent('ach:project-state',{bubbles:true}));
+  });
+  const button=page.locator('#import-result');
+  await button.waitFor();
+  assert.ok(await button.isDisabled());
+  await page.locator('#ai-result').selectOption(ids.resultId);
+  assert.equal(sent,undefined);
+  await button.click();
+  const checks=page.locator('#ai-review input');
+  await checks.nth(1).waitFor();
+  assert.deepEqual(sent,{...ids,checklistId:'CHECKLIST-1',itemId:'ITEM-1'});
+  assert.equal(await page.locator('#ai-review img').count(),0);
+  assert.match(await page.locator('#ai-review').textContent(),/先頭 <img src=x>/);
+  assert.equal(readFileSync(file,'utf8'),before);
+  assert.ok(await button.isDisabled());
+  await checks.first().check();
+  await page.locator('#ai-review button').click();
+  await page.getByText('選択分を適用しました。残りは承認待ちです。').waitFor();
+  assert.equal(git(repo,'show',':note.txt'),'first\n'+before);
+  assert.ok(await page.locator('#ai-review button').isDisabled());
+});

@@ -1,3 +1,4 @@
+import { parseResponse, expectedTargets } from '../services/review/ai-result.mjs';
 import { statSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { context, assertBase, git, snapshot } from '../integrations/git.mjs';
@@ -14,7 +15,14 @@ async function dependencies() {
   } catch (error) {
     if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
   }
-  return { ...trace, ...storage, checkChanges };
+  let results;
+  const url = new URL('../core/ai-results.mjs', import.meta.url);
+  try {
+    results = await import(url);
+  } catch (error) {
+    if (error.code !== 'ERR_MODULE_NOT_FOUND' || error.url !== url.href) throw error;
+  }
+  return { ...trace, ...storage, checkChanges, ...results };
 }
 
 function references(project, taskId, { instructionId, checklistId }) {
@@ -58,16 +66,78 @@ function assertAnalyzed(analysis, files) {
     );
 }
 
+function sourceResult(project, task, ref, tools) {
+  const result = tools.getAiResult?.(project, ref.resultId);
+  const paths = result?.targetPaths;
+  if (
+    !result ||
+    ![result.resultId, result.targetVersion, result.analysisId, result.instructionId].every(
+      (v) => typeof v === 'string' && v.trim(),
+    ) ||
+    result.resultId !== ref.resultId ||
+    result.taskId !== task.id ||
+    result.projectId !== project.id ||
+    result.instructionId !== ref.instructionId ||
+    result.ai !== ref.instruction.ai ||
+    result.analysisId !== project.impacts?.[task.id]?.id ||
+    !Array.isArray(paths) ||
+    !paths.length ||
+    new Set(paths).size !== paths.length
+  )
+    throw new Error('AI 結果の指示・タスク・分析・送信対象を確認してください。');
+  assertAnalyzed(
+    project.impacts[task.id],
+    paths.map((path) => ({ path })),
+  );
+  if (
+    'id' in ref &&
+    (ref.targetVersion !== result.targetVersion ||
+      !isDeepStrictEqual(ref.targetPaths, paths) ||
+      ref.responseDigest !== digest(result.text))
+  )
+    throw new Error('保存済みの AI 結果が変更されています。');
+  return result;
+}
+
+function checkScope(tools, policy, files, paths) {
+  if (files.some((f) => !paths.includes(f.path))) throw new Error('AI 送信対象外の変更です。');
+  tools.checkChanges(policy, files);
+}
+
 function proposal(c, project, task, body, tools) {
-  const { instructionId, checklistId, annotations } = body;
+  const { instructionId, checklistId } = body;
+  let { annotations, patch: input } = body;
+  let source;
   const refs = references(project, task.id, body);
   const analysis = project.impacts?.[task.id];
   if (!analysis?.id || analysis.stepId !== task.stepId || analysis.root !== c.root)
     throw new Error('先に影響範囲を分析してください。');
   assertBase(c, analysis);
-  if (typeof body.patch !== 'string' || !Array.isArray(annotations))
+  if ('resultId' in body) {
+    if (
+      Object.keys(body).some(
+        (k) =>
+          !['projectId', 'taskId', 'instructionId', 'resultId', 'checklistId', 'itemId'].includes(
+            k,
+          ),
+      )
+    )
+      throw new Error('AI 結果は参照 ID と実装観点だけを指定してください。');
+    if (project.records.some((r) => r.id.startsWith('CHANGE-') && r.resultId === body.resultId))
+      throw new Error('この AI 結果は取込済みです。');
+    source = sourceResult(
+      project,
+      task,
+      { resultId: body.resultId, instructionId, ...refs },
+      tools,
+    );
+    const parsed = parseResponse(source.text);
+    input = parsed.patch;
+    annotations = parsed.blocks.map(({ reason }) => ({ reason, itemId: body.itemId }));
+  }
+  if (typeof input !== 'string' || !Array.isArray(annotations))
     throw new Error('差分と観点の説明が必要です。');
-  const patch = normalizePatch(Buffer.from(body.patch));
+  const patch = normalizePatch(Buffer.from(input));
   const files = changes(c, patch);
   if (!files.length) throw new Error('変更ファイルがありません。');
   assertAnalyzed(analysis, files);
@@ -101,6 +171,23 @@ function proposal(c, project, task, body, tools) {
     approvals: [],
     proposedAt: new Date().toISOString(),
   };
+  if (source) {
+    const { resultId, targetVersion, targetPaths } = source;
+    checkScope(tools, refs.instruction.policy, files, targetPaths);
+    if (
+      blocks.some((b) => b.range === 'ファイル全体') ||
+      new Set(blocks.map((b) => b.id)).size !== blocks.length
+    )
+      throw new Error('AI 結果は既存ファイルの通常の編集に限定してください。');
+    expectedTargets(c.root, targetPaths, patch, files);
+    tools.assertAiResultCurrent(project, source.resultId);
+    Object.assign(record, {
+      resultId,
+      targetVersion,
+      targetPaths: [...targetPaths],
+      responseDigest: digest(source.text),
+    });
+  }
   for (const previous of project.records) {
     if (
       previous.id.startsWith('CHANGE-') &&
@@ -173,6 +260,26 @@ function approve(c, project, task, body, tools) {
     record.blockedReason = error.message;
     return { blockedReason: error.message };
   }
+  if ('resultId' in record) {
+    const source = sourceResult(project, task, record, tools);
+    const allFiles = [...record.approvals.flatMap((a) => a.files), ...files, ...pendingFiles];
+    checkScope(tools, record.instruction.policy, allFiles, source.targetPaths);
+    if (
+      record.approvals.length &&
+      (!Array.isArray(record.expectedTargets) ||
+        record.expectedTargets.length !== source.targetPaths.length)
+    )
+      throw new Error('部分承認後の対象版を確認できません。');
+    const nextTargets = expectedTargets(
+      c.root,
+      source.targetPaths,
+      accepted,
+      files,
+      record.expectedTargets,
+    );
+    if (!record.approvals.length) tools.assertAiResultCurrent(project, record.resultId);
+    record.expectedTargets = nextTargets;
+  }
   git(c.root, ['apply', '--index', '--whitespace=nowarn', '-'], accepted);
   delete record.blockedReason;
   record.approvals.push({
@@ -204,6 +311,17 @@ export async function handle({ c, method, url, body }, injected) {
       projectId: project.id,
       name: project.name,
       tasks: tasks.map((task) => ({ ...task, blockedBy: blockedBy(task) })),
+      aiResults: tasks.flatMap((task) =>
+        (tools.listAiResults?.(project, task.id) ?? [])
+          .filter((r) => r.projectId === project.id && r.taskId === task.id)
+          .map(({ resultId, taskId, instructionId, ai, analysisId }) => ({
+            resultId,
+            taskId,
+            instructionId,
+            ai,
+            analysisId,
+          })),
+      ),
       instructions: project.aiRules?.instructions ?? [],
       checklists: (project.checklists ?? []).filter(
         (c) => c.purpose === 'implementation' && !c.deletedAt && !c.deleted,

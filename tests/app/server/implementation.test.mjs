@@ -192,3 +192,141 @@ test('accepts the Git root with Windows case aliases but rejects nested director
   mkdirSync(project.directory);
   await assert.rejects(impact(), /Git ルート/);
 });
+
+import { checkChanges } from '../../../app/core/ai-rules.mjs';
+
+async function aiFixture(t) {
+  const f = fixture(t);
+  const { repo, project, tools, call, propose } = f;
+  const other = join(repo, 'second.txt');
+  writeFileSync(other, 'context\n');
+  git(repo, 'add', 'second.txt');
+  const targetPaths = ['note.txt', 'second.txt'];
+  const analysis = await call('impact', { targets: targetPaths.map((file) => ({ file })) });
+  const policy = { allowedPaths: targetPaths, deniedPaths: [], maxFiles: 1, maxLines: 3 };
+  project.aiRules.instructions[0].policy = policy;
+  const result = {
+    resultId: 'result',
+    projectId: project.id,
+    taskId: f.task.id,
+    instructionId: propose.instructionId,
+    ai: 'Codex',
+    analysisId: analysis.id,
+    targetVersion: 'v1',
+    targetPaths,
+    text: JSON.stringify({
+      patch: propose.patch,
+      blocks: propose.annotations.map(({ reason }) => ({ reason })),
+    }),
+  };
+  Object.assign(tools, {
+    checkChanges,
+    listAiResults: () => [result],
+    getAiResult: () => result,
+    assertAiResultCurrent: (p, id) => {
+      assert.equal(p, project);
+      assert.equal(id, result.resultId);
+    },
+  });
+  const request = {
+    instructionId: propose.instructionId,
+    resultId: result.resultId,
+    checklistId: propose.checklistId,
+    itemId: 'ITEM-1',
+  };
+  return {
+    ...f,
+    other,
+    result,
+    policy,
+    request,
+    save: (extra) => call('propose', { ...request, ...extra }),
+  };
+}
+
+test('AI 結果を明示取込し、未変更の送信対象も照合して連続部分承認する', async (t) => {
+  const { tools, call, approval, repo, file, other, from, to, save, result } = await aiFixture(t);
+  const head = git(repo, 'rev-parse', 'HEAD');
+  const tree = git(repo, 'write-tree');
+  const [row] = (await call()).aiResults;
+  assert.equal(row.resultId, result.resultId);
+  assert.ok(!('text' in row) && !('targetPaths' in row));
+  const change = await save();
+  assert.equal(change.resultId, result.resultId);
+  assert.equal(change.instructionId, result.instructionId);
+  assert.deepEqual(
+    change.blocks.map((b) => b.reason),
+    ['先頭', '末尾'],
+  );
+  assert.equal(readFileSync(file, 'utf8'), from);
+  assert.equal(git(repo, 'write-tree'), tree);
+  await assert.rejects(save(), /取込済み/);
+  const verify = tools.assertAiResultCurrent;
+  tools.assertAiResultCurrent = () => {
+    throw new Error('古い版');
+  };
+  await assert.rejects(call('apply', approval(change)), /古い版/);
+  tools.assertAiResultCurrent = verify;
+  await call('apply', approval(change));
+  assert.equal(readFileSync(file, 'utf8'), 'new\n' + from);
+  tools.assertAiResultCurrent = () => {
+    throw new Error('旧版を再使用');
+  };
+  const partial = git(repo, 'write-tree');
+  git(repo, 'update-index', '--assume-unchanged', 'second.txt');
+  writeFileSync(other, 'external\n');
+  await assert.rejects(call('apply', approval(change)), /対象版/);
+  assert.equal(git(repo, 'write-tree'), partial);
+  writeFileSync(other, 'context\n');
+  const saved = change.expectedTargets;
+  delete change.expectedTargets;
+  await assert.rejects(call('apply', approval(change)), /対象版/);
+  change.expectedTargets = saved;
+  await call('apply', approval(change));
+  assert.equal(readFileSync(file, 'utf8'), to);
+  assert.equal(change.targetVersion, 'v1');
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), head);
+});
+
+test('AI 取込は参照不一致、対象外、規模超過、規約違反、古い対象版を拒否する', async (t) => {
+  const { tools, call, save, project, policy, result, repo, from, file } = await aiFixture(t);
+  const tree = git(repo, 'write-tree');
+  for (const key of [
+    'resultId',
+    'projectId',
+    'taskId',
+    'instructionId',
+    'ai',
+    'analysisId',
+    'targetVersion',
+    'targetPaths',
+  ]) {
+    const original = result[key];
+    result[key] = key === 'targetVersion' ? null : 'other';
+    await assert.rejects(save(), /結果/);
+    result[key] = original;
+  }
+  await assert.rejects(save({ patch: 'fake' }), /参照/);
+  await assert.rejects(save({ itemId: 'other' }), /観点/);
+  await assert.rejects(save({ projectId: 'p2' }), /プロジェクト/);
+  const original = result.targetPaths;
+  result.targetPaths = ['second.txt'];
+  await assert.rejects(save(), /送信対象外/);
+  result.targetPaths = original;
+  policy.maxLines = 2;
+  await assert.rejects(save(), /上限/);
+  policy.maxLines = 3;
+  policy.deniedPaths = ['note.txt'];
+  await assert.rejects(save(), /許可/);
+  policy.deniedPaths = [];
+  tools.assertAiResultCurrent = () => {
+    throw new Error('対象版');
+  };
+  await assert.rejects(save(), /対象版/);
+  delete tools.getAiResult;
+  await assert.rejects(save(), /結果/);
+  assert.equal((await call()).changes.length, 0);
+  assert.equal(project.links.length, 0);
+  assert.equal(readFileSync(file, 'utf8'), from);
+  assert.equal(git(repo, 'write-tree'), tree);
+});
