@@ -32,6 +32,22 @@ const inspect = {
   ],
 };
 
+test('同じ表の項目が変わったら検査履歴と関連を変更せず、再確認後だけ保存する', async () => {
+  const { post, project } = setup();
+  const { id: tableId, items } = await post(create);
+  await post({ ...inspect, tableId, expectedItems: items });
+  const changed = await post({ action: 'update', tableId, name: '認証', items: ['permission'] });
+  const before = structuredClone(project);
+  for (const expectedItems of [items, null, 'permission', [], ['permission', 'permission']]) {
+    await assert.rejects(post({ ...inspect, tableId, expectedItems }), /確認項目が変更/);
+    assert.deepEqual(project, before);
+  }
+  const result = await post({ ...inspect, tableId, expectedItems: changed.items });
+  assert.equal(result.findings[0].item, 'permission');
+  assert.equal(project.security.results.length, 2);
+  assert.doesNotMatch(JSON.stringify(project), /fake-marker|console.error|saveUser/);
+});
+
 test('対象外のパスとメソッドでは保存先に触れない', async () => {
   assert.equal(await handle({ url, method: 'DELETE' }), undefined);
   assert.equal(await handle({ url: new URL('/', url), method: 'POST' }), undefined);

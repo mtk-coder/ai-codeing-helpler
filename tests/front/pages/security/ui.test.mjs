@@ -40,17 +40,43 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
     ],
   };
   const requests = [];
+  let active = 'A';
+  let delay;
+  let resyncs = 0;
   const marker = 'synthetic-body';
   t.mock.method(globalThis, 'fetch', async (path, options) => {
     requests.push({ path, options });
+    if (delay?.path === path) {
+      const pending = delay;
+      delay = undefined;
+      await pending.promise;
+    }
     if (path === '/api/projects')
-      return Response.json({ activeProjectId: 'A', projects: [project] });
+      return Response.json({ activeProjectId: active, projects: [project] });
     if (!options.body) return Response.json(data);
     return Response.json({ error: marker }, { status: 409 });
   });
   const tick = () => new Promise((resolve) => setImmediate(resolve));
   const id = (key) => document.getElementById(key);
+  const nav = id('app-nav');
+  function publish(status) {
+    nav.dataset.projectState = status;
+    nav.dataset.activeProjectId = status === 'ready' ? 'A' : '';
+    nav.dispatchEvent(new window.Event('ach:project-state', { bubbles: true }));
+  }
+  function hold(path) {
+    const pending = Promise.withResolvers();
+    delay = { path, promise: pending.promise };
+    return pending.resolve;
+  }
+  document.addEventListener('ach:project-resync', () => {
+    resyncs++;
+    publish('ready');
+  });
+  publish('loading');
   await import(new URL('pages/security/ui.js', root));
+  assert.equal(requests.length, 0);
+  publish('ready');
   await tick();
   assert.equal(id('target').options.length, 2);
   assert.equal(document.querySelector('img'), null);
@@ -68,21 +94,23 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
   code.value = 'あ'.repeat(180000);
   id('inspect').click();
   assert.match(id('message').textContent, /512 KiB/);
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
   code.value = marker;
   id('inspect').click();
   id('inspect').click();
   assert.equal(document.querySelector('textarea').value, '');
   await tick();
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 5);
   for (const { path, options } of requests) {
     assert.ok(['/api/projects', '/api/security'].includes(path));
     assert.equal(options.headers.Authorization, 'Bearer fixture-auth');
+    if (!options.body) assert.equal(options.cache, 'no-store');
   }
-  assert.deepEqual(JSON.parse(requests[2].options.body), {
+  assert.deepEqual(JSON.parse(requests[4].options.body), {
     projectId: 'A',
     action: 'inspect',
     tableId: 'T',
+    expectedItems: ['permission'],
     changeId: 'CHANGE-1',
     blocks: [{ path: 'sample.js', startLine: 1, code: marker }],
   });
@@ -93,6 +121,7 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
   await tick();
   assert.equal(id('workspace').hidden, true);
   assert.equal(id('project').textContent, '');
+  assert.equal(resyncs, 1);
   data.projectId = 'A';
   data.results.push({
     id: 'SEC-a',
@@ -107,7 +136,79 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
   await tick();
   assert.equal(id('workspace').hidden, false);
   assert.match(id('results').textContent, /要再確認.*候補 0 件/);
+  // 送信直前の照合中に切り替わったら、元の ID に戻っても送信しない。
+  const release = hold('/api/projects');
+  id('table').value = 'T';
+  id('table').onchange();
+  id('target').value = 'CHANGE-1';
+  id('target').onchange();
+  document.querySelector('textarea').value = marker;
+  document.querySelector('.path').value = 'app.js';
+  id('inspect').click();
+  publish('switching');
+  assert.equal(id('workspace').disabled, true);
+  assert.equal(document.querySelector('textarea'), null);
+  publish('error');
+  release();
+  await tick();
+  assert.equal(id('workspace').hidden, true);
+  assert.equal(requests.filter((r) => r.options.body).length, 1);
+  assert.equal(resyncs, 1);
+  const releaseData = hold('/api/security');
+  publish('ready');
+  await tick();
+  publish('switching');
+  releaseData();
+  await tick();
+  assert.equal(id('results').textContent, '');
+  publish('ready');
+  await tick();
+  assert.equal(id('workspace').hidden, false);
+  active = 'B';
+  window.dispatchEvent(new window.Event('focus'));
+  assert.equal(id('workspace').disabled, true);
+  await tick();
+  assert.equal(id('workspace').hidden, true);
+  assert.equal(resyncs, 2);
+  active = 'A';
+  publish('ready');
+  await tick();
   window.dispatchEvent(new window.Event('pagehide'));
   assert.equal(id('results').textContent, '');
   assert.equal(document.querySelector('textarea'), null);
+  window.dispatchEvent(new window.PageTransitionEvent('pageshow', { persisted: true }));
+  await tick();
+  assert.equal(id('workspace').hidden, false);
+  // ナビ通知より先に別タブで切り替わっても、表の保存は行わない。
+  id('name').value = marker;
+  id('checks').querySelector('input').click();
+  active = 'B';
+  id('save').click();
+  await tick();
+  assert.equal(requests.filter((r) => r.options.body).length, 1);
+  assert.equal(id('name').value, '');
+  assert.equal(resyncs, 3);
+  // 検査履歴の応答後に再照合してから表示する。
+  active = 'A';
+  const finish = hold('/api/security');
+  publish('ready');
+  await tick();
+  active = 'B';
+  finish();
+  await tick();
+  assert.equal(id('results').textContent, '');
+  assert.equal(id('workspace').hidden, true);
+  active = 'A';
+  publish('ready');
+  await tick();
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  document.dispatchEvent(new window.Event('visibilitychange'));
+  assert.equal(id('workspace').hidden, true);
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  active = 'B';
+  document.dispatchEvent(new window.Event('visibilitychange'));
+  await tick();
+  assert.equal(id('workspace').hidden, true);
+  assert.equal(id('results').textContent, '');
+  assert.equal(resyncs, 4);
 });

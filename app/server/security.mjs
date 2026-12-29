@@ -1,6 +1,7 @@
 import { checks, inspectBlocks } from '../services/security/check.mjs';
 import { inspectable, inspectionContext, needsRecheck } from '../services/security/recheck.mjs';
 import { existsSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 
 // 共通モジュールの読み込みは該当ルートだけに限定する。
 async function dependencies() {
@@ -51,6 +52,9 @@ function update(project, body, { createId, upsertRecord, linkRecords }) {
     return { id: table.id };
   }
   if (body.action !== 'inspect') throw new Error('操作を確認してください。');
+  // 旧クライアントは省略可能。画面で確認した項目は保存と同じロック内で照合する。
+  if (Object.hasOwn(body, 'expectedItems') && !isDeepStrictEqual(body.expectedItems, table.items))
+    throw new Error('観点表の確認項目が変更されました。最新の表を確認して再検査してください。');
   const change = project.records.find((r) => r.id === body.changeId && r.id.startsWith('CHANGE-'));
   if (!change) throw new Error('対象の変更案が見つかりません。');
   if (change.status === 'superseded')

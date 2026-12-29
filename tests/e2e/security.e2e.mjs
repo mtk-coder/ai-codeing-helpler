@@ -15,7 +15,8 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
   const { url, request } = await launch(t, repo);
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
+  const browserContext = await browser.newContext({ viewport: { width: 320, height: 720 } });
+  const page = await browserContext.newPage();
   page.setDefaultTimeout(6000);
   // 配信側の統合前もページだけ補い、API は実サーバーで検証する。
   const integrated = (await request('/shared/nav.js')).ok;
@@ -34,7 +35,18 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
         }),
       );
     }
-    await page.route('**/shared/nav.*', (route) => route.fulfill({ status: 204 }));
+    await page.route('**/shared/nav.css', (route) => route.fulfill({ status: 204 }));
+    await page.route('**/shared/nav.js', (route) =>
+      route.fulfill({
+        contentType: 'text/javascript',
+        body: `import { api } from '/static/api/client.js';
+        const nav = document.getElementById('app-nav');
+        const data = await api('/api/projects',{cache:'no-store'});
+        nav.dataset.activeProjectId = data.activeProjectId ?? '';
+        nav.dataset.projectState = 'ready';
+        nav.dispatchEvent(new Event('ach:project-state',{bubbles:true}));`,
+      }),
+    );
   }
   let inspections = 0;
   let leaked = false;
@@ -110,6 +122,51 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
   assert.ok(await field('inspect').isDisabled());
   await field('save').click();
   await page.getByText(/要再確認.*候補 2 件/).waitFor();
+  // 検査 POST がサーバーに届く直前に、別クライアントが同じ表を編集する。
+  const tableId = await field('table').inputValue();
+  const before = await (await request('/api/security')).json();
+  const changed = Promise.withResolvers();
+  await page.route(
+    '**/api/security',
+    async (route) => {
+      const response = await request('/api/security', {
+        method: 'POST',
+        headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: before.projectId,
+          action: 'update',
+          tableId,
+          name: '設定の点検',
+          items: ['permission'],
+        }),
+      });
+      changed.resolve(response.status);
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.locator('.path').fill('log.js');
+  await page.locator('textarea').fill('console.log({token:"' + marker + '"});');
+  await field('inspect').click();
+  await page.getByText(/確認項目と変更案を確認して再検査/).waitFor();
+  assert.equal(await changed.promise, 200);
+  const after = await (await request('/api/security')).json();
+  assert.deepEqual(
+    after.results.map((r) => r.id),
+    before.results.map((r) => r.id),
+  );
+  assert.equal(await page.locator('textarea').count(), 0);
+  await field('retry').click();
+  await field('table').selectOption(tableId);
+  await field('target').selectOption('CHANGE-demo');
+  assert.ok(await page.getByRole('checkbox').first().isChecked());
+  assert.equal(inspections, 2);
+  await page.locator('.path').fill('app.js');
+  await page.locator('textarea').fill('updateUser();');
+  await field('inspect').click();
+  await page.getByText(/再確認不要.*候補 1 件/).waitFor();
+  assert.equal(inspections, 3);
+  assert.equal(await page.locator('details').count(), 2);
   page.once('dialog', (dialog) => dialog.accept());
   await field('remove').click();
   await page.getByText('観点表を削除しました。').waitFor();
@@ -123,7 +180,27 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
   assert.equal(leaked, false);
   await page.locator('textarea').fill(marker);
   if (integrated) {
+    const pending = Promise.withResolvers();
+    const pauseSwitch = async (route) => {
+      if (route.request().method() === 'POST') {
+        await pending.promise;
+      }
+      await route.continue();
+    };
+    await page.route('**/api/projects', pauseSwitch);
+    const received = page.waitForRequest(
+      (req) => req.method() === 'POST' && req.url().endsWith('/api/projects'),
+    );
     await field('app-project').selectOption({ index: 0 });
+    await received;
+    try {
+      assert.equal(await field('app-nav').getAttribute('data-project-state'), 'switching');
+      assert.equal(await field('app-nav').getAttribute('data-active-project-id'), '');
+      assert.ok(await field('workspace').isHidden());
+      assert.equal(await page.locator('textarea').count(), 0);
+    } finally {
+      pending.resolve();
+    }
   } else {
     updateProjects(c, (db) => change(db, { action: 'switch', id: db.projects[0].id }));
     await page.reload();
@@ -143,6 +220,94 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
   await field('retry').waitFor();
   check(await page.locator('main').innerText());
   assert.equal(leaked, false);
+  if (integrated) {
+    // 通知のない別クライアントで切替済み。再試行で本文だけを更新しない。
+    updateProjects(c, (db) => change(db, { action: 'switch', id: db.projects[1].id }));
+  }
   await field('retry').click();
+  if (integrated) {
+    await field('project').filter({ hasText: '検査用' }).waitFor();
+    assert.ok(
+      (await field('project').innerText()).includes(await field('app-project').inputValue()),
+    );
+    await field('app-project').selectOption({ index: 0 });
+  }
   await page.getByText('検査履歴はありません。').waitFor();
+  if (integrated) await verifyNavigation(page, url, marker);
+  assert.equal(leaked, false);
+  assert.equal(inspections, 3);
 });
+
+async function verifyNavigation(page, url, marker) {
+  const nav = page.locator('#app-project');
+  const workspace = page.locator('#workspace');
+  const code = page.locator('textarea');
+  const project = page.locator('#project');
+  const waitForProject = async (name) => {
+    await project.filter({ hasText: name }).waitFor();
+    assert.equal(
+      await nav.inputValue(),
+      await page.locator('#app-nav').getAttribute('data-active-project-id'),
+    );
+    assert.ok((await project.innerText()).includes(await nav.inputValue()));
+    assert.equal(await code.inputValue(), '');
+  };
+  // 切替だけが確定し、応答が届かなかったケース。
+  await code.fill(marker);
+  await page.route(
+    '**/api/projects',
+    async (route) => {
+      await route.fetch();
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await nav.selectOption({ index: 1 });
+  await waitForProject('検査用');
+
+  // A の履歴応答を保留し、別タブから B に切り替える。
+  const other = await page.context().newPage();
+  other.setDefaultTimeout(6000);
+  await other.goto(url.origin + '/security' + url.hash);
+  await other.locator('#workspace').waitFor();
+  await page.bringToFront();
+  await waitForProject('検査用');
+  const delayed = page.waitForRequest((req) => req.url().endsWith('/api/security'));
+  const delivered = Promise.withResolvers();
+  await page.route(
+    '**/api/security',
+    async (route) => {
+      const response = await route.fetch();
+      await delivered.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+  await delayed;
+  try {
+    assert.ok(await workspace.isHidden());
+    await other.locator('#app-project').selectOption({ index: 0 });
+    await other.locator('#project').filter({ hasText: '別案件' }).waitFor();
+    await waitForProject('別案件');
+  } finally {
+    delivered.resolve();
+  }
+  await other.close();
+  await page.bringToFront();
+  await page.evaluate(() =>
+    globalThis.dispatchEvent(new globalThis.PageTransitionEvent('pageshow', { persisted: true })),
+  );
+  await waitForProject('別案件');
+  assert.doesNotMatch(await workspace.innerText(), /設定の点検|CHANGE-demo/);
+
+  // 切替と、その後の再取得がどちらも失敗した場合は旧入力を戻さない。
+  await code.fill(marker);
+  await page.route('**/api/projects', (route) =>
+    route.fulfill({ status: 409, json: { error: marker } }),
+  );
+  await nav.selectOption({ index: 1 });
+  await page.locator('#app-nav[data-project-state=error]').waitFor();
+  assert.ok(await workspace.isHidden());
+  assert.equal(await code.count(), 0);
+}

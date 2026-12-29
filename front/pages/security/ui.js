@@ -8,8 +8,12 @@ const workspace = byId('workspace');
 const blocks = byId('blocks');
 const message = byId('message');
 const endpoint = '/api/security';
+const nav = byId('app-nav');
 let state;
 let busy = false;
+let revision = 0;
+let resyncRequested = false;
+let suspended = false;
 
 function option(id, title) {
   const node = el('option', title);
@@ -134,42 +138,105 @@ function historyEntry(result, open) {
 }
 
 function clear() {
+  ++revision;
+  busy = false;
   workspace.hidden = workspace.disabled = true;
+  byId('retry').hidden = byId('choose').hidden = true;
   state = undefined;
   byId('project').textContent = byId('identity').textContent = byId('name').value = '';
   for (const node of [table, target, blocks, byId('results'), byId('checks')])
     node.replaceChildren();
 }
 
-async function refresh(body) {
-  if (busy) return;
+function synchronize() {
+  clear();
+  if (suspended) return;
+  if (nav.dataset.projectState === 'ready') {
+    refresh();
+  } else {
+    message.textContent =
+      nav.dataset.projectState === 'error'
+        ? '作業対象を確認できません。ページを再読み込みしてください。'
+        : '作業対象を確認中…';
+  }
+}
+
+function mismatch() {
+  clear();
+  message.textContent =
+    '作業対象が一致しません。再同期できない場合はページを再読み込みしてください。';
+  byId('retry').hidden = false;
+  // ナビが同期的に応答しても、一致を確認するまで再要求しない。
+  if (!resyncRequested) {
+    resyncRequested = true;
+    document.dispatchEvent(new window.Event('ach:project-resync'));
+  }
+}
+
+function current(version, id) {
+  if (version !== revision || suspended) return false;
+  if (nav.dataset.projectState !== 'ready') {
+    synchronize();
+    return false;
+  }
+  if (nav.dataset.activeProjectId !== id || (state && state.projectId !== id)) {
+    mismatch();
+    return false;
+  }
+  return true;
+}
+
+async function checkProject(version, id) {
+  const { projects, activeProjectId } = await api('/api/projects', { cache: 'no-store' });
+  if (!current(version, id)) return;
+  if ((activeProjectId ?? '') !== id) {
+    mismatch();
+    return;
+  }
+  if (!id) {
+    clear();
+    resyncRequested = false;
+    byId('choose').hidden = false;
+    message.textContent = 'プロジェクトが選択されていません。';
+    return;
+  }
+  const project = projects.find((row) => row.id === id);
+  if (!project) throw new Error();
+  return project;
+}
+
+async function refresh(body, resume = false) {
+  if (busy || suspended || (body && !state)) return;
+  const version = ++revision;
+  const id = state?.projectId ?? nav.dataset.activeProjectId;
+  if (!current(version, id)) return;
   busy = workspace.disabled = true;
   byId('retry').hidden = byId('choose').hidden = true;
   message.textContent = body ? '処理中…' : '読み込み中…';
-  const previous = state?.projectId;
   const changeId = target.value;
   try {
     let tableId = table.value;
-    if (body) {
-      const pending = api(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, projectId: previous }),
-      });
-      if (body.action === 'inspect') resetBlocks();
-      const result = await pending;
-      if (body.action === 'create') tableId = result.id;
-    }
-    const { projects, activeProjectId } = await api('/api/projects');
-    const project = projects.find((row) => row.id === activeProjectId);
-    if (!project) {
-      clear();
-      byId('choose').hidden = false;
-      message.textContent = 'プロジェクトが選択されていません。';
+    if (body?.action === 'inspect') resetBlocks();
+    if (!(await checkProject(version, id)) || !current(version, id)) return;
+    if (resume && state) {
+      workspace.hidden = workspace.disabled = false;
+      message.textContent = '';
       return;
     }
-    const data = await api(endpoint);
-    if (data.projectId !== project.id || (previous && previous !== project.id)) throw new Error();
+    if (body) {
+      const result = await api(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...body, projectId: id }),
+      });
+      if (!current(version, id)) return;
+      if (body.action === 'create') tableId = result.id;
+    }
+    const data = await api(endpoint, { cache: 'no-store' });
+    if (!current(version, id)) return;
+    if (data.projectId !== id) return mismatch();
+    const project = await checkProject(version, id);
+    if (!project || !current(version, id)) return;
     state = data;
     byId('project').textContent = project.name + ' ／ ' + project.id;
     table.replaceChildren(option('', '＋ 新しい観点表'));
@@ -192,6 +259,7 @@ async function refresh(body) {
     for (const [i, result] of data.results.slice().reverse().entries())
       results.append(historyEntry(result, i === 0));
     if (!data.results.length) results.append(el('p', '検査履歴はありません。'));
+    resyncRequested = false;
     workspace.hidden = workspace.disabled = false;
     message.textContent = !body
       ? ''
@@ -201,15 +269,19 @@ async function refresh(body) {
           ? '観点表を削除しました。'
           : '観点表を保存しました。';
     if (body) byId(body.action === 'inspect' ? 'history' : 'message').focus();
-  } catch {
+  } catch (error) {
+    if (!current(version, id)) return;
     clear();
-    message.textContent = body
-      ? '処理結果を確認できません。再読み込み後、プロジェクトと保存内容を確認してください。'
-      : '読み込めません。起動時の接続先と選択中のプロジェクトを確認してください。';
+    message.textContent =
+      body?.action === 'inspect' && error.status === 409
+        ? '検査を保存できません。再読み込み後にプロジェクト、観点表の確認項目と変更案を確認して再検査してください。'
+        : body
+          ? '処理結果を確認できません。再読み込み後、プロジェクトと保存内容を確認してください。'
+          : '読み込めません。起動時の接続先と選択中のプロジェクトを確認してください。';
     byId('retry').hidden = false;
     message.focus();
   } finally {
-    busy = false;
+    if (version === revision) busy = false;
   }
 }
 
@@ -261,10 +333,36 @@ byId('inspect').onclick = () => {
     message.focus();
     return;
   }
-  refresh({ action: 'inspect', tableId: table.value, changeId: target.value, blocks: input });
+  refresh({
+    action: 'inspect',
+    tableId: table.value,
+    expectedItems: selected().items,
+    changeId: target.value,
+    blocks: input,
+  });
 };
-window.addEventListener('pagehide', clear);
-window.addEventListener('pageshow', (event) => {
-  if (event.persisted) location.reload();
+document.addEventListener('ach:project-state', synchronize);
+window.addEventListener('pagehide', () => {
+  suspended = true;
+  clear();
 });
-refresh();
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) {
+    suspended = false;
+    synchronize();
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    suspended = true;
+    if (busy) clear();
+    workspace.hidden = workspace.disabled = true;
+  } else {
+    suspended = false;
+    refresh(undefined, true);
+  }
+});
+window.addEventListener('focus', () => {
+  if (!busy && !suspended) refresh(undefined, true);
+});
+synchronize();
