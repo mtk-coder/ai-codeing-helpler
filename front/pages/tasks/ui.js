@@ -25,7 +25,7 @@ function notify(text, error = false) {
   $('message').textContent = text;
 }
 async function run(operation) {
-  if (busy) return;
+  if (busy || (!$('recovery').hidden && operation !== recover)) return;
   busy = true;
   $('workspace').inert = true;
   $('refresh').disabled = true;
@@ -38,7 +38,7 @@ async function run(operation) {
     focus = 'message';
   } finally {
     busy = false;
-    $('workspace').inert = false;
+    $('workspace').inert = !$('recovery').hidden;
     $('refresh').disabled = false;
     if (focus) $(focus).focus();
   }
@@ -92,7 +92,7 @@ function edit(task, resumed) {
   showNotes(task?.checkpoint ?? resumed, !!task?.checkpoint);
 }
 function choose(task) {
-  if (busy || !discard()) return;
+  if (busy || !$('recovery').hidden || !discard()) return;
   notify('');
   edit(task);
   $(task ? 'heading' : 'title').focus();
@@ -142,15 +142,19 @@ async function current() {
   if (activeProjectId === projectId && (!selector?.dataset.active || selector.value === projectId))
     return true;
   $('workspace').hidden = true;
+  $('recovery').hidden = true;
   $('project').textContent = '';
   notify('プロジェクトが切り替わりました。再読込してください。', true);
   return false;
 }
+function readTasks() {
+  const query = new URLSearchParams({ projectId, planId });
+  return api('/api/tasks?' + query);
+}
 async function loadTasks() {
   $('content').hidden = true;
   planId = $('plan').value;
-  const query = new URLSearchParams({ projectId, planId });
-  const result = await api('/api/tasks?' + query);
+  const result = await readTasks();
   if (!(await current())) return 'message';
   render(result);
   notify('');
@@ -177,18 +181,72 @@ async function load() {
   return loadTasks();
 }
 
+// POST の応答がなくても保存済みの可能性がある。再試行は同じ計画の読取だけに限定する。
+async function recover() {
+  $('workspace').hidden = true;
+  $('recovery').hidden = false;
+  $('retry').disabled = true;
+  $('confirm-result').hidden = true;
+  $('latest').replaceChildren();
+  notify('保存結果が不明です。再送せずに一覧を再取得しています。', true);
+  try {
+    const data = await readTasks();
+    if (!(await current())) return 'message';
+    const known = new Set(tasks.map((task) => task.id));
+    for (const task of data.tasks) {
+      const prefix = known.has(task.id) ? '' : '一覧に追加：';
+      $('latest').append(
+        el('li', prefix + [task.title, task.id, statuses[task.status]].join(' ・ ')),
+      );
+    }
+    if (!data.tasks.length) $('latest').append(el('li', 'タスクはありません。'));
+    $('confirm-result').hidden = false;
+    $('confirm-result').onclick = () => {
+      if (busy || $('confirm-result').hidden) return;
+      render(data, selected?.id);
+      $('recovery').hidden = true;
+      $('workspace').hidden = $('workspace').inert = false;
+      notify('一覧を反映しました。必要な場合だけ改めて操作してください。');
+      $('message').focus();
+    };
+    notify('保存結果が不明です。再取得した一覧のタスク名と ID を確認してください。', true);
+  } catch {
+    notify(
+      '保存結果が不明です。一覧の取得に失敗しました。「一覧を再取得」で保存結果を確認してください。',
+      true,
+    );
+  } finally {
+    $('retry').disabled = false;
+  }
+  return 'message';
+}
+$('retry').onclick = () => run(recover);
+
 function save(action, fields = {}, message = '保存しました。') {
   const taskId = selected?.id;
   const body = JSON.stringify({ projectId, planId, action, ...fields });
   run(async () => {
     if (!(await current())) return 'message';
-    const result = await api('/api/tasks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    });
-    if (!(await current())) return 'message';
-    render(result, action === 'create' ? result.tasks.at(-1).id : taskId);
+    let result;
+    try {
+      result = await api('/api/tasks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      });
+      if (!(await current())) return 'message';
+      render(result, action === 'create' ? result.tasks.at(-1).id : taskId);
+    } catch (error) {
+      if (!result && error.status >= 400 && error.status < 500) throw error;
+      $('target').textContent = [
+        $('plan').selectedOptions[0].textContent,
+        fields.title ?? selected?.title,
+        fields.taskId,
+      ]
+        .filter(Boolean)
+        .join(' ・ ');
+      return recover();
+    }
     notify(message);
     return action === 'resume' || action === 'pause' ? 'checkpoint' : 'message';
   });

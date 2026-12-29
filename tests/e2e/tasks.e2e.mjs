@@ -91,3 +91,98 @@ test('計画から生成し、循環を修正して中断・再開し、進捗�
   assert.equal(await at('project').innerText(), '別作業');
   assert.ok(await at('workspace').isHidden());
 });
+
+test('作成応答の喪失時は一覧を確認するまで再送しない', async (t) => {
+  if (!existsSync(new URL('../../front/layouts/nav.js', import.meta.url)))
+    return t.skip('共通ナビと /tasks 配信の導入後に実行');
+  const { repo } = setup(t);
+  const c = context(repo);
+  const projectId = 'PROJECT-a',
+    planId = 'PLAN-b';
+  updateProjects(c, (db) => {
+    db.activeProjectId = projectId;
+    const plans = ['PLAN-a', planId].map((id) => ({ id, title: id, specIds: [], steps: [] }));
+    db.projects.push({
+      id: projectId,
+      name: '試作',
+      directory: repo,
+      plans,
+      records: plans.map(({ id, title, specIds }) => ({ id, title, specIds })),
+      links: [],
+    });
+  });
+  const { url, request } = await launch(t, repo);
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  const at = (id) => page.locator('main #' + id);
+  const wait = (id, text) => at(id).filter({ hasText: text }).waitFor();
+  await page.goto(url.origin + '/tasks' + url.hash);
+  await wait('list', 'タスクはありません');
+  const query = '/api/tasks?' + new URLSearchParams({ projectId, planId });
+  const stored = async () => (await (await request(query)).json()).tasks;
+  await Promise.all([
+    page.waitForResponse((r) => r.url() === url.origin + query),
+    at('plan').selectOption(planId),
+  ]);
+  await wait('list', 'タスクはありません');
+  let posts = 0,
+    reads = 0,
+    failRead = true,
+    committed;
+  await page.route('**/api/tasks*', async (route) => {
+    if (route.request().method() === 'POST') {
+      if (++posts === 1) {
+        const response = await route.fetch();
+        assert.equal(response.status(), 200);
+        committed = (await response.json()).tasks[0].id;
+        return route.abort('failed');
+      }
+    } else {
+      assert.equal(route.request().url(), url.origin + query);
+      reads++;
+      if (failRead) return route.abort('failed');
+    }
+    return route.continue();
+  });
+  await at('title').fill('同名');
+  await at('save').click();
+  await wait('message', '一覧の取得に失敗');
+  async function blocked() {
+    assert.ok(await at('save').isHidden());
+    await page.keyboard.press('Enter');
+    await at('save').evaluate((button) => button.click());
+    await at('edit').evaluate((form) => form.requestSubmit());
+    assert.equal(posts, 1);
+    assert.deepEqual(
+      (await stored()).map((task) => task.id),
+      [committed],
+    );
+  }
+  await blocked();
+  assert.ok(await at('confirm-result').isHidden());
+  await at('retry').click();
+  await wait('message', '一覧の取得に失敗');
+  await blocked();
+  assert.equal(reads, 2);
+  failRead = false;
+  await at('retry').click();
+  await wait('latest', committed);
+  await blocked();
+  assert.equal(reads, 3);
+  await at('confirm-result').click();
+  await wait('list', committed);
+  assert.equal(posts, 1);
+  await at('add').click();
+  await at('title').fill('同名');
+  await at('title').press('Enter');
+  await wait('message', '保存しました');
+  const saved = await stored();
+  assert.equal(posts, 2);
+  assert.deepEqual(
+    saved.map((task) => task.title),
+    ['同名', '同名'],
+  );
+  assert.equal(new Set(saved.map((task) => task.id)).size, 2);
+});

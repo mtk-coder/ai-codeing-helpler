@@ -48,7 +48,7 @@ async function setup(t) {
     if (options.method === 'POST') {
       state.posts.push(JSON.parse(options.body));
       if (state.respond) return state.respond();
-    }
+    } else if (state.read) return state.read(path);
     return Response.json(state.result);
   });
   await import(new URL('pages/tasks/ui.js?' + encodeURIComponent(t.name), root));
@@ -108,4 +108,57 @@ test('競合時は入力内容を残してメッセージを文字列で表示�
   assert.equal(get('message').textContent, '<img>先行作業が未完了です');
   assert.equal(globalThis.document.querySelector('img'), null);
   assert.equal(get('workspace').inert, false);
+});
+
+test('作成結果が不明なら一覧取得を再試行し、確認までは作成を受け付けない', async (t) => {
+  const { state, get } = await setup(t);
+  state.respond = () => {
+    throw new TypeError('接続切断');
+  };
+  const reads = [];
+  state.read = (path) => {
+    reads.push(path);
+    if (reads.length === 1) throw new TypeError('接続切断');
+    return Response.json(state.result);
+  };
+  get('title').value = '新規';
+  get('save').click();
+  await tick();
+  assert.match(get('message').textContent, /保存結果が不明.*一覧の取得に失敗/);
+  assert.ok(get('workspace').inert);
+  assert.ok(get('confirm-result').hidden);
+  get('save').click();
+  get('edit').requestSubmit();
+  await tick();
+  assert.equal(state.posts.length, 1);
+  get('retry').click();
+  await tick();
+  assert.deepEqual(reads, Array(2).fill('/api/tasks?projectId=p%261&planId=a'));
+  assert.match(get('latest').textContent, /タスクはありません/);
+  get('edit').requestSubmit();
+  await tick();
+  assert.equal(state.posts.length, 1);
+  get('confirm-result').click();
+  assert.equal(get('workspace').inert, false);
+  assert.equal(get('title').value, '');
+  get('title').value = '新規';
+  get('save').click();
+  await tick();
+  assert.equal(state.posts.length, 2);
+});
+
+test('サーバーエラー後の再取得中に切り替わった場合は対象の一覧を表示しない', async (t) => {
+  const { state, get } = await setup(t);
+  state.respond = () => Response.json({ error: 'エラー' }, { status: 502 });
+  state.read = () => {
+    state.active = 'other';
+    return Response.json({ ...state.result, tasks: [{ id: '秘密', title: '前の計画' }] });
+  };
+  get('title').value = '新規';
+  get('save').click();
+  await tick();
+  assert.ok(get('recovery').hidden);
+  assert.ok(get('workspace').hidden);
+  assert.equal(get('latest').textContent, '');
+  assert.match(get('message').textContent, /切り替わりました/);
 });
