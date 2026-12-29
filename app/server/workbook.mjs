@@ -47,20 +47,28 @@ export async function workbook(bytes) {
     const data = parts.get(path);
     check(data);
     const parser = new SaxesParser();
-    let depth = 0;
+    let depth = 0,
+      phonetic = 0;
     parser.on('doctype', () => check(false));
     parser.on('opentag', ({ name, attributes }) => {
       check(++depth <= 48 && ++nodes <= 600000, 'ExcelのXMLが複雑すぎます。');
       const local = name.split(':').at(-1);
       check(depth !== 1 || local === root);
-      open(local, attributes);
+      // 文字列本体のリッチテキストと発音ガイドの両方が t を使う。
+      if (local === 'rPh') phonetic++;
+      if (!phonetic) open(local, attributes);
     });
     parser.on('closetag', ({ name }) => {
-      close(name.split(':').at(-1));
+      const local = name.split(':').at(-1);
+      if (!phonetic) close(local);
+      if (local === 'rPh') phonetic--;
       depth--;
     });
-    parser.on('text', text);
-    parser.on('cdata', text);
+    const content = (value) => {
+      if (!phonetic) text(value);
+    };
+    parser.on('text', content);
+    parser.on('cdata', content);
     parser.write(new TextDecoder('utf-8', { fatal: true }).decode(data)).close();
   }
   parse('xl/workbook.xml', 'workbook', (tag, a) => {

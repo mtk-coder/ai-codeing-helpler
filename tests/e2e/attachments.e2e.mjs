@@ -82,11 +82,12 @@ test('日本語の添付、原本の再取得、確認後の下書きと保存�
   await upload('観点表.xlsx', book);
   await area.getByText(/観点表.xlsx/).waitFor();
   await click('プレビュー');
-  await area.getByText('表題').waitFor();
+  await area.locator('td').first().waitFor();
+  assert.equal(await area.locator('td').first().textContent(), '表題 東京 ');
   await area.getByLabel('表示・取込シート').selectOption({ label: '明細' });
-  await area.getByText('確認事項', { exact: true }).waitFor();
+  assert.equal(await area.locator('td').first().textContent(), '確認 東京 ');
   await take(true);
-  assert.equal(await content.inputValue(), '確認事項\t\t[数式]');
+  assert.equal(await content.inputValue(), '確認 東京 \t\t[数式]');
   page.once('dialog', (dialog) => dialog.accept());
   await page.locator('#remove').click();
   await page.locator('#error').filter({ hasText: '必要な原本を取得' }).waitFor();

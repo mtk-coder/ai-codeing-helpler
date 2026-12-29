@@ -4,8 +4,8 @@ import { excel } from '../../helpers/workbook.mjs';
 import { workbook } from '../../../app/server/workbook.mjs';
 test('シート順、共有文字列、空列を保持し、外部参照と数式を実行しない', async () => {
   assert.deepEqual(await workbook(await excel()), [
-    { name: '表紙', rows: [['表題']] },
-    { name: '明細', rows: [['確認事項', '', '[数式]']] },
+    { name: '表紙', rows: [['表題 東京 ']] },
+    { name: '明細', rows: [['確認 東京 ', '', '[数式]']] },
   ]);
 });
 test('破損、DTD、疎な巨大表、展開量・部品数の超過を拒否', async () => {

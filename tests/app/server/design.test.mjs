@@ -117,8 +117,7 @@ test(
 
 for (const guarded of [false, true])
   test(
-    (guarded ? '期待対象あり' : '旧API') +
-      'で同長の日本語本文を更新し、16 MiBの境界を守る',
+    (guarded ? '期待対象あり' : '旧API') + 'で同長の日本語本文を更新し、16 MiBの境界を守る',
     integration,
     async (t) => {
       const { projectId, send, list } = await api(t);
@@ -138,21 +137,26 @@ for (const guarded of [false, true])
       assert.equal(bytes(update), 4100);
       assert.equal((await post(update)).content, update.content);
       assert.equal(await readContent(), update.content);
-      const max = await post(fill(create, 64000));
+      const max = await post(fill(create, guarded ? 16777216 : 64000));
       await post({
         action: 'update',
         id: max.id,
         title: max.title,
-        content: max.content,
+        content: max.content.replaceAll('あ', 'う'),
         sourceIds: max.sourceIds,
       });
+      if (guarded)
+        assert.equal(
+          (await list()).documents.find((doc) => doc.id === max.id).content,
+          max.content.replaceAll('あ', 'う'),
+        );
       const limit = fill(update, 65536);
       assert.equal((await post(limit)).content, limit.content);
       assert.equal(await readContent(), limit.content);
       const before = await list();
       await post(fill(create, 16777217), 413);
       assert.deepEqual(await list(), before);
-      await post(fill(update, 16777217), 413);
+      await post(fill(update, 16777217 + JSON.stringify({ id }).length - 1), 413);
       assert.deepEqual(await list(), before);
     },
   );

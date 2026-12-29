@@ -8,18 +8,7 @@ import { parseJSON } from '../core/json.mjs';
 import { reviewState, reviewDiff, summary } from '../services/review/summary.mjs';
 import { apply } from '../services/review/apply.mjs';
 
-const MAX_BODY = 4096;
-const MAX_INSPECTION_BODY = 5 * 1024 * 1024;
-const largeInputs=new Set(['/api/implementation/impact','/api/implementation/propose','/api/implementation/apply']);
-
-const MiB=1024*1024;
-const documents=new Set(['/api/design','/api/projects','/api/inspection','/api/tasks','/api/knowledge','/api/consistency','/api/testing/generate','/api/testing/record']);
-function requestLimit(path){
- if(documents.has(path)||path==='/api/attachments')return 16*MiB;
- if(path==='/api/ai-rules')return MiB;
- if(path==='/api/security')return MAX_INSPECTION_BODY;
- return largeInputs.has(path)?2*MiB:MAX_BODY;
-}
+import {streamLimit,jsonLimit} from './request-size.mjs';
 
 // ルート名は固定し、未導入の機能だけをスキップする。
 const handlers=new Map([['projects',projects],['related',projects]]);
@@ -121,7 +110,7 @@ export function server(c,port,routes=handlers,applyChange=apply) {
         const type=attachment?'application/octet-stream':'application/json';
         if(req.headers.origin!==origin || (req.headers['content-type']??'').split(';')[0]!==type)return json(403,{error:'同じローカル画面から操作してください。'});
         const path=url.pathname;
-        const limit=requestLimit(path);
+        const limit=streamLimit(path);
         if(Number(req.headers['content-length'])>limit)return tooLarge(limit);
         let n=0; const chunks=[];
         for await(const x of req){n+=x.length;if(n>limit)return tooLarge(limit);chunks.push(x);}
@@ -133,10 +122,8 @@ export function server(c,port,routes=handlers,applyChange=apply) {
           return json(400,{error:'JSONの形式が不正です。'});
         }
 
-        if(n>MAX_BODY && (
-          (path==='/api/security' && body?.action!=='inspect') ||
-          (path==='/api/ai-rules' && !(['RULE','TEMPLATE'].includes(body?.kind)&&['create','update'].includes(body?.action)))
-        ))return tooLarge(MAX_BODY);
+        const allowed=jsonLimit(c,path,body,n);
+        if(n>allowed)return tooLarge(allowed);
         if(applying){
           const {id,hash,approved}=body;
           if(approved!==true||typeof id!=='string'||typeof hash!=='string')return json(400,{error:'明示的な承認が必要です。'});

@@ -190,7 +190,7 @@ test('更新は差分のみ。連打とバイト超過を防ぎ、拒否時は�
   });
   get('content').value = '文'.repeat(5600000);
   get('save').click();
-  assert.match(get('error').textContent, /16777216/);
+  assert.match(get('error').textContent, /16777230/);
   get('content').value = '更新';
   get('save').click();
   get('save').click();

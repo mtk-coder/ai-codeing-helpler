@@ -297,7 +297,10 @@ test('規約とテンプレートの保存のみ1 MiB、観点表16 MiB、指示
     const update = { ...data, action: 'update', id: saved.id, text: data.text + '末尾' };
     assert.equal((await send(rules, update, mb)).text, update.text);
     const before = await get(rules);
-    for (const body of [data, update]) await send(rules, { ...body, title: '超過' }, mb + 1, 413);
+    for (const body of [data, update]) {
+      const extra = body.id ? JSON.stringify({ id: body.id }).length - 1 : 0;
+      await send(rules, { ...body, title: '超過' }, mb + extra + 1, 413);
+    }
     assert.deepEqual(await get(rules), before);
   }
   for (const body of [
@@ -417,4 +420,70 @@ test('GitHub画面の3部品を判定し、正規パスと認証・送信元を�
   assert.equal((await get('/api/github?session=external')).status, 200);
   assert.equal(sessions[2], second);
   assert.notEqual(sessions[0], sessions[2]);
+});
+
+test('依頼自由文は4操作だけ1 MiBまで受け取り、上限超過や偽装では実行しない', async (t) => {
+  let base;
+  t.mock.method(console, 'log', (line) => {
+    base = new URL(line.split('Dashboard: ')[1]);
+  });
+  const calls = [];
+  const srv = server(
+    {},
+    0,
+    new Map([
+      [
+        'ai-rules',
+        ({ body }) => {
+          calls.push(body);
+          return { ok: true };
+        },
+      ],
+    ]),
+  );
+  t.after(() => srv.close());
+  await once(srv, 'listening');
+  const send = async (body, expected, size, path = '/api/ai-rules/instructions') => {
+    const raw = JSON.stringify(body);
+    const before = calls.length;
+    const response = await fetch(new URL(path, base), {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + base.hash.slice(1),
+        Origin: base.origin,
+        'Content-Type': 'application/json',
+      },
+      body: raw + ' '.repeat(size ? size - Buffer.byteLength(raw) : 0),
+    });
+    assert.equal(response.status, expected);
+    assert.equal(calls.length, before + (expected === 200 ? 1 : 0));
+    if (expected === 200) assert.deepEqual(calls.at(-1), JSON.parse(raw));
+  };
+  const request = 'あ'.repeat(1800);
+  for (const action of ['preview', 'record', 'providerPreview', 'send']) {
+    for (const chatStage of ['providerPreview', 'send'].includes(action)
+      ? ['compare', 'generate']
+      : [undefined]) {
+      const input = { action, request };
+      if (chatStage) input.chatStage = chatStage;
+      if (chatStage === 'generate')
+        Object.assign(input, { comparisonId: '比較', candidateId: '候補' });
+      await send(input, 200);
+      await send(input, 200, 1048576);
+      await send(input, 413, 1048577);
+    }
+  }
+  for (const input of [
+    { action: 'check' },
+    { action: 'setTaskRules' },
+    { action: ['preview'] },
+    { action: 'preview', request: ['依頼'] },
+    { action: 'record', request: '   ' },
+    { action: 'send', request: undefined, nested: { request: '依頼' } },
+  ]) {
+    const body = { request: '短文', ...input };
+    await send(body, 200, 4096);
+    await send(body, 413, 4097);
+  }
+  await send({ action: 'preview', request }, 413, undefined, '/api/ai-rules/instructions/more');
 });

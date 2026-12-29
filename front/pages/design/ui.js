@@ -337,7 +337,8 @@ async function save(remove = false) {
     return;
   }
   const body = JSON.stringify({ projectId: target, ...data });
-  const limit = 16 * 1024 * 1024;
+  const extra = data.action === 'update' ? JSON.stringify({ id: data.id }).length - 1 : 0;
+  const limit = 16 * 1024 * 1024 + extra;
   if (new TextEncoder().encode(body).length > limit) {
     $('error').textContent = '送信内容が' + limit + 'バイトを超えます。入力を短くしてください。';
     $('error').focus();
