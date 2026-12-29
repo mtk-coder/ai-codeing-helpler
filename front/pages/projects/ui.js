@@ -149,7 +149,7 @@ $('pick').onclick = (event) => {
         $('folder').textContent = [
           '選択先（登録候補） ' + directory,
           'Git ルート ' + (gitRoot ?? '確認できません（非 Git など）'),
-          gitRoot === directory ? '' : '実装支援を使う場合は Git ルートを選択してください。',
+          gitRoot === directory ? '' : '実装支援を使う場合は「Git ルートを確認して切替」を押してください。',
         ]
           .filter(Boolean)
           .join('\n');
@@ -161,6 +161,45 @@ $('pick').onclick = (event) => {
       status.textContent =
         error.status === 409 ? error.message : '選択できません。絶対パスを手入力してください。';
       resync();
+    }
+  });
+};
+
+$('select-git').onclick = (event) => {
+  if (!event.isTrusted) return;
+  const field = editor.elements.namedItem('directory');
+  const directory = field.value;
+  const version = editorVersion;
+  return run(async (current, expectedProjectId) => {
+    const valid = () => current === revision && version === editorVersion && field.value === directory;
+    const post = (action, data) => api('/api/projects/git-' + action, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...data, expectedProjectId }),
+    });
+    const target = await post('preview', { directory });
+    if (!valid()) return;
+    const init = target.gitRoot === null;
+    const message = [
+      '選択先「' + target.directory + '」',
+      init ? 'Git 未管理です。このフォルダに git init で .git を作成します。コミットは行いません。'
+        : 'Git ルート全体「' + target.gitRoot + '」が操作対象になります。',
+      '「' + target.name + '」を' + (target.projectId ? '再利用' : '新規登録') + 'して切り替えます。編集中の設定は破棄されます。',
+    ].join('\n');
+    // 追加モジュールを配信しない旧サーバーではブラウザ標準の確認を使う。
+    const { confirmSelection } = await import('./git-selection.js').catch(() => ({ confirmSelection: confirm }));
+    if (!valid() || !(await confirmSelection(message, init)) || !valid()) return;
+    if (!(await verify(current, expectedProjectId)) || !valid()) return;
+    try {
+      const result = await post('select', { ...target, confirmInit: init });
+      const data = await verify(current, result.activeProjectId);
+      if (!data || !valid()) return resync();
+      if (data.gitRoot !== (target.gitRoot ?? target.directory)) return resync();
+      rendered = undefined;
+      showProjects(data);
+      $('message').textContent = 'Git ルートに切り替えました。「' + data.gitRoot + '」';
+    } finally {
+      changes?.postMessage('refresh');
     }
   });
 };

@@ -1,5 +1,6 @@
 import { pickFolder } from '../integrations/folder-picker.mjs';
 import { gitRoot } from '../integrations/git.mjs';
+import { candidate, selectGit, selection } from '../services/projects/git-selection.mjs';
 import { readProjects, updateProjects } from '../storage/projects.mjs';
 import { related } from '../core/trace.mjs';
 import { safeStoredInstructionForDisplay } from '../core/ai-results.mjs';
@@ -41,10 +42,17 @@ async function choose(c, body, pick) {
 }
 
 export function handle({ c, method, url, body }, pick = pickFolder) {
+  if (method === 'POST' && url.pathname === '/api/projects/git-preview')
+    return candidate(readProjects(c), body);
+  if (method === 'POST' && url.pathname === '/api/projects/git-select')
+    return updateProjects(c, (db) => selectGit(db, body));
   if (method === 'POST' && url.pathname === '/api/projects/pick-folder')
     return choose(c, body, pick);
   if (url.pathname === '/api/projects') {
-    if (method === 'GET') return overview(readProjects(c));
+    if (method === 'GET') {
+      const db = readProjects(c);
+      return { ...overview(db), ...selection(c, db) };
+    }
     if (method === 'POST') {
       const expected = url.searchParams.get('expectedProjectId');
       return updateProjects(c, (db) => {
