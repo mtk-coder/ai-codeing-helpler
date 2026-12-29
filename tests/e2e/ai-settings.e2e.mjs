@@ -9,10 +9,27 @@ import { server } from '../../app/server/web.mjs';
 import { handle as settings } from '../../app/server/ai-settings.mjs';
 import { handle as rules } from '../../app/server/ai-rules.mjs';
 import { handle as projects } from '../../app/server/projects.mjs';
-import { readProjects } from '../../app/storage/projects.mjs';
+import { handle as implementation } from '../../app/server/implementation.mjs';
+import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 
 browserTest('模擬Codexでブラウザー認証、確認送信、履歴参照、ログアウト', async (t) => {
-  const { c, file } = fixture(t);
+  const { c, file, input } = fixture(t);
+  await implementation({
+    c,
+    method: 'POST',
+    url: new URL('http://localhost/api/implementation/impact'),
+    body: { projectId: input.projectId, taskId: input.taskId, targets: [{ file: 'note.txt' }] },
+  });
+  updateProjects(c, (db) => {
+    db.projects[0].checklists = [
+      {
+        id: 'CHECKLIST-test',
+        purpose: 'implementation',
+        title: '確認',
+        items: [{ id: 'ITEM-test', text: '変更範囲' }],
+      },
+    ];
+  });
   const { client, calls } = mockCodex();
   let url;
   t.mock.method(console, 'log', (line) => {
@@ -23,6 +40,7 @@ browserTest('模擬Codexでブラウザー認証、確認送信、履歴参照�
     0,
     new Map([
       ['projects', projects],
+      ['implementation', implementation],
       ['ai-settings', (args) => settings(args, client)],
       ['ai-rules', (args) => rules(args, undefined, undefined, undefined, client)],
     ]),
@@ -58,7 +76,18 @@ browserTest('模擬Codexでブラウザー認証、確認送信、履歴参照�
   assert.ok(!calls.some((c) => c.method === 'turn/start'));
   await $('deliver').dblclick();
   await page.locator('#history summary').filter({ hasText: /成功/ }).waitFor();
-  assert.equal(readProjects(c).projects[0].aiResults[0].ai, 'Codex');
+  const [{ ai, resultId, instructionId }] = readProjects(c).projects[0].aiResults;
+  assert.equal(ai, 'Codex');
+  await $('review').click();
+  await $('ai-result').selectOption(resultId);
+  const proposed = page.waitForResponse((r) => r.url().endsWith('/api/implementation/propose'));
+  await $('import-result').click();
+  const response = await proposed;
+  assert.equal(response.status(), 200);
+  const change = await response.json();
+  assert.equal(change.resultId, resultId);
+  assert.equal(change.instructionId, instructionId);
+  await page.locator('#ai-review input').waitFor();
   assert.equal(readFileSync(file, 'utf8'), 'initial\n');
   assert.equal(calls.filter((c) => c.method === 'turn/start').length, 1);
   await page.getByRole('link', { name: 'AI接続設定' }).click();

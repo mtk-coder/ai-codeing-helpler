@@ -34,7 +34,12 @@ test('専用環境とブラウザー認証の取消・失効・ログアウト',
   }
 });
 test('不正なURL、MCP、隔離失敗では本文を送らない', async () => {
-  for (const flags of [{ url: 'https://example.invalid/' }, { mcp: true }, { unsafe: true }]) {
+  for (const flags of [
+    { url: 'https://example.invalid/' },
+    { inherited: true },
+    { mcp: true },
+    { unsafe: true },
+  ]) {
     const { client, calls } = mockCodex(flags);
     const result = await client.settings('login');
     if (flags.unsafe) {
@@ -44,4 +49,15 @@ test('不正なURL、MCP、隔離失敗では本文を送らない', async () =>
     } else assert.deepEqual(result, { state: 'failed', authUrl: undefined });
     assert.ok(!calls.some((c) => c.method === 'turn/start'));
   }
+});
+
+test('サーバーからツール要求が届いたら応答・再送せず停止', async () => {
+  const { client, calls } = mockCodex({ tool: true });
+  await client.settings('login');
+  await setImmediate();
+  await client.settings();
+  const result = await client.send(() => ({ row: {}, payload: { text: '合成データ' } }));
+  assert.equal(result.result.status, 'unknown');
+  assert.equal(calls.at(-1).method, 'turn/start');
+  assert.throws(client.ticket);
 });

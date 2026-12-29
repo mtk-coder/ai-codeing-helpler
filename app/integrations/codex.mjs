@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
 } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -70,7 +71,7 @@ function launch() {
       guard(e.code === 'ENOENT');
     }
   }
-  const home = mkdtempSync(join(tmpdir(), 'ach-'));
+  const home = mkdtempSync(join(realpathSync.native(tmpdir()), 'ach-'));
   const clean = () => rmSync(home, { recursive: true, force: true, maxRetries: 3 });
   try {
     const exe = join(home, 'codex-app-server.exe');
@@ -131,9 +132,9 @@ export function transport({ child, home }, notify, onClose) {
   }
   for (const stream of [child, child.stdin, child.stdout]) stream.on('error', close);
   child.once('exit', close);
-  child.stdout.setEncoding('utf8').on('data', (chunk) => {
+  // 1 チャンクに応答と完了通知が連続して届いても、応答側の await を先に再開する。
+  function drain() {
     try {
-      buffer += chunk;
       guard(buffer.length < 2 * 1024 * 1024);
       let end;
       while (!closed && (end = buffer.indexOf('\n')) >= 0) {
@@ -143,11 +144,17 @@ export function transport({ child, home }, notify, onClose) {
           guard(pending && msg.id === id && !msg.method && !msg.error && msg.result);
           pending.done(msg.result);
           pending = null;
+          queueMicrotask(drain);
+          return;
         } else notify(msg.method, msg.params);
       }
     } catch {
       close();
     }
+  }
+  child.stdout.setEncoding('utf8').on('data', (chunk) => {
+    buffer += chunk;
+    drain();
   });
   function write(msg) {
     guard(!closed);
@@ -190,6 +197,7 @@ async function isolation(rpc) {
   guard(layers.every((l) => l.name.type === 'sessionFlags' || Object.keys(l.config).length === 0));
   guard(
     config.cli_auth_credentials_store === 'ephemeral' &&
+      config.mcp_oauth_credentials_store === 'disabled' &&
       config.model_provider === 'openai' &&
       config.web_search === 'disabled' &&
       !config.chatgpt_base_url &&
@@ -199,6 +207,38 @@ async function isolation(rpc) {
   );
   const list = await rpc.call('mcpServerStatus/list');
   guard(list.data.length === 0 && !list.nextCursor);
+}
+
+// ブラウザー認証開始に必要な項目だけを許可し、コールバックやトークンは受け付けない。
+function browserUrl(value) {
+  const url = new URL(value);
+  const params = url.searchParams;
+  const allowed = new Set([
+    'response_type',
+    'client_id',
+    'redirect_uri',
+    'code_challenge',
+    'code_challenge_method',
+    'state',
+    'scope',
+    'id_token_add_organizations',
+    'codex_cli_simplified_flow',
+    'originator',
+  ]);
+  guard(
+    url.origin === 'https://auth.openai.com' &&
+      !url.username &&
+      !url.password &&
+      !url.hash &&
+      url.pathname === '/oauth/authorize' &&
+      [...params.keys()].every((k) => allowed.delete(k)) &&
+      params.get('response_type') === 'code' &&
+      params.get('code_challenge_method') === 'S256' &&
+      params.get('state') &&
+      params.get('code_challenge') &&
+      params.get('redirect_uri') === 'http://127.0.0.1:1455/auth/callback',
+  );
+  return url.href;
 }
 
 export function createCodex(start = launch, checkPort = freePort) {
@@ -275,17 +315,8 @@ export function createCodex(start = launch, checkPort = freePort) {
           type: 'chatgpt',
           useHostedLoginSuccessPage: true,
         });
-        const url = new URL(result.authUrl);
-        guard(
-          result.type === 'chatgpt' &&
-            result.loginId &&
-            url.origin === 'https://auth.openai.com' &&
-            !url.username &&
-            !url.password &&
-            url.pathname === '/oauth/authorize' &&
-            url.searchParams.get('redirect_uri') === 'http://127.0.0.1:1455/auth/callback',
-        );
-        authUrl = url.href;
+        guard(rpc && result.type === 'chatgpt' && result.loginId);
+        authUrl = browserUrl(result.authUrl);
         loginId = result.loginId;
         session = randomUUID();
         state = 'waiting';

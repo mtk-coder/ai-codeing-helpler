@@ -25,10 +25,11 @@ export function mockCodex(options = {}) {
           'config/read': {
             config: {
               cli_auth_credentials_store: 'ephemeral',
+              mcp_oauth_credentials_store: 'disabled',
               web_search: 'disabled',
               model_provider: 'openai',
             },
-            layers: [],
+            layers: options.inherited ? [{ name: { type: 'project' }, config: { hooks: {} } }] : [],
           },
           'mcpServerStatus/list': { data: options.mcp ? [{}] : [] },
           'account/read': {
@@ -42,7 +43,7 @@ export function mockCodex(options = {}) {
             loginId: 'private-login-id',
             authUrl:
               options.url ??
-              'https://auth.openai.com/oauth/authorize?redirect_uri=http://127.0.0.1:1455/auth/callback',
+              'https://auth.openai.com/oauth/authorize?redirect_uri=http://127.0.0.1:1455/auth/callback&response_type=code&code_challenge_method=S256&state=demo&code_challenge=demo',
           },
           'account/login/cancel': { status: 'canceled' },
           'account/logout': {},
@@ -70,6 +71,7 @@ export function mockCodex(options = {}) {
         if (method === 'turn/start')
           setImmediate(() => {
             if (options.disconnect) return child.emit('exit');
+            if (options.tool) return write({ id: 99, method: 'item/tool/call', params: {} });
             emit('item/completed', {
               threadId: 'thread',
               turnId: 'turn',
