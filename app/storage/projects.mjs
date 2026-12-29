@@ -7,6 +7,8 @@ function validate(c, db) {
   if (
     db?.version !== 1 ||
     db.root !== c.root ||
+    !Number.isSafeInteger(db.selectionRevision) ||
+    db.selectionRevision < 0 ||
     !Array.isArray(db.projects) ||
     !db.projects.every(
       (p) => typeof p?.id === 'string' && Array.isArray(p.records) && Array.isArray(p.links),
@@ -24,9 +26,26 @@ export function readProjects(c) {
     raw = readFileSync(join(c.dir, 'projects.json'), 'utf8');
   } catch (e) {
     if (e.code !== 'ENOENT') throw e;
-    return { version: 1, root: c.root, activeProjectId: null, projects: [] };
+    return { version: 1, root: c.root, activeProjectId: null, selectionRevision: 0, projects: [] };
   }
-  return validate(c, parseJSON(raw));
+  const db = parseJSON(raw);
+  if (db?.version === 1 && db.selectionRevision === undefined) db.selectionRevision = 0;
+  return validate(c, db);
+}
+
+// 選択先の変更だけを数える。更新処理から渡された世代は保存しない。
+function trackSelection(db, initializingGit) {
+  const { activeProjectId, selectionRevision } = db;
+  const directory = () => db.projects.find((p) => p.id === db.activeProjectId)?.directory;
+  const before = directory();
+  // 同じ登録先の Git 初期化も操作先の変更。副作用の前に上限を確認する。
+  if (initializingGit && selectionRevision === Number.MAX_SAFE_INTEGER)
+    throw new Error('作業対象の変更回数が上限に達しました。');
+  return () => {
+    const changed =
+      initializingGit || db.activeProjectId !== activeProjectId || directory() !== before;
+    db.selectionRevision = changed ? selectionRevision + 1 : selectionRevision;
+  };
 }
 
 // 共通索引と、機能側で再保存の元になる同名の参照を別々に数える。
@@ -65,13 +84,15 @@ function violations(db) {
   return counts;
 }
 
-export function updateProjects(c, fn) {
+export function updateProjects(c, fn, { initializingGit = false } = {}) {
   return locked(c, () => {
     const db = readProjects(c);
+    const updateRevision = trackSelection(db, initializingGit);
     const before = violations(db);
     const result = fn(db);
     if (typeof result?.then === 'function')
       throw new Error('更新処理は同期関数で指定してください。');
+    updateRevision();
     validate(c, db);
     // 旧版の問題は維持したまま、別の主体・対象への付替えや重複の増加を拒否する。
     for (const [key, count] of violations(db)) {

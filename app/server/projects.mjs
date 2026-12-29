@@ -45,7 +45,9 @@ export function handle({ c, method, url, body }, pick = pickFolder) {
   if (method === 'POST' && url.pathname === '/api/projects/git-preview')
     return candidate(readProjects(c), body);
   if (method === 'POST' && url.pathname === '/api/projects/git-select')
-    return updateProjects(c, (db) => selectGit(db, body));
+    return updateProjects(c, (db) => selectGit(db, body), {
+      initializingGit: body?.confirmInit === true,
+    });
   if (method === 'POST' && url.pathname === '/api/projects/pick-folder')
     return choose(c, body, pick);
   if (url.pathname === '/api/projects') {

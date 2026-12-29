@@ -71,6 +71,7 @@ export function candidate(db, input) {
     directory,
     gitRoot: root,
     projectId: existing?.id ?? null,
+    selectionRevision: db.selectionRevision ?? 0,
     activeDirectory: db.projects.find((p) => p.id === db.activeProjectId)?.directory ?? null,
     name: existing?.name ?? (basename(target).trim() || target),
     identity: [dev, ino, birthtimeNs].join('-'),
