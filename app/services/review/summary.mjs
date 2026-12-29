@@ -13,10 +13,11 @@ function currentSummary(c) {
   };
 }
 
-function reviewTarget(c, allowEmpty = false) {
+function reviewTarget(c, forState = false) {
   const db = readProjects(c);
   const target = selection(c, db);
-  if (!target.gitRoot && allowEmpty) return { repo: null, target };
+  if (forState) target.selectionRevision = db.selectionRevision;
+  if (!target.gitRoot && forState) return { repo: null, target };
   if (!target.gitRoot) throw new Error('プロジェクト管理で Git ルートを選択してください。');
   const repo = selectedContext(c, db, target.activeProjectId, target.gitRoot);
   return { repo, target };

@@ -37,6 +37,11 @@ function render(model){
     card.append(dl);flow.append(card);
   }
   proposed=p?.steps.find(s=>s.status==='proposed')||null;
+  // 承認対象は工程と一緒に表示した値に固定し、送信直前の再取得で更新しない。
+  if(proposed){
+    const {activeProjectId,gitRoot,selectionRevision}=model;
+    proposed={...proposed,approval:{activeProjectId,gitRoot,selectionRevision}};
+  }
   $('review').hidden=!proposed;
   $('confirmed').checked=false;
   $('apply').disabled=true;
@@ -94,7 +99,7 @@ $('apply').addEventListener('click',async()=>{
   if(busy||!proposed||!$('confirmed').checked)return;
   busy=true;$('apply').disabled=true;$('confirmed').disabled=true;
   try{
-    const {applied}=await api('/api/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:proposed.id,hash:proposed.digest,approved:true})});
+    const {applied}=await api('/api/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...proposed.approval,id:proposed.id,hash:proposed.digest,approved:true})});
     note('適用しました: '+applied);await refresh(false);
   }catch(e){note(e.message,true);await refresh(false);}
   finally{busy=false;$('confirmed').disabled=false;}

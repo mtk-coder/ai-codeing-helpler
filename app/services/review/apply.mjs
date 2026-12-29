@@ -3,8 +3,6 @@ import { digest } from '../../core/patch.mjs';
 import { locked, next, save, state } from '../../storage/state.mjs';
 import { readProjects } from '../../storage/projects.mjs';
 import { selectedContext } from '../projects/git-selection.mjs';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 
 function applyArgs() {return ['apply','--index','--whitespace=nowarn','-'];}
 
@@ -12,11 +10,10 @@ function applyArgs() {return ['apply','--index','--whitespace=nowarn','-'];}
 export function apply(registry,id,hash,body = {}) {
   return locked(registry, () => {
     const db = readProjects(registry);
-    // 登録解除直後にも古い画面から起動先へ適用しない。登録簿未作成の CLI 利用だけ互換にする。
-    const legacy = body.activeProjectId === undefined && body.gitRoot === undefined &&
-      !existsSync(join(registry.dir, 'projects.json'));
-    const c = selectedContext(registry, db,
-      legacy ? null : body.activeProjectId, legacy ? registry.root : body.gitRoot);
+    if (!Number.isSafeInteger(body.selectionRevision) || body.selectionRevision < 0 ||
+        body.selectionRevision !== db.selectionRevision)
+      throw new Error('作業対象が変わりました。工程を再確認してください。');
+    const c = selectedContext(registry, db, body.activeProjectId, body.gitRoot);
     const run = () => applyStep(c, id, hash);
     return c.dir === registry.dir ? run() : locked(c, run);
   });
