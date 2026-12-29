@@ -168,8 +168,28 @@ export async function start(doc, request) {
   const workspace = get('workspace');
   const status = get('status');
   const reload = get('reload');
+  const nav = get('app-nav').dataset;
+  const projectsNow = () => request('/api/projects', { cache: 'no-store' });
   let revision = 0;
+  let resumeRevision = 0;
   let activeId;
+  let resyncRequested = false;
+  function confirmed(current, expected = current.activeProjectId) {
+    if (nav.projectState !== 'ready') {
+      clear('作業プロジェクトを確認できるまで操作を停止します。');
+      return false;
+    }
+    if (current.activeProjectId !== expected || nav.activeProjectId !== (expected ?? '')) {
+      clear('作業プロジェクトが変わりました。選択を確認して再読み込みしてください。');
+      // 共通ナビが同期的に状態を通知しても、照合が完了するまで再要求しない。
+      if (!resyncRequested) {
+        resyncRequested = true;
+        doc.dispatchEvent(new doc.defaultView.Event('ach:project-resync'));
+      }
+      return false;
+    }
+    return true;
+  }
   function clear(message) {
     revision++;
     activeId = undefined;
@@ -185,12 +205,22 @@ export async function start(doc, request) {
   }
   async function load(saved) {
     clear('読み込み中…');
+    if (nav.projectState !== 'ready') {
+      status.textContent =
+        nav.projectState === 'error'
+          ? 'プロジェクトを確認できません。ページ全体を再読み込みしてください。'
+          : '作業プロジェクトを確認中…';
+      reload.disabled = true;
+      return;
+    }
     const version = revision;
     try {
-      const { projects, activeProjectId } = await request('/api/projects');
-      if (version !== revision) return;
+      const current = await projectsNow();
+      if (version !== revision || !confirmed(current)) return;
+      const { projects, activeProjectId } = current;
       const project = projects.find((p) => p.id === activeProjectId);
       if (!project) {
+        resyncRequested = false;
         status.textContent = '作業中のプロジェクトがありません。';
         get('projects').href = '/projects' + location.hash;
         get('projects').hidden = false;
@@ -204,12 +234,15 @@ export async function start(doc, request) {
       ]);
       if (version !== revision) return;
       if (testing.projectId !== projectId || inspection.projectId !== projectId) throw new Error();
+      const latest = await projectsNow();
+      if (version !== revision || !confirmed(latest, projectId)) return;
+      resyncRequested = false;
       const rows = testing.cases;
       let busy = false;
       function bind(form, action, data) {
         form.onsubmit = async (event) => {
           event.preventDefault();
-          if (busy || revision !== version || form.hidden) return;
+          if (busy || revision !== version || workspace.inert || form.hidden) return;
           let body, payload;
           try {
             payload = data();
@@ -225,9 +258,8 @@ export async function start(doc, request) {
           reload.disabled = true;
           status.textContent = '保存中…';
           try {
-            const latest = await request('/api/projects');
-            if (version !== revision) return;
-            if (latest.activeProjectId !== projectId) return load();
+            const beforeSave = await projectsNow();
+            if (version !== revision || !confirmed(beforeSave, projectId)) return;
             const result = await request('/api/testing/' + action, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -285,16 +317,29 @@ export async function start(doc, request) {
         );
     }
   }
-  reload.onclick = () => load();
-  doc.defaultView.addEventListener('focus', async () => {
-    if (!activeId || reload.disabled) return;
+  reload.onclick = () => {
+    resyncRequested = false;
+    return load();
+  };
+  doc.addEventListener('ach:project-state', () => load());
+  async function resume() {
+    if (nav.projectState !== 'ready') return;
+    if (!activeId) return load();
     const version = revision;
+    const check = ++resumeRevision;
+    workspace.inert = true;
     try {
-      const current = await request('/api/projects');
-      if (version === revision && current.activeProjectId !== activeId) await load();
+      const current = await projectsNow();
+      if (version !== revision || check !== resumeRevision || !confirmed(current, activeId)) return;
+      if (!reload.disabled) workspace.inert = false;
     } catch {
-      if (version === revision) clear('プロジェクトを確認できません。再読み込みしてください。');
+      if (version === revision && check === resumeRevision)
+        clear('プロジェクトを確認できません。再読み込みしてください。');
     }
+  }
+  doc.defaultView.addEventListener('focus', resume);
+  doc.addEventListener('visibilitychange', () => {
+    if (doc.visibilityState === 'visible') resume();
   });
   doc.defaultView.addEventListener('pageshow', (event) => {
     if (event.persisted) load();

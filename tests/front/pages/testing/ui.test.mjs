@@ -47,10 +47,25 @@ async function setup(t, cases = []) {
   };
   const posts = [];
   const paths = [];
-  const mock = { db, get, posts, paths, cases };
+  const nav = get('#app-nav');
+  function publish(state = 'ready', id = db.activeProjectId) {
+    nav.dataset.projectState = state;
+    nav.dataset.activeProjectId = state === 'ready' ? (id ?? '') : '';
+    nav.dispatchEvent(new doc.defaultView.Event('ach:project-state', { bubbles: true }));
+  }
+  publish();
+  const mock = { db, get, posts, paths, cases, doc, publish, resyncs: 0 };
+  doc.addEventListener('ach:project-resync', () => {
+    mock.resyncs++;
+    if (mock.resyncs < 3) publish('ready', mock.staleNav ?? db.activeProjectId);
+  });
   await start(doc, async (path, options) => {
     paths.push(path);
-    if (options) {
+    if (path === '/api/projects') {
+      assert.equal(options.cache, 'no-store');
+      return mock.projectWait ?? structuredClone(db);
+    }
+    if (options?.method === 'POST') {
       const body = JSON.parse(options.body);
       posts.push({ path, body });
       if (mock.failure) throw mock.failure;
@@ -60,7 +75,6 @@ async function setup(t, cases = []) {
       }
       return { status: 'passed' };
     }
-    if (path === '/api/projects') return db;
     const projectId = db.activeProjectId;
     if (path.startsWith('/api/inspection?'))
       return {
@@ -175,12 +189,14 @@ test('未選択と切替直後は旧ケースを消し、旧フォームの送�
   record.elements.actual.value = 'null';
   db.activeProjectId = 'B';
   await submit(record);
+  await new Promise(setImmediate);
   assert.equal(get('.case'), null);
   assert.match(get('#project').textContent, /B/);
   await submit(record);
   assert.equal(posts.length, 0);
   db.activeProjectId = null;
   await get('#reload').onclick();
+  await new Promise(setImmediate);
   assert.equal(get('#projects').hidden, false);
   assert.equal(get('#workspace').hidden, true);
 });
@@ -195,11 +211,13 @@ test('古い一覧の遅延応答と応答喪失後の再送を防ぐ', async (t
   mock.wait = null;
   db.activeProjectId = 'B';
   await get('#reload').onclick();
+  await new Promise(setImmediate);
   pending.resolve({ projectId: 'A', cases: [row] });
   await old;
   assert.equal(get('.case'), null);
   db.activeProjectId = 'A';
   await get('#reload').onclick();
+  await new Promise(setImmediate);
   mock.failure = new Error('private-value');
   const record = get('.case form');
   record.elements.actual.value = '0';
@@ -209,4 +227,89 @@ test('古い一覧の遅延応答と応答喪失後の再送を防ぐ', async (t
   assert.equal(get('.case'), null);
   assert.match(get('#status').textContent, /履歴を確認/);
   assert.doesNotMatch(get('main').textContent, /private-value/);
+});
+
+test('A の一覧応答を保留中に別タブで B に切り替えても、表示直前に破棄しナビと同期する', async (t) => {
+  const mock = await setup(t, [row]);
+  const { get, db, posts } = mock;
+  const pending = Promise.withResolvers();
+  mock.wait = pending.promise;
+  const loading = get('#reload').onclick();
+  await new Promise(setImmediate);
+  db.activeProjectId = 'B';
+  mock.wait = null;
+  pending.resolve({ projectId: 'A', cases: [row] });
+  await loading;
+  await new Promise(setImmediate);
+  assert.equal(mock.resyncs, 1);
+  assert.equal(get('#app-nav').dataset.activeProjectId, 'B');
+  assert.match(get('#project').textContent, /B/);
+  assert.equal(get('.case'), null);
+  await get('#reload').onclick();
+  assert.equal(mock.resyncs, 1);
+  assert.equal(posts.length, 0);
+});
+
+test('送信直前にナビが切替を始めたら、失敗・再取得が完了するまで操作できない', async (t) => {
+  const mock = await setup(t, [row]);
+  const { get, publish, posts } = mock;
+  const pending = Promise.withResolvers();
+  mock.projectWait = pending.promise;
+  const form = get('.case form');
+  form.elements.actual.value = 'false';
+  const sending = submit(form);
+  publish('switching');
+  assert.equal(get('#workspace').hidden, true);
+  pending.resolve(mock.db);
+  await sending;
+  publish('error');
+  assert.equal(get('.case'), null);
+  assert.equal(get('#reload').disabled, true);
+  publish('loading');
+  assert.equal(get('#workspace').hidden, true);
+  publish();
+  await new Promise(setImmediate);
+  assert.ok(get('.case'));
+  await submit(form);
+  assert.equal(posts.length, 0);
+});
+
+test('復帰時に不一致が残っても再同期を繰り返さず、旧ケースを停止する', async (t) => {
+  const mock = await setup(t, [row]);
+  const { doc, get, db } = mock;
+  mock.staleNav = 'A';
+  db.activeProjectId = 'B';
+  doc.defaultView.dispatchEvent(new doc.defaultView.Event('focus'));
+  assert.equal(get('#workspace').inert, true);
+  await new Promise(setImmediate);
+  assert.equal(mock.resyncs, 1);
+  assert.equal(get('.case'), null);
+  assert.equal(get('#workspace').hidden, true);
+  mock.staleNav = null;
+  await get('#reload').onclick();
+  await new Promise(setImmediate);
+  assert.match(get('#project').textContent, /B/);
+});
+
+test('復帰時は最新の照合が済むまで送信せず、旧照合の成功で操作を解除しない', async (t) => {
+  const mock = await setup(t, [row]);
+  const { doc, get, posts } = mock;
+  const first = Promise.withResolvers(),
+    second = Promise.withResolvers();
+  const focus = () => doc.defaultView.dispatchEvent(new doc.defaultView.Event('focus'));
+  const form = get('.case form');
+  form.elements.actual.value = 'false';
+  mock.projectWait = first.promise;
+  focus();
+  mock.projectWait = second.promise;
+  focus();
+  first.resolve(mock.db);
+  await new Promise(setImmediate);
+  assert.ok(get('#workspace').inert);
+  await submit(form);
+  assert.equal(posts.length, 0);
+  second.reject(new Error());
+  await new Promise(setImmediate);
+  assert.equal(get('.case'), null);
+  assert.ok(get('#workspace').hidden);
 });
