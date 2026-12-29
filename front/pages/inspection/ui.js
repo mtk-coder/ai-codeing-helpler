@@ -47,7 +47,7 @@ function addRow(item = {}) {
   const row = element('p');
   row.className = 'item';
   const label = element('label', '観点 ');
-  const input = element('input');
+  const input = element('textarea');
   input.required = true;
   input.placeholder = '例　空欄のまま保存できないか';
   input.value = item.text ?? '';
@@ -59,7 +59,7 @@ function addRow(item = {}) {
     const next = row.nextElementSibling ?? row.previousElementSibling;
     edited = true;
     row.remove();
-    (next?.querySelector('input') ?? byId('add')).focus();
+    (next?.querySelector('textarea') ?? byId('add')).focus();
   };
   row.append(label, remove);
   byId('items').append(row);
@@ -198,9 +198,8 @@ function render(id) {
 }
 async function load(id) {
   const next = await api(endpoint);
-  if (data && data.projectId !== next.projectId) throw new Error('作業対象が変わりました。');
+  if (!(await verifyProject(next.projectId)) || stopped) return;
   data = next;
-  checkProject();
   byId('project').textContent = data.name;
   const previous = target.value;
   target.replaceChildren(...data.targets.map((x) => option(x.id, x.title + ' · ' + x.id)));
@@ -210,30 +209,83 @@ async function load(id) {
   workspace.hidden = false;
   message.textContent = '';
 }
-// ナビと観点表の取得の間に別タブで切り替わった場合も、異なる作業先を併記しない。
-function checkProject() {
-  const active = byId('app-project')?.dataset.active;
-  if (data && active !== undefined && active !== data.projectId)
-    throw new Error('プロジェクトが切り替わりました。再読み込みしてください。');
+const nav = byId('app-nav');
+let stopped = false;
+let saving = false;
+let checking = 0;
+let started = false;
+function mismatch() {
+  stop(new Error('プロジェクトが切り替わりました。再読み込みしてください。'));
+  document.dispatchEvent(new document.defaultView.Event('ach:project-resync'));
 }
-const observer = new document.defaultView.MutationObserver(() => {
+async function verifyProject(id) {
+  if (stopped) return false;
+  let current;
   try {
-    checkProject();
-  } catch (error) {
-    stop(error);
+    current = await api('/api/projects', { cache: 'no-store' });
+  } catch {
+    stop(new Error('プロジェクトを確認できません。再読み込みしてください。'));
+    return false;
   }
+  if (stopped) return false;
+  const { projectState, activeProjectId } = nav.dataset;
+  if (projectState && projectState !== 'ready') {
+    stop(new Error('プロジェクトを確認できません。再読み込みしてください。'));
+    return false;
+  }
+  if (
+    current.activeProjectId !== id ||
+    (data && data.projectId !== id) ||
+    (projectState && activeProjectId !== id)
+  ) {
+    mismatch();
+    return false;
+  }
+  return true;
+}
+async function resume() {
+  if (!data || stopped || nav.dataset.projectState === 'loading') return;
+  checking++;
+  workspace.inert = true;
+  await verifyProject(data.projectId);
+  checking--;
+  if (!stopped && !saving && !checking) workspace.inert = false;
+}
+function navigationChanged() {
+  if (stopped) return;
+  const { projectState, activeProjectId } = nav.dataset;
+  if (projectState === 'loading') {
+    workspace.inert = true;
+    return;
+  }
+  if (projectState && projectState !== 'ready') {
+    stop(new Error('プロジェクトの切り替え中または確認失敗のため操作を停止しました。'));
+    return;
+  }
+  if (data && activeProjectId !== data.projectId) return mismatch();
+  if (!started) {
+    started = true;
+    workspace.inert = false;
+    load().catch(stop);
+  } else if (data) resume();
+}
+document.addEventListener('ach:project-state', navigationChanged);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') resume();
 });
-observer.observe(byId('app-nav'), {
-  subtree: true,
-  attributes: true,
-  attributeFilter: ['data-active'],
+document.defaultView.addEventListener('focus', resume);
+document.defaultView.addEventListener('pageshow', (event) => {
+  if (event.persisted) resume();
 });
 function showError(error) {
   message.textContent = error.message;
   message.focus();
 }
 function stop(error) {
-  observer.disconnect();
+  if (stopped) return;
+  stopped = true;
+  workspace.inert = true;
+  pending.clear();
   workspace.hidden = true;
   workspace.replaceChildren();
   byId('project').textContent = '';
@@ -248,6 +300,7 @@ async function submit(input, afterSave) {
     !discard(input.action !== 'update' && input.action !== 'create', true)
   )
     return;
+  saving = true;
   workspace.inert = true;
   message.textContent = '';
   let sent = false;
@@ -261,23 +314,28 @@ async function submit(input, afterSave) {
           bytes +
           'バイト）。入力を短くするか、変更を分けて保存してください。',
       );
+    if (!(await verifyProject(data.projectId)) || stopped) return;
     sent = true;
     const result = await api(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
     });
+    if (stopped) return;
     saved = true;
     // 他の項目に入力途中の内容があるため、判定の保存ではフォームを作り直さない。
     if (input.action === 'record') {
+      if (!(await verifyProject(data.projectId)) || stopped) return;
       const run = data.inspections.find((x) => x.id === input.inspectionId);
       Object.assign(
         run.items.find((x) => x.id === input.itemId),
         input,
       );
     } else await load(input.action === 'create' ? result.id : table.value);
+    if (stopped) return;
     if (input.action !== 'record') message.textContent = '保存しました。';
   } catch (error) {
+    if (stopped) return;
     if (error.status === 403 || /プロジェクト|作業対象が変わり/.test(error.message))
       return stop(error);
     if (saved || (sent && !error.status) || /対象が変更/.test(error.message)) {
@@ -291,7 +349,8 @@ async function submit(input, afterSave) {
     }
     showError(error);
   }
-  workspace.inert = false;
+  saving = false;
+  workspace.inert = checking > 0;
   if (saved) afterSave?.();
 }
 purpose.onchange = () => {
@@ -308,7 +367,7 @@ byId('add').onclick = () => {
 };
 byId('editor').onsubmit = (e) => {
   e.preventDefault();
-  const items = Array.from(document.querySelectorAll('#items input'), (input) => ({
+  const items = Array.from(document.querySelectorAll('#items textarea'), (input) => ({
     id: input.dataset.id,
     text: input.value,
   }));
@@ -316,7 +375,8 @@ byId('editor').onsubmit = (e) => {
   const fields = { purpose: purpose.value, title: byId('title').value };
   if (!table.value) return submit({ action: 'create', ...fields, items });
   const original = data.checklists.find((x) => x.id === table.value).items;
-  const previous = new Map(original.map((item) => [item.id, item.text]));
+  // textarea は CRLF と CR も LF で返す。比較時だけ揃え、未編集の本文は送らない。
+  const previous = new Map(original.map((item) => [item.id, item.text.replace(/\r\n?/g, '\n')]));
   const changes = items.filter((item) => !item.id || previous.get(item.id) !== item.text);
   const kept = new Set(items.map((item) => item.id));
   for (const { id } of original) if (!kept.has(id)) changes.push({ id, remove: true });
@@ -337,4 +397,4 @@ byId('start').onclick = () =>
     },
     () => byId('history').querySelector('summary')?.focus(),
   );
-load().catch(stop);
+navigationChanged();

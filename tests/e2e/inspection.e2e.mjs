@@ -36,8 +36,8 @@ test('観点表の判定、変更後の再確認、別プロジェクトへの�
   updateProjects(c, (db) => db.projects[0].records.push({ id: 'TASK-A', title: '保存' }));
   await page.reload();
   await el('#title').fill('入力確認');
-  await el('#items input').fill('必須項目');
-  await el('#items input').press('Enter');
+  await el('#items textarea').fill('必須項目');
+  await el('#title').press('Enter');
   await el('#start:enabled').waitFor();
   await el('#start').press('Enter');
   await el('summary:focus').waitFor();
@@ -98,3 +98,93 @@ test('観点表の判定、変更後の再確認、別プロジェクトへの�
   assert.ok(!leaked);
   assert.ok(await page.evaluate(() => !localStorage.length && !sessionStorage.length));
 });
+
+async function fixture(t) {
+  const { repo, aux } = setup(t);
+  const c = context(repo);
+  const { url } = await launch(t, repo);
+  const otherId = updateProjects(c, (db) => {
+    change(db, { action: 'create', name: '切替先', directory: aux });
+    change(db, { action: 'create', name: '変更元', directory: repo });
+    const project = db.projects[1];
+    project.records.push({ id: 'TASK-A', title: '保存' }, { id: 'CHECKLIST-A', title: '旧表' });
+    project.checklists = [
+      {
+        id: 'CHECKLIST-A',
+        title: '旧表',
+        purpose: 'implementation',
+        items: [{ id: 'ITEM-A', text: '入力\r\n検証\n必須' }],
+      },
+    ];
+    return db.projects[0].id;
+  });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await (await browser.newContext()).newPage();
+  page.setDefaultTimeout(6000);
+  await page.goto(url.origin + '/inspection' + url.hash);
+  await page.locator('#start:enabled').waitFor();
+  return { page, c, otherId, url };
+}
+
+test('表名だけの保存で観点の改行コードを変更せず、再読込後も複数行を編集できる', async (t) => {
+  const { page, c } = await fixture(t);
+  const title = page.locator('#title');
+  await title.fill('改名');
+  const sent = page.waitForRequest(
+    (req) => req.method() === 'POST' && req.url().endsWith('/api/inspection'),
+  );
+  await title.press('Enter');
+  const body = (await sent).postDataJSON();
+  await page.locator('#message').filter({ hasText: '保存しました。' }).waitFor();
+  assert.deepEqual(body.changes, []);
+  assert.equal(readProjects(c).projects[1].checklists[0].items[0].text, '入力\r\n検証\n必須');
+  await page.reload();
+  await page.locator('#start:enabled').waitFor();
+  assert.equal(await title.inputValue(), '改名');
+  assert.equal(await page.locator('#items textarea').inputValue(), '入力\n検証\n必須');
+});
+
+test(
+  '判定保存の成功応答を遅延させ、別タブで切り替えた後は旧案件を復活させない',
+  { timeout: 30000 },
+  async (t) => {
+    const { page, c, otherId, url } = await fixture(t);
+    await page.locator('#start').click();
+    await page.locator('#history select').selectOption('pass');
+    await page.locator('#history input').fill('a.js:1');
+    await page.locator('#history textarea').fill('確認済み');
+    const second = await page.context().newPage();
+    second.setDefaultTimeout(6000);
+    const nav = existsSync(new URL('../../front/layouts/nav.js', import.meta.url));
+    await second.goto(url.origin + (nav ? '/inspection' : '/projects') + url.hash);
+    const held = Promise.withResolvers();
+    await page.route('**/api/inspection', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      const response = await route.fetch();
+      held.resolve({ route, response });
+    });
+    await page.locator('#history button').click();
+    const { route, response } = await held.promise;
+    assert.equal(response.status(), 200);
+    const switched = second.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().endsWith('/api/projects'),
+    );
+    if (nav) await second.locator('#app-project').selectOption(otherId);
+    else await second.getByRole('button', { name: '切替先', exact: true }).click();
+    assert.equal((await switched).status(), 200);
+    assert.equal(readProjects(c).activeProjectId, otherId);
+    const delivered = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().endsWith('/api/inspection'),
+    );
+    await route.fulfill({ response });
+    await (await delivered).finished();
+    await page.locator('#reload').waitFor();
+    assert.equal(await page.locator('#workspace').textContent(), '');
+    assert.equal(await page.locator('#project').textContent(), '');
+    assert.doesNotMatch(await page.locator('#message').textContent(), /保存しました/);
+    const db = readProjects(c);
+    assert.equal(db.projects[1].inspections[0].items[0].status, 'pass');
+    assert.equal(db.projects[0].inspections, undefined);
+  },
+);

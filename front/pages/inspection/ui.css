@@ -79,3 +79,6 @@
     justify-self: end;
   }
 }
+#history h3 {
+  white-space: pre-wrap;
+}

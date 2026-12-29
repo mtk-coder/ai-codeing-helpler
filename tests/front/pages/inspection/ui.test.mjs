@@ -32,10 +32,16 @@ test('用途ごとに表を絞り、該当箇所と理由を送信し再確認�
     inspections: [],
   };
   const posts = [];
+  let delayed;
   t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/api/projects') {
+      assert.equal(options.cache, 'no-store');
+      assert.equal(options.headers.Authorization, 'Bearer abc');
+      return Response.json({ activeProjectId: 'p' });
+    }
     assert.equal(path, '/api/inspection');
     assert.equal(options.headers.Authorization, 'Bearer abc');
-    if (!options.body) return Response.json(data);
+    if (!options.body) return delayed?.promise ?? Response.json(data);
     const body = JSON.parse(options.body);
     posts.push(body);
     if (body.action === 'select')
@@ -93,7 +99,7 @@ test('用途ごとに表を絞り、該当箇所と理由を送信し再確認�
   assert.equal(el('start').disabled, true);
   assert.ok(document.querySelector('#history select').disabled);
   assert.equal(document.querySelector('#history button'), null);
-  assert.equal(document.querySelectorAll('#items input').length, 70);
+  assert.equal(document.querySelectorAll('#items textarea').length, 70);
   el('title').value = '70項目を改名';
   el('editor').requestSubmit();
   await tick();
@@ -108,11 +114,27 @@ test('用途ごとに表を絞り、該当箇所と理由を送信し再確認�
   const size = Buffer.byteLength(JSON.stringify({ ...posts[3], title }));
   assert.ok(size > 4096);
   assert.ok(el('message').textContent.includes(String(size)));
-  const selector = document.createElement('select');
-  selector.id = 'app-project';
-  el('app-nav').append(selector);
-  selector.dataset.active = 'other';
+  // 表更新後の一覧応答が遅れても切替前の操作を戻さない。
+  delayed = Promise.withResolvers();
+  el('title').value = '保存済み';
+  el('editor').requestSubmit();
   await tick();
+  assert.equal(posts.length, 5);
+  let resync = 0;
+  document.addEventListener('ach:project-resync', () => {
+    resync++;
+  });
+  el('app-nav').dataset.projectState = 'ready';
+  el('app-nav').dataset.activeProjectId = 'other';
+  document.dispatchEvent(new dom.window.Event('ach:project-state'));
+  await tick();
+  assert.equal(resync, 1);
+  delayed.resolve(Response.json(data));
+  el('app-nav').dataset.activeProjectId = 'p';
+  document.dispatchEvent(new dom.window.Event('ach:project-state'));
+  await tick();
+  assert.equal(resync, 1);
+  assert.doesNotMatch(el('message').textContent, /保存しました/);
   assert.ok(el('workspace').hidden);
   assert.equal(el('workspace').children.length, 0);
   assert.equal(el('project').textContent, '');
