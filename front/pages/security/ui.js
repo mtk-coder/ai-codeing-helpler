@@ -9,11 +9,13 @@ const blocks = byId('blocks');
 const message = byId('message');
 const endpoint = '/api/security';
 const nav = byId('app-nav');
+const deleteDialog = byId('delete-dialog');
 let state;
 let busy = false;
 let revision = 0;
 let resyncRequested = false;
 let suspended = false;
+let draft;
 
 function option(id, title) {
   const node = el('option', title);
@@ -137,7 +139,26 @@ function historyEntry(result, open) {
   return entry;
 }
 
-function clear() {
+// 照合中は入力欄を DOM から外す。重複する loading 通知でも最初の入力だけを保持する。
+function pause() {
+  if (state && !busy && !byId('inspect').disabled) {
+    const version = state.changeVersions?.[target.value];
+    if (version) {
+      draft = {
+        projectId: state.projectId,
+        changeId: target.value,
+        version,
+        table: selected(),
+        blocks: Array.from(blocks.children),
+      };
+    }
+  }
+  clear(true);
+}
+
+function clear(keepDraft = false) {
+  if (deleteDialog.open) deleteDialog.close();
+  if (!keepDraft) draft = undefined;
   ++revision;
   busy = false;
   workspace.hidden = workspace.disabled = true;
@@ -149,7 +170,10 @@ function clear() {
 }
 
 function synchronize() {
-  clear();
+  const { projectState, activeProjectId } = nav.dataset;
+  if (projectState === 'loading' || projectState === 'ready') pause();
+  else clear();
+  if (projectState === 'ready' && draft?.projectId !== activeProjectId) draft = undefined;
   if (suspended) return;
   if (nav.dataset.projectState === 'ready') {
     refresh();
@@ -205,7 +229,7 @@ async function checkProject(version, id) {
   return project;
 }
 
-async function refresh(body, resume = false) {
+async function refresh(body) {
   if (busy || suspended || (body && !state)) return;
   const version = ++revision;
   const id = state?.projectId ?? nav.dataset.activeProjectId;
@@ -213,16 +237,11 @@ async function refresh(body, resume = false) {
   busy = workspace.disabled = true;
   byId('retry').hidden = byId('choose').hidden = true;
   message.textContent = body ? '処理中…' : '読み込み中…';
-  const changeId = target.value;
+  let changeId = target.value;
   try {
     let tableId = table.value;
     if (body?.action === 'inspect') resetBlocks();
     if (!(await checkProject(version, id)) || !current(version, id)) return;
-    if (resume && state) {
-      workspace.hidden = workspace.disabled = false;
-      message.textContent = '';
-      return;
-    }
     if (body) {
       const result = await api(endpoint, {
         method: 'POST',
@@ -237,6 +256,21 @@ async function refresh(body, resume = false) {
     if (data.projectId !== id) return mismatch();
     const project = await checkProject(version, id);
     if (!project || !current(version, id)) return;
+    if (draft) {
+      const row = data.tables.find((item) => item.id === draft.table.id);
+      if (
+        draft.projectId === id &&
+        data.changeVersions?.[draft.changeId] === draft.version &&
+        row?.name === draft.table.name &&
+        JSON.stringify(row.items) === JSON.stringify(draft.table.items)
+      ) {
+        tableId = row.id;
+        changeId = draft.changeId;
+        blocks.replaceChildren(...draft.blocks);
+        numberBlocks();
+      }
+      draft = undefined;
+    }
     state = data;
     byId('project').textContent = project.name + ' ／ ' + project.id;
     table.replaceChildren(option('', '＋ 新しい観点表'));
@@ -304,8 +338,13 @@ byId('editor').onsubmit = (event) => {
   });
 };
 byId('remove').onclick = () => {
-  if (selected() && confirm('選択した観点表を削除しますか？ 検査履歴は残ります。'))
-    refresh({ action: 'delete', tableId: table.value });
+  if (selected()) deleteDialog.showModal();
+};
+byId('cancel-delete').onclick = () => deleteDialog.close();
+byId('confirm-delete').onclick = () => {
+  if (!deleteDialog.open) return;
+  deleteDialog.close();
+  refresh({ action: 'delete', tableId: table.value });
 };
 byId('inspection').onsubmit = (event) => event.preventDefault();
 byId('inspect').onclick = () => {
@@ -355,14 +394,13 @@ window.addEventListener('pageshow', (event) => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     suspended = true;
-    if (busy) clear();
-    workspace.hidden = workspace.disabled = true;
+    pause();
   } else {
     suspended = false;
-    refresh(undefined, true);
+    synchronize();
   }
 });
 window.addEventListener('focus', () => {
-  if (!busy && !suspended) refresh(undefined, true);
+  if (!busy && !suspended) synchronize();
 });
 synchronize();

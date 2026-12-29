@@ -99,6 +99,26 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
     .last()
     .fill('console.log({token:"' + marker + '"});');
   await page.locator('.line').last().fill('9');
+  // Playwright のフォーカス固定を解除し、別の空タブから実際に戻る。
+  const session = await browserContext.newCDPSession(page);
+  await session.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  const blank = await browserContext.newPage();
+  await blank.bringToFront();
+  const verified = page.waitForResponse((response) => response.url().endsWith('/api/security'));
+  await page.bringToFront();
+  await verified;
+  await field('workspace').waitFor();
+  await blank.close();
+  await session.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await session.detach();
+  assert.equal(await field('target').inputValue(), 'CHANGE-demo');
+  assert.ok(await field('table').inputValue());
+  assert.equal(await page.locator('.path').first().inputValue(), 'app.js');
+  assert.equal(await page.locator('.path').last().inputValue(), 'log.js');
+  assert.equal(await page.locator('.line').last().inputValue(), '9');
+  assert.equal(await page.locator('textarea').count(), 2);
+  assert.ok((await page.locator('textarea').last().inputValue()).includes(marker));
+  assert.equal(inspections, 0);
   await page.locator('.line').last().press('Enter');
   assert.equal(inspections, 0);
   await page.keyboard.press('Tab');
@@ -167,8 +187,40 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
   await page.getByText(/再確認不要.*候補 1 件/).waitFor();
   assert.equal(inspections, 3);
   assert.equal(await page.locator('details').count(), 2);
-  page.once('dialog', (dialog) => dialog.accept());
+  // 同じ ID の案の内容変更、表の項目変更、照合失敗のいずれでも復元しない。
+  for (const reason of ['change', 'table', 'error']) {
+    await field('table').selectOption(tableId);
+    await field('target').selectOption('CHANGE-demo');
+    await page.locator('.path').fill('sample.js');
+    await page.locator('textarea').fill(marker);
+    if (reason === 'error') {
+      await page.route(
+        '**/api/security',
+        (route) => route.fulfill({ status: 409, json: { error: marker } }),
+        { times: 1 },
+      );
+    } else {
+      updateProjects(c, (db) => {
+        const project = db.projects[1];
+        if (reason === 'change')
+          project.records.find((row) => row.id === 'CHANGE-demo').digest = 'b'.repeat(64);
+        else project.security.tables[0].items = ['secretLog'];
+      });
+    }
+    await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+    if (reason === 'error') {
+      await field('retry').click();
+    }
+    await field('workspace').waitFor();
+    assert.equal(await page.locator('textarea').inputValue(), '');
+    assert.equal(await page.locator('.path').inputValue(), '');
+    assert.equal(inspections, 3);
+  }
+  await field('table').selectOption(tableId);
   await field('remove').click();
+  await page.keyboard.press('Escape');
+  await field('remove').click();
+  await field('confirm-delete').click();
   await page.getByText('観点表を削除しました。').waitFor();
   assert.match(await field('results').innerText(), /設定の点検/);
   check(readFileSync(join(c.dir, 'projects.json'), 'utf8'));

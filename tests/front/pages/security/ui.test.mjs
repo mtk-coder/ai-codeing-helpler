@@ -26,6 +26,7 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
   });
   const data = {
     projectId: 'A',
+    changeVersions: { 'CHANGE-1': 'a'.repeat(64) },
     checks: { permission: '権限' },
     tables: [{ id: 'T', name: '<img>', items: ['permission'] }],
     results: [],
@@ -211,4 +212,47 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
   assert.equal(id('workspace').hidden, true);
   assert.equal(id('results').textContent, '');
   assert.equal(resyncs, 4);
+
+  active = 'A';
+  publish('ready');
+  await tick();
+  function enterDraft() {
+    id('table').value = 'T';
+    id('table').onchange();
+    id('target').value = 'CHANGE-1';
+    id('target').onchange();
+    document.querySelector('.path').value = 'sample.js';
+    document.querySelector('textarea').value = marker;
+  }
+  enterDraft();
+  publish('loading');
+  publish('loading');
+  assert.ok(id('workspace').hidden && id('workspace').disabled);
+  assert.equal(document.querySelector('textarea'), null);
+  publish('ready');
+  await tick();
+  assert.equal(document.querySelector('textarea').value, marker);
+  const stale = hold('/api/security');
+  publish('loading');
+  publish('ready');
+  await tick();
+  publish('switching');
+  publish('ready');
+  await tick();
+  stale();
+  await tick();
+  assert.equal(document.querySelector('textarea').value, '');
+  enterDraft();
+  publish('loading');
+  publish('error');
+  publish('ready');
+  await tick();
+  assert.equal(document.querySelector('textarea').value, '');
+  enterDraft();
+  publish('loading');
+  delete data.changeVersions['CHANGE-1'];
+  publish('ready');
+  await tick();
+  assert.equal(document.querySelector('textarea').value, '');
+  assert.equal(requests.filter((r) => r.options.body).length, 1);
 });

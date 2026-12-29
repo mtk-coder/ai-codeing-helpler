@@ -23,6 +23,13 @@
         共通ナビの「プロジェクト管理」（/projects）で対象を選択してください。
       </p>
       <button id="retry" hidden>再読み込み</button>
+      <dialog id="delete-dialog" aria-labelledby="delete-question">
+        <p id="delete-question">選択した観点表を削除しますか？ 検査履歴は残ります。</p>
+        <div class="actions">
+          <button id="cancel-delete" autofocus>キャンセル</button>
+          <button id="confirm-delete">観点表を削除</button>
+        </div>
+      </dialog>
       <fieldset id="workspace" hidden disabled>
         <div class="columns">
           <section>

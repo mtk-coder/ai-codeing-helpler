@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handle } from '../../../app/server/security.mjs';
+import { digest } from '../../../app/core/patch.mjs';
 
 const url = new URL('http://localhost/api/security');
 const change = { id: 'CHANGE-1', specIds: ['SPEC-1', 'SPEC-2'], digest: 'a'.repeat(64) };
@@ -31,6 +32,22 @@ const inspect = {
     },
   ],
 };
+
+test('入力復元用の版は変更案の本文を返さず、同じ ID でも内容変更を区別する', async () => {
+  const { get, project } = setup();
+  const patch = 'synthetic-fixture';
+  const row = { ...change, patch, digest: digest(patch) };
+  project.records[0] = row;
+  const first = await get();
+  assert.match(first.changeVersions[row.id], /^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(first), /synthetic-fixture/);
+  row.patch += '-edited';
+  assert.deepEqual((await get()).changeVersions, {});
+  row.digest = digest(row.patch);
+  assert.notEqual((await get()).changeVersions[row.id], first.changeVersions[row.id]);
+  row.status = 'superseded';
+  assert.deepEqual((await get()).changeVersions, {});
+});
 
 test('同じ表の項目が変わったら検査履歴と関連を変更せず、再確認後だけ保存する', async () => {
   const { post, project } = setup();

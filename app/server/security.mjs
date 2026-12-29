@@ -2,6 +2,19 @@ import { checks, inspectBlocks } from '../services/security/check.mjs';
 import { inspectable, inspectionContext, needsRecheck } from '../services/security/recheck.mjs';
 import { existsSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
+import { digest } from '../core/patch.mjs';
+
+// 入力復元用。本文は返さず、承認・仕様・検査条件を含む案の変更も区別する。
+function changeVersions(records) {
+  const versions = {};
+  for (const row of records) {
+    if (!row.id.startsWith('CHANGE-') || !inspectable(row)) continue;
+    if (typeof row.digest !== 'string' || !/^[a-f0-9]{64}$/.test(row.digest)) continue;
+    if (typeof row.patch === 'string' && digest(row.patch) !== row.digest) continue;
+    versions[row.id] = digest(JSON.stringify(row));
+  }
+  return versions;
+}
 
 // 共通モジュールの読み込みは該当ルートだけに限定する。
 async function dependencies() {
@@ -89,6 +102,7 @@ export async function handle({ c, method, url, body }, load = dependencies) {
     const contexts = new Map();
     return {
       projectId: project.id,
+      changeVersions: changeVersions(project.records),
       checks,
       tables,
       results: results.map((result) => {
