@@ -1,0 +1,186 @@
+import { randomUUID } from 'node:crypto';
+import { git, gitRoot } from '../integrations/git.mjs';
+import { readProjects, updateProjects } from '../storage/projects.mjs';
+import {
+  device,
+  reader,
+  repositories,
+  details,
+  expired,
+  reason,
+  GitHubError,
+} from '../integrations/github.mjs';
+
+const sessions = new WeakMap();
+function reset(session) {
+  clearTimeout(sessions.get(session)?.timer);
+  const state = { version: randomUUID() };
+  sessions.set(session, state);
+  return state;
+}
+
+function deadline(session, state, seconds) {
+  clearTimeout(state.timer);
+  state.until = Date.now() + seconds * 1000;
+  state.timer = setTimeout(() => {
+    if (sessions.get(session) === state) reset(session);
+  }, seconds * 1000);
+  state.timer.unref();
+}
+
+function current(session) {
+  const state = sessions.get(session);
+  if (!state)
+    session.once?.('close', () => {
+      clearTimeout(sessions.get(session)?.timer);
+      sessions.delete(session);
+    });
+  if (!state || Date.now() >= state.until) return reset(session);
+  return state;
+}
+
+function matches(project, name) {
+  try {
+    const dir = project.directory;
+    if (gitRoot(dir) !== dir) return false;
+    const lines = git(dir, [
+      'config',
+      '--local',
+      '--no-includes',
+      '--null',
+      '--get-regexp',
+      '^remote\\..+\\.url$',
+    ]);
+    return lines.split('\0').some((entry) => {
+      const url = entry.slice(entry.indexOf('\n') + 1);
+      const match =
+        /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([a-z0-9-]+\/[a-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(
+          url,
+        );
+      return match?.[1].toLowerCase() === name.toLowerCase();
+    });
+  } catch {
+    return false;
+  }
+}
+
+function projects(c, repo, body) {
+  if (body.action === 'link') {
+    if (body.confirmed !== true) throw new GitHubError('確認が必要です。');
+    updateProjects(c, (db) => {
+      const project = db.projects.find((p) => p.id === body.projectId);
+      if (!project || !matches(project, repo.name))
+        throw new GitHubError('一致候補を再確認してください。');
+      project.githubRepositoryId = repo.id;
+    });
+  }
+  return readProjects(c)
+    .projects.filter((p) => matches(p, repo.name))
+    .map((p) => {
+      const item = { id: p.id, name: p.name, linked: p.githubRepositoryId === repo.id };
+      if (item.linked) {
+        const tasks = p.tasks ?? [];
+        item.total = tasks.length;
+        item.done = tasks.filter((t) => t.status === 'done').length;
+      }
+      return item;
+    });
+}
+
+export async function handle(
+  { c, method, url, body, session },
+  fetcher = fetch,
+  clientId = process.env.ACH_GITHUB_CLIENT_ID,
+) {
+  if (url.pathname !== '/api/github' || !session) return;
+  let state = current(session);
+  const check = () => {
+    if (current(session) !== state) throw new GitHubError(expired);
+  };
+  const status = () => {
+    const s = current(session);
+    return {
+      configured: !!clientId,
+      version: s.version,
+      login: s.login,
+      code: s.code,
+      until: s.until,
+      wait: s.code ? Math.max(0, s.next - Date.now()) : undefined,
+    };
+  };
+  if (method === 'GET') return status();
+  if (method !== 'POST' || !clientId) return;
+  // 承認と取消がすれ違っても、この認証試行だけを取り消す。
+  if (body?.action === 'cancel' && state.approvedFrom && state.approvedFrom === body.version) {
+    reset(session);
+    return status();
+  }
+  if (body?.version !== state.version) return { ...status(), error: '接続状態が変わりました。' };
+  const action = body.action;
+  if (action === 'logout' || action === 'cancel') {
+    reset(session);
+    return status();
+  }
+  try {
+    if (action === 'login') {
+      state = reset(session);
+      const data = await device(fetcher, clientId);
+      check();
+      if (
+        !data.device_code ||
+        !/^[-A-Z0-9]{6,16}$/.test(data.user_code ?? '') ||
+        !(data.expires_in > 0)
+      )
+        throw new GitHubError('Device Flow の設定を確認してください。');
+      state.device = data.device_code;
+      state.code = data.user_code;
+      state.interval = Math.max(1, data.interval || 5) * 1000;
+      state.next = Date.now() + state.interval;
+      deadline(session, state, Math.min(900, data.expires_in));
+      return status();
+    }
+    if (action === 'poll' && state.device) {
+      if (state.polling || Date.now() < state.next) return status();
+      state.polling = true;
+      const data = await device(fetcher, clientId, state.device);
+      check();
+      if (['slow_down', 'authorization_pending'].includes(data.error)) {
+        if (data.error === 'slow_down') state.interval += 5000;
+        state.next = Date.now() + state.interval;
+        state.polling = false;
+        return status();
+      }
+      if (!data.access_token)
+        throw new GitHubError('承認されませんでした。再ログインしてください。');
+      const user = await reader(fetcher, data.access_token, check)('/user');
+      check();
+      if (!user.login) throw new GitHubError(expired);
+      state = reset(session);
+      state.approvedFrom = body.version;
+      state.token = data.access_token;
+      state.login = user.login;
+      deadline(session, state, Math.min(data.expires_in ?? 28800, 28800));
+      return status();
+    }
+    if (!state.token) throw new GitHubError('ログインしてください。');
+    const get = reader(fetcher, state.token, check);
+    if (action === 'list') {
+      const list = await repositories(get, { query: body.query, page: body.page });
+      check();
+      return { ...status(), list };
+    }
+    if (['detail', 'link'].includes(action) && Number.isSafeInteger(body.id)) {
+      const repo = await repositories(get, { id: body.id });
+      check();
+      const detail = await details(get, repo);
+      check();
+      detail.projects = projects(c, repo, body);
+      check();
+      return { ...status(), detail };
+    }
+  } catch (error) {
+    if (state !== current(session)) return { stale: true };
+    if (action === 'poll' || action === 'login' || reason(error) === expired) reset(session);
+    return { ...status(), error: reason(error) };
+  }
+}
