@@ -263,3 +263,69 @@ test('ナレッジの出典を保持し、同一表内だけ重複を防ぐ', ()
   apply({ action: 'delete', checklistId: table.id });
   assert.deepEqual(p.links, [otherLink]);
 });
+
+test('新旧タスクで手動・工程・案件・唯一の候補を順に照合し、無効な指定は保持する', () => {
+  const task = { id: 'T&1', planId: 'P', stepId: 'S', title: 'テスト' };
+  const p = {
+    id: 'p',
+    records: [{ ...task }],
+    links: [],
+    tasks: [task],
+    plans: [{ id: 'P', steps: [{ id: 'S', title: 'レビュー' }] }],
+    defaults: { checklistIds: {} },
+  };
+  const apply = (input) => applyInspection(p, input, trace);
+  const create = (title, purpose = 'implementation') =>
+    apply({ action: 'create', title, purpose, items: [{ text: '確認' }] }).id;
+  const first = create('基本');
+  const current = () => overview(p).taskChecklists[0];
+  assert.equal(current().checklistId, first);
+  assert.equal(current().settingsUrl, '/inspection?taskId=T%261&purpose=implementation');
+  const other = create('別');
+  const review = create('レビュー', 'review');
+  const assign = (checklistId, stepId) =>
+    apply({ action: 'assign', taskId: task.id, purpose: 'implementation', checklistId, stepId });
+  assert.equal(current().source, 'missing');
+  for (const id of [null, review, 'foreign']) {
+    p.defaults.checklistIds.implementation = id;
+    assert.equal(current().checklistId, null);
+    assert.equal(current().title, null);
+    if (id) assert.throws(() => assign(id), /用途/);
+  }
+  p.defaults.checklistIds.implementation = first;
+  assert.equal(current().checklistId, first);
+  assert.throws(() => assign(first, 'wrong'), /工程/);
+  assert.equal(assign(other, 'S').checklistId, other);
+  assert.match(current().reason, /工程/);
+  assert.equal(assign(first).source, 'manual');
+  p.defaults.checklistIds.implementation = other;
+  p.tasks.push({ id: 'new', title: '追加' });
+  assert.equal(overview(p).taskChecklists.length, 8);
+  assert.equal(overview(p).taskChecklists[4].checklistId, other);
+  const run = apply({
+    action: 'select',
+    checklistId: first,
+    purpose: 'implementation',
+    targetId: task.id,
+    targetHash: overview(p).targets[0].hash,
+  });
+  apply({
+    action: 'record',
+    inspectionId: run.id,
+    itemId: run.items[0].id,
+    status: 'pass',
+    location: 'a',
+    reason: 'ok',
+  });
+  const before = structuredClone(overview(p).inspections);
+  apply({ action: 'delete', checklistId: first });
+  assert.equal(current().source, 'missing');
+  assert.equal(task.checklistIds.implementation, first);
+  assert.equal(assign(null).checklistId, other);
+  assert.equal(assign(null, 'S').source, 'auto');
+  p.defaults.checklistIds.implementation = first;
+  assert.equal(current().source, 'missing');
+  delete p.defaults.checklistIds.implementation;
+  assert.equal(current().checklistId, other);
+  assert.deepEqual(overview(p).inspections, before);
+});

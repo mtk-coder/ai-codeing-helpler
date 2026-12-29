@@ -173,7 +173,95 @@ function needsReview(project, run) {
   );
 }
 
+function stepFor(project, task) {
+  if (!task.stepId) return;
+  const plan = project.plans?.find((row) => row.id === task.planId);
+  return plan?.steps.find((step) => step.id === task.stepId);
+}
+
+function available(project, table) {
+  return (
+    !table.deleted &&
+    !table.deletedAt &&
+    !project.retiredChecklistIds?.includes(table.id) &&
+    (!table.projectId || table.projectId === project.id)
+  );
+}
+
+function resolveChecklist(project, task, step, purpose, tables) {
+  const taskId = task.id;
+  const settingsUrl = '/inspection?' + new URLSearchParams({ taskId, purpose });
+  const candidates = tables.filter((t) => t.purpose === purpose);
+  function result(table, source, reason) {
+    return {
+      taskId,
+      purpose,
+      checklistId: table?.id ?? null,
+      title: table?.title ?? null,
+      source: table ? source : 'missing',
+      reason,
+      settingsUrl,
+    };
+  }
+  for (const [owner, label, source] of [
+    [task, 'タスクの手動指定', 'manual'],
+    [step, '工程「' + step?.title + '」の既定', 'auto'],
+    [project.defaults, '案件の既定', 'auto'],
+  ]) {
+    const id = owner?.checklistIds?.[purpose];
+    if (id === undefined) continue;
+    const table = candidates.find((t) => t.id === id);
+    if (id === null) return result(null, source, label + 'は「なし」です。');
+    return result(
+      table,
+      source,
+      table
+        ? label + 'を使用します。'
+        : label + 'の表が削除されたか、この案件・用途では利用できません。',
+    );
+  }
+  if (candidates.length === 1)
+    return result(candidates[0], 'auto', 'この案件で用途が一致する表が1件です。');
+  return result(
+    null,
+    'missing',
+    candidates.length
+      ? '同じ用途の表が複数あります。使用する表を選択してください。'
+      : 'この用途の表を作成して保存してください。',
+  );
+}
+
+function assign(project, { taskId, purpose, checklistId, stepId }) {
+  if (!purposes.includes(purpose)) throw new Error('用途が正しくありません。');
+  const task = find(project.tasks ?? [], taskId, 'タスク');
+  const step = stepFor(project, task);
+  const owner = stepId === undefined ? task : step;
+  if (!owner || (stepId !== undefined && stepId !== step.id))
+    throw new Error('工程が一致しません。');
+  const tables = project.checklists.filter((t) => available(project, t));
+  if (checklistId === null) {
+    if (owner.checklistIds) delete owner.checklistIds[purpose];
+  } else {
+    if (!tables.some((t) => t.id === checklistId && t.purpose === purpose))
+      throw new Error('同じ案件・用途の観点表を指定してください。');
+    (owner.checklistIds ??= {})[purpose] = checklistId;
+  }
+  return resolveChecklist(project, task, step, purpose, tables);
+}
+
 export function overview(project) {
+  const tables = (project.checklists ?? []).filter((t) => available(project, t));
+  const taskSettings = (project.tasks ?? []).map((task) => {
+    const step = stepFor(project, task);
+    return {
+      taskId: task.id,
+      title: task.title,
+      stepId: step?.id,
+      stepTitle: step?.title,
+      stepDefaults: step?.checklistIds,
+      manual: task.checklistIds,
+    };
+  });
   return {
     projectId: project.id,
     name: project.name,
@@ -182,7 +270,12 @@ export function overview(project) {
       title: x.title,
       hash: fingerprint(project, x),
     })),
-    checklists: project.checklists ?? [],
+    checklists: tables,
+    taskSettings,
+    taskChecklists: (project.tasks ?? []).flatMap((task) => {
+      const step = stepFor(project, task);
+      return purposes.map((purpose) => resolveChecklist(project, task, step, purpose, tables));
+    }),
     inspections: (project.inspections ?? []).map((run) => ({
       ...run,
       needsReview: needsReview(project, run),
@@ -238,6 +331,7 @@ export function applyInspection(project, input, trace) {
   const { createId, upsertRecord, linkRecords } = trace;
   project.checklists ??= [];
   project.inspections ??= [];
+  if (input.action === 'assign') return assign(project, input);
   if (input.action === 'create') return edit(project, input, trace);
   if (input.action === 'record') {
     const run = find(project.inspections, input.inspectionId, '確認記録');
