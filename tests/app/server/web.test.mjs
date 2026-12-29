@@ -352,6 +352,7 @@ test('GitHub画面の3部品を判定し、正規パスと認証・送信元を�
     const srv = server({}, 0);
     t.after(() => srv.close());
     await once(srv, 'listening');
+    return srv;
   };
   const get = (path, options = {}) =>
     fetch(new URL(path, base), {
@@ -379,13 +380,13 @@ test('GitHub画面の3部品を判定し、正規パスと認証・送信元を�
     assert.equal(await (await fetch(new URL(route, base))).text(), files[i]);
   writeFileSync(
     join(aux, 'app/server/github.mjs'),
-    'let n=0; export function handle({method,url,body}){return {n:++n,method,path:url.pathname,body};}',
+    'let n=0;export const sessions=[];export function handle({method,url,body,session}){sessions.push(session);return {n:++n,method,path:url.pathname,body};}',
   );
-  await start('present');
+  const first = await start('present');
   const post = (origin, headers = {}) =>
     get('/api/github/items', {
       method: 'POST',
-      body: '{}',
+      body: JSON.stringify({ session: 'external' }),
       headers: { Origin: origin, 'Content-Type': 'application/json', ...headers },
     });
   assert.equal((await fetch(new URL('/api/github', base))).status, 403);
@@ -407,6 +408,13 @@ test('GitHub画面の3部品を判定し、正規パスと認証・送信元を�
     n: 2,
     method: 'POST',
     path: '/api/github/items',
-    body: {},
+    body: { session: 'external' },
   });
+  const { sessions } = await import(pathToFileURL(join(aux, 'app/server/github.mjs')).href);
+  assert.equal(sessions[0], first);
+  assert.equal(sessions[1], first);
+  const second = await start('present');
+  assert.equal((await get('/api/github?session=external')).status, 200);
+  assert.equal(sessions[2], second);
+  assert.notEqual(sessions[0], sessions[2]);
 });
