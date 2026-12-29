@@ -6,7 +6,6 @@ function check(ok, message = '対応していないExcel形式または破損し
   if (!ok) throw new Error(message);
 }
 
-
 async function unpack(bytes) {
   const zip = await fromBufferPromise(bytes, { lazyEntries: true, strictFileNames: true });
   const parts = new Map();
@@ -128,7 +127,10 @@ export async function workbook(bytes) {
             check(match && Number(match[2]) === rows.length);
             column = [...match[1]].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
           }
-          check(column >= row.length && column < 1024, 'Excelの列位置が不正か1024列を超えています。');
+          check(
+            column >= row.length && column < 1024,
+            'Excelの列位置が不正か1024列を超えています。',
+          );
           slots += column + 1 - row.length;
           check(slots <= 200000, 'Excelの行とセルが合計20万件を超えています。');
         }

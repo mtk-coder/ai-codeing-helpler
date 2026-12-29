@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { locked } from '../storage/state.mjs';
 import { readProjects } from '../storage/projects.mjs';
-import { workbook } from './workbook.mjs';
+let parsing = false;
 
 const max = 16 * 1024 * 1024;
 function requireValid(value, message = '添付情報が不正です。') {
@@ -45,15 +45,22 @@ async function preview(name, bytes) {
     }
     throw new Error('UTF-8 の Markdown を指定してください。');
   }
+  requireValid(!parsing, 'Excelを解析中です。少し待って再試行してください。');
+  parsing = true;
   try {
+    const { workbook } = await import('./workbook.mjs');
     return { sheets: await workbook(bytes) };
   } catch (e) {
+    if (e.code === 'ERR_MODULE_NOT_FOUND')
+      throw new Error('Excelを使うには npm ci --omit=dev を実行してください。', { cause: e });
     throw new Error(
       e.message.startsWith('Excel') ? e.message : 'Excel の形式または展開量を確認してください。',
       {
         cause: e,
       },
     );
+  } finally {
+    parsing = false;
   }
 }
 

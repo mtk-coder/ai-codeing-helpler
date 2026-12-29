@@ -1,7 +1,7 @@
 import { renderMarkdown as markdown } from '/static/components/markdown.js';
 
 export function renderMarkdown(container, text) {
-  
+  // 長文ではDOMの増加を避け、全文をプレーンテキストで表示する。
   if (text.length > 100000) {
     const pre = document.createElement('pre');
     pre.textContent = text;
@@ -114,7 +114,10 @@ export function mountAttachments(container, { projectId, kind, ownerId, onImport
           table.append(tr);
         }
         content.replaceChildren(
-          node('p', '先頭100行・30列まで表示。取り込みは選択シート全体（TSV）。数式は [数式] と表示します。'),
+          node(
+            'p',
+            '先頭100行・30列まで表示。取り込みは選択シート全体（TSV）。数式は [数式] と表示します。',
+          ),
           table,
         );
       };
@@ -128,7 +131,8 @@ export function mountAttachments(container, { projectId, kind, ownerId, onImport
           run(async () => {
             if (!confirm('表示中の内容を下書きに反映しますか？ 保存・送信は別操作です。')) return;
             const current = await request();
-            if (!current.some((i) => i.id === item.id)) throw new Error('添付を再確認してください。');
+            if (!current.some((i) => i.id === item.id))
+              throw new Error('添付を再確認してください。');
             signal.throwIfAborted();
             await onImport({ text, attachment: item });
             status.textContent = '下書きに反映しました。内容を確認してください。';

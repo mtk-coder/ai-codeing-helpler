@@ -39,10 +39,23 @@ JSON に projectId と action を指定する。登録と更新は保存後の�
 
 JSON 本文全体の UTF-8 バイト数で判定する。キー、引用符、エスケープ、空白も含み、HTTP ヘッダーは含まない。上限ちょうどまで受け付け、超過時は HTTP 413 を返して保存しない。
 
-- JSON 直下に `action: "update"` と既存資料の `id` がある更新は 4,224 バイトまで。
-- 作成、削除、計画登録は 4,096 バイトまで。
+設計・観点表・プロジェクト・タスク・ナレッジ・整合性照合・テスト生成と記録の各 JSON は 16 MiB まで。更新では変更した項目だけを送る。原本と JSON は別々に判定するため、原本を添付できても、エスケープやほかの入力を含めた下書きは保存上限を超えることがある。超過時は入力を残し、原本を変更しない。
 
-資料作成時は projectId、action（update）、発行した id、title、content、sourceIds を含む更新用 JSON を JSON.stringify で空白なしに変換し、4,224 バイト以内に収まることも確認する。収まらない場合は HTTP 409 を返して作成を取り消す。同じバイト数の本文に置き換える場合、更新には projectId、action、id、content だけを送ればよい。文字数が同じでも、文字種やエスケープによってバイト数は変わる。
+規約の /api/ai-rules は直下の action が create または update、kind が RULE または TEMPLATE の組み合わせに限り 1 MiB。指示・タスクへの割当・承認適用などは従来の 4096 バイト。実装の分析・提案・適用は 2 MiB、セキュリティ検査は 5 MiB。
+
+### 原本を添付する
+
+新規仕様書では案件共通の添付、保存済みの仕様書を開くとその資料の添付を扱う。「原本を添付」は即時保存で、資料の保存とは独立する。「プレビュー」で内容を確認し、Excel はシートを選ぶ。「下書きに取り込む」で確認すると本文が置き換わる。保存や AI 送信は行わない。「原本を取得」で元のバイト列を取得できる。「削除」は確認後に原本とメタデータを削除する。原本には外部リンクや式が残るので、再取得後に別アプリで開く際は注意する。
+
+Markdown は UTF-8。見出し・箇条書き・強調・コードなどの基本書式に対応し、HTML、リンク、画像を文字として表示する。10万文字超は全文をプレーンテキストで表示する。Excel は保存値を使用し、数式は [数式] に置換する。書式、日付変換、結合セルの補完、外部参照の取得は行わない。先頭100行・30列まで表で表示し、取り込みは選択シート全体の TSV。タブ・改行・引用符を含むセルは二重引用符で囲む。
+
+### 添付 API と共通部品
+
+/shared/attachments.js が renderMarkdown(container, text) と mountAttachments(container, { projectId, kind, ownerId, onImport }) を公開する。後者が返す関数を画面切替時に呼ぶと進行中の通信と表示を破棄する。確認と再照合の後だけ onImport({ text, attachment }) を呼ぶ。
+
+GET /api/attachments は一覧。クエリに projectId、kind（spec、inspection、rule）、任意の ownerId（同一案件の保存済み仕様書・観点表・規約の ID）を指定する。省略時は案件・種別単位。個別取得は id と action（preview または download）を追加する。プレビューは {text} または {sheets: [{name, rows}]}。全操作に Bearer 認証、POST には同一 Origin と application/octet-stream が必要。追加は action=upload と name にファイル名を指定し本文に原本を送る。削除は action=delete と id を指定し空の本文を送る。
+
+作業中の案件と添付対象をロック内で確認する。Git 管理ディレクトリの coding-change-review/attachments 以下に案件 ID のハッシュでディレクトリを分け、ランダム ID で原本と {id, projectId, kind, ownerId, name, size} の JSON を別置きする。元のファイル名は保存先に使わない。添付は 1件16 MiB、案件ごとに100件・合計256 MiB まで。Excel は同時に1件、展開64 MiB、1024部品、64シート、行番号50000・列番号1024まで、空白を含む行とセルの合計20万件、出力文字列は合計16 Mi文字まで。上限を超える場合は原本登録を拒否する。
 
 ### 計画の登録例
 

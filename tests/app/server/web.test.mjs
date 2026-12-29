@@ -266,3 +266,67 @@ test('実装チャットの画面一覧にはHTML・JS・CSSが必要で承認�
     assert.equal(routes.includes('/implementation-chat'), mask === 7);
   }
 });
+
+test('規約とテンプレートの保存のみ1 MiB、観点表16 MiB、指示と割当は4096バイト', async (t) => {
+  const { repo } = setup(t);
+  const { url, request } = await launch(t, repo);
+  const send = async (path, body, size, status = 200) => {
+    const raw = JSON.stringify(body);
+    const response = await request('/api/' + path, {
+      method: 'POST',
+      headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+      body: raw + ' '.repeat(size ? size - Buffer.byteLength(raw) : 0),
+    });
+    assert.equal(response.status, status);
+    return response.json();
+  };
+  const { activeProjectId: projectId } = await send('projects', {
+    action: 'create',
+    directory: repo,
+    name: '試験',
+  });
+  const rules = 'ai-rules';
+  const get = async (path) => (await request('/api/' + path)).json();
+  const mb = 1024 * 1024;
+  for (const kind of ['RULE', 'TEMPLATE']) {
+    const data = { action: 'create', kind, projectId, title: '確認', text: '日本語'.repeat(8000) };
+    const saved = await send(rules, data, mb);
+    assert.equal(saved.text, data.text);
+    const update = { ...data, action: 'update', id: saved.id, text: data.text + '末尾' };
+    assert.equal((await send(rules, update, mb)).text, update.text);
+    const before = await get(rules);
+    for (const body of [data, update]) await send(rules, { ...body, title: '超過' }, mb + 1, 413);
+    assert.deepEqual(await get(rules), before);
+  }
+  for (const body of [
+    { action: 'create' },
+    { action: 'update', kind: ['RULE'] },
+    { action: 'update', kind: 'rule' },
+    { action: 'setTaskRules', kind: 'RULE' },
+    { action: 'delete', kind: 'RULE' },
+    { action: ['create'], kind: 'TEMPLATE' },
+    { nested: { kind: 'RULE', action: 'create' } },
+  ]) {
+    await send(rules, body, 4096, 409);
+    await send(rules, body, 4097, 413);
+  }
+  for (const size of [4096, 4097])
+    await send(
+      rules + '/instructions',
+      { action: 'create', kind: 'RULE' },
+      size,
+      size === 4096 ? 409 : 413,
+    );
+  const table = {
+    action: 'create',
+    projectId,
+    purpose: 'test',
+    title: '表',
+    items: [{ text: '確認'.repeat(4000) }],
+  };
+  const saved = await send('inspection', table, 16 * mb);
+  assert.equal(saved.items[0].text, table.items[0].text);
+  const before = await get('inspection');
+  await send('inspection', table, 16 * mb + 1, 413);
+  assert.deepEqual(await get('inspection'), before);
+});
