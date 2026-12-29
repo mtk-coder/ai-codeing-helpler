@@ -1,6 +1,9 @@
 import { api } from '/static/api/client.js';
 import {
-  initialProjects,
+  changes,
+  fetchProjects,
+  snapshot,
+  notifying,
   publishProjectState,
   showProjects,
 } from '/static/components/project-selector.js';
@@ -49,14 +52,38 @@ if (root) {
     nav.append('機能一覧を取得できません。');
   });
   let revision = 0;
+  let switching = false;
+
+  function refresh() {
+    if (!switching && !notifying) loadProjects();
+  }
+  if (changes) changes.onmessage = refresh;
+  document.addEventListener('ach:project-resync', refresh);
+  document.defaultView.addEventListener('focus', refresh);
+  document.defaultView.addEventListener('pageshow', (event) => {
+    if (event.persisted) refresh();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refresh();
+  });
   async function loadProjects(recovering = false) {
     const current = ++revision;
     select.disabled = true;
+
     publishProjectState('loading');
+
     try {
-      const data = await (recovering ? api('/api/projects') : initialProjects());
+      const data = await fetchProjects();
       if (current !== revision) return;
+      // 表示中の対象と異なる場合、古い画面には ready を通知しない。
+      if (snapshot && snapshot.activeProjectId !== data.activeProjectId) {
+        switching = true;
+        location.reload();
+        return;
+      }
+
       showProjects(data);
+
       if (recovering) {
         status.textContent =
           '切り替えに失敗したため、作業対象を再取得しました。' + status.textContent;
@@ -66,6 +93,7 @@ if (root) {
       if (current !== revision) return;
       select.replaceChildren();
       status.textContent = 'プロジェクトを取得できません。起動時のURLから開き直してください。';
+
       publishProjectState('error');
     }
   }
@@ -73,6 +101,7 @@ if (root) {
   select.onchange = async () => {
     const id = select.value;
     if (!id || select.disabled) return;
+    switching = true;
     ++revision;
     select.disabled = true;
     publishProjectState('switching');
@@ -83,9 +112,12 @@ if (root) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'switch', id }),
       });
+      changes?.postMessage('refresh');
       location.reload();
     } catch {
       publishProjectState('error');
+      changes?.postMessage('refresh');
+      switching = false;
       await loadProjects(true);
     }
   };

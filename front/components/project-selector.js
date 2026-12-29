@@ -1,17 +1,24 @@
 import { api } from '/static/api/client.js';
 
-// 管理画面とナビは同じ初期状態から開始し、管理画面での保存後は応答で両方を更新する。
-let initial;
-export function initialProjects() {
-  return (initial ??= api('/api/projects'));
-}
+export const fetchProjects = () => api('/api/projects', { cache: 'no-store' });
+export let snapshot;
+const Channel = document.defaultView.BroadcastChannel;
+export const changes = Channel && new Channel('ach:projects');
 
+export let notifying = false;
 export function publishProjectState(state, id = '') {
   const root = document.getElementById('app-nav');
   if (!root) return;
   root.dataset.projectState = state;
   root.dataset.activeProjectId = state === 'ready' ? id : '';
-  root.dispatchEvent(new document.defaultView.CustomEvent('ach:project-state', { bubbles: true }));
+  notifying = true;
+  try {
+    root.dispatchEvent(
+      new document.defaultView.CustomEvent('ach:project-state', { bubbles: true }),
+    );
+  } finally {
+    notifying = false;
+  }
 }
 
 export function showProjects({ projects, activeProjectId }) {
@@ -19,6 +26,8 @@ export function showProjects({ projects, activeProjectId }) {
   if (!select) return;
   const status = document.getElementById('app-project-status');
   const active = projects.find((p) => p.id === activeProjectId);
+  if (activeProjectId != null && !active) throw new Error('選択中のプロジェクトが見つかりません。');
+  snapshot = { projects, activeProjectId };
   select.replaceChildren();
   if (!active) {
     const empty = document.createElement('option');

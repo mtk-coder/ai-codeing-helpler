@@ -21,6 +21,10 @@
 
 切替に失敗したら error を通知し、loading に戻して再取得する。再取得にも失敗した場合は error のまま操作を解除しない。古い応答からの復元は行わない。
 
+別タブの変更は BroadcastChannel で再取得の合図のみ通知する。復帰・フォーカス時にもキャッシュを使わず再照合し、作業対象が異なる場合は古い画面に ready を通知せず全体を再読み込みする。再取得失敗時は起動 URL から開き直す。
+
+各画面は初期表示・復帰・送信やコピー直前・応答反映時に、認証付き GET /api/projects（cache: no-store）の activeProjectId と表示対象、ナビの状態を照合する。未確認・不一致なら操作を止め、古い応答を破棄する。不一致時のみ `document.dispatchEvent(new Event('ach:project-resync'))` で再取得を要求する。状態通知から再帰的に要求しない。
+
 ## API
 
 既存の Bearer 認証を利用する。POST は同一 Origin の application/json で原則最大4096バイト。不正な JSON は入力を含まない固定メッセージで400、認証・送信元の違反は403、上限超過は413、入力・保存エラーは409。
@@ -28,6 +32,7 @@
 - GET /api/pages は配信許可リストのうち HTML が存在する画面のパスを配列で返す。共通ナビはこの一覧にある画面のみ表示する。
 - GET /api/projects は `{activeProjectId,projects}` を返す。各項目は id、name、directory、language、framework、defaults、records。records は選択中のみ id、title、status、specIds を含む概要を返す。
 - POST /api/projects は action に create、update、switch、remove を指定し、更新後の一覧を返す。create は name と既存の絶対パス directory が必須。language、framework と初期設定 defaults は任意。defaults は例として `{"checklists":["一覧ID"],"rules":["規約ID"]}` のように保存する JSON オブジェクト。update は id と変更する項目、switch と remove は id を渡す。
+- 管理画面の POST /api/projects は任意クエリ expectedProjectId に操作前の選択 ID（未選択は空文字）を指定する。保存ロック内で不一致なら409で拒否する。省略した既存クライアントは従来どおり動作する。
 - GET /api/related?projectId=対象プロジェクトID&id=対象ID は起点を含む上流・下流の records と意味付きの links を返す。specIds も仕様から対象への辺として探索する。別仕様の無関係な作業に広がらないよう探索途中で向きを反転しない。
 
 ## 機能を追加するとき

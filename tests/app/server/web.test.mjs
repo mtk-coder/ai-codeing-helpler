@@ -188,10 +188,10 @@ test('設計の既存資料の更新だけ4224バイトまで許可する', asyn
   const srv = server(c, 0, new Map([['design', () => ({ ok: true })]]));
   t.after(() => srv.close());
   await once(srv, 'listening');
-  const post = (data, size) => {
+  const post = (data, size, query = '') => {
     const raw = JSON.stringify(data);
     const bytes = Buffer.byteLength(raw);
-    return fetch(new URL('/api/design', base), {
+    return fetch(new URL('/api/design' + query, base), {
       method: 'POST',
       headers: {
         Authorization: 'Bearer ' + base.hash.slice(1),
@@ -216,6 +216,13 @@ test('設計の既存資料の更新だけ4224バイトまで許可する', asyn
   };
   assert.equal((await post(create, 4077)).status, 200);
   assert.equal((await post(input, 4100)).status, 200);
+  for (const [data, limit] of [
+    [create, 4096],
+    [input, 4224],
+  ]) {
+    assert.equal((await post(data, limit, '?expectedProjectId=p')).status, 200);
+    assert.equal((await post(data, limit + 1, '?expectedProjectId=p')).status, 413);
+  }
   for (const size of [4223, 4224, 4225])
     assert.equal((await post(input, size)).status, size > 4224 ? 413 : 200);
   for (const data of [

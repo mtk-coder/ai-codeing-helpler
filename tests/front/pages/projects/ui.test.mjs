@@ -32,7 +32,10 @@ test('切替先の資料・設定を文字列として表示する', async (t) =
       records: [{ id: 'TASK-a', title: '<img>', status: '完了' }],
     },
   ];
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ projects, activeProjectId: 'a' }));
+  t.mock.method(globalThis, 'fetch', async (path) =>
+    Response.json(path === '/api/pages' ? ['/projects'] : { projects, activeProjectId: 'a' }),
+  );
+  await import(new URL('layouts/nav.js', root));
   await import(new URL('pages/projects/ui.js', root));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(document.querySelector('img'), null);

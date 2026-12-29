@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { browserTest as test } from '../helpers/browser-test.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { setup, launch } from '../helpers/review.mjs';
@@ -148,4 +148,111 @@ test('共通ナビで切替・再読込・画面遷移を行い、認証情報�
   assert.ok(await page.locator('.columns').evaluate((el) => el.inert));
   await page.locator('#retry').click();
   await page.locator('#list button[aria-current=true]').waitFor();
+});
+
+test('応答喪失・別タブ切替・復帰・古い取得応答から旧対象を保護する', async (t) => {
+  const { repo, aux } = setup(t);
+  const { url, request } = await launch(t, repo);
+  const post = async (data) =>
+    (
+      await request('/api/projects', {
+        method: 'POST',
+        headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      })
+    ).json();
+  const a = (await post({ action: 'create', name: '甲', directory: repo })).activeProjectId;
+  const b = (await post({ action: 'create', name: '乙', directory: aux })).activeProjectId;
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  context.setDefaultTimeout(8000);
+  const page = await context.newPage();
+  const target = url.origin + '/projects' + url.hash;
+  const ready = async (tab, id) => {
+    await tab
+      .locator('#app-nav[data-project-state=ready][data-active-project-id="' + id + '"]')
+      .waitFor();
+    await tab.locator('#identity').filter({ hasText: id }).waitFor();
+    assert.equal(await tab.locator('.columns').evaluate((el) => el.inert), false);
+  };
+  const blocked = async () => page.locator('.columns').evaluate((el) => el.inert);
+  await page.goto(target);
+  await ready(page, b);
+  const hold = Promise.withResolvers();
+  await page.route(
+    '**/api/projects',
+    async (route) => {
+      const response = await route.fetch();
+      hold.resolve({ route, ok: response.ok() });
+    },
+    { times: 1 },
+  );
+  await page.locator('#app-project').selectOption(a);
+  const { route, ok } = await hold.promise;
+  assert.ok(ok);
+  assert.ok(await blocked());
+  await route.abort();
+  await ready(page, a);
+  const second = await context.newPage();
+  await second.goto(target);
+  await ready(second, a);
+  await second.locator('#app-project').selectOption(b);
+  await ready(second, b);
+  await ready(page, b);
+  await second.close();
+  await page.bringToFront();
+  await ready(page, b);
+  await page.evaluate(() => {
+    const fetch = globalThis.fetch;
+    globalThis.fetch = async (...args) => {
+      globalThis.fetch = fetch;
+      const response = await fetch(...args);
+      await new Promise((resolve) => {
+        globalThis.releaseStale = resolve;
+      });
+      return response;
+    };
+    globalThis.document.dispatchEvent(new Event('ach:project-resync'));
+  });
+  await page.waitForFunction(() => !!globalThis.releaseStale);
+  assert.ok(await blocked());
+  await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+  await ready(page, b);
+  const pending = Promise.withResolvers();
+  await page.route(
+    '**/api/projects',
+    (route) => {
+      pending.resolve(route);
+    },
+    { times: 1 },
+  );
+  await page.locator('#app-project').selectOption(a);
+  const switching = await pending.promise;
+  assert.equal(switching.request().method(), 'POST');
+  await page.evaluate(() => globalThis.releaseStale());
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve)),
+      ),
+  );
+  assert.ok(await blocked());
+  assert.equal(await page.locator('#app-nav').getAttribute('data-project-state'), 'switching');
+  await switching.abort();
+  await ready(page, b);
+  await post({ action: 'switch', id: a });
+  await page.evaluate(() =>
+    globalThis.dispatchEvent(new globalThis.PageTransitionEvent('pageshow', { persisted: true })),
+  );
+  await ready(page, a);
+  await post({ action: 'switch', id: b });
+  await page.getByLabel('プロジェクト名').fill('誤変更');
+  await page.locator('#save').click();
+  await ready(page, b);
+  const data = await (await request('/api/projects')).json();
+  assert.deepEqual(
+    data.projects.map((p) => p.name),
+    ['甲', '乙'],
+  );
 });

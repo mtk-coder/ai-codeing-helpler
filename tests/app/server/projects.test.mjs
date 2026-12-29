@@ -30,6 +30,15 @@ test('HTTPで登録・切替・関連検索し、解除後もソースを維持�
   });
   updateProjects(c, (db) => upsertRecord(db.projects[0], { id: 'SPEC-a', title: '条件' }));
   const other = await post({ action: 'create', name: 'B', directory: aux });
+  for (const action of ['update', 'remove']) {
+    const stale = await request(path + '?expectedProjectId=' + id, {
+      method: 'POST',
+      headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, id, name: 'stale' }),
+    });
+    assert.equal(stale.status, 409);
+  }
+  assert.equal(readProjects(c).projects[0].name, 'A');
   const lookup = (pid) => request('/api/related?projectId=' + pid + '&id=SPEC-a');
   assert.equal((await lookup(other.activeProjectId)).status, 409);
   assert.equal((await (await lookup(id)).json()).records[0].title, '条件');

@@ -26,10 +26,10 @@ test('登録後に選択と名前を安全に反映する', async (t) => {
   t.mock.method(globalThis, 'fetch', async (path) =>
     Response.json(path === '/api/pages' ? ['/tasks', '/projects'] : state),
   );
-  const { initialProjects, showProjects } = await import(
+  const { fetchProjects, showProjects } = await import(
     new URL('components/project-selector.js', root)
   );
-  showProjects(await initialProjects());
+  showProjects(await fetchProjects());
   const select = document.querySelector('select');
   assert.ok(select.disabled);
   showProjects({ projects: [{ id: 'x', name: '<b>', directory: '/tmp' }], activeProjectId: 'x' });

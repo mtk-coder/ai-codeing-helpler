@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { browserTest as test } from '../helpers/browser-test.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { readFileSync } from 'node:fs';
