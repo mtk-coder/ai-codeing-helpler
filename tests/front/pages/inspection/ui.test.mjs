@@ -85,6 +85,7 @@ test('用途ごとに表を絞り、該当箇所と理由を送信し再確認�
     reason: '空欄',
   });
   assert.equal(document.querySelector('#history select').value, 'fail');
+  assert.match(document.querySelector('summary').textContent, /未確認 0.*不適合 1/);
   assert.equal(document.querySelector('img'), null);
   el('title').value = '改名';
   el('editor').requestSubmit();
@@ -107,4 +108,13 @@ test('用途ごとに表を絞り、該当箇所と理由を送信し再確認�
   const size = Buffer.byteLength(JSON.stringify({ ...posts[3], title }));
   assert.ok(size > 4096);
   assert.ok(el('message').textContent.includes(String(size)));
+  const selector = document.createElement('select');
+  selector.id = 'app-project';
+  el('app-nav').append(selector);
+  selector.dataset.active = 'other';
+  await tick();
+  assert.ok(el('workspace').hidden);
+  assert.equal(el('workspace').children.length, 0);
+  assert.equal(el('project').textContent, '');
+  assert.equal(el('reload').hidden, false);
 });
