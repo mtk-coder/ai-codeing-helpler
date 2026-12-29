@@ -31,6 +31,16 @@ export function handle({ c, method, url, body }, dependencies = {}) {
   }
   const trace = dependencies.trace ?? require('../core/trace.mjs');
   return storage.updateProjects(c, (db) => {
+    // 画面を開いてから保存ロック取得までに別タブが作業対象を切り替えた場合は書き込まない。
+    const expected = url.searchParams.getAll('expectedProjectId');
+    if (
+      expected.length &&
+      (expected.length !== 1 ||
+        !expected[0] ||
+        expected[0] !== body?.projectId ||
+        expected[0] !== db.activeProjectId)
+    )
+      throw new Error('作業中のプロジェクトが変わりました。再読み込みしてください。');
     const project = select(db, body?.projectId);
     if (body.action === 'plan') return createPlan(project, body, trace);
     const result = editDocument(project, body, trace);

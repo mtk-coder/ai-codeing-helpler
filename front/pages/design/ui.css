@@ -1,0 +1,119 @@
+main {
+  width: min(1160px, 100%);
+  overflow-wrap: anywhere;
+}
+main a,
+main [aria-current='true'],
+main [aria-pressed='true'] {
+  color: var(--accent);
+}
+main [aria-current='true'],
+main [aria-pressed='true'] {
+  border-color: var(--accent);
+  background: #193439;
+}
+main button:hover:enabled {
+  border-color: var(--accent);
+}
+main :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+main section,
+main fieldset,
+main input {
+  min-width: 0;
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 20px;
+  align-items: start;
+}
+#list {
+  margin-top: 16px;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#list button {
+  text-align: left;
+}
+#list small {
+  display: block;
+  font-weight: 400;
+  color: var(--muted);
+}
+#add {
+  width: 100%;
+}
+#editor label:not([hidden]) {
+  display: block;
+  margin: 12px 0;
+}
+#editor input:not([type='checkbox']),
+#editor textarea,
+#editor select {
+  display: block;
+  width: 100%;
+  padding: 10px;
+  background: #0c121a;
+  color: var(--text);
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-top: 5px;
+  resize: vertical;
+}
+#editor input[type='checkbox'] {
+  accent-color: var(--accent);
+  width: 1.1em;
+  height: 1.1em;
+  vertical-align: middle;
+  margin-right: 8px;
+}
+#editor fieldset,
+#detail li {
+  margin: 16px 0;
+  border: 1px solid var(--border);
+  padding: 12px;
+  border-radius: 10px;
+}
+#editor legend {
+  color: var(--accent);
+  font-weight: bold;
+}
+#identity,
+#specs,
+#planner p,
+#hint,
+#detail small {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+#remove,
+#error {
+  color: #ffb3ab;
+}
+#editor .actions {
+  margin-top: 16px;
+}
+#detail ol {
+  padding-left: 24px;
+}
+@media (max-width: 720px) {
+  main {
+    padding: 20px 12px;
+  }
+  .columns {
+    display: block;
+  }
+  main section {
+    padding: 14px;
+  }
+  #list {
+    max-height: 14rem;
+    overflow: auto;
+    padding: 6px;
+  }
+}
