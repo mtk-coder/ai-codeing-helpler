@@ -57,7 +57,11 @@ test('初期設定の正本と案件既定を分離し、保存失敗後も重�
       const { excel } = await import(workbook.href);
       for (const [name, buffer, expected] of [
         ['日本語.md', Buffer.from('# 要件'), '# 要件'],
-        ['一覧.xlsx', await excel(), '確認事項\t\t[数式]'],
+        [
+          '一覧.xlsx',
+          await excel({ 'xl/sharedStrings.xml': '<sst><si><t>確認事項</t></si></sst>' }),
+          '確認事項\t\t[数式]',
+        ],
       ]) {
         await draft.fill('編集中');
         await area
