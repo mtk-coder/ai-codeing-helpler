@@ -1,6 +1,21 @@
 import { createRequire } from 'node:module';
-import { createHash } from 'node:crypto';
 import { validatePolicy, checkChanges } from '../core/ai-rules.mjs';
+import { digest } from '../core/patch.mjs';
+import {
+  snapshotTargets,
+  instructionVersion,
+  assertStoredInstructionSafe,
+  taskUuid,
+  manualPolicyText,
+  safeStoredInstructionForDisplay,
+} from '../core/ai-results.mjs';
+import {
+  callClaude,
+  checkPolicyPath,
+  checkPublic,
+  endpoint,
+  message,
+} from '../integrations/claude.mjs';
 
 const require = createRequire(import.meta.url);
 const base = '/api/ai-rules';
@@ -35,6 +50,28 @@ function edit(project, data, input, trace) {
   return item;
 }
 
+// TASK-UUID の SK- は鍵の接頭辞にも一致する。タスクAPIの登録と計画への
+// 紐付けを確認できた ID 欄だけを検査から外し、自由入力には置換を行わない。
+function issuedTask(project, task) {
+  const { planId } = task;
+  if (typeof planId !== 'string' || !planId.startsWith('PLAN-')) return false;
+  const plans = project.plans?.filter((p) => p.id === planId);
+  const records = project.records.filter((r) => r.id === planId);
+  const tasks = project.tasks?.filter((t) => t.id === task.id);
+  const links = project.links.filter((l) => l.toId === task.id && l.relation === 'hasTask');
+  return (
+    taskUuid.test(task.id) &&
+    tasks?.length === 1 &&
+    tasks[0].planId === planId &&
+    plans?.length === 1 &&
+    records.length === 1 &&
+    (plans[0].title === undefined || plans[0].title === records[0].title) &&
+    JSON.stringify(plans[0].specIds ?? []) === JSON.stringify(records[0].specIds ?? []) &&
+    links.length === 1 &&
+    links[0].fromId === planId
+  );
+}
+
 function instruct(project, data, task, input, trace) {
   const { ai, ruleIds, templateId, action } = input;
   if (!['Codex', 'Claude'].includes(ai)) throw new Error('AIを選択してください。');
@@ -45,30 +82,97 @@ function instruct(project, data, task, input, trace) {
   const { allowedPaths, deniedPaths, maxFiles, maxLines } = input.policy ?? {};
   const policy = { allowedPaths, deniedPaths, maxFiles, maxLines };
   validatePolicy(policy);
-  const instruction = [
+  for (const path of [...allowedPaths, ...deniedPaths]) checkPolicyPath(path);
+  const prefixFor = (id) => [
     template.text,
-    'タスク ' + task.id + ' ' + task.title,
+    'タスク ' + id + ' ' + task.title,
     required(input.request),
     ...rules.map((rule) => '規約 ' + rule.title + '\n' + rule.text),
-    '許可（末尾 / は配下全体） ' + JSON.stringify(allowedPaths),
-    '禁止（許可より優先） ' + JSON.stringify(deniedPaths),
-    '上限 ' + maxFiles + ' ファイル、追加と削除の合計 ' + maxLines + ' 行',
-  ].join('\n\n');
+  ];
+  const prefix = prefixFor(task.id);
+  checkPublic((issuedTask(project, task) ? prefixFor('') : prefix).join('\n\n'));
+  const instruction = [...prefix, manualPolicyText(policy)].join('\n\n');
   // 本文を二重送信せず、確認した内容と選択先を再生成時に照合する。
-  const previewId = createHash('sha256')
-    .update(
-      JSON.stringify([
-        project.id,
-        task.id,
-        task.specIds,
-        ai,
-        ruleIds,
-        templateId,
-        policy,
-        instruction,
-      ]),
+  const previewId = digest(
+    JSON.stringify([
+      project.id,
+      task.id,
+      task.specIds,
+      ai,
+      ruleIds,
+      templateId,
+      policy,
+      instruction,
+    ]),
+  );
+  if (action === 'providerPreview' || action === 'send') {
+    if (ai !== 'Claude' || input.previewId !== previewId)
+      throw new Error('Claude の指示を再確認してください。');
+    // 範囲違反のメッセージに未検査のパスを含めない。
+    if (Array.isArray(input.targetPaths))
+      for (const path of input.targetPaths) checkPolicyPath(required(path));
+    const { files, ...target } = snapshotTargets(project, task.id, policy, input.targetPaths);
+    const actual = [
+      ...prefix,
+      '許可（指定ファイル以外は禁止） ' + JSON.stringify(target.targetPaths),
+      '上限 ' + maxFiles + ' ファイル、追加と削除の合計 ' + maxLines + ' 行',
+    ].join('\n\n');
+    // 選択パスとファイル本文は snapshotTargets 内で個別に検査済み。
+    const payload = message(actual, files);
+    const version = instructionVersion(project, { taskId: task.id, ruleIds, templateId });
+    const confirmation = digest(JSON.stringify([previewId, version, target, endpoint, payload]));
+    // 確認は規約全体に結び付ける。予約は未選択パスなど送信されない入力に依存させない。
+    const deliveryId = digest(
+      JSON.stringify([project.id, task.id, target.targetVersion, endpoint, payload]),
+    );
+    if (
+      project.aiResults?.some((r) => {
+        if (r.deliveryId) return r.deliveryId === deliveryId;
+        // 旧予約には送信IDがないため、保存した実指示と同じファイル版で照合する。
+        return (
+          r.confirmation === confirmation ||
+          (r.projectId === project.id &&
+            r.taskId === task.id &&
+            r.targetVersion === target.targetVersion &&
+            r.endpoint === endpoint &&
+            r.model === payload.model &&
+            data.instructions.find((i) => i.id === r.instructionId)?.instruction === actual)
+        );
+      })
     )
-    .digest('hex');
+      throw new Error('同じ依頼は送信手続き済みです。履歴を確認してください。');
+    if (action === 'providerPreview') {
+      if (
+        Buffer.byteLength(
+          JSON.stringify({ ...input, action: 'send', confirmation, approved: true }),
+        ) > 4096
+      )
+        throw new Error('依頼やパスを短くしてください。');
+      return { endpoint, payload, confirmation, ...target };
+    }
+    if (input.approved !== true || input.confirmation !== confirmation)
+      throw new Error('送信内容を再確認してください。');
+    if (!process.env.ANTHROPIC_API_KEY?.trim())
+      throw new Error('サーバーの Claude API キーが未設定です。');
+    const record = saveInstruction(project, data, task, input, trace, policy, actual);
+    const row = {
+      resultId: trace.createId('RESULT'),
+      projectId: project.id,
+      taskId: task.id,
+      instructionId: record.id,
+      ai,
+      ...target,
+      endpoint,
+      model: payload.model,
+      deliveryId,
+      confirmation,
+      instructionVersion: instructionVersion(project, record),
+      status: 'pending',
+      createdAt: record.createdAt,
+    };
+    (project.aiResults ??= []).push(row);
+    return { row, payload };
+  }
   if (action === 'preview') {
     const recordBody = { ...input, action: 'record', previewId };
     // 共通サーバーの通常 POST 上限。AI に渡す前に記録リクエストのサイズを検査する。
@@ -78,6 +182,18 @@ function instruct(project, data, task, input, trace) {
   }
   if (action !== 'record' || input.previewId !== previewId || 'instruction' in input)
     throw new Error('指示を再確認してください。');
+  return saveInstruction(project, data, task, input, trace, policy, instruction);
+}
+
+function saveInstruction(
+  project,
+  data,
+  task,
+  { ai, ruleIds, templateId },
+  trace,
+  policy,
+  instruction,
+) {
   const id = trace.createId('INSTRUCTION');
   const record = {
     id,
@@ -90,6 +206,7 @@ function instruct(project, data, task, input, trace) {
     instruction,
     createdAt: new Date().toISOString(),
   };
+  assertStoredInstructionSafe(record);
   trace.upsertRecord(project, { id, title: ai + ' ' + task.title, specIds: record.specIds });
   for (const toId of [task.id, templateId, ...ruleIds]) {
     trace.linkRecords(project, {
@@ -102,7 +219,54 @@ function instruct(project, data, task, input, trace) {
   return record;
 }
 
-export function handle({ c, method, url, body }, storage, trace) {
+function history(project, taskId, visibleIds) {
+  return (project.aiResults ?? [])
+    .filter(
+      (r) => r.taskId === taskId && r.projectId === project.id && visibleIds.has(r.instructionId),
+    )
+    .map(
+      ({
+        resultId,
+        instructionId,
+        status,
+        analysisId,
+        targetVersion,
+        targetPaths,
+        endpoint,
+        model,
+        text,
+      }) => ({
+        resultId,
+        instructionId,
+        status,
+        analysisId,
+        targetVersion,
+        targetPaths,
+        endpoint,
+        model,
+        text,
+        changeIds: project.records
+          .filter((r) => r.id.startsWith('CHANGE-') && r.resultId === resultId)
+          .map((r) => r.id),
+      }),
+    );
+}
+
+// 通信の前に同一依頼をロック下で予約・永続化する。応答は元のプロジェクトだけに保存する。
+async function deliver(c, storage, { row, payload }, request) {
+  const result = await callClaude(payload, process.env.ANTHROPIC_API_KEY, request);
+  return storage.updateProjects(c, (db) => {
+    const project = db.projects.find((p) => p.id === row.projectId);
+    const current = project?.aiResults?.find(
+      (r) => r.resultId === row.resultId && r.status === 'pending',
+    );
+    if (!current) throw new Error('送信記録を確認できません。再送せず履歴を確認してください。');
+    Object.assign(current, result, { finishedAt: new Date().toISOString() });
+    return { resultId: current.resultId, status: current.status };
+  });
+}
+
+export function handle({ c, method, url, body }, storage, trace, request) {
   const instructions = url.pathname === base + '/instructions';
   if ((!instructions && url.pathname !== base) || !['GET', 'POST'].includes(method)) return;
   storage ??= require('../storage/projects.mjs');
@@ -116,20 +280,35 @@ export function handle({ c, method, url, body }, storage, trace) {
           projectId: project.id,
           name: project.name,
           tasks,
+          targets: Object.fromEntries(
+            tasks.map((t) => [
+              t.id,
+              (project.impacts?.[t.id]?.direct ?? []).filter((d) => !d.newFile).map((d) => d.file),
+            ]),
+          ),
           rules: data.rules,
           templates: data.templates,
         };
       const taskId = required(url.searchParams.get('taskId'));
+      const stored = data.instructions.filter((item) => item.taskId === taskId);
+      const visible = stored.map(safeStoredInstructionForDisplay).filter(Boolean);
       return {
         projectId: project.id,
-        instructions: data.instructions.filter((item) => item.taskId === taskId),
+        results: history(project, taskId, new Set(visible.map((i) => i.id))),
+        instructions: visible,
+        hiddenCount: stored.length - visible.length,
       };
     }
+    const key = process.env.ANTHROPIC_API_KEY;
+    if (key && JSON.stringify(body)?.includes(key)) throw new Error('認証情報は入力できません。');
     if (body?.projectId !== project.id) throw new Error('作業対象を再確認してください。');
     trace ??= require('../core/trace.mjs');
     if (instructions && body.action === 'check') {
       const record = find(data.instructions, body.id);
       if (record.taskId !== body.taskId) throw new Error('タスクが一致しません。');
+      assertStoredInstructionSafe(record);
+      if (Array.isArray(body.changes))
+        for (const change of body.changes) checkPolicyPath(required(change?.path));
       return checkChanges(record.policy, body.changes);
     }
     const result = instructions
@@ -138,7 +317,12 @@ export function handle({ c, method, url, body }, storage, trace) {
     project.aiRules = data;
     return result;
   }
-  if (method === 'GET' || (instructions && ['preview', 'check'].includes(body?.action)))
+  if (
+    method === 'GET' ||
+    (instructions && ['preview', 'providerPreview', 'check'].includes(body?.action))
+  )
     return run(storage.readProjects(c));
-  return storage.updateProjects(c, run);
+  const reserved = storage.updateProjects(c, run);
+  if (instructions && body.action === 'send') return deliver(c, storage, reserved, request);
+  return reserved;
 }

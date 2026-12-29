@@ -2,7 +2,7 @@ import {execFileSync} from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:GIT_|ANTHROPIC_API_KEY$)/i.test(k)));
 Object.assign(env,{GIT_TERMINAL_PROMPT:'0',LC_ALL:'C.UTF-8'});
 function execute(repo,args,options) {
   return execFileSync('git',['--no-pager','-c','core.fsmonitor=false','-c','core.quotepath=false','-C',repo,...args],{
