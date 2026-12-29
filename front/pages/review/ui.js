@@ -106,21 +106,22 @@ $('refresh').onclick=$('refresh-git').onclick=()=>{if(!busy)refresh();};
 $('confirmed').addEventListener('change',()=>{$('apply').disabled=busy||!gitSelection||!proposed||!$('confirmed').checked;});
 $('apply').addEventListener('click',async()=>{
   if(busy||!gitSelection||!proposed||!$('confirmed').checked)return;
+  // 送信可否だけを判定し、表示時の承認情報を変更しない。
+  const displayed=gitSelection;
   busy=true;
   $('apply').disabled=true;
   try{
-    // 送信可否だけを判定し、表示時の承認情報を変更しない。
-    const displayed=gitSelection;
     const current=await api('/api/projects',{cache:'no-store'});
-    if(displayed!==gitSelection||!matchesGit(current)||nav.dataset.projectState!=='ready'||
+    if(displayed!==gitSelection||!$('confirmed').checked)return;
+    if(!matchesGit(current)||nav.dataset.projectState!=='ready'||
       (activeProject()||null)!==displayed.activeProjectId)throw new Error(gitWarning);
   }catch(e){
-    note(e.message,true);
-    await refresh(false);
-    busy=false;
+    if(displayed===gitSelection){
+      note(e.message,true);
+      await refresh(false);
+    }
     return;
-  }
-  if(!$('confirmed').checked){busy=false;return;}
+  }finally{busy=false;}
   busy=true;$('apply').disabled=true;$('confirmed').disabled=true;
   try{
     const {applied}=await api('/api/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:proposed.id,hash:proposed.digest,approved:true})});

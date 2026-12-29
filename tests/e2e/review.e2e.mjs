@@ -437,7 +437,8 @@ browserTest('同一差分の工程でも表示した案件と Git ルートの�
   const initial=state();
   const hash=JSON.parse(initial[0][2]).steps[0].digest;
   assert.equal(JSON.parse(initial[1][2]).steps[0].digest,hash);
-  const approval={activeProjectId:a.id,gitRoot:a.c.root,id:'same',hash,approved:true};
+  const selectionRevision=readProjects(a.c).selectionRevision;
+  const approval={activeProjectId:a.id,gitRoot:a.c.root,selectionRevision,id:'same',hash,approved:true};
   const reject=async body=>{
     const res=await request('/api/apply',{method:'POST',headers:{Origin:url.origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
     assert.equal(res.status,409);
@@ -450,17 +451,32 @@ browserTest('同一差分の工程でも表示した案件と Git ルートの�
   assert.ok((await page.locator('#cli-target').innerText()).includes(a.c.root));
   await reject({...approval,activeProjectId:b.id});
   await reject({...approval,gitRoot:b.c.root});
-  updateProjects(a.c,db=>{db.activeProjectId=b.id;});
+  // 表示後・事前照合前に往復しても、現在の世代を補完して通さない。
+  const switchTo=async id=>{
+    const res=await request('/api/projects',{method:'POST',headers:{Origin:url.origin,'Content-Type':'application/json'},
+      body:JSON.stringify({action:'switch',id})});
+    assert.equal(res.status,200);
+  };
+  await switchTo(b.id);
+  await switchTo(a.id);
+  const refused=page.waitForResponse(r=>r.url().endsWith('/api/apply'));
+  await apply.click();
+  assert.equal((await refused).status(),409);
+  assert.deepEqual(sent,[approval]);
+  assert.deepEqual(state(),initial);
+  await page.reload();
+  await confirm.check();
+  await switchTo(b.id);
   await apply.click();
   await page.locator('#message').filter({hasText:'承認先'}).waitFor();
-  assert.equal(sent.length,0);
+  assert.deepEqual(sent,[approval]);
   await reject(approval);
   await page.reload();
   await confirm.check();
   assert.ok((await page.locator('#cli-target').innerText()).includes(b.c.root));
   await apply.click();
   await page.locator('#message').filter({hasText:'適用しました'}).waitFor();
-  assert.deepEqual(sent,[{...approval,activeProjectId:b.id,gitRoot:b.c.root}]);
+  assert.deepEqual(sent,[approval,{...approval,activeProjectId:b.id,gitRoot:b.c.root,selectionRevision:selectionRevision+3}]);
   assert.deepEqual(state()[0],initial[0]);
   assert.equal(git(b.c.root,'show',':note.txt'),'updated\n');
   assert.equal(JSON.parse(readFileSync(b.c.file,'utf8')).steps[0].status,'applied');

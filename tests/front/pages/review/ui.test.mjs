@@ -508,3 +508,36 @@ test('用途と案件が一致する紐付けだけ使い、今回の手動指�
   assert.equal(get('propose-ai').disabled,true);
   assert.match(get('manual-note').textContent,/差分.*理由/);
 });
+
+test('工程の送信前照合中に切替が始まれば旧工程を再表示せず、承認も送信しない',async t=>{
+  const {root,data,get,notify}=implementationPage(t);
+  const target={activeProjectId:data.projectId,gitRoot:'/repo'};
+  const step={id:'one',digest:'abc',status:'proposed',patch:'diff',title:'工程'};
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const hold=Promise.withResolvers();
+  let checking=false,reads=0,posts=0;
+  t.mock.method(globalThis,'fetch',async(path,options)=>{
+    if(options.method==='POST')posts++;
+    if(path==='/api/projects')return checking?hold.promise:Response.json(target);
+    if(path==='/api/implementation')return Response.json(data);
+    if(path==='/api/state'){
+      reads++;
+      return Response.json({...target,selectionRevision:1,plan:{steps:[step]},summary:{}});
+    }
+    return Response.json({});
+  });
+  await import(new URL('pages/review/ui.js?step-switch',root));
+  await tick();
+  get('confirmed').click();
+  assert.equal(get('apply').disabled,false);
+  checking=true;
+  get('apply').click();
+  notify('switching');
+  hold.resolve(Response.json(target));
+  await tick();
+  assert.equal(posts,0);
+  assert.equal(reads,1);
+  assert.equal(get('review').hidden,true);
+  assert.equal(get('confirmed').checked,false);
+  assert.equal(get('apply').disabled,true);
+});
