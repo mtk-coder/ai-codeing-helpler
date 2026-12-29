@@ -459,22 +459,43 @@ browserTest('同一差分の工程でも表示した案件と Git ルートの�
   };
   await switchTo(b.id);
   await switchTo(a.id);
-  const refused=page.waitForResponse(r=>r.url().endsWith('/api/apply'));
-  await apply.click();
-  assert.equal((await refused).status(),409);
+  // エラー表示は再取得より早い。GET の git status と試験の write-tree を並行させない。
+  const applyAndRefresh=async (target,revision,expectedStatus)=>{
+    const previous=await page.locator('#proposal h3').elementHandle();
+    let posted;
+    const refreshed=page.waitForResponse(response=>{
+      const method=response.request().method();
+      if(method==='POST'&&response.url().endsWith('/api/apply'))posted=response;
+      return (!expectedStatus||posted)&&method==='GET'&&response.url().endsWith('/api/state');
+    });
+    await apply.click();
+    const response=await refreshed;
+    assert.equal(posted?.status(),expectedStatus);
+    assert.equal(response.status(),200);
+    const model=await response.json();
+    assert.equal(model.activeProjectId,target.id);
+    assert.equal(model.gitRoot,target.c.root);
+    assert.equal(model.selectionRevision,revision);
+    // 同じ案件・差分の再表示でも、前の見出しが置換されたことを確認する。
+    await page.waitForFunction(heading=>!heading.isConnected,previous);
+    assert.ok((await page.locator('#cli-target').innerText()).includes(target.c.root));
+  };
+  await applyAndRefresh(a,selectionRevision+2,409);
+  await page.locator('#confirmed:enabled:not(:checked)').waitFor();
+  assert.ok(await apply.isDisabled());
   assert.deepEqual(sent,[approval]);
   assert.deepEqual(state(),initial);
   await page.reload();
   await confirm.check();
   await switchTo(b.id);
-  await apply.click();
+  await applyAndRefresh(b,selectionRevision+3);
   await page.locator('#message').filter({hasText:'承認先'}).waitFor();
   assert.deepEqual(sent,[approval]);
   await reject(approval);
   await page.reload();
   await confirm.check();
   assert.ok((await page.locator('#cli-target').innerText()).includes(b.c.root));
-  await apply.click();
+  await applyAndRefresh(b,selectionRevision+3,200);
   await page.locator('#message').filter({hasText:'適用しました'}).waitFor();
   assert.deepEqual(sent,[approval,{...approval,activeProjectId:b.id,gitRoot:b.c.root,selectionRevision:selectionRevision+3}]);
   assert.deepEqual(state()[0],initial[0]);
