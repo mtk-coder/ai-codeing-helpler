@@ -50,7 +50,68 @@ request();
 
 let config,
   loadVersion = 0;
-async function tools(save = false) {
+const field = (key) => byId('runner-' + key);
+const commands = ['build', 'analysis', 'test'];
+const names = ['language', 'version', 'manager', 'cwd', 'runtime', 'image', 'timeout'];
+function fillRunner(r) {
+  for (const key of names) field(key).value = r[key] ?? '';
+  for (const key of commands) field(key).value = JSON.stringify(r[key] ?? []);
+  field('files').value = (r.files ?? []).join('\n');
+  field('approved').checked = Boolean(r.approved && r.detection === config.detection.revision);
+}
+function readRunner() {
+  if (!field('runtime').value) return null;
+  const r = Object.fromEntries(names.map((key) => [key, field(key).value.trim()]));
+  r.timeout = Number(r.timeout);
+  for (const key of commands) r[key] = JSON.parse(field(key).value);
+  r.files = field('files')
+    .value.split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  r.approved = field('approved').checked;
+  r.detection = config.detection.revision;
+  return r;
+}
+function showOptions() {
+  const { options, limited } = config.detection;
+  field('options').replaceChildren(
+    ...options.map(
+      (r, i) =>
+        new Option(
+          [r.cwd, r.language, r.version, r.manager, r.test, r.origin, r.conflict ? '競合' : '']
+            .filter(Boolean)
+            .join(' · '),
+          String(i),
+        ),
+    ),
+  );
+  field('options').disabled = field('use').disabled = !options.length;
+  field('status').textContent =
+    (options.length ? options.length + ' 件の候補' : '未検出。手動で指定してください。') +
+    (limited ? ' 一部は読取範囲外です。' : '') +
+    (config.runner && config.runner.detection !== config.detection.revision
+      ? ' 検出内容が変わりました。再確認して許可してください。'
+      : '');
+  field('options').onchange();
+}
+field('options').onchange = () => {
+  const r = config.detection.options[field('options').selectedIndex];
+  field('evidence').textContent = r ? '根拠　' + r.evidence.join('、') + ' / ' + r.origin : '';
+};
+field('use').onclick = () => {
+  const r = config.detection.options[field('options').selectedIndex];
+  fillRunner({
+    ...r,
+    runtime: 'docker',
+    timeout: 30,
+    ...Object.fromEntries(commands.map((k) => [k, r[k] ? r[k].split(' ') : []])),
+  });
+};
+field('fields').oninput = (event) => {
+  if (event.target !== field('approved')) field('approved').checked = false;
+};
+field('detect').onclick = () => tools(false, true);
+async function tools(save = false, refresh = false) {
   const version = ++loadVersion;
   const fields = byId('tool-fields'),
     list = byId('tool-list'),
@@ -61,17 +122,44 @@ async function tools(save = false) {
     let options = {};
     if (save) {
       const { projectId, selectionRevision, revision } = config;
-      const disabled = Array.from(fields.querySelectorAll('input:not(:checked)'), (e) => e.value);
+      const disabled = Array.from(
+        fields.querySelectorAll(
+          '#tool-list input:not(:checked), #tool-sources input:not(:checked)',
+        ),
+        (e) => e.value,
+      );
       const tests = JSON.parse(byId('tool-tests').value);
       options = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ projectId, selectionRevision, revision, disabled, tests }),
+        body: JSON.stringify({
+          projectId,
+          selectionRevision,
+          revision,
+          disabled,
+          tests,
+          runner: readRunner(),
+          confirmRunner: field('approved').checked,
+        }),
       };
     }
     const data = await api('/api/implementation/tools', options);
     if (version !== loadVersion) return;
+    if (
+      refresh &&
+      config.projectId === data.projectId &&
+      config.selectionRevision === data.selectionRevision
+    ) {
+      if (config.detection.revision !== data.detection.revision) field('approved').checked = false;
+      config.detection = data.detection;
+      showOptions();
+      fields.disabled = false;
+      status.textContent = '再検出しました。';
+      return;
+    }
     config = data;
+    fillRunner(data.runner ?? { cwd: '.', timeout: 30 });
+    showOptions();
     byId('tool-project').textContent = '作業案件　' + data.name + ' · ' + data.projectId;
     list.replaceChildren();
     const sources = byId('tool-sources');

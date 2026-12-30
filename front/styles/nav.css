@@ -638,6 +638,20 @@ body[data-view]:not([data-view=""]) main :is(.layout,.columns):has(> .outside-ro
 #tool-list > div, #tool-sources > div { border-bottom: 1px solid var(--border); padding-block: .8rem; }
 #tool-settings summary { cursor: pointer; color: var(--accent); padding: .4rem 0; }
 #tool-settings label { cursor: pointer; }
+#runner-fields { min-inline-size: 0; margin: 1rem 0; padding: 1rem; border: 1px solid var(--border); }
+#runner-fields label { display: block; margin-bottom: .75rem; }
+#tool-settings select, #runner-fields input:not([type="checkbox"]) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  padding: .55rem;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: .4rem;
+}
 #tool-settings input { width: 1.15rem; height: 1.15rem; vertical-align: middle; }
 #tool-settings button { padding: .6rem; margin-top: .5rem; }
 #tool-settings textarea { width: 100%; box-sizing: border-box; }

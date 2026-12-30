@@ -13,6 +13,7 @@ import { git, setup } from '../helpers/review.mjs';
 
 const implementation = '+export function diff(x: number, y: number): number { return x - y; }';
 for (const [language, replacement, target = 'note.txt'] of [
+  ...(process.env.ACH_TEST_PYTHON_IMAGE ? [['docker', '+class Price: pass', 'price.py']] : []),
   ['typescript', implementation, 'math.ts'],
   ['typescript', implementation, 'math.d.ts'],
   ['javascript', '+export function updated(x) { return x * 2; }'],
@@ -113,7 +114,12 @@ for (const [language, replacement, target = 'note.txt'] of [
     // 以前の版で保存済みだった許可を再現する。新規登録の拒否だけでは不十分。
     updateProjects(c, (db) => { db.projects[0].toolSettings = {revision:1,disabled:[],tests}; });
   }
-  const ready = declaration ? await api(settings) : await api(settings, { ...config, tests });
+  const permission=language==='docker'?{confirmRunner:true,runner:{
+    runtime:'docker',image:process.env.ACH_TEST_PYTHON_IMAGE,detection:config.detection.revision,
+    language:'Python',version:'3.11',manager:'pip',cwd:'.',files:[],build:[],analysis:[],
+    test:['python3','price.py'],approved:true,timeout:15
+  }}:{tests};
+  const ready = declaration ? await api(settings) : await api(settings, { ...config, ...permission });
   delete ready.tools;
   delete ready.sourceSwitches;
   await api(settings, { ...config, disabled: ['get_task'] }, 409);
@@ -201,6 +207,12 @@ for (const [language, replacement, target = 'note.txt'] of [
     approved: true,
   };
   await api('implementation/apply', { ...apply, approved: false }, 409);
+  if(language==='docker'){
+    const applied=await api('implementation/apply',apply);
+    assert.equal(applied.approvals[0].testReceipt.status,'passed');
+    assert.equal(git(project.directory,'show',':price.py'),'class Price: pass\n');
+    return;
+  }
   if (target === 'math.ts') {
     const applied = await api('implementation/apply',apply);
     assert.equal(applied.approvals[0].testReceipt.status,'passed');

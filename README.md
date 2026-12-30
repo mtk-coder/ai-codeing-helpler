@@ -4,6 +4,8 @@
 
 [実装チェック用 AI Tool 一覧・案件別設定・MCP 起動方法](docs/tools.md)
 
+設定 → Tool設定で、案件の使用言語・版・パッケージ管理とテストコマンドを自動検出できます。モノレポでは作業場所別の候補を確認し、手動編集できます。既存のコンパイラやテストを使う場合は依存物を準備済みの信頼できるローカル Docker イメージを指定し、実行を明示許可してください。生成時と部分承認時に隔離して検査し、必須の失敗・未実施では Git に反映しません。検出だけでは実行もインストールも行いません。旧関数試験は引き続き使用できます。
+
 各機能の URL と遷移は[画面ルート一覧](docs/routes.md)を参照してください。開発資料は [ディレクトリ構成](./docs/ディレクトリ構成.md) と [基本機能](./docs/requirements/基本機能.md) にまとめています。
 
 通常起動の `npm start` と `npm start -- <repo>` は同じ `~/.coding-change-review/projects.sqlite` を使います。歯車の「データ保存先」で確認・変更できます。旧版を停止して [初回移行と復旧の手順](docs/database/README.md) を確認してください。
@@ -93,6 +95,8 @@ node $tool propose $repo model "C:\dev\レビュー用パッチ\model.diff"
 | `npm run test:integration` | CLI・HTTP API・Git を通したレビュー工程の結合テスト |
 | `npm run test:front` | ブラウザ側の API 通信とエラー処理 |
 | `npm run test:e2e` | ブラウザでの説明表示、承認操作、ファイルへの反映、サマリーのダウンロード |
+
+実 Docker の試験は任意です。隔離可能な Python 3 入りの信頼済み Linux イメージを用意し、環境変数 `ACH_TEST_PYTHON_IMAGE` にローカルの完全な sha256 ID を設定して `npm test` を実行します。未指定時は実機試験を省略し、模擬ランナーを検査します。
 
 E2E テストには `npx playwright install chromium` でブラウザを用意します。既存の Edge などを使う場合は、環境変数 `CHROMIUM_PATH` にブラウザの実行ファイルを指定できます。Git を使うテストは専用の一時リポジトリで実行します。
 

@@ -26,7 +26,7 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
     await page.locator('#tool-list input').first().waitFor();
   };
   await open();
-  const boxes = page.locator('#tool-fields input');
+  const boxes = page.locator('#tool-list input, #tool-sources input');
   assert.equal(await boxes.count(), 16);
   for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 800 });
