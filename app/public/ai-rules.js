@@ -264,7 +264,12 @@ async function verify(version) {
 function send(path, body) {
   return api(base + path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(body.action === 'create' && body.kind === 'RULE'
+        ? { 'X-Registration-Id': globalThis.crypto.randomUUID() }
+        : {}),
+    },
     body: JSON.stringify({ ...body, projectId: data.projectId }),
   });
 }
@@ -482,11 +487,19 @@ async function save(action) {
   let saved = false;
   try {
     const target = editorInput(action);
-    if (!(await post('', target))) return;
+    const version = revision;
+    const result = await post('', target);
+    if (!result) return;
     saved = true;
     $('item').value = '';
     await load(data.projectId);
+    if (stopped || version !== revision) return;
     $('status').textContent = action === 'delete' ? '削除しました。' : '変更を保存しました。';
+    if (result.taskGeneration) {
+      const { showGeneration } = await import($('dom').href);
+      if (!stopped && version === revision)
+        showGeneration($('status'), result.taskGeneration, data.projectId);
+    }
   } catch (error) {
     if (saved || !error.status) {
       $('status').textContent =

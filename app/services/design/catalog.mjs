@@ -108,12 +108,14 @@ export function createPlan(project, input, trace) {
     plan.steps.push({ id: trace.createId('STEP'), title, dependsOn });
   }
   register(project, plan, trace);
-  for (const step of plan.steps) {
-    trace.upsertRecord(project, { id: step.id, title: step.title, specIds: plan.specIds });
-    trace.linkRecords(project, { fromId: plan.id, toId: step.id, relation: 'contains' });
-    for (const toId of step.dependsOn)
-      trace.linkRecords(project, { fromId: step.id, toId, relation: 'depends-on' });
-  }
+  for (const step of plan.steps) registerStep(project, plan, step, trace);
   (project.plans ??= []).push(plan);
   return plan;
+}
+
+export function registerStep(project, plan, step, trace) {
+  trace.upsertRecord(project, { id: step.id, title: step.title, specIds: plan.specIds });
+  trace.linkRecords(project, { fromId: plan.id, toId: step.id, relation: 'contains' });
+  for (const toId of step.dependsOn)
+    trace.linkRecords(project, { fromId: step.id, toId, relation: 'depends-on' });
 }

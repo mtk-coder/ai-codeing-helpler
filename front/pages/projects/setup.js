@@ -1,4 +1,5 @@
-﻿import { api } from '/static/api/client.js';
+﻿import { showGeneration } from '/static/utils/dom.js';
+import { api } from '/static/api/client.js';
 
 const purposes = {
   implementation: '実装',
@@ -190,6 +191,13 @@ export function mountSetup(root, project, run) {
       }
     };
     form.append(element('h3', name + 'を追加'));
+    if (kind === 'spec')
+      form.append(
+        element(
+          'p',
+          '作成時に要件ごとの未着手タスクも登録します。自動計画から参照される仕様書は削除できません。',
+        ),
+      );
     let purpose;
     if (kind === 'inspection') {
       purpose = field(form, '用途（必須）', element('select'));
@@ -271,7 +279,10 @@ export function mountSetup(root, project, run) {
         try {
           const item = await api('/api/' + path + (kind === 'spec' ? expected : ''), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Registration-Id': globalThis.crypto.randomUUID(),
+            },
             body: JSON.stringify(data),
           });
           accepted = true;
@@ -280,20 +291,21 @@ export function mountSetup(root, project, run) {
             status.textContent = '作成結果を再取得してください。';
             return;
           }
-          rows.push(item);
+          if (!rows.some((row) => row.id === item.id)) rows.push(item);
           // 先に選んだ資料を維持して新しい正本を選択候補に加える。
 
           if (kind === 'inspection')
             pending.checklistIds = { ...pending.checklistIds, [item.purpose]: item.id };
           else {
             const key = kind === 'spec' ? 'specIds' : 'ruleIds';
-            pending[key] = [...(pending[key] ?? []), item.id];
+            pending[key] = [...new Set([...(pending[key] ?? []), item.id])];
           }
           refresh();
           summary.textContent = name + ' ・ 作成済み ' + rows.length + ' 件';
           form.reset();
           output.replaceChildren();
-          status.textContent = '作成済み。下の「初期設定を保存」で選択を反映します。';
+          status.textContent = '作成済み。下の「初期設定を保存」で選択を反映してから移動してください。';
+          showGeneration(status, item.taskGeneration, projectId);
         } catch (error) {
           // サーバーが保存後に応答を失った可能性がある。再送や同名資料への自動紐付けを避ける。
           if (accepted || ![400, 403, 409, 413].includes(error.status)) {

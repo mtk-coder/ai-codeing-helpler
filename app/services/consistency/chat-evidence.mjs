@@ -160,6 +160,7 @@ export function collectChatEvidence(db, { projectId, taskId, ruleIds } = {}) {
     taskId,
     project?.directory,
     task?.title,
+    ...(task?.description ? [task.description] : []),
     task?.planId,
     task?.stepId,
     task?.ruleIds,

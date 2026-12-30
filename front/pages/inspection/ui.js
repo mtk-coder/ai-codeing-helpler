@@ -1,3 +1,4 @@
+import { showGeneration } from '/static/utils/dom.js';
 import { api } from '/static/api/client.js';
 
 const byId = (id) => document.getElementById(id);
@@ -530,7 +531,12 @@ async function submit(input, afterSave, growingItems) {
     sent = true;
     const result = await api(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(input.action === 'create'
+          ? { 'X-Registration-Id': globalThis.crypto.randomUUID() }
+          : {}),
+      },
       body,
     });
     if (stopped) return;
@@ -548,7 +554,10 @@ async function submit(input, afterSave, growingItems) {
         input.action === 'create' ? result.id : input.action === 'assign' ? undefined : table.value,
       );
     if (stopped) return;
-    if (!invalidTask && input.action !== 'record') message.textContent = '保存しました。';
+    if (!invalidTask && input.action !== 'record') {
+      message.textContent = '保存しました。';
+      showGeneration(message, result.taskGeneration, data.projectId);
+    }
   } catch (error) {
     if (stopped) return;
     if (error.status === 403 || /プロジェクト|作業対象が変わり/.test(error.message))

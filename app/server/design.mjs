@@ -1,3 +1,4 @@
+import { generateSpec, registerOnce } from '../services/tasks/materials.mjs';
 import { createRequire } from 'node:module';
 import { createPlan, editDocument } from '../services/design/catalog.mjs';
 
@@ -8,7 +9,7 @@ function select(db, projectId) {
   return project;
 }
 
-export function handle({ c, method, url, body }, dependencies = {}) {
+export function handle({ c, method, url, body, registrationId }, dependencies = {}) {
   if (url.pathname !== '/api/design' || !['GET', 'POST'].includes(method)) return;
   const storage = dependencies.storage ?? require('../storage/projects.mjs');
   if (method === 'GET') {
@@ -34,6 +35,13 @@ export function handle({ c, method, url, body }, dependencies = {}) {
       throw new Error('作業中のプロジェクトが変わりました。再読み込みしてください。');
     const project = select(db, body?.projectId);
     if (body.action === 'plan') return createPlan(project, body, trace);
-    return editDocument(project, body, trace);
+    function save() {
+      const previous = project.documents?.find((row) => row.id === body.id);
+      const doc = editDocument(project, body, trace);
+      return doc.type === 'SPEC' ? generateSpec(project, doc, previous, trace) : doc;
+    }
+    return body.type === 'SPEC'
+      ? registerOnce(project, 'spec', body, registrationId, save)
+      : save();
   });
 }
