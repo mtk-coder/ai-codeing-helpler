@@ -24,11 +24,20 @@ test('設定案内と遅延した一覧の破棄', async (t) => {
   await setImmediate();
   const get = (id) => window.document.getElementById(id);
   assert.equal(get('account').textContent, 'GitHub App 未設定', get('notice').textContent);
-  assert.ok(get('setup').open && get('login').hidden);
-  assert.match(get('setup').textContent, /ACH_GITHUB_CLIENT_ID/);
+  assert.ok(!get('missing').hidden && get('login').hidden);
+  state = { configured: true, slug: 'sample-app', version: 'ready' };
+  window.dispatchEvent(new window.PageTransitionEvent('pageshow', { persisted: true }));
+  await setImmediate();
+  assert.equal(
+    get('install').firstChild.href,
+    'https://github.com/apps/sample-app/installations/new',
+  );
+  assert.equal(get('login').textContent, 'GitHubと連携');
+  assert.ok(get('setup').open && !get('login').hidden);
   state = { configured: true, login: 'sample', version: 'b' };
   window.dispatchEvent(new window.PageTransitionEvent('pageshow', { persisted: true }));
   await setImmediate();
+  assert.equal(get('install').querySelector('a'), null);
   get('refresh').click();
   state = { configured: true, version: 'c' };
   get('logout').click();

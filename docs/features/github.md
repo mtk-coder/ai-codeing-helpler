@@ -2,13 +2,21 @@
 
 [基本機能のタスク・進捗管理とプロジェクト管理](../requirements/基本機能.md)に対応。[Issue #75](https://github.com/mtk-coder/ai-codeing-helpler/issues/75)
 
-## 初回設定
+## ローカル配布版で使う（[Issue #101](https://github.com/mtk-coder/ai-codeing-helpler/issues/101)）
 
-1. GitHub の Settings → Developer settings → GitHub Apps → New GitHub App で名前と Homepage URL を登録します。Webhook の Active はオフ、Enable Device Flow はオンにします。利用先に応じてインストール可能なアカウントを選択します。
-2. Repository permissions は下表の利用する機能だけ Read-only にします。履歴だけなら Metadata と Contents の2つ、全機能なら5つです。他のリポジトリ・組織・アカウント権限やイベント購読は不要です。
-3. Install App から個人・組織ごとに Only select repositories で閲覧対象だけを選びます。組織の方針によっては管理者の承認を待ちます。変更はインストール先の Configure から行います。
-4. General に表示される Client ID（App ID とは別）をサーバー起動時に指定します。PowerShell なら `$env:ACH_GITHUB_CLIENT_ID = '取得したClient ID'` のあと通常どおり起動します。秘密鍵、Client secret、トークンの貼り付け、gh のログインは不要です。
-5. サーバーが表示したローカル URL を開き「GitHub」→「GitHub でログイン」を選びます。自分で開始した場合だけ、表示された一時コードを GitHub で入力し、アカウントとアプリを確認して承認します。中止は「取消」です。
+通常どおり `npm start` で起動します。GitHub 用の環境変数、利用者ごとの App 登録、gh ログインは不要です。タスク管理 → Branch Tree →「ローカルの履歴を表示」と差分確認は、未接続で手元の Git だけを使います。欠けたオブジェクトを自動取得しません。
+
+1. 起動 URL を開き、設定 → GitHub →「GitHub App をインストール」で [配布用 App](https://github.com/apps/ai-coding-helper-by-mtk-coder) を確認します。個人または組織を選び、Only select repositories で必要な対象だけを許可します。導入済みなら Configure で変更できます。
+2. インストールと本人認可は別の操作です。「GitHubと連携」を押すと Device Flow が始まります。自分で開始した場合だけ「GitHub で承認」から一時コードを入力し、App と本人のアカウントを確認して承認します。中止は「取消」、期限切れならやり直します。
+3. 「リポジトリ検索」で検索して対象を選びます。対象が出ない場合はアカウントと対象設定を確認します。組織の承認待ちなら管理者に依頼し、承認後に再検索します。選択済みの詳細は「更新」で再取得します。
+
+## 配布元の初回登録
+
+GitHub の Settings → Developer settings → GitHub Apps → New GitHub App で名前と Homepage URL を登録します。Any account を選び、Enable Device Flow を有効、Webhook の Active を無効にします。Repository permissions は Metadata、Issues、Pull requests を Read-only とし、配布版では最新 CI 表示のため Actions も Read-only にします。Contents、書込、組織・アカウント権限、イベント購読は不要です。
+
+General の公開 Client ID（App ID とは別）と、[公開インストール URL](https://docs.github.com/en/apps/sharing-github-apps/sharing-your-github-app) の apps/ 直後の slug を同一 App から取得し、[サーバーの distribution](../../app/server/github.mjs) に一度だけ設定します。空欄の場合は未設定と表示します。秘密鍵、Client secret、トークンは設定・配布しません。
+
+独自 App を利用する場合のみ、起動前に `ACH_GITHUB_CLIENT_ID` で公開 Client ID を上書きできます。この場合は配布版のインストール先を表示しません。独自 App の管理者からインストール先の案内を受けてください。
 
 ## 取得範囲
 
@@ -19,7 +27,7 @@
 | Metadata | [本人が利用できるインストールとリポジトリ](https://docs.github.com/en/rest/apps/installations)を列挙。所有者/名前で部分一致検索し10件ずつ表示 |
 | Contents | [ブランチ一覧](https://docs.github.com/en/rest/branches/branches#list-branches)と先端 SHA ごとの[コミット一覧](https://docs.github.com/en/rest/commits/commits#list-commits)から親子関係を取得 |
 | Issues | [未解決一覧](https://docs.github.com/en/rest/issues/issues#list-repository-issues)から PR を除外 |
-| Pull requests | [未解決 PR](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests)でドラフトと、個人またはチームへのレビュー依頼が残るものを表示。両方に該当する場合あり |
+| Pull requests | [未解決 PR](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests)でドラフトと、個人またはチームへのレビュー依頼が残るものを表示。[レビュー一覧](https://docs.github.com/en/rest/pulls/reviews#list-reviews-for-a-pull-request)の最新の提出済み状態を併記。マージ可否や全員の合意は判定しない |
 | Actions | [既定ブランチの最新のワークフロー実行](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository)1件。全チェックの合否や外部 CI は集計しない |
 
 ログイン承認後、検索、ページ移動、選択、更新、紐付けで取得します。更新時刻はリポジトリの updated_at、最終取得は詳細を照会した時刻です。権限不足・対象なし、取得制限（1操作100リクエストまで）、未取得は0件と区別します。Actions の実行履歴が空なら未実行です。
@@ -28,7 +36,7 @@
 
 ## タスク用の履歴（[Issue #85](https://github.com/mtk-coder/ai-codeing-helpler/issues/85)）
 
-既存の GitHub App で履歴を利用する場合は Permissions & events で Contents を Read-only に変更し、インストール先で権限変更を承認してから再ログインします。Contents は選択したリポジトリのファイル内容も読める権限です。この機能はファイル本文を要求せず、コミットの著者やメッセージも画面に渡しません。
+配布版には Contents 権限がないためローカル履歴を使用します。独自の GitHub App で GitHub 上の履歴を利用する場合は Permissions & events で Contents を Read-only に変更し、インストール先で権限変更を承認してから再ログインします。Contents は選択したリポジトリのファイル内容も読める権限です。この機能はファイル本文を要求せず、コミットの著者やメッセージも画面に渡しません。
 
 ローカル認証付き `GET /api/github/history?projectId=PROJECT-1` は選択中の案件 ID だけを受け付けます。登録済みの確認先 ID を現セッションの許可一覧から解決し、取得の前後で許可、ローカルリモート、案件の選択世代、紐付けと認証を照合します。確認紐付けごとに案件の githubLinkVersion を新しい UUID に更新します。履歴は保存しません。
 
@@ -48,6 +56,6 @@ scope.branchLimit は一覧先頭30件、scope.commitsPerTip は異なる先端 
 
 ## 接続と検証
 
-同じローカルサーバーの利用者は接続を共有します。起動 URL を共有しないでください。認証済み GET /api/github は接続状態のみ、同一オリジンの JSON POST で操作します。GitHub の資格情報はサーバーのメモリ内のみで利用し、最長8時間、失効検出、ログアウト、終了で破棄します。アカウント変更は一度ログアウトします。GitHub 側の承認自体を取り消す場合は GitHub Settings → Applications から操作してください。
+接続はサーバーの起動単位で分離し、同じ起動 URL を使うブラウザやタブはアカウントと権限を共有します。複数ユーザー向けの共有サーバーとして公開せず、利用者ごとにローカルで起動します。起動 URL を共有しないでください。認証済み GET /api/github は接続状態のみ、同一オリジンの JSON POST で操作します。GitHub の資格情報はサーバーのメモリ内のみで利用し、最長8時間、失効検出、ログアウト、終了で破棄します。アカウント変更は一度ログアウトします。GitHub 側の承認自体を取り消す場合は GitHub Settings → Applications から操作してください。
 
-回帰テストは tests/app/integrations/github.test.mjs、tests/app/server/github.test.mjs、tests/front/pages/github/ui.test.mjs。共通配信導入後は tests/e2e/github.e2e.mjs で模擬認証を実行し、ナビ込みの場合は ACH_REQUIRE_GITHUB_NAV=1 を指定します。
+回帰テストは tests/app/integrations/github.test.mjs、tests/app/server/github.test.mjs、tests/front/pages/github/ui.test.mjs。tests/e2e/github.e2e.mjs で実 HTTP と Chrome の模擬認証、tests/e2e/local-branches.e2e.mjs でローカル操作中の通信を検証します。

@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:GIT_|ANTHROPIC_|OPENAI_|CODEX_|ACH_CODEX_)/i.test(k)));
-Object.assign(env,{GIT_TERMINAL_PROMPT:'0',LC_ALL:'C.UTF-8'});
+Object.assign(env,{GIT_NO_LAZY_FETCH:'1',GIT_ALLOW_PROTOCOL:'',GIT_TERMINAL_PROMPT:'0',LC_ALL:'C.UTF-8'});
 function execute(repo,args,options) {
   return execFileSync('git',['--no-pager','-c','core.fsmonitor=false','-c','core.quotepath=false','-C',repo,...args],{
     maxBuffer:8*1024*1024,timeout:30000,windowsHide:true,env,stdio:['pipe','pipe','pipe'],...options

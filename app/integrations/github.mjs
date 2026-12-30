@@ -123,6 +123,21 @@ async function collect(get, path, pulls) {
   return { rows };
 }
 
+// GitHub は時系列順。最後の提出済みレビューだけを表示し、マージ可否は推定しない。
+async function latestReview(get, path) {
+  let latest = '提出なし';
+  const labels = new Map([
+    ['APPROVED', '承認'],
+    ['CHANGES_REQUESTED', '変更要求'],
+    ['COMMENTED', 'コメント'],
+    ['DISMISSED', '却下'],
+  ]);
+  for await (const review of pages(get, path)) {
+    if (review.state !== 'PENDING') latest = labels.get(review.state) ?? unavailable;
+  }
+  return latest;
+}
+
 export async function details(get, repo) {
   const { id, name, branch, updated, permissions } = repo;
   const path = '/repos/' + name;
@@ -148,6 +163,12 @@ export async function details(get, repo) {
     if (!Number.isSafeInteger(run.id) || !run.status) throw new GitHubError(unavailable);
     return { id: run.id, name: run.name, result: run.conclusion || run.status };
   });
+  for (const pull of pulls.rows ?? []) {
+    const result = await part('pull_requests', () =>
+      latestReview(get, path + '/pulls/' + pull.number + '/reviews'),
+    );
+    pull.latestReview = result.error ?? result;
+  }
   return { id, name, branch, updated, issues, pulls, ci, fetched: new Date().toISOString() };
 }
 

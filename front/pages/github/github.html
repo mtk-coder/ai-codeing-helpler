@@ -23,7 +23,7 @@
       <section>
         <div class="actions">
           <strong id="account"></strong>
-          <button id="login" class="primary" hidden>GitHub でログイン</button>
+          <button id="login" class="primary" hidden>GitHubと連携</button>
           <button id="logout" hidden>ログアウト</button>
         </div>
         <div id="device" hidden>
@@ -36,27 +36,22 @@
             <button id="cancel">取消</button>
           </div>
         </div>
+        <p id="missing" hidden>
+          配布用 GitHub App の公開情報が未設定です。配布元にお問い合わせください。 ローカルの Git
+          ツリー・履歴・差分は連携なしで使えます。
+        </p>
         <details data-panel="connect" id="setup">
-          <summary>GitHub App の設定方法</summary>
+          <summary>インストールと本人認可の手順</summary>
           <ol>
             <li>
-              GitHub の Settings → Developer settings → GitHub Apps → New GitHub App
-              で名前・ホームページを登録。Webhook の Active を外し、Enable Device Flow
-              を有効化します。
+              <span id="install"></span>個人または組織を選び、Only select repositories で
+              必要なリポジトリだけを許可します。導入済みなら Configure で確認します。
             </li>
             <li>
-              Repository permissions は Metadata・Issues・Pull requests・Actions のみ
-              Read-only。組織でも使う場合はインストール可能なアカウントを確認します。
+              「GitHubと連携」を押し、一時コードを「GitHub で承認」の画面で入力します。 アカウントと
+              App 名を確認して本人認可してください。
             </li>
-            <li>
-              Install App で個人・組織を選び、Only select repositories
-              で対象だけを許可します。必要に応じて組織管理者に承認を依頼します。
-            </li>
-            <li>
-              General の Client ID を環境変数
-              <code>ACH_GITHUB_CLIENT_ID</code> に設定してサーバーを再起動します。Client
-              secret・トークンは不要です。
-            </li>
+            <li>組織の承認待ちなら管理者に依頼し、承認後に検索して一覧を再取得します。</li>
           </ol>
         </details>
       </section>

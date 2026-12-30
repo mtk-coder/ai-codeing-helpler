@@ -25,6 +25,7 @@ export function mockGitHub() {
     const { pathname, hostname } = new URL(url);
     state.calls.push([hostname, pathname, options.method]);
     if (hostname === 'github.com' && options.method === 'POST') {
+      state.clientId = options.body.get('client_id');
       if (pathname === '/login/device/code')
         return Response.json({
           user_code: 'TEST-CODE',
@@ -72,6 +73,11 @@ export function mockGitHub() {
       );
     if (pathname === '/repos/team/repo/pulls')
       return Response.json([{ number: 2, title: '変更', draft: true, requested_teams: [{}] }]);
+    if (pathname === '/repos/team/repo/pulls/2/reviews')
+      return Response.json([
+        { state: 'APPROVED' },
+        { state: 'CHANGES_REQUESTED', body: 'hidden-review' },
+      ]);
     if (pathname === '/repos/team/repo/actions/runs')
       return Response.json({
         workflow_runs: [{ id: 10, name: 'CI', status: 'completed', conclusion: 'success' }],

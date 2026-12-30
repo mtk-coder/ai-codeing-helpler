@@ -6,6 +6,8 @@
 
 通常起動の `npm start` と `npm start -- <repo>` は同じ `~/.coding-change-review/projects.sqlite` を使います。歯車の「データ保存先」で確認・変更できます。旧版を停止して [初回移行と復旧の手順](docs/database/README.md) を確認してください。
 
+ローカル Git のツリー・履歴・差分は GitHub 未接続で使えます。Issue・PR・レビューを確認するときは、設定 → GitHub で対象をインストール先に指定し、「GitHubと連携」を押します。利用者の環境変数設定は不要です。[初回の連携と権限](docs/features/github.md)
+
 ## ダッシュボードの準備
 
 React と Tailwind CSS を使うダッシュボードは、ツールのルートで初回と依存関係の更新時に `npm ci` を実行してください。`npm start` と `npm run demo` が起動前にローカルでビルドします。ネットワークからスクリプトや CSS を読み込むことはありません。起動時の概要と差分確認画面で専用のスタイルを使用します。承認待ちのボタンから個別の差分画面を開けます。

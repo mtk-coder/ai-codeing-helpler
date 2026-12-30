@@ -12,12 +12,7 @@ browserTest('GitHub 配信・サーバー分離・模擬ログインと失効', 
   t.mock.method(globalThis, 'fetch', (url, options) =>
     String(url).startsWith('http://127.0.0.1:') ? native(url, options) : mock.fetch(url, options),
   );
-  const before = process.env.ACH_GITHUB_CLIENT_ID;
-  process.env.ACH_GITHUB_CLIENT_ID = 'fake';
-  t.after(() => {
-    if (before === undefined) delete process.env.ACH_GITHUB_CLIENT_ID;
-    else process.env.ACH_GITHUB_CLIENT_ID = before;
-  });
+  delete process.env.ACH_GITHUB_CLIENT_ID;
   let url;
   t.mock.method(console, 'log', (line) => {
     url = new URL(line.split('Dashboard: ')[1]);
@@ -34,7 +29,26 @@ browserTest('GitHub 配信・サーバー分離・模擬ログインと失効', 
     fetch(target.origin + '/api/github', {
       headers: { Authorization: 'Bearer ' + target.hash.slice(1) },
     });
-  if ((await status(first)).status === 404) return t.skip('共通配信側の GitHub ルート導入後に実施');
+  assert.equal((await status(first)).status, 200);
+  const headers = { Authorization: 'Bearer ' + first.hash.slice(1) };
+  const path = first.origin + '/api/github';
+  const { version } = await (await status(first)).json();
+  for (const origin of [undefined, 'https://example.invalid']) {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/json',
+        ...(origin && { Origin: origin }),
+      },
+      body: JSON.stringify({ action: 'login', version }),
+    });
+    assert.equal(response.status, 403);
+  }
+  for (const suffix of ['/api/state', '/api/diff/staged', '/api/diff/unstaged']) {
+    const response = await fetch(first.origin + suffix, { headers });
+    assert.equal(response.status, 200);
+  }
   assert.equal((await fetch(first.origin + '/api/github')).status, 403);
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
@@ -47,13 +61,23 @@ browserTest('GitHub 配信・サーバー分離・模擬ログインと失効', 
   await page.locator('#app-footer a[href^="/settings"]').click();
   const nav = page.locator('#app-settings a[href^="/github"]');
   await nav.click();
+  await page.getByRole('button', { name: 'GitHubと連携' }).waitFor();
+  assert.equal(
+    await page.locator('#install a').getAttribute('href'),
+    'https://github.com/apps/ai-coding-helper-by-mtk-coder/installations/new',
+  );
+  assert.match(await page.locator('#setup').innerText(), /Only select repositories/);
+  assert.match(await page.locator('#setup').innerText(), /承認待ち/);
+  assert.equal(mock.calls.length, 0);
   await page.click('#login');
   await page.waitForSelector('#code:text("TEST-CODE")');
+  assert.equal(mock.clientId, 'Iv23liRiW992CWPXvuCm');
   await page.click('#cancel');
   await page.click('#login');
   await page.locator('.screen-links a[href*=repositories]').click();
   await page.click('[data-repo="5"]');
   await page.waitForSelector('#detail:has-text("レビュー待ち")');
+  await page.waitForSelector('#detail:has-text("最新レビュー 変更要求")');
   assert.equal(await page.locator('#detail img').count(), 0);
   assert.ok(!/hidden-(device|access|refresh)/.test((await page.content()) + page.url()));
   assert.equal((await (await status(other)).json()).login, undefined);
@@ -81,4 +105,11 @@ browserTest('GitHub 配信・サーバー分離・模擬ログインと失効', 
   await page.click('#refresh');
   await page.waitForSelector('#notice:text("失効")');
   assert.equal(await page.locator('#results').innerText(), '');
+  process.env.ACH_GITHUB_CLIENT_ID = 'synthetic';
+  await page.goto(first.origin + '/github?view=connect' + first.hash);
+  await page.waitForSelector('#login');
+  assert.equal(await page.locator('#install a').count(), 0);
+  await page.click('#login');
+  await page.waitForSelector('#code:text("TEST-CODE")');
+  assert.equal(mock.clientId, 'synthetic');
 });

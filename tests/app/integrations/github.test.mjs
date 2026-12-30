@@ -176,3 +176,33 @@ test('許可の再照合も含めて100回で停止する', async () => {
   );
   assert.equal(calls, 100);
 });
+
+test('最小権限で最新の提出済みレビューを取得し、失効時は詳細を破棄', async () => {
+  const target = { ...repo, permissions: { issues: 'read', pull_requests: 'read' } };
+  const calls = [];
+  let status = 403;
+  const get = reader(
+    async (url) => {
+      const path = new URL(url).pathname;
+      calls.push(path);
+      if (path.endsWith('/issues')) return Response.json([]);
+      if (path.endsWith('/pulls'))
+        return Response.json([1, 2, 3].map((number) => ({ number, title: 'PR' })));
+      if (path.endsWith('/1/reviews'))
+        return Response.json([{ state: 'APPROVED' }, { state: 'PENDING' }]);
+      if (path.endsWith('/2/reviews')) return Response.json([]);
+      return new Response('hidden', { status });
+    },
+    'fake',
+    () => {},
+  );
+  const d = await details(get, target);
+  assert.deepEqual(
+    d.pulls.rows.map((r) => r.latestReview),
+    ['承認', '提出なし', '権限不足または対象なし'],
+  );
+  assert.equal(calls.length, 5);
+  assert.ok(calls.every((p) => /^\/repos\/team\/repo\/(issues|pulls(\/\d+\/reviews)?)$/.test(p)));
+  status = 401;
+  await assert.rejects(details(get, target), { message: expired });
+});
