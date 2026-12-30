@@ -110,13 +110,20 @@ for (const width of [1366, 320]) {
       await page.locator('#workspace:visible, #status:text-matches("リンク先")').waitFor();
       assert.ok(await page.locator('#workspace').isHidden());
       await page.locator('.screen-links [data-screen=record]').click();
+      await page.waitForURL(
+        (target) => target.pathname === '/testing' && target.searchParams.get('step') === 'record',
+      );
       assert.ok(!new URL(page.url()).searchParams.has('taskId'));
       await page.locator('#app-footer a[href^="/tasks"]').click();
-      assert.ok(!new URL(page.url()).searchParams.has('planId'));
+      // 読込中に離脱すると所属確認の完了後に遷移する。元画面の URL で判定しない。
+      await page.waitForURL((target) => target.pathname === '/tasks');
+      for (const key of Object.keys(ids)) assert.ok(!new URL(page.url()).searchParams.has(key));
     }
     await go('/testing?step=test&' + new URLSearchParams(ids));
     await page.locator('#workspace').waitFor();
     await page.locator('#app-footer a[href^="/tasks"]').click();
-    assert.equal(new URL(page.url()).searchParams.get('taskId'), ids.taskId);
+    await page.waitForURL((target) => target.pathname === '/tasks');
+    for (const [key, value] of Object.entries(ids))
+      assert.equal(new URL(page.url()).searchParams.get(key), value);
   });
 }
