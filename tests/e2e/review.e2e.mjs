@@ -76,6 +76,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
     const view={'cli-title':'cli','impl-title':'impact','proposal-title':'proposal','blocks-title':'blocks','summary-label':'git'}[target];
     await page.locator('.screen-links a[href*="view='+view+'"]').press('Enter');
     await page.locator('#'+target).waitFor();
+    assert.equal(await page.locator(':focus').getAttribute('id'),target);
     assert.ok(new URL(page.url()).hash===url.hash);
     assert.equal(new URL(page.url()).searchParams.get('view'),view);
   };
@@ -128,9 +129,11 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
     assert.deepEqual([git(repo,'write-tree'),git(repo,'rev-parse','HEAD'),readFileSync(file,'utf8')],beforeView);
   };
   await inspect('pending');
+  await jump('proposal-title');
+  await page.locator('#reasons').fill('保存後の追加下書き');
   page.once('dialog',dialog=>dialog.dismiss());
   await nav.locator('.move[data-step=test]').press('Enter');
-  assert.equal(await page.locator('#reasons').inputValue(),'先頭を追加\n末尾を更新');
+  assert.equal(await page.locator('#reasons').inputValue(),'保存後の追加下書き');
   await jump('blocks-title');
   assert.equal(await page.locator('html').evaluate(el=>el.scrollWidth),320);
   if(withNav){
@@ -224,6 +227,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   const saved=readProjects(context(repo));
   await page.route('**/api/inspection?*',route=>route.fulfill({status:409,json:{error:'取得失敗'}}));
   await page.locator('#load-project').click();
+  await page.locator('#task').waitFor();
   await jump('proposal-title');
   await page.locator('#checklist-note').filter({hasText:'紐付けを確認できません'}).waitFor();
   assert.deepEqual(await page.locator('#checklist option').evaluateAll(options=>options.map(o=>o.value)),['','CHECKLIST-1']);

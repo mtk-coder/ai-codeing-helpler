@@ -129,7 +129,7 @@ function follow(event) {
   if (busy || !verified || !matches() || !$('recovery').hidden || !discard())
     event.preventDefault();
 }
-$('implement').onclick = follow;
+
 document.addEventListener('ach:before-leave', (event) => {
   if (pending) {
     event.preventDefault();
@@ -138,6 +138,7 @@ document.addEventListener('ach:before-leave', (event) => {
   }
   if (event.detail === 'navigate' && $('implement').hasAttribute('href')) follow(event);
   else if (!discard()) event.preventDefault();
+  if (!event.defaultPrevented && !branches.discard()) event.preventDefault();
 });
 
 function showChecklists(taskId, rows) {
@@ -165,7 +166,6 @@ function showChecklists(taskId, rows) {
     // 応答中の URL に認証情報を付けず、許可したパスと引数だけで組み立てる。
     const link = el('a', label + '観点表を' + (missing ? '設定する' : '見直す'));
     link.href = '/inspection?' + new URLSearchParams({ taskId, purpose, projectId, view: 'tables' }) + location.hash;
-    link.onclick = follow;
     group.append(link);
   }
 }
@@ -196,7 +196,6 @@ async function showRules(taskId, version) {
     }
     const link = el('a', '規約を確認する');
     link.href = '/ai-rules.html' + location.hash;
-    link.onclick = follow;
     node.append(' ', link);
   } catch {
     if (version === guidanceVersion && matches())

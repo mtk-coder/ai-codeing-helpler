@@ -421,12 +421,16 @@ if (root) {
       controls.querySelector('[data-step=test]').textContent = 'テスト設計を見る';
   }
 
+  const reviewTargets = { impact:'impl-title', proposal:'proposal-title', blocks:'blocks-title', cli:'cli-title', git:'summary-label' };
   function focusStep(key) {
     const step = steps.find(([id]) => id === key);
 
     if (key === 'test' && document.getElementById('builder'))
       document.getElementById('builder').open = true;
     const target =
+      (path === '/review' && reviewTargets[key]
+        ? document.getElementById(reviewTargets[key])
+        : null) ??
       step?.[4]
         .split(', ')
         .map((s) => document.querySelector(s))
@@ -437,35 +441,39 @@ if (root) {
     target.scrollIntoView({ block: 'center' });
   }
 
-  let edited = false;
+  // 変更を戻した入力や保存後に残る値は、破棄確認の対象にしない。
+  const edits = new WeakSet();
+  const edited = () => main && [...main.querySelectorAll('input,textarea,select')].some(field => edits.has(field) &&
+    (field.type === 'file' ? field.files.length > 0 :
+      field.type === 'checkbox' || field.type === 'radio' ? field.checked !== field.defaultChecked :
+      field.tagName === 'SELECT' || field.value !== field.defaultValue));
   document.querySelector('main')?.addEventListener('input', ({ target }) => {
     if (
       target.matches('textarea, input:not([type=checkbox], [type=radio]), form select, form input')
     )
-      edited = true;
+      edits.add(target);
   });
   function leavePage(detail = 'navigate') {
     if (['/projects', '/tasks'].includes(location.pathname))
       return document.dispatchEvent(
         new view.CustomEvent('ach:before-leave', { cancelable: true, detail }),
       );
-    return !edited || view.confirm('未保存の入力がある場合は失われます。移動しますか？');
+    return !edited() || view.confirm('未保存の入力がある場合は失われます。移動しますか？');
   }
   // 各画面で照合済みの選択を優先する。案件を越えて選択を引き継がない。
   function destination(link) {
     const projectId = root.dataset.activeProjectId;
     if (!projectId || ![chat, '/review', '/testing', '/tasks'].includes(link.pathname)) return;
-    const query = new URLSearchParams(location.search);
-    const same = query.get('projectId') === projectId;
+    const verified = document.getElementById('workspace')?.dataset;
     const picker = document.getElementById('task');
     let taskId = picker?.value;
     let planId = picker?.selectedOptions?.[0]?.dataset.planId;
     if (location.pathname === '/tasks') {
       taskId = document.querySelector('#list button[aria-current=true]')?.value;
       planId = document.getElementById('plan')?.value;
-    } else if (location.pathname === '/testing' && same) {
-      taskId = query.get('taskId');
-      planId = query.get('planId');
+    } else if (path === '/testing' && verified?.projectId === projectId) {
+      taskId = verified.taskId;
+      planId = verified.planId;
     }
     if (
       (!taskId && !planId) ||
@@ -475,8 +483,8 @@ if (root) {
       return;
     const url = new URL(link.href);
     url.searchParams.set('projectId', projectId);
-    url.searchParams.delete('planId');
     if (planId) url.searchParams.set('planId', planId);
+    else url.searchParams.delete('planId');
     if (taskId) url.searchParams.set('taskId', taskId);
     else url.searchParams.delete('taskId');
     return url;
@@ -496,6 +504,10 @@ if (root) {
     if (!Object.hasOwn(screens.get(path) ?? {}, key)) return;
     const url = new URL(location.href);
     url.pathname = path;
+    if (path === '/testing' && document.getElementById('workspace')?.dataset.invalidSelection) {
+      location.assign(route(path, key) + location.hash);
+      return;
+    }
     if (key === 'chat') url.searchParams.delete('step');
     else url.searchParams.set(parameter(path), key);
     const target = destination(url) ?? url;
@@ -505,9 +517,12 @@ if (root) {
   }
 
   function navigate(event) {
-    const link = event.target.closest('a');
+    const link = event.target.closest('a[href]');
     if (
       !link ||
+      link.origin !== location.origin ||
+      link.hasAttribute('download') ||
+      (link.target && link.target !== '_self') ||
       event.defaultPrevented ||
       event.ctrlKey ||
       event.metaKey ||
@@ -532,9 +547,10 @@ if (root) {
     if (drawer.open) drawer.close();
     const key = resolveScreen(path, new URL(link.href).searchParams);
     if (key) changeScreen(key);
-    focusStep(link.dataset.step);
+    focusStep(path === '/review' ? key : link.dataset.step ?? key);
   }
-  for (const target of [root, drawer, footer, local]) target.addEventListener('click', navigate);
+  // 本文の動的リンクも同じ経路で確認する。再描画でリンクが外れる前に一度だけ扱う。
+  document.addEventListener('click', navigate);
   function restore() {
     syncSelection();
     document.title = originalTitle;
@@ -624,7 +640,7 @@ if (root) {
     const id = select.value;
     if (!id || select.disabled) return;
     if (
-      (edited ||
+      (edited() ||
         ['/projects', '/tasks'].includes(location.pathname) ||
         (location.pathname === chat && document.getElementById('request')?.value)) &&
       !leavePage('switch')

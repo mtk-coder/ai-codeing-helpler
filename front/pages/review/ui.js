@@ -466,7 +466,11 @@ function showChecklist(){
 function selectChecklist(restore){
   const link=project.taskChecklists?.find(row=>row.taskId===taskId()&&row.purpose==='implementation');
   // API の URL をそのまま遷移先にせず、認証フラグメントは同一画面群にだけ渡す。
-  $('settings-link').href='/inspection?'+new URLSearchParams({taskId:taskId(),purpose:'implementation',projectId:project.projectId,view:'tables'})+location.hash;
+  const planId=project.tasks.find(row=>row.id===taskId())?.planId;
+  const params=new URLSearchParams({taskId:taskId(),purpose:'implementation',projectId:project.projectId,view:'tables'});
+  if(planId)params.set('planId',planId);
+  $('settings-link').href='/inspection?'+params+location.hash;
+  $('tasks-link').href=planId?'/tasks?'+new URLSearchParams({projectId:project.projectId,planId,taskId:taskId()})+location.hash:'/tasks'+location.hash;
   options('checklist',[{id:'',title:'観点表を選択'},...project.checklists],c=>c.title);
   const linked=['auto','manual'].includes(link?.source)&&project.checklists.some(c=>c.id===link.checklistId);
   manualChecklist=restore&&draft.manualChecklist;
@@ -502,7 +506,7 @@ function proposalRequirements(){
   $('import-result').disabled=missing.length>0||!$('ai-result').value;
 }
 function clearInputs(){
-  $('targets').value='';$('reasons').value='';$('patch-file').value='';
+  $('targets').defaultValue=$('targets').value='';$('reasons').defaultValue=$('reasons').value='';$('patch-file').value='';
 }
 function showTask(restore=false){
   reviewState();
@@ -532,6 +536,7 @@ function clearProject(keepDraft=false){
   $('impl-work').hidden=true;
   $('project-name').textContent='';
   $('settings-link').removeAttribute('href');
+  $('tasks-link').href='/tasks'+location.hash;
   for(const id of ['task-note','git-target','policy','checklist-note'])$(id).textContent='';
   $('ai-review').replaceChildren();
   for(const id of ['task','instruction','checklist','item','impact','prompt','missing','ai-result'])$(id).replaceChildren();
@@ -609,6 +614,7 @@ $('analyze').onclick=()=>runImplementation(async()=>{
     return {file:newFile?file.slice(2):file,newFile,symbols:names.split(',').map(s=>s.trim()).filter(Boolean)};
   });
   const report=await sendImplementation('impact',{targets});
+  $('targets').defaultValue=$('targets').value;
   project.impacts[taskId()]={...report,root:project.gitRoot};$('impact').textContent=impactText(report);
   showResults();
   showChange(project.changes.findLast(r=>r.taskId===taskId()));
@@ -631,6 +637,8 @@ $('propose-ai').onclick=()=>runImplementation(async()=>{
   const patch=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
   const annotations=$('reasons').value.trim().split('\n').map(reason=>({reason,itemId:$('item').value}));
   const change=await sendImplementation('propose',{patch,instructionId:$('instruction').value,checklistId:$('checklist').value,annotations});
+  $('reasons').defaultValue=$('reasons').value;
+  $('patch-file').value='';
   project.changes.push(change);showChange(change);
   return '提案を保存しました。変更前（−）と変更後（＋）を確認してください。';
 },'blocks-title');

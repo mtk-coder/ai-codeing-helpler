@@ -204,6 +204,8 @@ export async function start(doc, request) {
       }
     }
     editors.clear();
+    for (const key of ['projectId', 'planId', 'taskId', 'invalidSelection'])
+      delete workspace.dataset[key];
     workspace.hidden = true;
     workspace.inert = true;
     get('project').textContent = '';
@@ -252,12 +254,28 @@ export async function start(doc, request) {
       }
       const projectId = project.id;
       const target = new URLSearchParams(doc.defaultView.location.search);
-      if (['projectId','planId','taskId'].some(key => target.getAll(key).length > 1) ||
-          (target.has('projectId') && target.get('projectId') !== projectId)) {
-        clear('リンク先の案件を確認してください。');
-        return;
-      }
       const query = '?projectId=' + encodeURIComponent(projectId);
+      const planId = target.get('planId');
+      const taskId = target.get('taskId');
+      function invalid() {
+        clear('リンク先の案件・計画・タスクを確認してください。');
+        workspace.dataset.invalidSelection = 'true';
+      }
+      if (['projectId', 'planId', 'taskId'].some(key => target.getAll(key).length > 1 ||
+          (target.has(key) && !target.get(key))) ||
+          (target.has('projectId') && target.get('projectId') !== projectId)) return invalid();
+      // 案件内に実在し、指定された計画に属するタスクだけを次の工程に渡す。
+      if (planId || taskId) {
+        const [design, implementation] = await Promise.all([
+          planId && request('/api/design' + query, { cache: 'no-store' }),
+          taskId && request('/api/implementation', { cache: 'no-store' }),
+        ]);
+        if (version !== revision) return;
+        if ((planId && !design.plans.some(p => p.id === planId)) ||
+            (taskId && (implementation.projectId !== projectId ||
+              !implementation.tasks.some(t => t.id === taskId && (!planId || t.planId === planId)))))
+          return invalid();
+      }
       const [testing, inspection] = await Promise.all([
         request('/api/testing' + query),
         request('/api/inspection' + query),
@@ -367,6 +385,9 @@ export async function start(doc, request) {
       }
       drafts.clear();
       draftProject = projectId;
+      workspace.dataset.projectId = projectId;
+      if (planId) workspace.dataset.planId = planId;
+      if (taskId) workspace.dataset.taskId = taskId;
       workspace.inert = false;
       workspace.hidden = false;
       status.textContent = saved?.projectId === projectId ? saved.message : '';
