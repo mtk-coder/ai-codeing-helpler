@@ -165,6 +165,24 @@ export function branchPanel() {
       });
     const request = (action, fields = {}) =>
       post('branches', { ...context, action, revision: model?.revision, ...fields });
+    async function askAI(input) {
+      try {
+        return await post('branch-proposals', input);
+      } catch (error) {
+        if (error.status === 413)
+          throw new Error(
+            'AI 提案の要求が 4096 バイトを超えました。依存先を省略せず、手動で計画を編集・保存してください。',
+            { cause: error },
+          );
+        if (error.status === 409 && input.action === 'send')
+          throw new Error(
+            error.message +
+              ' 確認は5分間・1回限りです。再送する場合は「送信前に内容を確認」からやり直してください。',
+            { cause: error },
+          );
+        throw error;
+      }
+    }
     function note(text, error = false) {
       message.textContent = text;
       message.classList.toggle('blocked', error);
@@ -374,7 +392,7 @@ export function branchPanel() {
         const input = { projectId, planId, taskIds, ai: ai.value };
         await request('verify');
         if (!(await check())) return;
-        const data = await post('branch-proposals', { ...input, action: 'preview' });
+        const data = await askAI({ ...input, action: 'preview' });
         await request('verify');
         if (!(await check())) return;
         const { previewId, confirmation, endpoint, payload } = data;
@@ -385,7 +403,7 @@ export function branchPanel() {
             review.replaceChildren();
             await request('verify');
             if (!(await valid())) return;
-            const result = await post('branch-proposals', {
+            const result = await askAI({
               ...input,
               action: 'send',
               previewId,
@@ -401,7 +419,7 @@ export function branchPanel() {
         review.append(
           el('h3', input.ai + ' ・ ' + endpoint),
           el('pre', typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2)),
-          el('p', '外部に送信され、料金が発生する場合があります。'),
+          el('p', '確認は5分間・1回限りです。外部に送信され、料金が発生する場合があります。'),
           send,
           button('取消', () => review.replaceChildren()),
         );

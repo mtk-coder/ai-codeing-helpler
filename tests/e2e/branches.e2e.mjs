@@ -165,6 +165,37 @@ integrated('実HTTPでGitHub履歴・順序・担当・AI送信確認と切替�
       });
   }
   await area.getByText('AI に依存', { exact: false }).click();
+  const stored = readProjects(c).projects[0].branchPlans;
+  const first = cards.first();
+  await first.locator('summary').click();
+  await first.getByLabel('担当').selectOption('人');
+  const oversized = () =>
+    page.route(
+      '**/api/tasks/branch-proposals',
+      (route) =>
+        route.continue({
+          postData: route.request().postData() + ' '.repeat(4096),
+        }),
+      { times: 1 },
+    );
+  await oversized();
+  await click('送信前に内容を確認');
+  await wait('4096 バイト');
+  await click('送信前に内容を確認');
+  await wait('api.anthropic.com');
+  await oversized();
+  await click(/送信内容を承認/);
+  await wait('4096 バイト');
+  await click('送信前に内容を確認');
+  await wait('api.anthropic.com');
+  const expired = Date.now() + 301000;
+  const clock = t.mock.method(Date, 'now', () => expired);
+  await click(/送信内容を承認/);
+  await wait('やり直してください');
+  clock.mock.restore();
+  assert.equal(await area.locator('pre').count(), 0);
+  assert.equal(await first.getByLabel('担当').inputValue(), '人');
+  assert.deepEqual(readProjects(c).projects[0].branchPlans, stored);
   await click('送信前に内容を確認');
   await wait('api.anthropic.com');
   assert.equal(calls, 0);

@@ -84,4 +84,4 @@ Bearer 認証と同一 Origin の JSON POST が必要。履歴は `GET /api/gith
 
 rows の taskId ごとに branchName、order（1 以上の整数）、assignee、manual（手入力した branchName、order）、extra（追加依存 ID）、conflictTaskIds、reason、unknowns、confirmed を保持する。既存の dependsOn は保存対象から除き、常にタスクから読み直す。欠落・循環、順序違反、Git で無効な名前、255 バイト超、実名・予定名と大文字小文字や階層で衝突する名前は保存を拒否する。409 では入力と対象を再確認する。
 
-`POST /api/tasks/branch-proposals` は 4096 バイトまで。preview に projectId、planId、taskIds、ai を渡す。send は同じ入力に previewId、confirmation、approved: true を加える。下書きチェックの設定や承認は共有しない。大きな計画で上限を超える場合は手動で計画する。
+`POST /api/tasks/branch-proposals` は 4096 バイトまで。preview に projectId、planId、taskIds、ai を渡す。send は同じ入力に previewId、confirmation、approved: true を加える。確認は5分間・1回限りで、期限切れの場合は全文の確認からやり直す。下書きチェックの設定や承認は共有しない。preview または send が 4096 バイトを超える場合は、依存先を省略せず手入力を維持し、手動で計画する。
