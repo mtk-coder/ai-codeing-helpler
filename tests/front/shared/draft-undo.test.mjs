@@ -19,6 +19,10 @@ test('離れた編集だけを保持し、同じ箇所や曖昧な復元は一�
     delete globalThis.location;
   });
   const { followEdit, restore } = await import('../../../front/shared/draft-undo.js');
+  const long = 'あ'.repeat(4096);
+  const range = [{ start: 0, before: '旧', after: long }];
+  assert.equal(restore(long + 'あ', range), null);
+  assert.equal(restore(long + 'い' + long.slice(1), range), '旧い' + long.slice(1));
   const changes = [
     { start: 0, before: '旧甲', after: '甲' },
     { start: 2, before: '旧乙', after: '乙' },

@@ -328,7 +328,13 @@ export function mountSetup(root, project, run) {
         projectId,
         ...payload(kind, title.value.trim(), text.value, purpose?.value),
       };
-      const body = JSON.stringify({ ...data, ...check?.undo?.fields() });
+      const undo = check?.undo?.fields();
+      const body = JSON.stringify({ ...data, ...undo });
+      if (undo?.draftUndo && new TextEncoder().encode(body).length > 16 * 1024 * 1024) {
+        status.textContent =
+          '取消記録を含む保存上限を超えました。保存を中止しました。下書きを控えるか、反映を元に戻してください。';
+        return;
+      }
       run(async (check) => {
         status.textContent = '作成中…';
         let accepted = false;
@@ -339,10 +345,7 @@ export function mountSetup(root, project, run) {
               'Content-Type': 'application/json',
               'X-Registration-Id': globalThis.crypto.randomUUID(),
             },
-            body:
-              path === 'design' && new TextEncoder().encode(body).length > 16 * 1024 * 1024
-                ? JSON.stringify(data)
-                : body,
+            body,
           });
           accepted = true;
           if (!item?.id || typeof item.id !== 'string' || !(await check()) || closed) {

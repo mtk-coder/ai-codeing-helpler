@@ -88,6 +88,6 @@ GET /api/attachments は一覧。クエリに projectId、kind（spec、inspecti
 
 ## 下書きの反映記録
 
-[下書きチェック](../features/draft-check.md)の直前の一括反映を保存する場合だけ、SPEC・DESIGN の作成・更新に draftUndo（start、before、after の配列、最大20件）と undoConflict を含めます。start は改行を LF に揃えた反映後の本文における UTF-16 の位置です。通常保存のロック内で対象 ID に関連付け、本文の範囲と照合します。通常の一覧や資料取得に反映記録は含めません。
+[下書きチェック](../features/draft-check.md)の直前の一括反映を保存する場合だけ、SPEC・DESIGN の作成・更新に draftUndo（start、before、length の配列、最大20件）と undoConflict を含めます。start は改行を LF に揃えた反映後の本文における UTF-16 の位置です。length は反映後の UTF-16 長です。本文から復元できない競合や従来形式では length の代わりに after を送ります。通常保存のロック内で対象 ID に関連付け、本文の範囲と照合します。既存記録の更新は undoRevision に取得済みの revision を指定し、明示取消には undoCleared が true であることも必要です。記録を省略した改題は記録を保持して照合値を更新します。既存記録の未取得状態での本文変更や版不一致は 409、記録を含めた上限超過は 413 で全体を拒否します。通常の一覧や資料取得に反映記録は含めません。
 
 `GET /api/design?projectId=...&id=...&undo=1` は作業中の案件について document、selectionRevision、記録がある場合は record を返します。案件・資料 ID と正本の照合値が一致しない記録は返しません。取消操作で保存 API は呼びません。

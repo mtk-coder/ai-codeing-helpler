@@ -1,11 +1,37 @@
 ﻿import { api } from '/static/api/client.js';
 
+// 同じ文字が数百万回続いても、重なる一致を含めて線形時間で一意性を確認する。
+function uniquePosition(value, pattern) {
+  if (!pattern || pattern.length > value.length) return -1;
+  if (pattern.length < 256) {
+    const first = value.indexOf(pattern);
+    return first >= 0 && value.indexOf(pattern, first + 1) < 0 ? first : -1;
+  }
+  const prefix = new Uint32Array(pattern.length);
+  for (let i = 1, j = 0; i < pattern.length; i++) {
+    while (j && pattern[i] !== pattern[j]) j = prefix[j - 1];
+    if (pattern[i] === pattern[j]) j++;
+    prefix[i] = j;
+  }
+  let first = -1;
+  for (let i = 0, j = 0; i < value.length; i++) {
+    while (j && value[i] !== pattern[j]) j = prefix[j - 1];
+    if (value[i] === pattern[j]) j++;
+    if (j === pattern.length) {
+      if (first !== -1) return -1;
+      first = i + 1 - j;
+      j = prefix[j - 1];
+    }
+  }
+  return first;
+}
+
 // 入力イベントごとに置換区間を求める。複数箇所をまたぐ編集は安全側で競合扱いにする。
 export function followEdit(previous, current, changes) {
   if (previous === current) return true;
   // 本文全体を残したまま前後に追記した場合は、両側の追記を保つ。
-  const offset = current.indexOf(previous);
-  if (offset >= 0 && offset === current.lastIndexOf(previous)) {
+  const offset = uniquePosition(current, previous);
+  if (offset >= 0) {
     for (const change of changes) change.start += offset;
     return true;
   }
@@ -27,12 +53,7 @@ export function restore(value, changes) {
   let boundary = value.length;
   let result = value;
   for (const { start, before, after } of [...changes].sort((a, b) => b.start - a.start)) {
-    if (
-      start < 0 ||
-      start + after.length > boundary ||
-      value.indexOf(after) !== start ||
-      value.lastIndexOf(after) !== start
-    )
+    if (start < 0 || start + after.length > boundary || uniquePosition(value, after) !== start)
       return null;
     result = result.slice(0, start) + before + result.slice(start + after.length);
     boundary = start;
@@ -54,7 +75,10 @@ export function mountUndo(anchor, editor, projectId, ready) {
     record,
     previous,
     generation = 0;
+  let savedRevision,
+    cleared = false;
   function clear() {
+    cleared = false;
     generation++;
     record = null;
     panel.hidden = button.hidden = true;
@@ -99,6 +123,7 @@ export function mountUndo(anchor, editor, projectId, ready) {
   async function open(doc) {
     clear();
     target = doc;
+    savedRevision = undefined;
     if (!doc || !['SPEC', 'DESIGN'].includes(doc.type)) return;
     const id = generation;
     try {
@@ -106,10 +131,12 @@ export function mountUndo(anchor, editor, projectId, ready) {
       if (
         id !== generation ||
         !panel.isConnected ||
-        !saved.record ||
+        !ready() ||
         JSON.stringify(saved.document) !== JSON.stringify(doc)
       )
         return;
+      savedRevision = saved.record?.revision ?? null;
+      if (!saved.record) return;
       const { changes, conflict, revision } = saved.record;
       show(
         changes,
@@ -119,7 +146,14 @@ export function mountUndo(anchor, editor, projectId, ready) {
         doc.content.replace(/\r\n?/g, '\n'),
       );
     } catch {
-      /* 読み取り失敗時も通常の編集と保存は維持する。 */
+      if (generation !== id || !panel.isConnected) return;
+      panel.hidden = false;
+      message.textContent = '反映記録を取得できません。改題は保存できます。';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = '反映記録を再取得';
+      retry.onclick = () => open(doc);
+      message.append(retry);
     }
   }
   button.onclick = async () => {
@@ -141,7 +175,9 @@ export function mountUndo(anchor, editor, projectId, ready) {
       track();
       const value = record.conflict ? null : restore(editor.value, record.changes);
       if (value === null) return conflict('反映箇所が変更されたか、位置が曖昧です。');
+      const removed = Boolean(record.revision);
       clear();
+      cleared = removed;
       editor.value = value;
       editor.dispatchEvent(new Event('input', { bubbles: true }));
       editor.focus();
@@ -174,7 +210,15 @@ export function mountUndo(anchor, editor, projectId, ready) {
     },
     fields() {
       track();
-      return record ? { draftUndo: record.changes, undoConflict: record.conflict } : {};
+      if (cleared) return { undoCleared: true, undoRevision: savedRevision };
+      if (!record) return {};
+      // 反映後の文字列は通常の本文から復元できる。競合時だけ比較用の原文を送る。
+      const draftUndo = record.changes.map(({ start, before, after }) =>
+        editor.value.startsWith(after, start)
+          ? { start, before, length: after.length }
+          : { start, before, after },
+      );
+      return { draftUndo, undoConflict: record.conflict, undoRevision: savedRevision };
     },
     dispose() {
       clear();

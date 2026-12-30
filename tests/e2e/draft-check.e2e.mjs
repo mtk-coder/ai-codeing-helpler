@@ -9,7 +9,7 @@ import { context } from '../../app/integrations/git.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { change } from '../../app/services/projects/registry.mjs';
 
-test('初期設定と個別画面の全下書きで確認後だけ送信し、失敗後も保存できる', async (t) => {
+async function fixture(t) {
   const { repo } = setup(t);
   const c = context(repo);
   updateProjects(c, (db) =>
@@ -53,6 +53,20 @@ test('初期設定と個別画面の全下書きで確認後だけ送信し、�
   const page = await browser.newPage();
   page.setDefaultTimeout(20000);
   const go = async (path) => page.goto(url.origin + path + url.hash);
+  return {
+    c,
+    page,
+    go,
+    calls,
+    finding,
+    setAnswer(value) {
+      answer = value;
+    },
+  };
+}
+
+test('初期設定と個別画面の全下書きで確認後だけ送信し、失敗後も保存できる', async (t) => {
+  const { c, page, go, calls, finding, setAnswer } = await fixture(t);
   await go('/projects');
   const setupRoot = page.locator('#setup');
   const toggle = setupRoot.getByLabel(/下書きのAIチェックを使う/);
@@ -182,7 +196,7 @@ test('初期設定と個別画面の全下書きで確認後だけ送信し、�
     [{ findings: [] }, /指摘なし/],
     [{}, /チェックできませんでした/],
   ]) {
-    answer = value;
+    setAnswer(value);
     await preview.click();
     await box.getByText('内容を承認してAIに送信').click();
     await box.getByText(label).waitFor();
@@ -190,7 +204,7 @@ test('初期設定と個別画面の全下書きで確認後だけ送信し、�
   await page.locator('#save').click();
   await page.locator('#item option').nth(1).waitFor({ state: 'attached' });
   assert.equal(readProjects(c).projects[0].aiRules.rules[0].text, '修正');
-  answer = { findings: [{ ...finding, kind: 'missing' }] };
+  setAnswer({ findings: [{ ...finding, kind: 'missing' }] });
   await go('/design');
   const content = page.locator('#content');
   await page.locator('#title').fill('合成');
@@ -354,4 +368,121 @@ test('初期設定と個別画面の全下書きで確認後だけ送信し、�
     readProjects(c).projects[0].draftUndos[created.projects[0].documents[1].id],
     undefined,
   );
+});
+
+test('取消記録の取得保留・失敗中に改題し、遅い旧応答を捨て再読込後も元に戻す', async (t) => {
+  const { c, page, go, calls } = await fixture(t);
+  await go('/design');
+  const projectId = readProjects(c).activeProjectId;
+  const doc = await page.evaluate(async (projectId) => {
+    const { api } = await import('/static/api/client.js');
+    return api('/api/design', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId,
+        action: 'create',
+        type: 'DESIGN',
+        title: '試験',
+        content: '新本文',
+        draftUndo: [{ start: 0, before: '旧本文', after: '新本文' }],
+      }),
+    });
+  }, projectId);
+  const undo = page.locator('.draft-undo button').filter({ hasText: '直前のAI反映' });
+  const path = '**/api/design?*undo=1';
+  const release = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  await page.route(
+    path,
+    async (route) => {
+      const response = await route.fetch();
+      started.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+      finished.resolve();
+    },
+    { times: 1 },
+  );
+  await page.reload();
+  await started.promise;
+  const rename = async (title) => {
+    await page.fill('#title', title);
+    await page.click('#save');
+    await page.locator('#status').filter({ hasText: '保存しました' }).waitFor();
+    await undo.waitFor();
+    const project = readProjects(c).projects[0];
+    assert.equal(project.documents[0].title, title);
+    assert.equal(project.draftUndos[doc.id].changes[0].before, '旧本文');
+  };
+  await rename('保留中の改題');
+  await page.fill('#content', '新本文を追記');
+  release.resolve();
+  await finished.promise;
+  await undo.click();
+  await page.getByText(/下書きで元に戻しました/).waitFor();
+  assert.equal(await page.inputValue('#content'), '旧本文を追記');
+  await page.route(path, (route) => route.abort(), { times: 1 });
+  await page.reload();
+  await page.getByText('反映記録を再取得').waitFor();
+  await page.fill('#content', '取得失敗時の手修正');
+  await page.click('#save');
+  await page.locator('#error').filter({ hasText: '反映記録を確認できません' }).waitFor();
+  assert.equal(await page.inputValue('#content'), '取得失敗時の手修正');
+  assert.equal(readProjects(c).projects[0].documents[0].content, '新本文');
+  await page.fill('#content', '新本文');
+  await rename('失敗時の改題');
+  await page.reload();
+  await undo.click();
+  await page.getByText(/下書きで元に戻しました/).waitFor();
+  assert.equal(await page.inputValue('#content'), '旧本文');
+  assert.equal(await page.inputValue('#title'), '失敗時の改題');
+  assert.equal(calls.length, 0);
+});
+
+test('長文の提案を保存・再読込して取消でき、記録込み上限超過時は下書きと取消を保つ', async (t) => {
+  const { c, page, go, calls } = await fixture(t);
+  page.setDefaultTimeout(60000);
+  updateProjects(c, (db) => {
+    db.projects[0].defaults.draftCheck = true;
+  });
+  await go('/design');
+  await page.selectOption('#type', 'DESIGN');
+  await page.fill('#title', '容量');
+  await page.fill('#content', '項目1/乙節/丙節');
+  const box = page.locator('.draft-check');
+  await box.locator('select').selectOption('Claude');
+  await box.getByText('AIチェックの送信内容を確認').click();
+  await box.getByText('内容を承認してAIに送信').click();
+  await box.getByRole('checkbox').first().check();
+  const fill = (el, length) =>
+    el.evaluate((node, n) => {
+      node.value = 'あ'.repeat(n);
+      node.dispatchEvent(new globalThis.Event('input', { bubbles: true }));
+    }, length);
+  await fill(box.locator('textarea').first(), 2800000);
+  await box.getByText('選択した提案を反映').click();
+  const undo = page.getByText('直前のAI反映を元に戻す');
+  await undo.waitFor();
+  await page.click('#save');
+  await page.locator('#status').filter({ hasText: '保存しました' }).waitFor();
+  const project = readProjects(c).projects[0];
+  const doc = project.documents[0];
+  assert.ok(doc.content === 'あ'.repeat(2800000) + '/乙節/丙節');
+  assert.equal(project.draftUndos[doc.id].changes[0].after.length, 2800000);
+  await page.reload();
+  await undo.waitFor();
+  const body = page.locator('#content');
+  await body.evaluate((node) => {
+    node.value += 'あ'.repeat(2792350);
+    node.dispatchEvent(new globalThis.Event('input', { bubbles: true }));
+  });
+  await page.click('#save');
+  await page.getByText(/取消記録を含む保存上限/).waitFor();
+  assert.ok(readProjects(c).projects[0].documents[0].content === doc.content);
+  await undo.click();
+  await page.getByText(/下書きで元に戻しました/).waitFor();
+  assert.ok(await body.evaluate((node) => node.value === '項目1/乙節/丙節' + 'あ'.repeat(2792350)));
+  assert.equal(calls.length, 1);
 });

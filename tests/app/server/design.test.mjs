@@ -221,7 +221,55 @@ test(
     assert.match((await get(path)).error, /取消対象/);
     await send('/api/projects', { action: 'switch', id: projectId });
     assert.notEqual((await get(path)).selectionRevision, saved.selectionRevision);
-    await post({ action: 'update', id: doc.id, content: '原文' });
+    const update = { action: 'update', id: doc.id };
+    await post({ ...update, title: '改題' });
+    const renamed = await get(path);
+    assert.deepEqual(renamed.record.changes, draftUndo);
+    assert.notEqual(renamed.record.revision, saved.record.revision);
+    for (const input of [
+      {},
+      { undoCleared: true, undoRevision: saved.record.revision },
+      { draftUndo: null },
+      { draftUndo: [{ start: 0, length: 3, before: '旧' }], undoRevision: renamed.record.revision },
+    ]) {
+      await post({ ...update, title: '失敗', content: '原文', ...input }, 409);
+      assert.deepEqual(await get(path), renamed);
+    }
+    await post({
+      ...update,
+      content: '原文',
+      undoCleared: true,
+      undoRevision: renamed.record.revision,
+    });
     assert.equal((await get(path)).record, undefined);
+  },
+);
+
+test(
+  'HTTPで長文の反映範囲を復元し、記録込み16 MiBの境界超過時は全体を拒否する',
+  integration,
+  async (t) => {
+    const { post, list, get, projectId } = await api(t);
+    const after = 'あ'.repeat(2800000);
+    const create = {
+      action: 'create',
+      type: 'DESIGN',
+      title: '容量',
+      content: after + '/乙節/丙節',
+      sourceIds: [],
+      undoConflict: false,
+    };
+    const range = { start: 0, before: '甲節' };
+    await post({ ...create, draftUndo: [{ ...range, after }] }, 413);
+    const compact = { ...create, draftUndo: [{ ...range, length: after.length }] };
+    const size = 16 * 1024 * 1024;
+    const padding = size - Buffer.byteLength(JSON.stringify({ projectId, ...compact }));
+    const exact = { ...compact, content: compact.content + 'x'.repeat(padding) };
+    await post({ ...exact, content: exact.content + 'x' }, 413);
+    assert.equal((await list()).documents.length, 0);
+    const doc = await post(exact);
+    const saved = await get('/api/design?projectId=' + projectId + '&id=' + doc.id + '&undo=1');
+    assert.ok(saved.document.content === exact.content);
+    assert.ok(saved.record.changes[0].after === after);
   },
 );

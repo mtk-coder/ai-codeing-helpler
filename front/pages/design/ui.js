@@ -363,13 +363,13 @@ async function save(remove = false) {
   }
   const request = { projectId: target, ...data };
   const undo = !planning && !remove ? checkDraft?.undo.fields() : undefined;
-  let body = JSON.stringify({ ...request, ...undo });
+  const body = JSON.stringify({ ...request, ...undo });
   const extra = data.action === 'update' ? JSON.stringify({ id: data.id }).length - 1 : 0;
   const limit = 16 * 1024 * 1024 + extra;
-  if (undo?.draftUndo && new TextEncoder().encode(body).length > limit)
-    body = JSON.stringify(request);
   if (new TextEncoder().encode(body).length > limit) {
-    $('error').textContent = '送信内容が' + limit + 'バイトを超えます。入力を短くしてください。';
+    $('error').textContent = undo?.draftUndo
+      ? '取消記録を含む保存上限を超えました。保存を中止しました。下書きを控えるか、反映を元に戻してください。'
+      : '送信内容が' + limit + 'バイトを超えます。入力を短くしてください。';
     $('error').focus();
     return;
   }
