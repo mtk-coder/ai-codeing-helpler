@@ -1,13 +1,13 @@
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { handle } from '../../../app/server/github.mjs';
-import { readProjects, updateProjects } from '../../../app/storage/projects.mjs';
-import { git } from '../../helpers/review.mjs';
+import { openRegistry, readProjects, updateProjects } from '../../../app/storage/projects.mjs';
+import { setup as temporary, git } from '../../helpers/review.mjs';
 import { fixture, mockGitHub } from '../../helpers/github.mjs';
 
-function setup(t) {
-  const c = fixture(t);
+function setup(t, c = fixture(t)) {
   const mock = mockGitHub();
   const session = {};
   const url = new URL('http://localhost/api/github');
@@ -294,4 +294,90 @@ test('案件の切替中に返った詳細は表示も紐付けもしない', as
   release(Response.json([]));
   assert.match((await pending).error, /案件/);
   assert.equal(readProjects(c).projects[0].githubRepositoryId, undefined);
+});
+
+test('ローカル進捗は表示時の案件・リポジトリ・Issue と版を照合し SQLite 再起動後も分離する', async (t) => {
+  const { repo, aux } = temporary(t);
+  const c = openRegistry(null, aux);
+  const other = temporary(t).repo;
+  updateProjects(c, (db) => {
+    db.projects = [repo, other].map((directory, i) => ({
+      id: 'PROJECT-' + (i + 1),
+      name: '案件' + i,
+      directory,
+      records: [],
+      links: [],
+      tasks: [],
+    }));
+    db.activeProjectId = 'PROJECT-1';
+  });
+  const { run, login, mock } = setup(t, c);
+  await login();
+  const board = async (id = 5) => (await run('detail', { id })).detail.issues.board;
+  const first = await board();
+  const second = await board();
+  const move = (b, fields = {}) =>
+    run('progress', { boardId: b.boardId, number: 1, status: 'done', revision: null, ...fields });
+  const count = mock.calls.length;
+  for (const fields of [
+    { number: 2 },
+    { number: 99 },
+    { status: 'approved' },
+    { boardId: 'unknown' },
+    { revision: undefined },
+  ])
+    assert.ok((await move(first, fields)).error);
+  const sql = new DatabaseSync(c.sqlite);
+  try {
+    sql.exec(
+      "CREATE TRIGGER fail_save BEFORE INSERT ON registry BEGIN SELECT RAISE(ABORT,'test'); END",
+    );
+    assert.ok((await move(first)).error);
+    assert.equal(readProjects(c).projects[0].githubIssueProgress, undefined);
+    sql.exec('DROP TRIGGER fail_save');
+  } finally {
+    sql.close();
+  }
+  const [a, b] = await Promise.all([move(first), move(second, { status: 'in_progress' })]);
+  assert.equal(a.progress.status, 'done');
+  assert.match(b.error, /別の操作/);
+  assert.equal(mock.calls.length, count);
+  const change = (id) =>
+    updateProjects(c, (db) => {
+      db.activeProjectId = id;
+    });
+  change('PROJECT-2');
+  assert.ok((await move(first, { revision: a.progress.revision })).error);
+  const next = await board();
+  assert.deepEqual(next.progress, {});
+  assert.equal((await move(next, { status: 'in_progress' })).progress.status, 'in_progress');
+  change('PROJECT-1');
+  assert.ok((await move(first, { revision: a.progress.revision })).error);
+  const original = mock.fetch;
+  mock.fetch = (url, options) =>
+    String(url).includes('/repositories?')
+      ? Response.json({ repositories: [{ id: 6, full_name: 'team/repo' }] })
+      : original(url, options);
+  const renamed = await board(6);
+  assert.deepEqual(renamed.progress, {});
+  await move(renamed, { status: 'in_progress' });
+  const restarted = openRegistry(null, aux);
+  const [p, q] = readProjects(restarted).projects;
+  assert.deepEqual(p.githubIssueProgress[5][1], a.progress);
+  assert.equal(p.githubIssueProgress[6][1].status, 'in_progress');
+  assert.equal(q.githubIssueProgress[5][1].status, 'in_progress');
+  t.mock.timers.reset();
+  const { run: fresh, login: reconnect } = setup(t, restarted);
+  await reconnect();
+  assert.deepEqual((await fresh('detail', { id: 5 })).detail.issues.board.progress[1], a.progress);
+  assert.ok(
+    (
+      await fresh('progress', {
+        boardId: first.boardId,
+        number: 1,
+        status: 'pending',
+        revision: a.progress.revision,
+      })
+    ).error,
+  );
 });

@@ -14,9 +14,21 @@
 
 設定 → GitHub → リポジトリ検索で対象を選ぶと、未解決 Issue は更新順の「一覧」で開きます。「ボード」は同じ Issue を担当者なし・ありに分け、割り当て情報がない行は「割り当て不明」にまとめます。複数担当でも1件です。担当者の有無から着手や完了を推測しません。タスク管理のローカル進捗とは別です。
 
-Tab でボタンに移動し Enter またはスペースで切り替えます。検索条件とリポジトリ選択は維持され、再取得はありません。どちらも番号と件名から GitHub の詳細を開けます。更新・再選択時は一覧に戻り、案件切替時は選択が解除されます。表示形式は保存しません。
+Tab でボタンに移動し Enter またはスペースで切り替えます。検索条件とリポジトリ選択は維持され、再取得はありません。各表示とも番号と件名から GitHub の詳細を開けます。更新・再選択時は一覧に戻り、案件切替時は選択が解除されます。表示形式は保存しません。
 
 合成データの画面例　[一覧](../screens/github/board-list.png) ・ [ボード](../screens/github/board-pc.png) ・ [狭幅](../screens/github/board-mobile.png)
+
+### 進捗別ボード
+
+作業案件を選び「進捗別」を開くと、未解決 Issue を未着手（初期値）・作業中・完了に分けます。表示中の案件名を確認し、カードを破線で強調された列へドロップします。Esc または列外へのドロップで中止できます。タッチではカードの選択欄、キーボードでは Tab と矢印キーで変更できます。保存後に移動元と移動先を表示し、一覧と担当者別にも反映します。失敗や競合時は表示を移動せず、「更新」で保存結果を再確認します。
+
+GitHub は読み取り専用です。完了にしても Issue は閉じません。リポジトリと案件の紐付けは任意です。現行のタスクに Issue との対応を示す項目はなく、件名・番号が一致してもタスク、依存関係、承認状態は変更しません。
+
+SQLite の案件登録簿に githubIssueProgress[リポジトリID][Issue番号] として status（pending / in_progress / done）と revision（更新ごとの UUID）だけを保存します。未保存は revision が null です。再起動後は再接続して同じ案件・リポジトリを選ぶと復元されます。閉じた Issue は非表示で、再度開くと前の進捗が残ります。
+
+POST /api/github の detail・link 応答の detail.issues.board に boardId、projectName、progress が入ります。進捗変更は同じ認証・Origin 制約で action=progress、version、boardId、number、status、revision を送ります。セッション内の直近32回の詳細に含まれた Issue だけが対象です。案件の切替世代と版を保存時に照合し、成功時は progress、失敗時は error または stale を返します。移動時の外部通信はありません。
+
+合成データの画面例　[PC](../screens/github/progress-pc.png) ・ [狭幅](../screens/github/progress-mobile.png)
 
 ## 配布元の初回登録
 
