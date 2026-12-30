@@ -41,13 +41,22 @@ async function fixture(t, width) {
   };
   const taskId = tasks[1].id;
   const ids = { projectId: 'PROJECT-a', planId: plan.id, taskId };
-  return { page, go, ids, url };
+  async function checkTask(index) {
+    await page.waitForURL((target) => target.pathname === '/tasks');
+    const selected = page.locator('#list button[aria-current=true]');
+    await selected.waitFor();
+    assert.ok(new URL(page.url()).hash === url.hash);
+    assert.equal(await page.locator('#plan').inputValue(), plan.id);
+    assert.equal(await selected.getAttribute('value'), tasks[index].id);
+    assert.equal(await page.locator('#title').inputValue(), tasks[index].title);
+  }
+  return { page, go, ids, url, checkTask };
 }
 
 for (const width of [1366, 320]) {
   for (const id of ['settings-link', 'tasks-link', 'back'])
     test('本文リンクの破棄確認と選択 ' + id + width, async (t) => {
-      const { page, go, ids, url } = await fixture(t, width);
+      const { page, go, ids, url, checkTask } = await fixture(t, width);
       const project = id === 'back';
       await go(project ? '/projects?view=manage' : '/review?view=impact');
       const field = page.locator(project ? '#editor [name=name]' : '#targets');
@@ -75,14 +84,10 @@ for (const width of [1366, 320]) {
       if (!project)
         for (const [key, value] of Object.entries(ids))
           assert.equal(after.searchParams.get(key), value);
-      if (id === 'tasks-link') {
-        const selected = page.locator('#list button[aria-current=true]');
-        await selected.waitFor();
-        assert.equal(await selected.getAttribute('value'), ids.taskId);
-      }
+      if (id === 'tasks-link') await checkTask(1);
     });
   test('分析済みの対象で移動を妨げない ' + width, async (t) => {
-    const { page, go, ids } = await fixture(t, width);
+    const { page, go, ids, checkTask } = await fixture(t, width);
     await go('/review?view=impact');
     await page.locator('#task').selectOption(ids.taskId);
     await page.locator('#targets').fill('note.txt');
@@ -95,11 +100,12 @@ for (const width of [1366, 320]) {
     });
     await page.locator('#tasks-link').click();
     assert.equal(prompts, 0);
+    await checkTask(1);
     assert.equal(new URL(page.url()).searchParams.get('taskId'), ids.taskId);
     assert.equal(new URL(page.url()).pathname, '/tasks');
   });
   test('テスト画面で未照合IDを引き継がない ' + width, async (t) => {
-    const { page, go, ids } = await fixture(t, width);
+    const { page, go, ids, checkTask } = await fixture(t, width);
     for (const bad of [
       { planId: 'missing', taskId: 'missing' },
       { taskId: 'missing' },
@@ -108,7 +114,9 @@ for (const width of [1366, 320]) {
     ]) {
       await go('/testing?step=test&' + new URLSearchParams({ ...ids, ...bad }));
       await page.locator('#workspace:visible, #status:text-matches("リンク先")').waitFor();
+      assert.equal(new URL(page.url()).pathname, '/testing');
       assert.ok(await page.locator('#workspace').isHidden());
+      assert.match(await page.locator('#status').textContent(), /リンク先/);
       await page.locator('.screen-links [data-screen=record]').click();
       await page.waitForURL(
         (target) => target.pathname === '/testing' && target.searchParams.get('step') === 'record',
@@ -116,13 +124,13 @@ for (const width of [1366, 320]) {
       assert.ok(!new URL(page.url()).searchParams.has('taskId'));
       await page.locator('#app-footer a[href^="/tasks"]').click();
       // 読込中に離脱すると所属確認の完了後に遷移する。元画面の URL で判定しない。
-      await page.waitForURL((target) => target.pathname === '/tasks');
+      await checkTask(0);
       for (const key of Object.keys(ids)) assert.ok(!new URL(page.url()).searchParams.has(key));
     }
     await go('/testing?step=test&' + new URLSearchParams(ids));
     await page.locator('#workspace').waitFor();
     await page.locator('#app-footer a[href^="/tasks"]').click();
-    await page.waitForURL((target) => target.pathname === '/tasks');
+    await checkTask(1);
     for (const [key, value] of Object.entries(ids))
       assert.equal(new URL(page.url()).searchParams.get(key), value);
   });
