@@ -4,7 +4,7 @@ import { el } from '/static/utils/dom.js';
 const messages = {
   disconnected: 'GitHub にログインしてください。',
   unlinked: 'この案件にリポジトリを紐付けてください。',
-  forbidden: '配布版では「ローカルの履歴を表示」を選んでください。独自 App は Metadata と Contents の読取権限が必要です。',
+  forbidden: '配布版では「ローカルの履歴を表示」を選んでください。独自 App は Metadata と Contents の読み取り権限が必要です。',
   limited: 'GitHub の取得制限に達しました。時間をおいて再取得してください。',
   unavailable: '履歴を取得できません。接続を確認してください。',
   stale: '接続または案件が変わりました。再読込してください。',
