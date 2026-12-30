@@ -25,7 +25,31 @@ export function handle(args, services) {
     const current = (project.tasks ?? []).filter((task) => task.planId === plan.id);
     return { project, plan, current };
   }
-  if (method === 'GET') return progress(select(store.readProjects(c)).current);
+  function resultFor(db, project, tasks) {
+    const result = progress(tasks);
+    if (db.activeProjectId !== project.id || !project.localBranchLinks?.length) return result;
+    const { selectedContext } = require('../services/projects/git-selection.mjs');
+    try {
+      selectedContext(c, db, project.id, project.directory);
+    } catch {
+      return result;
+    }
+    for (const task of result.tasks) {
+      const refs = project.localBranchLinks
+        .filter(
+          (l) =>
+            l.planId === task.planId && l.taskId === task.id && l.gitRoot === project.directory,
+        )
+        .map((l) => l.ref);
+      if (refs.length) task.localBranches = refs;
+    }
+    return result;
+  }
+  if (method === 'GET') {
+    const db = store.readProjects(c);
+    const { project, current } = select(db);
+    return resultFor(db, project, current);
+  }
 
   const trace = services ?? require('../core/trace.mjs');
   return store.updateProjects(c, (db) => {
@@ -41,17 +65,23 @@ export function handle(args, services) {
     )
       throw new Error('未処理の変更案があるタスクは削除できません。');
     // 自動計画の工程は生成済みの履歴。削除したタスクを復元しない。
-    if (input.action === 'generate' && plan.material) return progress(current);
+    if (input.action === 'generate' && plan.material) return resultFor(db, project, current);
     const tasks = changeTasks(plan, current, input, trace.createId);
     const previous = new Map(current.map((task) => [task.id, task]));
-    if (input.action === 'delete') trace.removeRecord(project, input.taskId);
+    if (input.action === 'delete') {
+      trace.removeRecord(project, input.taskId);
+      if (project.localBranchLinks)
+        project.localBranchLinks = project.localBranchLinks.filter(
+          (l) => l.taskId !== input.taskId,
+        );
+    }
     for (const task of tasks) {
       const old = previous.get(task.id);
       if (old && task.id !== input.taskId) continue;
       indexTask(project, task, trace, !old);
     }
     project.tasks = [...(project.tasks ?? []).filter((task) => task.planId !== plan.id), ...tasks];
-    const result = progress(tasks);
+    const result = resultFor(db, project, tasks);
     if (input.action === 'resume') result.resumed = previous.get(input.taskId).checkpoint;
     return result;
   });

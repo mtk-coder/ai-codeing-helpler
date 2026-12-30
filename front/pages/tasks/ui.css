@@ -261,3 +261,63 @@ main :focus-visible {
   margin-top: 24px;
   color: #ffb69e;
 }
+
+#branches .local-log {
+  overflow: auto;
+  max-height: 65vh;
+  background: var(--surface);
+  border-radius: 10px;
+}
+#branches .log-entry {
+  display: flex;
+  position: relative;
+  align-items: center;
+  min-height: 52px;
+  box-shadow: inset 0 -1px var(--border);
+}
+#branches .log-entry svg {
+  display: block;
+  height: 0;
+  min-height: 100%;
+  fill: none;
+}
+#branches .log-entry .rail {
+  align-self: stretch;
+  flex: none;
+}
+#branches .log-entry > div:last-child {
+  min-width: 160px;
+  padding: 10px 12px;
+}
+#branches .log-entry code {
+  color: var(--muted);
+}
+#branches .working,
+#branches .ref-label {
+  display: inline-block;
+  margin: 3px 8px 3px 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 4px 9px;
+  color: #bfceff;
+}
+#branches .working {
+  color: var(--accent);
+  font-weight: 700;
+  background: #173d38;
+  border-color: var(--accent);
+}
+#branches .log-entry small {
+  display: block;
+}
+#branches .local-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+  margin-bottom: 18px;
+}
+#branches .local-links label {
+  flex: 1 1 250px;
+  min-width: 0;
+}

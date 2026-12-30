@@ -5,6 +5,8 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { handle } from '../../../app/server/tasks.mjs';
+import { fixture } from '../../helpers/github.mjs';
+import { readProjects, updateProjects } from '../../../app/storage/projects.mjs';
 
 const url = new URL('http://localhost/api/tasks?planId=PLAN-a');
 const plan = {
@@ -127,4 +129,65 @@ test('共通ストアのprojects.jsonに保存し再読込する', { skip: !exis
   const dir = mkdtempSync(join(tmpdir(), 'tasks-'));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
   exercise({ dir, root: dir }, await import(storage));
+});
+
+test('実枝は表示のみ。削除拒否で関連を保持し、削除成功時は該当タスクだけを解除', (t) => {
+  const c = fixture(t);
+  const projectId = 'PROJECT-1';
+  const tasks = ['TASK-a', 'TASK-b'].map((id) => ({
+    id,
+    planId: plan.id,
+    title: id,
+    status: 'pending',
+    dependsOn: [],
+    specIds: [],
+  }));
+  const localBranchLinks = tasks.map((t) => ({
+    taskId: t.id,
+    planId: plan.id,
+    gitRoot: c.root,
+    ref: 'refs/heads/main',
+  }));
+  const other = { id: 'other', records: [], links: [], localBranchLinks };
+  const branchPlans = [
+    { planId: plan.id, repositoryId: 1, rows: [{ order: 1, assignee: 'AI Bot' }] },
+  ];
+  updateProjects(c, (db) => {
+    Object.assign(db.projects[0], {
+      plans: [plan],
+      records: [
+        { id: 'SPEC-a' },
+        ...tasks,
+        { id: 'CHANGE-a', status: 'proposed', taskId: 'TASK-a' },
+      ],
+      tasks,
+      localBranchLinks,
+      branchPlans,
+    });
+    db.projects.push(other);
+  });
+  const get = () => handle({ method: 'GET', url, c });
+  const remove = () =>
+    handle({
+      method: 'POST',
+      url,
+      c,
+      body: { projectId, planId: plan.id, taskId: 'TASK-a', action: 'delete' },
+    });
+  const before = readProjects(c);
+  assert.deepEqual(get().tasks[0].localBranches, ['refs/heads/main']);
+  assert.throws(remove, /未処理/);
+  assert.deepEqual(readProjects(c), before);
+  updateProjects(c, (db) => {
+    db.projects[0].records.pop();
+  });
+  assert.deepEqual(remove().tasks[0].localBranches, ['refs/heads/main']);
+  const [saved, unchanged] = readProjects(c).projects;
+  assert.deepEqual(saved.localBranchLinks, [localBranchLinks[1]]);
+  assert.deepEqual(saved.branchPlans, branchPlans);
+  assert.deepEqual(unchanged, other);
+  updateProjects(c, (db) => {
+    db.projects[0].directory = c.dir;
+  });
+  assert.equal(get().tasks[0].localBranches, undefined);
 });

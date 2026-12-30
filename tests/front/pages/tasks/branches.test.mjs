@@ -85,3 +85,66 @@ test('親が複数でも分岐元を推測せず範囲外を明示し、実名�
   assert.equal(panel.querySelector('select').value, '');
   assert.equal(panel.querySelector('.anchor'), null);
 });
+
+test('Gitなし、計画なし、稼働中の案件往復・再選択による遅延応答破棄', async (t) => {
+  const { panel, get } = await fixture(t);
+  get('local').click();
+  await tick();
+  assert.match(get('message').textContent, /作業ツリー/);
+  const state = {
+    activeProjectId: 'P',
+    gitRoot: '/selected',
+    selectionRevision: 4,
+    revision: 'r',
+    titles: [],
+  };
+  const snapshot = {
+    current: null,
+    head: 'c',
+    branches: [{ ref: 'refs/remotes/test/<img>', sha: 'b' }],
+    commits: [{ sha: 'c', parents: ['a'], subject: '<img>' }],
+    links: [],
+    truncated: true,
+    limit: 1,
+  };
+  let delay;
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, '/api/tasks/branches');
+    const body = JSON.parse(options.body);
+    assert.equal(body.planId, null);
+    if (body.action === 'localTarget') return Response.json(state);
+    return Response.json(delay ? await delay.promise : snapshot);
+  });
+  const bind = () => {
+    panel.reset();
+    panel.bind({
+      projectId: 'P',
+      planId: null,
+      tasks: [],
+      active: () => true,
+      current: async () => state,
+    });
+  };
+  bind();
+  await tick();
+  assert.match(get('panel').textContent, /HEAD 分離/);
+  assert.match(get('panel').textContent, /親は表示範囲外/);
+  assert.match(get('panel').textContent, /履歴範囲外/);
+  assert.equal(get('panel').querySelector('img'), null);
+  delay = Promise.withResolvers();
+  bind();
+  await tick();
+  state.selectionRevision++;
+  delay.resolve(snapshot);
+  await tick();
+  assert.equal(get('panel').textContent, '');
+  assert.match(get('message').textContent, /変わり/);
+  delay = Promise.withResolvers();
+  bind();
+  await tick();
+  panel.reset();
+  delay.resolve(snapshot);
+  await tick();
+  assert.equal(get('message').textContent, '');
+  assert.equal(get('panel').textContent, '');
+});

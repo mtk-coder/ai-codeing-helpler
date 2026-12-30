@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { fixture } from '../../helpers/github.mjs';
 import { readProjects, updateProjects } from '../../../app/storage/projects.mjs';
 import { handle } from '../../../app/server/branches.mjs';
+import { git } from '../../helpers/review.mjs';
 
 function setup(t) {
   const c = fixture(t);
@@ -97,4 +98,49 @@ test('紐付け世代欠落、取得後の実名衝突、先端変更、案件�
     });
   await assert.rejects(call('save', { ...saved, githubLinkVersion: 'version-5' }), /変わり/);
   assert.deepEqual(readProjects(c).projects[0].branchPlans, before);
+});
+
+test('ローカルの取得と保存で対象・選択世代・タスク・枝先の変化を拒否', async (t) => {
+  const { c } = setup(t);
+  const request = (action, fields = {}) =>
+    handle(
+      {
+        c,
+        url: new URL('http://localhost/api/tasks/branches'),
+        method: 'POST',
+        body: { projectId: 'PROJECT-1', planId: 'p', gitRoot: c.root, action, ...fields },
+      },
+      () => assert.fail(),
+    );
+  const target = await request('localTarget');
+  const data = await request('localOpen', target);
+  const item = { ...target, ...data.branches[0], taskId: 'a' };
+  for (const fields of [
+    { taskId: 'other' },
+    { planId: 'q' },
+    { gitRoot: c.dir },
+    { activeProjectId: null },
+    { selectionRevision: null },
+    { sha: 'bad' },
+    { ref: 'refs/heads/no' },
+    { repositoryId: 5 },
+  ])
+    await assert.rejects(request('localLink', { ...item, ...fields }));
+  git(c.root, 'branch', 'gone');
+  const gone = (await request('localOpen', target)).branches.find((b) => b.ref.endsWith('/gone'));
+  git(c.root, 'branch', '-D', 'gone');
+  await assert.rejects(request('localLink', { ...item, ...gone }));
+  for (const id of [null, 'PROJECT-1']) {
+    updateProjects(c, (db) => {
+      db.activeProjectId = id;
+    });
+    await assert.rejects(request('localOpen', target));
+    await assert.rejects(request('localLink', item));
+  }
+  const fresh = await request('localTarget');
+  updateProjects(c, (db) => {
+    db.projects[0].tasks[0].title = '変更';
+  });
+  await assert.rejects(request('localLink', { ...item, ...fresh }));
+  assert.equal(readProjects(c).projects[0].localBranchLinks, undefined);
 });
