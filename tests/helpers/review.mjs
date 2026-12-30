@@ -45,7 +45,7 @@ export function patch(dir,repo,from,to,name='patch.diff'){
 }
 
 export async function launch(t,repo){
-  const p=spawn(process.execPath,[script,'serve',repo],{stdio:['ignore','pipe','pipe']});
+  const p=spawn(process.execPath,[fileURLToPath(new URL('./fixture-server.mjs',import.meta.url)),repo],{env:{...process.env,HOME:repo,USERPROFILE:repo},stdio:['ignore','pipe','pipe']});
   t.after(()=>{p.kill();});
   const reader=readline.createInterface({input:p.stdout});
   const line=await new Promise((resolve,reject)=>{

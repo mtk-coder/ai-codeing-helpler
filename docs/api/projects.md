@@ -14,7 +14,7 @@ POST /api/projects/pick-folder は下記の認証・Origin・本文制限を適�
 
 ## Git ルートを確認して切替
 
-引数なしの `npm start` はユーザーのホームの `.coding-change-review/projects.json` を登録簿に使う。引数ありの `npm start -- <repo>` は従来どおり指定先の Git 管理領域の登録簿を使う。登録簿は自動移行しない。CLI の summary、start、propose、archive は指定先に作用する。
+`npm start` と `npm start -- <repo>` は同じ [SQLite 登録簿](../database/README.md) を使う。旧ホームと明示した Git の旧登録簿を起動時に検証・移行する。選択中の案件と明示した Git が異なる場合は gitRoot を null とし、レビュー・適用を拒否する。CLI の summary、start、propose、archive は指定先に作用する。
 
 フォルダを選択するか絶対パスを入力し、「Git ルートを確認して切替」を押す。サブフォルダの場合も確認したルート全体が操作対象になる。新規ならフォルダ名で登録し、同じルートなら既存の設定やタスクを維持して切り替える。未保存の編集内容は切替前に保存する。未管理の場合は対象を確認して「Git を初期化して切替」を押すと `git init` を実行する。ステージもコミットもしない。計画開始には手動で初回コミットが必要。登録簿への保存に失敗しても作成済みの Git 管理領域を削除しない。
 
@@ -70,7 +70,7 @@ POST /api/projects/pick-folder は下記の認証・Origin・本文制限を適�
 
 ## 機能を追加するとき
 
-`app/storage/projects.mjs` の readProjects(c) で参照し、更新は updateProjects(c, db => result) の同期処理内で行う。Git 管理領域の coding-change-review/projects.json に版番号1、起動先 root、activeProjectId、projects を保存する。既存ロックを共有し、一時ファイルから置換する。機能別の追加フィールドは該当プロジェクト内で管理する。
+`app/storage/projects.mjs` の readProjects(c) で参照し、更新は updateProjects(c, db => result) の同期処理内で行う。SQLite の registry に版番号1、root は null、activeProjectId、selectionRevision、projects を保存する。ホーム共通のロックとトランザクションを使う。機能別の追加フィールドは該当プロジェクト内で管理する。
 
 `app/core/trace.mjs` の createId('TASK') 等で種別と UUID から ID を発行する。upsertRecord(project, {id,title,specIds}) で登録・更新し、改名や移動でも ID を維持する。linkRecords(project, {fromId,toId,relation}) は登録済みの両端を結ぶ。removeRecord(project,id) は関連も外して ID を廃止する。関連は同一プロジェクト内に保存し、検索時はプロジェクト ID と対象 ID の組で指定する。
 
@@ -89,7 +89,13 @@ POST /api/security は JSON 本文全体の UTF-8 受信バイト数が5 MiB（5
 POST /api/design は作成時 16 MiB までとし、更新時は発行済み ID などの増分を加算する。[用途別の受信上限](design.md)を参照。
 
 共通索引の specIds は保存する直前に同じプロジェクトの records にある SPEC の ID と照合する。仕様の自己参照と同一更新で追加した仕様の参照を許可する。存在しない仕様や他プロジェクトだけにある仕様の参照は登録簿を更新せずに拒否する。
+### データ保存先
+
+認証済みの GET /api/projects/storage で現在の path を取得する。同一 Origin の POST で action に preview と folder に空の専用フォルダの絶対パスを指定する。空欄なら選択ダイアログを使う。取消は cancel。変更は move とプレビューで受け取った path、confirmation、現在の current を同時に送り、成功時は全起動を再起動する。変更済みの旧プロセスからの書込は 409。
+
 ### 旧登録簿で見つかった仕様参照の診断と復旧
+
+以下は移行前の Git 別 JSON 用。SQLite の復旧は [保存と復旧](../database/README.md) を参照。
 
 旧版で保存した不整合は自動で削除・変更しない。ロック内で更新前後のプロジェクト、保存箇所、参照元 ID、仕様 ID の組ごとに不正参照を数える。同じ不整合を残したまま別のプロジェクトを改名できる。新規の不整合、別の参照元・対象への付け替え、重複の増加は拒否する。
 

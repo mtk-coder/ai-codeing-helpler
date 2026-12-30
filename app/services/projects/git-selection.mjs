@@ -6,7 +6,9 @@ import { change, projectById, projectDirectory } from './registry.mjs';
 const stale = '作業対象が変わりました。再読み込みしてください。';
 
 function activeDirectory(c, db) {
-  return db.activeProjectId === null ? c.root : projectById(db, db.activeProjectId).directory;
+  if (db.activeProjectId === null) return c?.root ?? null;
+  const directory = projectById(db, db.activeProjectId).directory;
+  return c?.sqlite && c.root && directory !== c.root ? null : directory;
 }
 
 // 通常登録したサブフォルダから暗黙に操作範囲を親へ広げない。
