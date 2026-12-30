@@ -403,6 +403,7 @@ function approve(c, project, task, body, tools) {
       record.expectedTargets,
       candidate,
       record.chatCandidate ? selected : undefined,
+      tests,
     );
     if (candidate) {
       requireTool(project, 'run_tests');

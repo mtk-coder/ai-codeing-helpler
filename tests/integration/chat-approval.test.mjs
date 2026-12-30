@@ -22,7 +22,14 @@ async function fixture(t, chat, sample) {
     project.toolSettings = {
       revision: 1,
       disabled: [],
-      tests: [{ taskId, path: 'note.txt', exportName: 'double', input: 3, expected: 6 }],
+      tests: [
+        {
+          taskId,
+          path: 'note.txt',
+          exportName: 'double',
+          ...(sample.test ?? { input: 3, expected: 6 }),
+        },
+      ],
     };
   project.records.push({ id: 'SPEC-1', title: '仕様' });
   project.aiRules.templates = [{ id: 'TEMPLATE-1', text: '雛形' }];
@@ -67,6 +74,8 @@ async function fixture(t, chat, sample) {
       const binding = 'test',
         candidateId = 'C1',
         comparisonId = 'COMPARISON-1';
+      const comparison = structuredClone(clear);
+      if (sample?.test) comparison.candidates[0].targets[0].functionName = 'double';
       const review = {
         ...row,
         chatStage: 'compare',
@@ -74,23 +83,23 @@ async function fixture(t, chat, sample) {
         resultId: comparisonId,
         snapshot,
         binding,
-        comparison: clear,
+        comparison,
         candidateId,
         selectedResultId: row.resultId,
-        comparisonHash: fingerprint([binding, snapshot, clear]),
+        comparisonHash: fingerprint([binding, snapshot, comparison]),
       };
       delete review.text;
       delete review.evidenceRequired;
       delete review.comparisonId;
+      const response = answer(
+        patch,
+        blocks.map((b) => b.reason),
+      );
+      if (sample?.test) for (const block of response.blocks) block.functionName = 'double';
       const checked = generated(
-        JSON.stringify(
-          answer(
-            patch,
-            blocks.map((b) => b.reason),
-          ),
-        ),
+        JSON.stringify(response),
         snapshot,
-        clear.candidates[0],
+        comparison.candidates[0],
         candidateId,
       );
       Object.assign(row, {
@@ -372,3 +381,29 @@ test('候補全体の動作試験が合格でも、選択したブロックだ�
     applied.approvals[1].testReceipt.targets,
   );
 });
+
+for (const [language, header, footer] of [
+  ['javascript', 'export function double(x, y) {\n  return (', ');\n}\n'],
+  ['typescript', 'export function double(x: number, y: number): number {\n  return (', ');\n}\n'],
+  ['python', 'def double(x, y):\n    return (', ')\n'],
+])
+  test(language + ' の複数引数関数で承認済みの版と選択したブロックだけを再試験する', async (t) => {
+    const from = header + 'x +' + '\n'.repeat(15) + '      y' + footer;
+    const to = from.replace('x +', 'x *').replace('      y', '      2');
+    const { apply, propose, snapshot, initialView } = await fixture(t, true, {
+      from,
+      to,
+      test: { language, args: [2, 3], expected: 4 },
+    });
+    const change = await propose();
+    const before = snapshot();
+    const refused = await apply(change, 409);
+    assert.match(refused.error, /選択範囲の動作試験/);
+    assert.deepEqual(snapshot(), before);
+    const partial = await apply(change, 200, initialView, [1]);
+    assert.equal(partial.approvals[0].testReceipt.status, 'passed');
+    assert.equal(snapshot()[2], from.replace('      y', '      2'));
+    const complete = await apply(partial);
+    assert.equal(complete.approvals[1].testReceipt.status, 'passed');
+    assert.equal(snapshot()[2], to);
+  });

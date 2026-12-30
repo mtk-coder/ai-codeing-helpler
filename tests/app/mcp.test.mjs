@@ -11,7 +11,11 @@ import { openRegistry, readProjects, updateProjects } from '../../app/storage/pr
 import { server } from '../../app/server/web.mjs';
 import { git, setup } from '../helpers/review.mjs';
 
-test('SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限分離まで確認する', async (t) => {
+for (const [language, replacement] of [
+  ['javascript', '+export function updated(x) { return x * 2; }'],
+  ['typescript', '+export function updated(x: number, y: number): number { return x - y; }'],
+  ['python', '+def updated(x, y):\n+    return x - y'],
+]) test(language + ' SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限分離まで確認する', async (t) => {
   const { aux: home } = setup(t);
   const { project, input, file } = fixture(t);
   const c = openRegistry(null, home);
@@ -53,7 +57,7 @@ test('SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限�
   const compare = structuredClone(clear);
   for (const candidate of compare.candidates) candidate.evidenceIds = ['E1', 'E2', 'E3', 'E4'];
   const generation = answer(
-    patch.patch.replace('+updated', '+export function updated(x) { return x * 2; }'),
+    patch.patch.replace('+updated',replacement).replace('@@ -1 +1 @@',language==='python'?'@@ -1 +1,2 @@':'@@ -1 +1 @@'),
     ['変更'],
   );
   generation.blocks[0].evidenceIds = [...compare.candidates[0].evidenceIds];
@@ -88,7 +92,9 @@ test('SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限�
   const config = await api(settings);
   delete config.tools;
   delete config.sourceSwitches;
-  const tests = [{ taskId, path: 'note.txt', exportName: 'updated', input: 3, expected: 6 }];
+  const parameters = language==='javascript'?{input:3}:{language,args:[9,3]};
+  const tests = [{ taskId, path: 'note.txt', exportName: 'updated', ...parameters, expected: 6 }];
+  await api(settings,{...config,tests:[{...tests[0],input:3,args:[3]}]},409);
   const ready = await api(settings, { ...config, tests });
   delete ready.tools;
   delete ready.sourceSwitches;

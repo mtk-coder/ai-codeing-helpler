@@ -1,6 +1,6 @@
 import { fingerprint, ensure } from '../../core/chat-plan.mjs';
 import { checkChanges } from '../../core/ai-rules.mjs';
-import { runCandidateTests, validateTest } from '../testing/candidate.mjs';
+import { languageFor, runCandidateTests, validateTest } from '../testing/candidate.mjs';
 import { checkFunction, edited } from './ai-result.mjs';
 
 const definitions = [
@@ -60,7 +60,7 @@ const definitions = [
   [
     'check_scope',
     '許可外の変更を検出',
-    'Gitのステージ・作業ファイルと元の行を照合。対象外・禁止・重複を拒否。関数指定時は最上位のJavaScript関数1個の本文外を固定し、入れ子や解析不能は停止',
+    'Gitのステージ・作業ファイルと元の行を照合。対象外・禁止・重複を拒否。関数指定時は最上位のJavaScript・TypeScript・Python関数1個の本文外を固定し、入れ子や解析不能は停止',
     '未許可パスで停止',
   ],
   [
@@ -83,7 +83,7 @@ const definitions = [
     'run_tests',
     '許可済みのテストを実施',
     '生成後と承認直前に、明示許可したタスクの変更後の関数をメモリー内で構文解析し、入力に対する戻り値を期待値と比較。未対応・環境不足は未実施、失敗とともに反映を停止',
-    'price.js の double に 3 を渡し 6 を期待',
+    'JavaScript は double に input 3 で 6、TypeScript の number と Python の整数は diff に args [7,3] で 4 を期待。args は0〜16個、input の配列は1引数。後者2言語は加減乗算のみ',
     '許可定義あり',
   ],
 ];
@@ -203,7 +203,6 @@ export function settings(db, body) {
       tests.some(
         (t) =>
           !t ||
-          Object.keys(t).length !== 5 ||
           !project.tasks?.some((task) => task.id === t.taskId) ||
           typeof t.path !== 'string' ||
           t.path.length > 256,
@@ -212,6 +211,15 @@ export function settings(db, body) {
       throw new Error('Tool とテスト定義を確認してください。');
     for (const t of tests) {
       validateTest(t);
+      if (
+        tests.some(
+          (other) =>
+            other.taskId === t.taskId &&
+            other.path === t.path &&
+            languageFor(other) !== languageFor(t),
+        )
+      )
+        throw new Error('同じタスク・ファイルの言語を統一してください。');
       checkChanges({ allowedPaths: [t.path], deniedPaths: [], maxFiles: 1, maxLines: 1 }, [
         { path: t.path, added: 0, removed: 0 },
       ]);
@@ -230,7 +238,7 @@ export function settings(db, body) {
 }
 
 // 候補を実ディスクに展開しない。厳密に一致した既存ファイルの編集だけを再生する。
-function isolate(row, files, policy) {
+function isolate(row, files, policy, tests) {
   const sections = JSON.parse(row.text).patch.split(/(?=^diff --git )/m);
   const after = new Map(),
     changes = [];
@@ -245,6 +253,8 @@ function isolate(row, files, policy) {
       file.text,
       text,
       row.chatBlocks.filter((b) => b.path === file.path).map((b) => b.functionName),
+      file.path,
+      tests,
     );
     after.set(file.path, text);
     const lines = section.slice(section.indexOf('\n@@ ')).split('\n');
@@ -321,7 +331,7 @@ export function report(project, review, row, files, requested) {
   ) {
     let isolated;
     try {
-      isolated = isolate(row, files, policy);
+      isolated = isolate(row, files, policy, testsFor(project, task.id));
       add(
         'check_scope',
         isolated.changes.map((c) => c.path + ' +' + c.added + ' -' + c.removed),
@@ -386,7 +396,7 @@ export function report(project, review, row, files, requested) {
 }
 function reportVersion(project, review, row, results) {
   return fingerprint([
-    3,
+    4,
     review.snapshot.version,
     review.comparisonHash,
     row.projectId,

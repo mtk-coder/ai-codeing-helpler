@@ -62,3 +62,67 @@ test('構文解析環境のない構成は実行済みとしない', async (t) =
   assert.equal(result.status, 'skipped');
   assert.match(result.details[0], /構文解析環境/);
 });
+
+test('input の配列は1引数として保持し、args との併記・秘密・過剰な引数を拒否', () => {
+  const source = 'export function double(a){return a[0]*a[1];}';
+  assert.equal(run(source, [{ ...allowed, input: [2, 3] }]).status, 'passed');
+  assert.equal(
+    run('export function double(a){return a;}', [{ ...allowed, input: [2, 3], expected: [2, 3] }])
+      .status,
+    'passed',
+  );
+  for (const item of [
+    { ...allowed, args: [2, 3] },
+    { ...allowed, input: ['secret=x'] },
+    { ...allowed, input: [[1]] },
+    { ...allowed, language: 'shell' },
+  ])
+    assert.equal(run(source, [item]).status, 'skipped');
+});
+
+for (const [language, path, signature, zero] of [
+  [
+    'javascript',
+    'a.js',
+    'export function f(x,y) { return x-y; }',
+    'export function f(){return 8;}',
+  ],
+  [
+    'typescript',
+    'a.ts',
+    'export function f(x: number,y: number): number { return x-y; }',
+    'export function f(): number {return 8;}',
+  ],
+  ['python', 'a.py', 'def f(x,y):\n    return x-y', 'def f():\n    return 8'],
+])
+  test(language + ' の引数なし・複数引数・順序・不一致と未対応を区別', () => {
+    const check = (args, source = signature, overrides = {}) =>
+      runCandidateTests(
+        [
+          {
+            taskId: allowed.taskId,
+            path,
+            language,
+            exportName: 'f',
+            args,
+            expected: 8,
+            ...overrides,
+          },
+        ],
+        new Map([[path, source]]),
+      );
+    assert.equal(check([], zero).status, 'passed');
+    assert.equal(check([10, 2]).status, 'passed');
+    assert.equal(check([2, 10]).status, 'failed');
+    assert.equal(check([10, 2], signature.replace('x-y', 'x+y')).status, 'failed');
+    for (const args of [[], [10], [10, 2, 0]]) assert.match(check(args).details[0], /未実施.*個数/);
+    for (const args of [null, 'x', Array(17).fill(2), [{}], [['secret=x']]])
+      assert.equal(check(args).status, 'skipped');
+    assert.equal(check([10, 2], signature.replace('x-y', 'run(x)')).status, 'skipped');
+    assert.equal(check([10, 2], signature, { language: 'unknown' }).status, 'skipped');
+    assert.equal(check(['10', 2]).status, 'skipped');
+    assert.equal(check([10, 2], signature, { path: 'code.rb' }).status, 'skipped');
+    if (language !== 'javascript') {
+      assert.equal(check([10, 2], signature, { language: 'javascript' }).status, 'skipped');
+    }
+  });

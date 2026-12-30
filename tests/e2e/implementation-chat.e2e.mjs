@@ -12,7 +12,7 @@ import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { server } from '../../app/server/web.mjs';
 
 test('実装チャットは確認した範囲だけ送信し、同じ結果の部分承認・追加指示と案件切替を分離する', async (t) => {
-  const original = 'one\n2\n3\n4\n5\n6\n7\n8\n9\nten\n';
+  const original = 'def price(x, y):\n    return (x +' + '\n'.repeat(12) + '        y)\n';
   const { repo, file } = setup(t, 'note.txt', original);
   const second = setup(t);
   const c = context(repo);
@@ -22,7 +22,7 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
     readFileSync(file, 'utf8'),
   ];
   const before = state();
-  writeFileSync(file, original.replace('one', 'first').replace('ten', 'last'));
+  writeFileSync(file, original.replace('x +', 'x *').replace('        y)', '        2)'));
   const patch = git(repo, 'diff', '--', 'note.txt');
   writeFileSync(file, original);
   const calls = [];
@@ -135,6 +135,14 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   const controls=await browserContext.newPage();
   await controls.goto(url.origin+'/settings'+url.hash);
   const toggle=controls.locator('#tool-list input[value="check_consistency"]');
+  const definitions = [
+    {taskId:'TASK-a',path:'note.txt',language:'python',exportName:'price',args:[3,2],expected:6},
+    {taskId:'TASK-b',path:'math.ts',language:'typescript',exportName:'diff',args:[7,3],expected:4},
+    {taskId:'TASK-b',path:'math.js',language:'javascript',exportName:'size',input:[7,3],expected:2},
+  ];
+  await toggle.waitFor();
+  await controls.getByText('候補のテスト実行許可').click();
+  await controls.locator('#tool-tests').fill(JSON.stringify(definitions));
   for(const enabled of [false,true]){
     await toggle.setChecked(enabled);
     const saved=controls.waitForResponse(r=>r.url().endsWith('/api/implementation/tools')&&r.request().method()==='POST');
@@ -147,6 +155,9 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
       assert.equal(calls.length,0);
     }
   }
+  await controls.reload();
+  await toggle.waitFor();
+  assert.deepEqual(JSON.parse(await controls.locator('#tool-tests').inputValue()),definitions);
   await controls.close();
   // 履歴のある検証環境では旧画面の2ファイルだけを差し替える。共通JSは現行版。
   const previousCommit = 'f7a23ffa0eeb9b7a43e71c083c54227fefacc7d6';
@@ -286,6 +297,8 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[1], selected);
   assert.equal(result.evidenceRequired, true);
+  assert.equal(result.toolReport.results.find((r)=>r.name==='run_tests').status,'passed');
+  assert.doesNotMatch(JSON.stringify(calls),/math\.ts|math\.js|exportName/);
   assert.notDeepEqual(calls[0], expected);
   assert.deepEqual(calls[0], confirmed);
   assert.ok(calls[0].messages[0].content.includes(initial));
@@ -330,11 +343,12 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   await approval.getByRole('button', { name: /選択分を承認/ }).click();
   const displayed = (await accepted).postDataJSON();
   await approval.getByText(/保留 1 ブロック/).waitFor();
-  const partial = original.replace('one', 'first');
+  const partial = original.replace('x +', 'x *');
   assert.deepEqual(state(), [before[0], partial, partial]);
   assert.equal(change().blocks.length, 1);
   assert.equal(change().approvals.length, 1);
   const saved = change();
+  assert.equal(saved.approvals[0].testReceipt.status,'passed');
   const applyRemaining = () =>
     page.request.post(url.origin + '/api/implementation/apply', {
       headers: { Authorization: 'Bearer ' + url.hash.slice(1), Origin: url.origin },

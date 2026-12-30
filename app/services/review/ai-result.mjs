@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { languageFor } from '../testing/candidate.mjs';
 import { join } from 'node:path';
 import { digest, normalizePatch } from '../../core/patch.mjs';
 
@@ -78,30 +78,13 @@ export function edited(source, section, path) {
   return crlf ? result.replace(/\n/g, '\r\n') : result;
 }
 
-// 関数の自己申告だけでは許可しない。宣言・波括弧・本文外の全文を前後で固定する。
-function outsideBody(source, name) {
-  const { Parser } = createRequire(import.meta.url)('../../../node_modules/acorn');
-  const { body } = Parser.parse(source, { ecmaVersion: 2024, sourceType: 'module' });
-  const matches = body
-    .map((node) => node.declaration ?? node)
-    .filter((node) => node.type === 'FunctionDeclaration' && node.id?.name === name);
-  requireValid(matches.length === 1);
-  const block = matches[0].body;
-  const stack = [block];
-  while (stack.length) {
-    const node = stack.pop();
-    requireValid(!/Function|Class/.test(node.type));
-    for (const value of Object.values(node)) {
-      if (value && typeof value === 'object') stack.push(value);
-    }
-  }
-  return [source.slice(0, block.start + 1), source.slice(block.end - 1)];
-}
-
-export function checkFunction(before, after, names) {
+export function checkFunction(before, after, names, path = '', tests = []) {
   requireValid(names.length && names.every((name) => name === names[0]));
   if (names[0] === 'ファイル全体') return;
   try {
+    const relevant = tests.filter((test) => test.path === path);
+    requireValid(relevant.every((test) => test.exportName === names[0]));
+    const { outside: outsideBody } = languageFor({ path, language: relevant[0]?.language });
     const original = outsideBody(before, names[0]);
     requireValid(outsideBody(after, names[0]).every((s, i) => s === original[i]));
   } catch {
@@ -109,7 +92,7 @@ export function checkFunction(before, after, names) {
   }
 }
 
-export function expectedTargets(root, paths, patch, files, expected, candidate, selected) {
+export function expectedTargets(root, paths, patch, files, expected, candidate, selected, tests) {
   const sections = patch.split(/(?=^diff --git )/m);
   requireValid(sections.length === files.length && files.every((f) => paths.includes(f.path)));
   return paths.map((path, i) => {
@@ -135,6 +118,8 @@ export function expectedTargets(root, paths, patch, files, expected, candidate, 
         selected
           .filter((b) => b.file === 'diff --git a/' + path + ' b/' + path)
           .map((b) => b.chat.functionName),
+        path,
+        tests,
       );
     candidate?.set(path, next);
     return digest(next);
