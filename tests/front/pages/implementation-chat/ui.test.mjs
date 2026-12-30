@@ -40,6 +40,7 @@ function setup(t, override = () => {}, mount = () => () => {}) {
   Object.assign($('app-nav').dataset, { projectState: 'ready', activeProjectId: 'p' });
   const tasks = ['a', 'b'].map((id) => ({ id, title: id, ruleIds: ['r'], ruleSource: 'task' }));
   const handlers = {
+    '/api/ai-rules/instructions?tracked': { projectId: 'p', paths: ['a', 'b'] },
     '/api/projects': { activeProjectId: 'p' },
     '/api/ai-settings': { state: 'ready', claudeConfigured: true },
     '/api/ai-rules': {
@@ -74,6 +75,8 @@ test('タスク変更で遅延した履歴と承認部品を破棄し結果の�
       return () => mounted.push('破棄');
     },
   );
+  await flush();
+  $('implement').click();
   await flush();
   assert.deepEqual(mounted, ['previous']);
   assert.equal($('history').querySelector('img'), null);
@@ -115,6 +118,7 @@ test('設定の再取得で入力を保持し、IME・送信中の連打と送�
   });
   handlers['/api/ai-settings'].state = 'missing';
   await flush();
+  $('implement').click();
   $('request').value = '依頼';
   $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
   assert.ok($('preview').disabled);
@@ -142,4 +146,63 @@ test('設定の再取得で入力を保持し、IME・送信中の連打と送�
   assert.equal($('request').value, '依頼');
   assert.match($('status').textContent, /再送せず/);
   assert.doesNotMatch($('status').textContent, /hidden/);
+});
+
+test('相談は未分析で確認でき、切替前の確認と回答を再利用しない', async (t) => {
+  const late = Promise.withResolvers();
+  const { $, w, handlers, calls } = setup(t, (path, body) => {
+    if (path.endsWith('?consult'))
+      return body.action === 'preview'
+        ? { references: ['対象', '仕様'], confirmation: 'single', payload: { model: 'mock' } }
+        : late.promise;
+  });
+  handlers['/api/ai-rules'].targets.a = [];
+  handlers['/api/ai-rules'].templates = [];
+  handlers['/api/ai-rules'].rules = [];
+  handlers['/api/implementation'].impacts = {};
+  await flush();
+  $('request').value = 'いま設定されているタスク読めている？';
+  $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
+  $('preview').click();
+  await flush();
+  assert.equal($('confirmation').hidden, false);
+  assert.equal(calls[0].targetPaths.length, 0);
+  $('implement').click();
+  $('send').click();
+  assert.equal(calls.length, 1);
+  assert.ok($('preview').disabled);
+  $('consult').click();
+  $('preview').click();
+  await flush();
+  $('send').click();
+  await flush();
+  $('implement').click();
+  $('consult').click();
+  assert.ok($('preview').disabled);
+  late.resolve({ status: 'answered', answer: '以前の回答' });
+  await flush();
+  assert.doesNotMatch($('history').textContent, /以前の回答/);
+  assert.equal($('preview').disabled, false);
+});
+test('タスク変更後の一覧に旧応答・添付選択を混ぜない', async (t) => {
+  const late = Promise.withResolvers();
+  let delay = false;
+  const { $, w } = setup(t, (path) =>
+    delay && path.endsWith('?tracked') ? late.promise : undefined,
+  );
+  await flush();
+  $('tracked').querySelector('input').click();
+  delay = true;
+  $('reload').click();
+  await flush();
+  delay = false;
+  w.confirm = () => true;
+  $('task').value = 'b';
+  $('task').onchange();
+  await flush();
+  late.resolve({ projectId: 'p', paths: ['stale.txt'] });
+  await flush();
+  assert.equal($('task').value, 'b');
+  assert.doesNotMatch($('tracked').textContent, /stale/);
+  assert.equal($('tracked').querySelectorAll('input:checked').length, 0);
 });

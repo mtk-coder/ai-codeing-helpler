@@ -116,6 +116,13 @@ test(
       return clear;
     });
     assert.equal(delayed.status, 'invalid');
+    assert.equal(delayed.failure, 'stale');
+    assert.equal(Object.hasOwn(delayed, 'unverified'), false);
+    const rejected = readProjects(c).projects[0];
+    assert.equal(getAiResult(rejected, delayed.resultId), undefined);
+    const stored = rejected.aiResults.find((row) => row.resultId === delayed.resultId);
+    assert.equal(stored.failure, 'stale');
+    assert.equal(Object.hasOwn(stored, 'text') || Object.hasOwn(stored, 'unverified'), false);
     const request = '表示を変更';
     const first = await post(preview(request), () => clear);
     const choice = { comparisonId: first.comparisonId, candidateId: 'C1' };

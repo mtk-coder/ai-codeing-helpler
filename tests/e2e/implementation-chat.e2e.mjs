@@ -120,9 +120,11 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   const initial = long;
   const extra = '再検討します'.repeat(300);
   await input.fill(initial);
+  await $('implement').click();
   assert.ok(await $('preview').isDisabled());
   await $('ai').selectOption('Claude');
   await $('files').fill('note.txt');
+  await $('tracked').locator('input').check();
   await $('analyze').click();
   await $('targets').locator('input').check();
   await $('rules').locator('input').check();
@@ -364,6 +366,7 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
     await $('project').getByText(name).waitFor();
   }
   await other.close();
+  await $('implement').click();
   await approval.getByText(/承認保留中/).waitFor();
   assert.ok(await boxes.first().isDisabled());
   const denied = await applyRemaining();

@@ -1,3 +1,4 @@
+import { inspectReply } from '../../core/chat-response.mjs';
 import {
   collect,
   sources,
@@ -200,6 +201,8 @@ export function finishChat(db, project, row, result) {
   row.finishedAt = new Date().toISOString();
   row.status = ['unknown', 'failed'].includes(result.status) ? result.status : 'invalid';
   const compare = row.chatStage === 'compare';
+  if (row.status === 'invalid' && result.failure === 'empty') row.failure = 'empty';
+  let verifiedScope = false;
   if (result.status === 'success') {
     try {
       const review = compare ? row : chosen(project, row.comparisonId, row.candidateId).row;
@@ -209,6 +212,9 @@ export function finishChat(db, project, row, result) {
       ensure(instructionVersion(project, record) === row.instructionVersion);
       const current = snapshotTargets(project, row.taskId, record.policy, row.targetPaths);
       ensure(current.targetVersion === row.targetVersion);
+      if (!compare)
+        ensure(review.selectedResultId === row.resultId && review.candidateId === row.candidateId);
+      verifiedScope = true;
       if (compare) {
         row.comparison = comparison(result.text, row.snapshot, row.targetPaths);
         row.comparisonHash = fingerprint([row.binding, row.snapshot, row.comparison]);
@@ -220,7 +226,6 @@ export function finishChat(db, project, row, result) {
           references: sourceIndex(row.snapshot),
         };
       }
-      ensure(review.selectedResultId === row.resultId && review.candidateId === row.candidateId);
       const { candidate } = chosen(project, row.comparisonId, row.candidateId);
       const answer = generated(result.text, review.snapshot, candidate, row.candidateId);
       row.chatBlocks = answer.blocks;
@@ -229,7 +234,16 @@ export function finishChat(db, project, row, result) {
       row.status = 'success';
     } catch {
       row.status = 'invalid';
+      const detail = verifiedScope
+        ? inspectReply(result.text, row.chatStage)
+        : { failure: 'stale' };
+      row.failure = detail.failure;
+      return { status: row.status, resultId: row.resultId, ...detail };
     }
   }
-  return { status: row.status, resultId: row.resultId };
+  return {
+    status: row.status,
+    resultId: row.resultId,
+    ...(row.failure ? { failure: row.failure } : {}),
+  };
 }

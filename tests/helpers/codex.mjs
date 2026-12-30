@@ -113,7 +113,10 @@ export function mockCodex(options = {}) {
             emit('item/completed', {
               threadId: 'thread',
               turnId: 'turn',
-              item: { type: 'agentMessage', text: JSON.stringify(options.answer ?? answer) },
+              item: {
+                type: 'agentMessage',
+                text: options.raw ?? JSON.stringify(options.answer ?? answer),
+              },
             });
             emit('turn/completed', {
               threadId: 'thread',

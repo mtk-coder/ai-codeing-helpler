@@ -59,7 +59,10 @@ function stale() {
 }
 
 // 作業ツリー側は照合だけに使用し、送信内容は分析時の Git オブジェクトから読む。
-function source(root, tree, path) {
+function safeFile(root, path) {
+  checkChanges({ allowedPaths: [path], deniedPaths: [], maxFiles: 1, maxLines: 1 }, [
+    { path, added: 0, removed: 0 },
+  ]);
   if (
     /(^|\/)(?:\.|id_(?:rsa|ed25519|ecdsa|dsa)|.*(?:vault|keyring|keystore))|\.(?:pem|key|crt|p12|pfx|jks|env|kdbx|der|p8|db|sqlite)$/i.test(
       path,
@@ -67,9 +70,6 @@ function source(root, tree, path) {
   )
     stale();
   checkPublic(path);
-  const row = git(root, ['--literal-pathspecs', 'ls-tree', '-z', tree, '--', path]);
-  const match = /^100(?:644|755) blob ([a-f0-9]+)\t(.+)\0$/u.exec(row);
-  if (!match || match[2] !== path) stale();
   let full = root;
   for (const name of path.split('/')) {
     full = join(full, name);
@@ -78,7 +78,44 @@ function source(root, tree, path) {
   const stat = lstatSync(full);
   if (!stat.isFile() || stat.size > 128 * 1024 || stat.nlink !== 1 || realpathSync(full) !== full)
     stale();
-  const { text, truncated } = gitHead(root, ['cat-file', 'blob', match[1]], 128 * 1024);
+  return full;
+}
+
+// 一覧はインデックスの通常ファイルに限定。本文は確認時にのみ照合する。
+export function trackedFiles(project, paths) {
+  try {
+    const root = realpathSync(project.directory);
+    if (lstatSync(project.directory).isSymbolicLink() || context(root).root !== root) stale();
+    const entries = new Map();
+    for (const row of git(root, ['ls-files', '--stage', '-z']).split('\0')) {
+      const match = /^100(?:644|755) ([a-f0-9]+) 0\t(.+)$/u.exec(row);
+      if (!match) continue;
+      const [, blob, path] = match;
+      if (paths && !paths.includes(path)) continue;
+      try {
+        safeFile(root, path);
+        entries.set(path, blob);
+      } catch {
+        // 除外対象、リンク、削除済みのファイル名も返さない。
+      }
+    }
+    if (!paths) return [...entries.keys()];
+    if (entries.size !== paths.length) stale();
+    return paths.map((path) => readSource(root, safeFile(root, path), path, entries.get(path)));
+  } catch {
+    stale();
+  }
+}
+
+function source(root, tree, path) {
+  const full = safeFile(root, path);
+  const row = git(root, ['--literal-pathspecs', 'ls-tree', '-z', tree, '--', path]);
+  const match = /^100(?:644|755) blob ([a-f0-9]+)\t(.+)\0$/u.exec(row);
+  if (!match || match[2] !== path) stale();
+  return readSource(root, full, path, match[1]);
+}
+function readSource(root, full, path, blob) {
+  const { text, truncated } = gitHead(root, ['cat-file', 'blob', blob], 128 * 1024);
   const disk = new TextDecoder('utf8', { fatal: true }).decode(readFileSync(full));
   if (truncated || (disk !== text && disk.replaceAll('\r\n', '\n') !== text)) stale();
   checkPublic(text);
