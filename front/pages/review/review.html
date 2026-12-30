@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/shared/nav.css">
   <link rel="stylesheet" href="/ui.css">
   <script type="module" src="/shared/nav.js"></script>
+  <!-- dashboard -->
   <script type="module" src="/ui.js"></script>
 </head>
 <body>
@@ -82,8 +83,8 @@
 </section>
 </div>
 <div class="review-row">
-<section aria-labelledby="flow-label"><h2 id="flow-label">工程フロー</h2><h3 id="title"></h3><ol id="flow"></ol>
-<section id="review" aria-labelledby="review-label" hidden><h2 id="review-label">次の工程の差分</h2><div id="proposal"></div>
+<section aria-labelledby="flow-label"><h2 id="flow-label" tabindex="-1">工程フロー</h2><h3 id="title"></h3><ol id="flow"></ol>
+<section id="review" aria-labelledby="review-label" hidden><h2 id="review-label" tabindex="-1">次の工程の差分</h2><div id="proposal"></div>
 <label class="gate"><input id="confirmed" type="checkbox"> この差分を作業ツリーと Git インデックスに適用してよい</label>
 <button id="apply" class="primary" disabled>承認してこの工程を適用</button></section>
 </section>
@@ -91,7 +92,7 @@
 <p id="git-summary"></p>
 <button id="refresh-git">Git 状態と工程を更新</button>
 <h3>変更ファイル</h3><pre id="status"></pre><h3>ステージ済み</h3><pre id="staged"></pre><h3>未ステージ</h3><pre id="unstaged"></pre>
-<div class="actions"><button id="show-staged">ステージ済み差分を見る</button><button id="show-unstaged">未ステージ差分を見る</button></div><p id="current-diff-label"></p><pre id="current-diff" class="diff" hidden></pre></section>
+<div class="actions"><button id="show-staged">ステージ済み差分を見る</button><button id="show-unstaged">未ステージ差分を見る</button></div><p id="current-diff-label"></p><pre id="current-diff" tabindex="0" class="diff" hidden></pre></section>
 </div>
 <footer>公開しないローカルツールです。適用後も自動コミットは行いません。</footer>
 </main></body></html>
