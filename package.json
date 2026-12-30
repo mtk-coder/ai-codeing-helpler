@@ -7,6 +7,10 @@
     "node": "^22.13.0 || >=24"
   },
   "scripts": {
+    "build": "esbuild front/pages/review/dashboard.jsx --bundle --minify --format=esm --outfile=front/assets/dashboard.js && tailwindcss -i front/pages/review/dashboard.css -o front/assets/dashboard.css --minify",
+    "prestart": "node scripts/prepare-dashboard.mjs",
+    "predemo": "node scripts/prepare-dashboard.mjs",
+    "pretest:e2e": "npm run build",
     "lint": "eslint app front tests scripts example/demo.mjs eslint.config.mjs",
     "format:check": "prettier --check scripts .github/workflows package.json eslint.config.mjs",
     "check:structure": "node scripts/ci/check-test-files.mjs && node scripts/ci/check-directory.mjs && node scripts/ci/check-imports.mjs && node scripts/ci/check-example.mjs",
@@ -23,14 +27,21 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@tailwindcss/cli": "^4.3.5",
     "acorn": "^8.19.2",
     "acorn-walk": "^8.3.5",
+    "axe-core": "^4.14.1",
+    "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "globals": "^17.15.1",
     "jsdom": "^31.3.0",
+    "lucide-react": "^1.97.0",
     "markdown-it": "^15.2.2",
     "playwright": "^1.66.1",
     "prettier": "^3.10.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
     "yaml": "^2.9.1",
     "yazl": "^3.3.1"
   },

@@ -6,6 +6,12 @@
 
 通常起動の `npm start` と `npm start -- <repo>` は同じ `~/.coding-change-review/projects.sqlite` を使います。歯車の「データ保存先」で確認・変更できます。旧版を停止して [初回移行と復旧の手順](docs/database/README.md) を確認してください。
 
+## ダッシュボードの準備
+
+React と Tailwind CSS を使うダッシュボードは、ツールのルートで初回と依存関係の更新時に `npm ci` を実行してください。`npm start` と `npm run demo` が起動前にローカルでビルドします。ネットワークからスクリプトや CSS を読み込むことはありません。起動時の概要と差分確認画面で専用のスタイルを使用します。承認待ちのボタンから個別の差分画面を開けます。
+
+`node app/review.mjs serve` で直接起動する場合は、初回と画面のソースを変更した後に `npm run build` を実行します。開発依存を入れない場合は、ビルド済みの `front/assets/dashboard.js` と `front/assets/dashboard.css` が揃えばそれらを使い、なければ従来の画面でレビューできます。ビルド済みのファイルは Git 管理外です。
+
 ## デモで試す
 
 PowerShellで次のコマンドを実行します。

@@ -38,6 +38,8 @@ const pages = new Map([
   ['/static/layouts/routes.js', ['layouts/routes.js', 'text/javascript']],
   ['/', ['pages/review/dashboard.html', 'text/html']],
   ['/review', ['pages/review/review.html', 'text/html']],
+  ['/dashboard.js', ['assets/dashboard.js', 'text/javascript']],
+  ['/dashboard.css', ['assets/dashboard.css', 'text/css']],
   ['/ui.js', ['pages/review/ui.js', 'text/javascript']],
   ['/ui.css', ['pages/review/ui.css', 'text/css']],
   ['/shared/base.css', ['styles/base.css', 'text/css']],
@@ -87,7 +89,13 @@ export function server(c,port,routes=handlers,apply=applyStep) {
       if(req.method==='GET' && page && (allowQuery||pathname===req.url)){
         const [file,type]=pathname==='/' && allowQuery ? pages.get('/review') : page;
         if(!existsSync(new URL(file,front)))return json(404,{error:'見つかりません。'});
-        return send(200,type+'; charset=utf-8',readFileSync(new URL(file,front)));
+        const content=readFileSync(new URL(file,front));
+        // ビルド前は従来の画面を利用できる。
+        if((pathname==='/'||pathname==='/review') && ['dashboard.js','dashboard.css'].every(asset=>existsSync(new URL('assets/'+asset,front)))){
+          return send(200,'text/html; charset=utf-8',content.toString().replace('<!-- dashboard -->',
+            '<link rel="stylesheet" href="/dashboard.css"><script type="module" src="/dashboard.js"></script>'));
+        }
+        return send(200,type+'; charset=utf-8',content);
       }
       // 各 API では、URL の # 以降から client.js が取得したトークンを確認する。
       if(req.headers.authorization!=='Bearer '+token)return json(403,{error:'この画面をサーバーが表示した URL から開いてください。'});

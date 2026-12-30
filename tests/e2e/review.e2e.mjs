@@ -18,15 +18,49 @@ test('Chromium renders the review and requires the approval checkbox', async t=>
  run(repo,'propose','one',diff);
  const {url}=await launch(repo);
  const page=await reviewPage(t);
- await page.goto(url.origin+'/review?view=cli'+url.hash);
+ let external=false;
+ page.on('request',req=>{if(new URL(req.url()).origin!==url.origin && !req.url().startsWith('blob:'))external=true;});
+ for(const [path,type] of [['/dashboard.js','text/javascript'],['/dashboard.css','text/css']]){
+   const asset=await fetch(url.origin+path);
+   assert.equal(asset.status,200);
+   assert.ok(asset.headers.get('content-type').startsWith(type));
+   assert.ok((await asset.text()).length>0);
+ }
+ await page.goto(url.href);
+ await page.getByRole('button',{name:'工程の差分を見る'}).press('Enter');
+ await page.waitForURL(target=>target.pathname==='/review' && target.searchParams.get('view')==='cli');
+ const cliUrl=page.url();
+ assert.ok(new URL(cliUrl).hash===url.hash);
  await page.getByRole('heading',{name:'サンプル計画'}).waitFor();
  assert.equal(await page.getByRole('heading',{name:'操作ガイド'}).isVisible(),true);
  assert.equal(await page.locator('#description ol li').count(),2);
  assert.equal(await page.locator('#description strong').textContent(),'変更');
  assert.equal(await page.locator('#description code').textContent(),'app.txt');
  assert.equal(await page.locator('#description img').count(),0);
+ // 同一の CLI 計画を両幅で確認。検査ツールはテストプロセスからのみ読み込む。
+ await page.evaluate(readFileSync('node_modules/axe-core/axe.min.js','utf8'));
+ for(const width of [1440,390]){
+   await page.setViewportSize({width,height:844});
+   await page.locator('header .shortcut').first().waitFor();
+   assert.equal(await page.locator('header .shortcut').count(),4);
+   assert.ok(await page.evaluate(()=>globalThis.document.documentElement.scrollWidth<=globalThis.innerWidth));
+
+   const violations=await page.evaluate(async()=> (await globalThis.axe.run()).violations.map(v=>v.id));
+   assert.deepEqual(violations,[]);
+ }
+ await page.locator('header [data-target=summary-label]').press('Enter');
+ assert.equal(new URL(page.url()).searchParams.get('view'),'git');
+ assert.equal(await page.locator(':focus').getAttribute('id'),'summary-label');
+ await page.locator('header [data-target=flow-label]').press('Enter');
+ assert.equal(await page.locator(':focus').getAttribute('id'),'flow-label');
  await page.locator('#guide summary').click();
  assert.equal(await page.locator('#description').isVisible(),false);
+ const jump=page.getByRole('button',{name:'工程の差分を見る'});
+ await jump.press('Enter');
+ assert.equal(await page.locator(':focus').getAttribute('id'),'review-label');
+ assert.ok(page.url()===cliUrl);
+ assert.equal(external,false);
+ assert.equal(await page.locator('#flow .chip').textContent(),'承認待ち');
  const button=page.getByRole('button',{name:'承認してこの工程を適用'});
  await button.waitFor();
  assert.equal(await button.isDisabled(),true);
@@ -34,6 +68,8 @@ test('Chromium renders the review and requires the approval checkbox', async t=>
  await page.getByRole('checkbox').check();
  await button.click();
  await page.getByText('適用しました: 一段階').waitFor();
+ await jump.waitFor({state:'detached'});
+ assert.equal(await page.locator('#flow .chip').textContent(),'適用済み');
  assert.equal(readFileSync(file,'utf8'),'新\n');
  const downloaded=page.waitForEvent('download');
  await page.getByRole('button',{name:'サマリーをダウンロード'}).click();
@@ -117,6 +153,9 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   await inspect('pending');
   await jump('proposal-title');
   await page.locator('#reasons').fill('保存後の追加下書き');
+  await page.getByRole('button',{name:'タスクの差分を見る'}).press('Enter');
+  assert.equal(await page.locator(':focus').getAttribute('id'),'blocks-title');
+  assert.equal(new URL(page.url()).searchParams.get('view'),'blocks');
   page.once('dialog',dialog=>dialog.dismiss());
   await nav.locator('.move[data-step=test]').press('Enter');
   assert.equal(await page.locator('#reasons').inputValue(),'保存後の追加下書き');

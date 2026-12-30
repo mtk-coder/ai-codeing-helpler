@@ -20,3 +20,6 @@ test-results/
 !/example/test/
 !/example/test/test.json
 !/example/test/test.md
+
+/front/assets/dashboard.js
+/front/assets/dashboard.css

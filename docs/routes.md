@@ -6,7 +6,7 @@
 
 | ページ | 用途・直接開く URL |
 | --- | --- |
-| `/` | ダッシュボード。作業案件の概要、登録件数、作業へのリンク。 |
+| `/` | ダッシュボード。作業案件の概要、登録件数、作業へのリンク。ローカルビルドがある場合は React と Tailwind CSS で承認待ち・工程数・Git 状態を要約し、対象の部分承認や工程承認を開きます。 |
 | `/projects` | `/projects?view=manage` 案件登録・切替・Git ルート、`/projects?view=materials` 資料の初期設定、`/projects?view=trace` 仕様から検証結果までの関連情報。 |
 | `/design` | `/design?view=documents` 仕様書・設計書・図、`/design?view=plans` 実装計画・依存関係、`/design?view=originals` 削除済み対象の原本管理。 |
 | `/inspection` | `/inspection?view=tables` 観点表の編集・割当、`/inspection?view=check` 確認開始、`/inspection?view=history` 確認履歴と判定。 |
@@ -43,6 +43,10 @@ flowchart TD
   H --> L[CLI 工程承認] --> J[Git 状態]
   H --> M[設定] --> N[接続・案件・ナレッジ・保存先]
 ```
+
+## レビューの概要とオフライン配信
+
+`npm run build` で生成する `/dashboard.js` と `/dashboard.css` は同一オリジンから配信します。両方が揃っていない場合も、通常の作業リンクとレビューを利用できます。レビュー内のショートカットは表示を切り替えて対象見出しへフォーカスを移し、工程フローと CLI の差分は `/review?view=cli`、タスクの差分は `/review?view=blocks` で確認します。概要の表示や画面移動では承認しません。
 
 ## 引数・履歴・互換性
 

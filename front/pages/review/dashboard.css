@@ -1,0 +1,181 @@
+@import 'tailwindcss/theme.css' layer(theme) prefix(dash);
+@import 'tailwindcss/utilities.css' layer(utilities) prefix(dash) source(none);
+@source "./dashboard.jsx";
+
+.review-dashboard {
+  padding-block: 24px;
+  font-size: 15px;
+  line-height: 1.65;
+  --border: #34465c;
+  --panel: #121d2b;
+  --surface: #1b2a3d;
+  --accent: #8ae9cf;
+}
+.review-dashboard > header {
+  border: 0;
+  margin-bottom: 20px;
+}
+.review-dashboard h1 {
+  font-size: clamp(26px, 3vw, 34px);
+  margin: 0 0 8px;
+  letter-spacing: 0.02em;
+}
+.review-dashboard button {
+  font-size: 14px;
+  min-height: 42px;
+}
+.review-dashboard button.primary:enabled {
+  background: var(--accent);
+  padding-inline: 20px;
+}
+.review-dashboard button.primary:enabled:hover {
+  background: #b6ffea;
+}
+.review-dashboard .shortcut {
+  padding: 10px 16px;
+  background: #162334;
+}
+.shortcut svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.review-dashboard .pending-step {
+  margin: 12px 0 0;
+  border-left: 3px solid #ffcd81;
+  background: #232632;
+  min-height: 42px;
+  padding: 8px 14px;
+}
+.pending-step button {
+  margin-left: auto;
+  border: 0;
+  color: var(--accent);
+  background: transparent;
+}
+.pending-step button:hover {
+  text-decoration: underline;
+}
+.review-dashboard .review-row {
+  @apply dash:grid dash:grid-cols-1 dash:gap-4;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 16px 0;
+}
+.review-row > section {
+  border-radius: 12px;
+  padding: 20px 22px;
+}
+.review-row > section > h2:first-child {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+  font-size: 19px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 13px;
+  margin-bottom: 14px;
+}
+.review-row h2 svg {
+  display: block;
+  color: var(--accent);
+}
+.review-row > section > p:first-of-type {
+  color: #c4d1e4;
+}
+.review-row .actions {
+  margin-block: 16px;
+  font-size: 14px;
+}
+.review-row a {
+  text-underline-offset: 4px;
+}
+#project-name:empty {
+  display: none;
+}
+#project-name {
+  font-size: 16px;
+  margin-top: 18px;
+}
+#cli-target,
+#git-summary,
+#git-target {
+  font:
+    13px/1.65 Consolas,
+    monospace;
+  color: var(--muted);
+  margin-block: 12px;
+}
+#guide {
+  border-radius: 9px;
+  padding: 12px 16px;
+}
+#description {
+  font-size: 14px;
+}
+#description h2 {
+  font-size: 16px;
+}
+#flow li.proposed {
+  border-color: #477c76;
+  background: #12272e;
+}
+#flow .chip {
+  font-size: 13px;
+}
+#flow .proposed .chip {
+  color: #ffcd81;
+}
+#flow dl {
+  display: grid;
+  grid-template-columns: minmax(6rem, 30%) 1fr;
+  gap: 4px 12px;
+  font-size: 14px;
+}
+#flow dd {
+  margin: 0;
+}
+.review-row .diff span {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+}
+.review-row .diff {
+  line-height: 1.75;
+}
+.review-row pre {
+  border: 1px solid #29394e;
+}
+.review-dashboard :is(input, textarea, select) {
+  accent-color: var(--accent);
+  max-width: 100%;
+}
+.review-dashboard input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.review-dashboard :is(h2, h3):focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+@media (max-width: 760px) {
+  .review-dashboard {
+    padding: 18px 12px;
+  }
+  .review-row > section {
+    padding: 16px;
+  }
+  .review-dashboard .shortcut {
+    padding: 9px 10px;
+  }
+  .review-dashboard header .primary {
+    width: 100%;
+    justify-content: center;
+  }
+  #flow dl {
+    grid-template-columns: 1fr;
+  }
+}
+.review-dashboard pre:not(.diff) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
