@@ -11,13 +11,19 @@ import { openRegistry, readProjects, updateProjects } from '../../app/storage/pr
 import { server } from '../../app/server/web.mjs';
 import { git, setup } from '../helpers/review.mjs';
 
-for (const [language, replacement] of [
+const implementation = '+export function diff(x: number, y: number): number { return x - y; }';
+for (const [language, replacement, target = 'note.txt'] of [
+  ['typescript', implementation, 'math.ts'],
+  ['typescript', implementation, 'math.d.ts'],
   ['javascript', '+export function updated(x) { return x * 2; }'],
   ['typescript', '+export function updated(x: number, y: number): number { return x - y; }'],
   ['python', '+def updated(x, y):\n+    return x - y'],
-]) test(language + ' SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限分離まで確認する', async (t) => {
+]) test(language + ' ' + target + ' SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限分離まで確認する', async (t) => {
   const { aux: home } = setup(t);
-  const { project, input, file } = fixture(t);
+  const declaration = target === 'math.d.ts';
+  const original = declaration ? 'export declare function diff(x: number, y: number): number;'
+    : target === 'math.ts' ? implementation.slice(1).replace('x - y','x + y') : 'initial';
+  const { project, input, file } = fixture(t, original + '\n', target);
   const c = openRegistry(null, home);
   const { taskId, projectId } = input;
   attachSpec(project);
@@ -56,10 +62,12 @@ for (const [language, replacement] of [
   await once(srv, 'listening');
   const compare = structuredClone(clear);
   for (const candidate of compare.candidates) candidate.evidenceIds = ['E1', 'E2', 'E3', 'E4'];
+  for (const candidate of compare.candidates) candidate.targets[0].path = target;
   const generation = answer(
-    patch.patch.replace('+updated',replacement).replace('@@ -1 +1 @@',language==='python'?'@@ -1 +1,2 @@':'@@ -1 +1 @@'),
+    patch.patch.replaceAll('note.txt',target).replace('-initial','-'+original).replace('+updated',replacement).replace('@@ -1 +1 @@',language==='python'?'@@ -1 +1,2 @@':'@@ -1 +1 @@'),
     ['変更'],
   );
+  generation.blocks[0].path = target;
   generation.blocks[0].evidenceIds = [...compare.candidates[0].evidenceIds];
   generation.blocks[0].checks.push({ ok: true, difference: '一致', fix: '不要' });
   const http = fetch;
@@ -93,9 +101,19 @@ for (const [language, replacement] of [
   delete config.tools;
   delete config.sourceSwitches;
   const parameters = language==='javascript'?{input:3}:{language,args:[9,3]};
-  const tests = [{ taskId, path: 'note.txt', exportName: 'updated', ...parameters, expected: 6 }];
+  const tests = [{ taskId, path: target, exportName: target === 'note.txt' ? 'updated' : 'diff', ...parameters, expected: 6 }];
   await api(settings,{...config,tests:[{...tests[0],input:3,args:[3]}]},409);
-  const ready = await api(settings, { ...config, tests });
+  const before = () => [git(project.directory,'rev-parse','HEAD'), git(project.directory,'write-tree'),
+    readFileSync(file,'utf8'), readProjects(c).projects[0].records.filter((r)=>r.id.startsWith('CHANGE-'))];
+  const initial = before();
+  if (declaration) {
+    const refused = await api(settings,{...config,tests},409);
+    assert.match(refused.error,/宣言ファイル/);
+    assert.deepEqual((await api(settings)).tests,[]);
+    // 以前の版で保存済みだった許可を再現する。新規登録の拒否だけでは不十分。
+    updateProjects(c, (db) => { db.projects[0].toolSettings = {revision:1,disabled:[],tests}; });
+  }
+  const ready = declaration ? await api(settings) : await api(settings, { ...config, tests });
   delete ready.tools;
   delete ready.sourceSwitches;
   await api(settings, { ...config, disabled: ['get_task'] }, 409);
@@ -104,7 +122,7 @@ for (const [language, replacement] of [
       ...input,
       ...choice,
       chatStage: choice ? 'generate' : 'compare',
-      targetPaths: ['note.txt'],
+      targetPaths: [target],
     };
     const { previewId } = await api(chat, { ...draft, action: 'preview' });
     const { confirmation } = await api(chat, { ...draft, action: 'providerPreview', previewId });
@@ -114,7 +132,7 @@ for (const [language, replacement] of [
   assert.ok(comparisonId);
   const { resultId, checksPassed } = await send({ comparisonId, candidateId: 'C1' });
   assert.equal(calls, 2);
-  assert.equal(checksPassed, true);
+  assert.equal(checksPassed, !declaration);
   const args = { projectId, taskId, resultId };
   const child = spawn(
     process.execPath,
@@ -131,6 +149,18 @@ for (const [language, replacement] of [
   assert.ok((await invoke('initialize', { protocolVersion: '2025-06-18' })).capabilities.tools);
   const { tools } = await invoke('tools/list');
   assert.equal(tools.length, 12);
+  if (declaration) {
+    const call = {name:'run_tests',arguments:args};
+    const result = (await invoke('tools/call',call)).structuredContent;
+    assert.equal(result.status,'skipped');
+    assert.match(result.details[0],/未実施.*宣言ファイル/);
+    assert.deepEqual(await api(settings+'/call',call),result);
+    const row = readProjects(c).projects[0].aiResults.at(-1);
+    assert.equal(row.toolReport.passed,false);
+    await api('implementation/propose',{...args,instructionId:row.instructionId,checklistId:'CL-a',itemId:'IT-a'},409);
+    assert.deepEqual(before(),initial);
+    return;
+  }
   for (const tool of tools) {
     const params = { name: tool.name, arguments: args };
     const result = await invoke('tools/call', params);
@@ -171,6 +201,13 @@ for (const [language, replacement] of [
     approved: true,
   };
   await api('implementation/apply', { ...apply, approved: false }, 409);
+  if (target === 'math.ts') {
+    const applied = await api('implementation/apply',apply);
+    assert.equal(applied.approvals[0].testReceipt.status,'passed');
+    assert.equal(readFileSync(file,'utf8'),implementation.slice(1)+'\n');
+    assert.equal(git(project.directory,'show',':math.ts'),implementation.slice(1)+'\n');
+    return;
+  }
   const scope = { name: 'check_scope', arguments: args };
   writeFileSync(file, 'index only\n');
   git(project.directory, 'add', '--', 'note.txt');

@@ -142,6 +142,13 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   ];
   await toggle.waitFor();
   await controls.getByText('候補のテスト実行許可').click();
+  await controls.locator('#tool-tests').fill(JSON.stringify([{...definitions[1],path:'math.D.css.TS'}]));
+  await controls.locator('#save-tools').click();
+  await controls.locator('#tool-status').getByText(/宣言ファイル/).waitFor();
+  await controls.reload();
+  await toggle.waitFor();
+  assert.deepEqual(JSON.parse(await controls.locator('#tool-tests').inputValue()),[]);
+  await controls.getByText('候補のテスト実行許可').click();
   await controls.locator('#tool-tests').fill(JSON.stringify(definitions));
   for(const enabled of [false,true]){
     await toggle.setChecked(enabled);

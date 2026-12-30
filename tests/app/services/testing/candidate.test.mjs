@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { runCandidateTests } from '../../../../app/services/testing/candidate.mjs';
+import { runCandidateTests, validateTest } from '../../../../app/services/testing/candidate.mjs';
 
 const allowed = { taskId: 'TASK-a', path: 'price.js', exportName: 'double', input: 3, expected: 6 };
 const program = 'export function double(x) { return x * 2; }';
@@ -126,3 +126,33 @@ for (const [language, path, signature, zero] of [
       assert.equal(check([10, 2], signature, { language: 'javascript' }).status, 'skipped');
     }
   });
+
+test('宣言ファイルは言語の明示・省略を問わず定義を拒否し、保存済みなら未実施', () => {
+  const source = 'export function double(x: number): number { return x * 2; }';
+  for (const path of [
+    'a.d.ts',
+    'a.D.TS',
+    'types/X.d.mts',
+    'a.D.CTS',
+    'style.d.css.ts',
+    'a.d.foo.bar.Ts',
+    'a.d..ts',
+    '.d.ts',
+  ]) {
+    for (const test of [
+      { ...allowed, path },
+      { ...allowed, path, language: 'typescript' },
+    ]) {
+      assert.throws(() => validateTest(test), /宣言ファイル/);
+      const result = runCandidateTests([test], new Map([[path, source]]));
+      assert.equal(result.status, 'skipped');
+      assert.match(result.details[0], /未実施.*宣言ファイル/);
+    }
+  }
+  for (const path of ['math.ts', 'types.d.ts/math.ts', 'add.ts', 'd.ts']) {
+    assert.equal(
+      runCandidateTests([{ ...allowed, path }], new Map([[path, source]])).status,
+      'passed',
+    );
+  }
+});

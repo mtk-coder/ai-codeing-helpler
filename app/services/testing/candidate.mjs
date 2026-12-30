@@ -8,14 +8,19 @@ function supported(condition) {
   if (!condition) throw new Error('言語・引数・期待値などの試験定義を確認してください。');
 }
 export function languageFor({ path, language }) {
-  const ext = path.split('.').at(-1).toLowerCase();
+  const file = path.split('/').at(-1).toLowerCase();
+  // .d.ts のほか、モジュール形式と任意拡張子向けの宣言（例 .d.css.ts）も除外する。
+  if (file.includes('.d.') && /\.[cm]?ts$/.test(file))
+    throw new Unsupported(
+      'TypeScript の宣言ファイルは動作試験の対象外です。実装ファイルを指定してください。',
+    );
+  const ext = file.split('.').at(-1);
   const inferred = new Map([
     ['py', 'python'],
     ['ts', 'typescript'],
     ['js', 'javascript'],
     ['mjs', 'javascript'],
   ]).get(ext);
-  const file = path.split('/').at(-1);
   supported(inferred || !file.includes('.') || ext === 'txt');
   const key = language === undefined ? (inferred ?? 'javascript') : language;
   supported(
@@ -56,8 +61,13 @@ export function validateTest(test) {
 function run(test, files) {
   try {
     validateTest(test);
-  } catch {
-    return ['skipped', '定義が無効です。動作試験の許可を設定し直してください。'];
+  } catch (error) {
+    return [
+      'skipped',
+      error instanceof Unsupported
+        ? error.message
+        : '定義が無効です。動作試験の許可を設定し直してください。',
+    ];
   }
   const source = files?.get(test.path);
   if (typeof source !== 'string') return ['skipped', '候補内に許可された対象がありません。'];

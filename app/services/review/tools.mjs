@@ -83,7 +83,7 @@ const definitions = [
     'run_tests',
     '許可済みのテストを実施',
     '生成後と承認直前に、明示許可したタスクの変更後の関数をメモリー内で構文解析し、入力に対する戻り値を期待値と比較。未対応・環境不足は未実施、失敗とともに反映を停止',
-    'JavaScript は double に input 3 で 6、TypeScript の number と Python の整数は diff に args [7,3] で 4 を期待。args は0〜16個、input の配列は1引数。後者2言語は加減乗算のみ',
+    'JavaScript は double に input 3 で 6、TypeScript の number と Python の整数は diff に args [7,3] で 4 を期待。args は0〜16個、input の配列は1引数。後者2言語は加減乗算のみ。TypeScript の宣言ファイル（.d.ts、.d.mts、.d.cts、.d.css.ts 等）は対象外',
     '許可定義あり',
   ],
 ];
@@ -396,7 +396,7 @@ export function report(project, review, row, files, requested) {
 }
 function reportVersion(project, review, row, results) {
   return fingerprint([
-    4,
+    5,
     review.snapshot.version,
     review.comparisonHash,
     row.projectId,

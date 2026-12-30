@@ -124,3 +124,36 @@ test('A→B→A は旧取込・残承認を拒否し、選び直した新候補�
   assert.doesNotMatch(JSON.stringify(view.changes), /selectionRevision/);
   assert.deepEqual(state(), before);
 });
+
+test('旧版の検査済み候補を模擬しても、最終検査で宣言ファイルの初回・残承認を拒否する', async (t) => {
+  const from =
+    'export function double(x: number, y: number): number {\n  return (x +' +
+    '\n'.repeat(12) +
+    '       y);\n}\n';
+  const to = from.replace('x +', 'x *').replace('       y);', '       2);');
+  const path = 'math.D.Ts';
+  const { project, ids, propose, approve, state } = await chatFixture(t, undefined, {
+    path,
+    from,
+    to,
+  });
+  // 上流の検査は合格とするテスト用サービスを使用し、反映直前の独立した再検査を通す。
+  const legacy = {
+    revision: 1,
+    disabled: [],
+    tests: [{ taskId: ids.taskId, path, exportName: 'double', args: [3, 2], expected: 6 }],
+  };
+  const change = await propose();
+  const reject = async (proposal) => {
+    project.toolSettings = legacy;
+    const before = state();
+    await assert.rejects(approve(proposal), /選択範囲の動作試験.*未実施.*宣言ファイル/);
+    assert.deepEqual(state(), before);
+  };
+  await reject(change);
+  // 旧版ですでに一部を承認していた状態を構築する。
+  delete project.toolSettings;
+  const partial = await approve(change);
+  assert.equal(partial.approvals.length, 1);
+  await reject(partial);
+});

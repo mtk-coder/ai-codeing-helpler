@@ -32,12 +32,12 @@ export function planFile(dir, ids=['prepare','finish']){
   return path;
 }
 
-export function patch(dir,repo,from,to,name='patch.diff'){
-  const file=join(repo,'note.txt');
+export function patch(dir,repo,from,to,name='patch.diff',target='note.txt'){
+  const file=join(repo,target);
   const path=join(dir,name);
   try {
     writeFileSync(file,to);
-    writeFileSync(path,git(repo,'diff','--','note.txt'));
+    writeFileSync(path,git(repo,'diff','--',target));
     return path;
   } finally {
     writeFileSync(file,from);

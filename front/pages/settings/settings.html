@@ -58,6 +58,7 @@
             <p>例　[{"taskId":"TASK-a","path":"price.js","exportName":"double","input":3,"expected":6}]</p>
             <p>JavaScript は export function の演算・分岐に対応します。input は配列でも1引数です。引数なしは args に []、複数なら順番に [7,3] のように指定します（最大16個、input との併記不可）。</p>
             <p>TypeScript は number 引数の export function、Python は整数引数の def が対象です。1関数の return 内で加減乗算・括弧に対応します。</p>
+            <p>TypeScript の宣言ファイル（.d.ts、.d.mts、.d.cts、.d.css.ts など）は大文字・小文字を問わず対象外です。保存済みの場合は未実施となるため、実装ファイルに変更して再照合してください。</p>
             <p>TypeScript の例　[{"taskId":"TASK-a","path":"math.ts","language":"typescript","exportName":"diff","args":[7,3],"expected":4}]</p>
             <p>Python の例　[{"taskId":"TASK-a","path":"math.py","language":"python","exportName":"diff","args":[7,3],"expected":4}]</p>
             <p>保存すると候補全体と承認する各選択範囲を隔離して検査します。型・個数の不適合、未対応の構文、環境不足、結果の不一致は反映を止めます。定義は AI に送りません。</p>
