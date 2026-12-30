@@ -21,9 +21,10 @@ for (const width of [1366, 320])
     page.setDefaultTimeout(12000);
     let unsafe = false;
     const secret = url.hash.slice(1);
-    page.on('request', (req) => {
+    const checks = [];
+    async function check(req) {
       const target = new URL(req.url());
-      const headers = req.headers();
+      const headers = await req.allHeaders();
       const localRead =
         req.method() === 'POST' &&
         target.href === url.origin + '/api/tasks/branches' &&
@@ -39,6 +40,13 @@ for (const width of [1366, 320])
         )
       )
         unsafe = true;
+    }
+    page.on('request', (req) => {
+      checks.push(
+        check(req).catch(() => {
+          unsafe = true;
+        }),
+      );
     });
     page.on('console', (msg) => {
       if (msg.text().includes(secret)) unsafe = true;
@@ -113,5 +121,6 @@ for (const width of [1366, 320])
       assert.ok(await page.locator('main').isHidden());
       await page.getByText(/指定された画面はありません/).waitFor();
     }
+    await Promise.all(checks);
     assert.equal(unsafe, false);
   });
