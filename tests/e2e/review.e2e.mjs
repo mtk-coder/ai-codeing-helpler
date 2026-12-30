@@ -370,7 +370,7 @@ browserTest('案件・工程・タスクの実装観点を解決し、不明時�
     }
     const target=new URL(await $('settings-link').getAttribute('href'),url);
     assert.ok(target.origin===url.origin&&target.hash===url.hash);
-    assert.equal(target.pathname+target.search,'/inspection?taskId=TASK-4&purpose=implementation&projectId=PROJECT-1&view=tables');
+    assert.equal(target.pathname+target.search,'/inspection?taskId=TASK-4&purpose=implementation&projectId=PROJECT-1&view=tables&planId=PLAN-1');
     // クエリ付き HTML の配信を導入した構成で実際の画面間遷移も確認する。
     const entry=url.origin+'/?taskId='+linkedTask;
     if((await fetch(entry)).ok){
