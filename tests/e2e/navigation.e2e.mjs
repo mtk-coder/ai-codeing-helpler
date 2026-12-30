@@ -322,7 +322,8 @@ for (const [path, name] of [
     const github = path === '/github';
     const link = (github ? page.locator('#app-settings') : nav).getByRole('link', { name });
     if (github) await page.locator('#app-footer a[href^="/settings"]').click();
-    await nav.locator('nav:not(:has(.common)) .track a').first().waitFor();
+    await page.locator('#app-footer a[href^="/settings"]').waitFor();
+    await nav.locator('nav:not(:has(.common)) .track a').first().waitFor({ state: 'attached' });
     assert.equal(await link.count(), 0);
     assert.equal(await nav.locator('a[href^="/implementation-chat"]').count(), 0);
     installed = true;

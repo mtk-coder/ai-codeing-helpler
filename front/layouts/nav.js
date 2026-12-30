@@ -245,7 +245,7 @@ if (root) {
         if (url === '/tasks') next?.append(anchor(url, 'タスク'));
       }
       if (row.childElementCount <= 1) continue;
-      if ((steps[current] || managedPage) && !row.classList.contains('here')) {
+      if ((steps[current] || path === '/settings') && !row.classList.contains('here')) {
         const toggle = node('button', 'expand', stage);
         toggle.type = 'button';
         toggle.setAttribute('aria-expanded', 'false');
