@@ -1,0 +1,87 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { JSDOM } from 'jsdom';
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+async function fixture(t) {
+  const root = new URL('../../../../front/', import.meta.url);
+  const dom = new JSDOM(readFileSync(new URL('pages/tasks/tasks.html', root), 'utf8'), {
+    url: 'http://localhost/tasks#sample',
+  });
+  globalThis.document = dom.window.document;
+  globalThis.location = dom.window.location;
+  const hooks = registerHooks({
+    resolve(spec, context, next) {
+      if (spec.startsWith('/static/')) return next(new URL(spec.slice(8), root).href, context);
+      return next(spec, context);
+    },
+  });
+  t.after(() => {
+    hooks.deregister();
+    dom.window.close();
+    delete globalThis.document;
+    delete globalThis.location;
+  });
+  const { branchPanel } = await import(new URL('pages/tasks/branches.js', root));
+  const panel = branchPanel();
+  const get = (id) => dom.window.document.getElementById('branch-' + id);
+  const state = { data: { status: 'disconnected' } };
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer sample');
+    if (path === '/api/github/history?projectId=P') return Response.json(await state.data);
+    if (path === '/api/tasks/branches') return Response.json({ taskIds: [], rows: [], errors: [] });
+    throw new Error('unexpected');
+  });
+  panel.bind({
+    tasks: [],
+    projectId: 'P',
+    planId: 'plan',
+    active: () => true,
+    current: async () => true,
+  });
+  return { state, panel, get };
+}
+
+test('未接続・権限不足・取得制限・古い応答から予定を表示しない', async (t) => {
+  const { state, panel, get } = await fixture(t);
+  for (const status of ['disconnected', 'forbidden', 'unlinked', 'limited', 'stale']) {
+    state.data = { status };
+    get('open').click();
+    await tick();
+    assert.equal(get('link').hidden, false);
+    assert.equal(get('panel').textContent, '');
+  }
+  const deferred = Promise.withResolvers();
+  state.data = deferred.promise;
+  get('open').click();
+  await tick();
+  panel.reset();
+  deferred.resolve({ status: 'forbidden' });
+  await tick();
+  assert.equal(get('message').textContent, '');
+  assert.equal(get('link').hidden, true);
+});
+
+test('親が複数でも分岐元を推測せず範囲外を明示し、実名はテキスト表示', async (t) => {
+  const { state, get } = await fixture(t);
+  state.data = {
+    status: 'partial',
+    projectId: 'P',
+    fullName: 'a/b',
+    defaultBranch: 'main',
+    branches: [{ name: '<img>', sha: 'a' }],
+    commits: [{ sha: 'a', parents: ['b', 'c'] }],
+    scope: { branchLimit: 30, commitsPerTip: 100 },
+  };
+  get('open').click();
+  await tick();
+  const panel = get('panel');
+  assert.match(panel.textContent, /範囲外/);
+  assert.match(panel.textContent, /分岐元のブランチは不明/);
+  assert.equal(panel.querySelectorAll('.parent').length, 2);
+  assert.equal(panel.querySelector('img'), null);
+  assert.equal(panel.querySelector('select').value, '');
+  assert.equal(panel.querySelector('.anchor'), null);
+});

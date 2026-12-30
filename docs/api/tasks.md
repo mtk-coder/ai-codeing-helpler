@@ -60,3 +60,28 @@
 中断中に同じ taskId へ pause を再送すると、checked と remaining の各項目が前後の空白を除いて順序も含めて一致する場合は 200 を返し、記録を維持する。異なる内容は 409 で拒否する。競合後は GET の resume 一覧で元の記録を確認し、resume 操作で再開できる。
 
 project.tasks に planId、stepId（手動作成時は null）、specIds を含めて保存する。計画は project.plans にあり、共通の records にも登録済みであること。計画からタスクへ hasTask で関連付ける。
+
+## ブランチ計画
+
+1. [GitHub 接続](../features/github.md)で案件にリポジトリを紐付け、Metadata と Contents の読み取りを許可する。タスク管理で実装計画を選び「GitHub の履歴と予定を表示」を押す。接続できない場合もタスクの編集は可能。
+2. 「実履歴」は実線で示し、ブランチ先端と GitHub が返したコミットの親だけを表示する。親が複数ならすべて表示する。親の SHA が取得範囲にない場合は範囲外とし、どのブランチから派生したかは推測しない。初回の起点は既定ブランチ。保存済みの起点が見つからない場合は選択し直す。
+3. 破線の予定は同じ計画のタスクから作る。同じ順序は並行で、複数の先行作業はすべての後に合流する。前提が空の仕様書由来の工程、要確認・不明などの記載、AI の不明点や競合候補は後続も含め「要確認」に分ける。先行関係はタスク編集で設定し、前提を確認したら予定の「前提・競合を確認済み」を選ぶ。
+4. 仮名、順序、担当（人、AI Bot、未割当）を編集し「配置を確認」して「計画を保存」を押す。担当はローカルの表示だけで、外部割当、Bot 起動、Git の変更はない。保存済みの手入力はタスク追加や再提案後も維持する。タスクの追加・削除、名前・作業内容・依存の変更時は古い AI の追加依存と競合、確認済みの印を外して再計算する。
+5. 任意で Codex または Claude を選択し「送信前に内容を確認」で接続先と全文を確認する。選択計画の全タスクが対象。外部への送信と課金の可能性があり、明示承認時だけ送信する。依存・競合候補・順序・仮名・理由・不明点を確認して「提案を編集欄に反映」を押す。提案は手入力の仮名や順序、担当を変更しない。失敗時は自動再送しない。提案反映と保存は別操作。
+
+### ローカル API
+
+Bearer 認証と同一 Origin の JSON POST が必要。履歴は `GET /api/github/history?projectId=...` から取得する。現行の取得上限は 30 ブランチ、各先端 100 コミット。取得範囲外との衝突は未確認。接続や権限が変わった場合は再接続・再取得する。
+
+`POST /api/tasks/branches`（最大 1 MiB）は projectId、planId、履歴応答の repositoryId（正の整数）、selectionRevision、githubLinkVersion（旧登録でも null を明示）、version、取得した実名の配列 names を受け取る。
+
+| action | 動作 |
+| --- | --- |
+| open | 案件内の branchPlans から repositoryId と planId が一致する保存値を読み、現在のタスクで補完。base、rows、revision、errors 等を返す |
+| check | revision、起点 base と先端 sha、全タスク順の rows を指定し、並びと矛盾を確認。保存しない |
+| verify | revision と現在の選択、接続、タスク、保存内容の一致を確認。AI の操作前後に使用 |
+| save | check と同じ入力で GitHub 履歴を再取得。起点・先端・実名を照合し、ロック内で案件・選択世代・紐付け・revision を再確認して保存 |
+
+rows の taskId ごとに branchName、order（1 以上の整数）、assignee、manual（手入力した branchName、order）、extra（追加依存 ID）、conflictTaskIds、reason、unknowns、confirmed を保持する。既存の dependsOn は保存対象から除き、常にタスクから読み直す。欠落・循環、順序違反、Git で無効な名前、255 バイト超、実名・予定名と大文字小文字や階層で衝突する名前は保存を拒否する。409 では入力と対象を再確認する。
+
+`POST /api/tasks/branch-proposals` は 4096 バイトまで。preview に projectId、planId、taskIds、ai を渡す。send は同じ入力に previewId、confirmation、approved: true を加える。下書きチェックの設定や承認は共有しない。大きな計画で上限を超える場合は手動で計画する。

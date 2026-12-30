@@ -1,0 +1,100 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fixture } from '../../helpers/github.mjs';
+import { readProjects, updateProjects } from '../../../app/storage/projects.mjs';
+import { handle } from '../../../app/server/branches.mjs';
+
+function setup(t) {
+  const c = fixture(t);
+  const task = { id: 'a', planId: 'p', title: '手動', dependsOn: [] };
+  updateProjects(c, (db) =>
+    Object.assign(db.projects[0], {
+      githubRepositoryId: 5,
+      plans: [{ id: 'p' }, { id: 'q' }],
+      tasks: [task],
+    }),
+  );
+  const context = {
+    projectId: 'PROJECT-1',
+    planId: 'p',
+    repositoryId: 5,
+    selectionRevision: 1,
+    githubLinkVersion: null,
+    version: 'v',
+    names: ['main'],
+  };
+  const url = new URL('http://localhost/api/tasks/branches');
+  const history = { ...context, status: 'ok', branches: [{ name: 'main', sha: 'a' }] };
+  const get = ({ url }) =>
+    url.pathname.endsWith('history') ? history : { version: 'v', login: 'test' };
+  const call = (action, fields = {}, read = get) =>
+    handle(
+      {
+        url,
+        c,
+        method: 'POST',
+        body: JSON.parse(JSON.stringify({ ...context, base: 'main', sha: 'a', action, ...fields })),
+      },
+      read,
+    );
+  return { c, history, call, task, get };
+}
+test('旧登録nullを許可し、タスク追加後も手修正を保持。他計画と別リポジトリは分離', async (t) => {
+  const { c, call, task } = setup(t);
+  const { rows, revision } = await call('open');
+  Object.assign(rows[0], {
+    manual: ['order', 'branchName'],
+    order: 3,
+    branchName: 'custom',
+    assignee: '人',
+  });
+  const saved = await call('save', { rows, revision });
+  await assert.rejects(call('save', { rows, revision }), /変わり/);
+  updateProjects(c, (db) => db.projects[0].tasks.push({ ...task, id: 'b', dependsOn: ['a'] }));
+  await assert.rejects(call('save', saved), /変わり/);
+  const data = await call('open');
+  assert.equal(data.revised, true);
+  assert.equal(data.rows[0].branchName, 'custom');
+  assert.equal(data.rows[0].assignee, '人');
+  assert.equal(data.rows[1].order, 4);
+  assert.equal((await call('open', { planId: 'q' })).rows.length, 0);
+  updateProjects(c, (db) => {
+    db.projects[0].githubRepositoryId = 6;
+  });
+  assert.equal((await call('open', { repositoryId: 6 })).rows[0].order, 1);
+});
+
+test('紐付け世代欠落、取得後の実名衝突、先端変更、案件・紐付け往復は保存内容を変更しない', async (t) => {
+  const { c, call, history, get } = setup(t);
+  const { rows, revision } = await call('open');
+  const args = { rows, revision };
+  await assert.rejects(call('save', { ...args, githubLinkVersion: undefined }), /変わり/);
+  await assert.rejects(call('save', { ...args, sha: 'old' }), /変わり/);
+  history.branches.push({ name: 'task/a', sha: 'b' });
+  await assert.rejects(call('save', args), /衝突/);
+  history.branches.pop();
+  const saved = await call('save', args);
+  const before = readProjects(c).projects[0].branchPlans;
+  saved.rows[0].assignee = 'AI Bot';
+  await assert.rejects(
+    call('save', saved, async (req) => {
+      if (req.url.pathname.endsWith('history')) {
+        for (const id of [6, 5])
+          updateProjects(c, (db) =>
+            Object.assign(db.projects[0], {
+              githubRepositoryId: id,
+              githubLinkVersion: 'version-' + id,
+            }),
+          );
+      }
+      return get(req);
+    }),
+    /変わり/,
+  );
+  for (const id of [null, 'PROJECT-1'])
+    updateProjects(c, (db) => {
+      db.activeProjectId = id;
+    });
+  await assert.rejects(call('save', { ...saved, githubLinkVersion: 'version-5' }), /変わり/);
+  assert.deepEqual(readProjects(c).projects[0].branchPlans, before);
+});

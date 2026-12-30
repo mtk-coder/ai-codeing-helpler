@@ -23,6 +23,7 @@ const pages = new Map([
   ['/shared/attachments.js', ['shared/attachments.js','text/javascript']],
   ['/static/pages/projects/setup.js', ['pages/projects/setup.js','text/javascript']],
   ['/static/pages/projects/git-selection.js', ['pages/projects/git-selection.js','text/javascript']],
+  ['/static/pages/tasks/branches.js', ['pages/tasks/branches.js','text/javascript']],
   ['/shared/nav.js', ['layouts/nav.js', 'text/javascript']],
   ['/shared/nav.css', ['styles/nav.css', 'text/css']],
   ['/static/components/project-selector.js', ['components/project-selector.js', 'text/javascript']],
@@ -93,7 +94,8 @@ export function server(c,port,routes=handlers,apply=applyStep) {
       const name=/^\/api\/([^/]+)(?:\/|$)/.exec(url.pathname)?.[1];
       if(name==='github' && (url.origin!==origin||pathname!==url.pathname||
         (req.headers.origin!==undefined&&req.headers.origin!==origin)))return json(403,{error:'同じローカル画面から操作してください。'});
-      const handle=routes.get(name);
+      const route=routes.get(name);
+      const handle=name==='tasks'&&route ? args=>route({...args,session:srv}) : route;
       const applying=req.url==='/api/apply';
       const attachment=url.pathname==='/api/attachments';
       let body;
