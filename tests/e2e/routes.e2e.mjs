@@ -1,8 +1,11 @@
+import { existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { browserTest as test } from '../helpers/browser-test.mjs';
 import { setup, launch } from '../helpers/review.mjs';
 import { route, screens } from '../../front/layouts/routes.js';
+
+const localTree = existsSync(new URL('../../app/services/tasks/local-tree.mjs', import.meta.url));
 
 for (const width of [1366, 320])
   test('作業別ルートを直接開き、履歴・再読込・案件境界を確認 ' + width, async (t) => {
@@ -61,7 +64,7 @@ for (const width of [1366, 320])
     };
     const verify = async (key) => {
       // 履歴を読み込む構成では、リクエスト完了前に次の文書へ移動しない。
-      if (key === 'branches' && (await page.locator('#branch-local').count())) {
+      if (key === 'branches' && localTree) {
         await page.locator('#branch-local:enabled').waitFor();
         await page.locator('.log-entry').first().waitFor();
       }
