@@ -1,3 +1,6 @@
+#workspace.without-plan > :not(#content),
+#workspace.without-plan #content > :not(#branches),
+body:not([data-view=branches]) #workspace.without-plan { display:none; }
 main {
   width: min(1180px, 100%);
   overflow-wrap: anywhere;

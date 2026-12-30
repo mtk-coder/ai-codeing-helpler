@@ -354,6 +354,7 @@ async function load(id) {
   const next = await api(endpoint);
   if (!(await verifyProject(next.projectId)) || stopped) return;
   const initial = !data;
+  if (query.has('projectId') && (query.getAll('projectId').length !== 1 || query.get('projectId') !== next.projectId)) return mismatch();
   const wanted = initial ? query.get('taskId') : selectedTask || null;
   data = next;
   const targetIds = new Set(data.targets.map((x) => x.id));
@@ -657,6 +658,10 @@ byId('start').onclick = () =>
       targetId: target.value,
       targetHash: data.targets.find((x) => x.id === target.value)?.hash,
     },
-    () => byId('history').querySelector('summary')?.focus(),
+    () => {
+      if (document.body.dataset.view === 'check')
+        document.dispatchEvent(new document.defaultView.CustomEvent('ach:workflow',{detail:'history'}));
+      byId('history').querySelector('summary')?.focus();
+    },
   );
 navigationChanged();

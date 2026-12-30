@@ -250,6 +250,7 @@ function renderHistory(history, wanted) {
           $('context').value = answer.blocks.map((b) => b.reason).join('\n');
           $('follow').hidden = false;
           requirements();
+          document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'request' }));
           $('request').focus();
         };
         entry.append(details, select, ' ', follow);
@@ -307,7 +308,9 @@ async function refresh(wanted = selectedId, message = '') {
     const tasks = data.tasks.filter((t) => impl.tasks.some((i) => i.id === t.id));
     const query = new URLSearchParams(location.search);
     const requested = query.getAll('taskId');
-    if (query.has('projectId') && query.get('projectId') !== projectId) {
+    if (['projectId','planId','taskId'].some(key => query.getAll(key).length > 1) ||
+        (query.has('projectId') && query.get('projectId') !== projectId) ||
+        (query.has('planId') && !impl.tasks.some(t => t.id === requested[0] && t.planId === query.get('planId')))) {
       resetDraft();
       $('task').replaceChildren();
       notice('リンク先の案件と一致しません。タスク管理で対象を確認してください。');
@@ -318,7 +321,12 @@ async function refresh(wanted = selectedId, message = '') {
       tasks.find((t) => t.id === wantedTask) ?? (requested.length ? undefined : tasks[0]);
     const same = active?.projectId === projectId && active.taskId === task?.id;
     if (!same) resetDraft();
-    $('task').replaceChildren(...tasks.map((t) => new Option(t.title + ' · ' + t.id, t.id)));
+    $('task').replaceChildren(...tasks.map((t) => {
+      const option = new Option(t.title + ' · ' + t.id, t.id);
+      const plan = impl.tasks.find(item => item.id === t.id)?.planId;
+      if (plan) option.dataset.planId = plan;
+      return option;
+    }));
     $('project').textContent = data.name;
     if (!task) {
       if (tasks.length) {
@@ -329,8 +337,7 @@ async function refresh(wanted = selectedId, message = '') {
       return;
     }
     $('task').value = task.id;
-    const planId = impl.tasks.find((item) => item.id === task.id)?.planId;
-    if (planId) $('task').selectedOptions[0].dataset.planId = planId;
+
     $('task').disabled = false;
     const history = await api(endpoint + '?taskId=' + encodeURIComponent(task.id));
     if (!(await verify(version, projectId)) || generation !== version) return;
@@ -574,10 +581,12 @@ $('send').onclick = () => run('send');
 $('analyze').onclick = () => run('impact');
 $('task').onchange = () => {
   const url = new URL(location.href);
-  if (url.searchParams.has('taskId')) {
+  if (nav.dataset.activeProjectId) {
     url.searchParams.set('taskId', $('task').value);
-    url.searchParams.delete('projectId');
-    url.searchParams.delete('planId');
+    url.searchParams.set('projectId', nav.dataset.activeProjectId);
+    const plan = $('task').selectedOptions[0]?.dataset.planId;
+    if (plan) url.searchParams.set('planId', plan);
+    else url.searchParams.delete('planId');
     window.history.replaceState(null, '', url);
   }
   resetDraft();

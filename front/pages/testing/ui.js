@@ -251,6 +251,12 @@ export async function start(doc, request) {
         return;
       }
       const projectId = project.id;
+      const target = new URLSearchParams(doc.defaultView.location.search);
+      if (['projectId','planId','taskId'].some(key => target.getAll(key).length > 1) ||
+          (target.has('projectId') && target.get('projectId') !== projectId)) {
+        clear('リンク先の案件を確認してください。');
+        return;
+      }
       const query = '?projectId=' + encodeURIComponent(projectId);
       const [testing, inspection] = await Promise.all([
         request('/api/testing' + query),
@@ -306,6 +312,8 @@ export async function start(doc, request) {
             pendingWrite = undefined;
             if (version !== revision) return;
             if (result.error) throw result.error;
+            if (result.cases && doc.body.dataset.view === 'test')
+              doc.dispatchEvent(new doc.defaultView.CustomEvent('ach:workflow', {detail:'record'}));
             await load({
               projectId,
               id: result.cases?.[0].id ?? payload.caseId,
@@ -327,7 +335,7 @@ export async function start(doc, request) {
       bind(configure(doc, project.records, inspection.checklists), 'generate', () =>
         generation(get('generate')),
       );
-      get('builder').open = !rows.length;
+      get('builder').open = doc.body.dataset.view === 'test' || !rows.length;
       for (const [key, label] of Object.entries(labels)) {
         const count = doc.createElement('span');
         count.className = key;
@@ -335,7 +343,7 @@ export async function start(doc, request) {
         get('counts').append(count);
       }
       if (!rows.length)
-        get('cases').textContent = 'ケースがありません。上のフォームから生成してください。';
+        get('cases').textContent = 'ケースがありません。テスト設計から生成してください。';
       let focus;
       let restored = false;
       for (const row of [...rows].reverse()) {

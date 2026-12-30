@@ -12,7 +12,7 @@ const statuses = {
 const option = (value, label) => Object.assign(el('option', label), { value });
 for (const [key, label] of Object.entries(statuses)) $('status').append(option(key, label));
 $('projects').href = '/projects' + location.hash;
-$('design').href = '/design' + location.hash;
+$('design').href = '/design?view=plans' + location.hash;
 
 let projectId,
   planId,
@@ -164,7 +164,7 @@ function showChecklists(taskId, rows) {
     );
     // 応答中の URL に認証情報を付けず、許可したパスと引数だけで組み立てる。
     const link = el('a', label + '観点表を' + (missing ? '設定する' : '見直す'));
-    link.href = '/inspection?' + new URLSearchParams({ taskId, purpose }) + location.hash;
+    link.href = '/inspection?' + new URLSearchParams({ taskId, purpose, projectId, view: 'tables' }) + location.hash;
     link.onclick = follow;
     group.append(link);
   }
@@ -212,7 +212,7 @@ async function guidance(task) {
     return;
   }
   const taskId = task.id;
-  $('implement').href = '/?' + new URLSearchParams({ taskId }) + location.hash;
+  $('implement').href = '/review?' + new URLSearchParams({ view:'impact', projectId, planId, taskId }) + location.hash;
   $('implement').hidden = false;
   list.textContent = '観点表を確認中…';
   const version = guidanceVersion;
@@ -299,7 +299,7 @@ function bindBranches(reopen) {
         matches() &&
         revision === version &&
         displayed?.planId === planId &&
-        $('plan').value === planId,
+        ($('plan').value || null) === planId,
       current: () => current(version),
     },
     reopen,
@@ -446,10 +446,24 @@ async function load(version) {
     return;
   }
   if (!plans.length) {
+    if (target.has('planId') || target.has('taskId') || target.getAll('projectId').length > 1) {
+      stop('リンク先の案件・計画・タスクを確認してください。');
+      return;
+    }
+    // 計画作成前でも、照合済みの案件で履歴を確認できるようにする。
+    $('plan').replaceChildren();
+    planId = null;
+    tasks = [];
+    displayed = { projectId, planId };
+    $('workspace').classList.add('without-plan');
+    $('workspace').hidden = $('content').hidden = false;
+    bindBranches(false);
+    verified = true;
     $('design').hidden = false;
     notify('実装計画がありません。先に設計資料から計画を作成してください。');
     return;
   }
+  $('workspace').classList.remove('without-plan');
   const requested = target.get('planId');
   if (target.has('planId') && !plans.some((p) => p.id === requested)) {
     stop('リンク先のプロジェクトまたは計画と一致しません。作業対象を確認してください。');

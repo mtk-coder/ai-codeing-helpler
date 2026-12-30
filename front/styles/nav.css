@@ -1,3 +1,11 @@
+main .outside-route, body[data-view=record] .case :is(.runs,h3),
+body[data-view=results] .case form { display: none !important; }
+.screen-links { display:flex; flex-wrap:wrap; gap:.5rem; margin:1rem 0; }
+.screen-links a { color:inherit; padding:.55rem .85rem; border:1px solid #63878a; border-radius:.55rem; text-decoration:none; }
+.screen-links a:is(:hover,[aria-current]) { background:#94efdc; color:#102327; }
+body[data-view]:not([data-view=""]) main :is(.layout,.columns):has(> .outside-route) {
+  grid-template-columns:minmax(0,1fr);
+}
 #app-nav {
   display: flex;
   align-items: center;

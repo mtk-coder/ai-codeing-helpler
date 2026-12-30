@@ -14,17 +14,13 @@
 <div id="app-nav"></div>
 <main class="review-dashboard">
 <header>
-  <p class="eyebrow">ダッシュボード　/　実装</p>
+  <p class="eyebrow">変更レビュー</p>
   <h1>差分確認・承認</h1>
   <p>閲覧や移動だけでは差分は反映されません。明示的に承認した範囲だけをステージします。コミットは手動です。</p>
-  <nav class="destinations" aria-label="変更レビュー内の移動">
-    <button data-target="impl-title">実装支援<span>選択中のプロジェクト · ブロック単位</span></button>
-    <button data-target="cli-title">工程承認<span>CLI の計画 · 1工程ずつ</span></button>
-    <button data-target="summary-label">Git 状態<span>選択中の Git ルート</span></button>
-  </nav>
+
 </header>
 <div class="review-row">
-<section id="implementation" aria-labelledby="impl-title">
+<section data-panel="impact proposal blocks" id="implementation" aria-labelledby="impl-title">
 <h2 id="impl-title" tabindex="-1">実装支援</h2>
 <p>タスクごとに差分を提案し、選択したブロックだけをプロジェクトに反映します。</p>
 <div class="actions"><button id="load-project">選択中のプロジェクトを読み込む</button>
@@ -37,7 +33,7 @@
 <label>タスクと工程（必須）<select id="task"></select></label>
 <p id="task-note" role="status"></p>
 <div id="task-work" hidden>
-<div class="actions"><button data-target="proposal-title">変更案の登録へ</button><button data-target="blocks-title">部分承認へ</button></div>
+<div data-panel="impact">
 <h3>2. 影響範囲を分析</h3>
 <label for="targets">対象ファイル（必須・1〜25行）と関数名（任意）</label>
 <p id="target-help">Git ルートからの相対パスを1行に1件入力します。新規は先頭に「+ 」、関数名はタブの後にカンマ区切りで指定します。再分析すると以前の変更案は承認できません。</p>
@@ -45,6 +41,7 @@
 <p id="analysis-note"></p>
 <button id="analyze" aria-describedby="analysis-note">影響を分析</button>
 <pre id="impact" tabindex="0"></pre>
+</div><div data-panel="proposal">
 <h3>3. 規約と実装観点を確認</h3>
 <p>タスクの指示に保存された変更範囲と上限を確認してください。<a id="rules-link" href="/ai-rules.html">AI 指示・規約へ</a></p>
 <label>AI 指示（必須）<select id="instruction"></select></label>
@@ -66,14 +63,15 @@
 <label>変更内容と理由（必須・差分の @@ 順に1行ずつ、新規・削除は1ファイル1行）<textarea rows="3" id="reasons"></textarea></label>
 <p id="manual-note" role="status"></p>
 <button id="propose-ai" aria-describedby="missing manual-note">承認待ちにする</button>
+</div><div data-panel="blocks">
 <h3 id="blocks-title" tabindex="-1">5. ブロックを確認して部分承認</h3>
 <p>削除行（−）と追加行（＋）を確認してください。選択しなかったブロックは承認待ちに残ります。</p>
 <div id="ai-review"></div>
 </div>
 </div>
-<button data-target="summary-label">選択中の Git 状態へ</button>
+</div>
 </section>
-<section aria-labelledby="cli-title">
+<section data-panel="cli" aria-labelledby="cli-title">
 <h2 id="cli-title" tabindex="-1">工程承認</h2>
 <p>CLI の start と propose で準備した計画が対象です。承認前に反映先を確認してください。</p><p id="cli-target"></p>
 <div class="actions"><button id="refresh">表示を更新</button><button id="report">サマリーをダウンロード</button></div>
@@ -82,12 +80,12 @@
 </section>
 </div>
 <div class="review-row">
-<section aria-labelledby="flow-label"><h2 id="flow-label">工程フロー</h2><h3 id="title"></h3><ol id="flow"></ol>
+<section data-panel="cli" aria-labelledby="flow-label"><h2 id="flow-label">工程フロー</h2><h3 id="title"></h3><ol id="flow"></ol>
 <section id="review" aria-labelledby="review-label" hidden><h2 id="review-label">次の工程の差分</h2><div id="proposal"></div>
 <label class="gate"><input id="confirmed" type="checkbox"> この差分を作業ツリーと Git インデックスに適用してよい</label>
 <button id="apply" class="primary" disabled>承認してこの工程を適用</button></section>
 </section>
-<section id="summary" aria-labelledby="summary-label"><h2 id="summary-label" tabindex="-1">現在の Git 状態</h2>
+<section data-panel="git" id="summary" aria-labelledby="summary-label"><h2 id="summary-label" tabindex="-1">現在の Git 状態</h2>
 <p id="git-summary"></p>
 <button id="refresh-git">Git 状態と工程を更新</button>
 <h3>変更ファイル</h3><pre id="status"></pre><h3>ステージ済み</h3><pre id="staged"></pre><h3>未ステージ</h3><pre id="unstaged"></pre>

@@ -33,10 +33,10 @@
       <p role="status" id="status">案件を確認中…</p>
       <div id="workspace" hidden>
         <div class="layout">
-          <section>
+          <section data-panel="request choose approve">
             <h2>会話履歴</h2>
             <div id="history" tabindex="0" role="log" aria-label="会話履歴"></div>
-            <fieldset id="draft">
+            <fieldset data-panel="request" id="draft">
               <legend id="mode">新しい依頼</legend>
               <div id="follow" hidden>
                 <label>前案から送る文脈（編集可）<textarea id="context" rows="3"></textarea></label>
@@ -59,10 +59,10 @@
               <button class="primary" id="preview">意味照合の送信内容を確認</button>
             </fieldset>
           </section>
-          <aside>
+          <aside data-panel="impact request">
             <h2>対象と規約</h2>
             <fieldset id="scope">
-              <label
+              <div data-panel="impact"><label
                 >追跡ファイル（相対パスを1行ずつ）<textarea
                   rows="3"
                   id="files"
@@ -70,21 +70,21 @@
                 ></textarea>
               </label>
               <small>再分析すると以前の提案を承認できなくなります。</small>
-              <button id="analyze">影響を分析して保存</button>
+              <button id="analyze">影響を分析して保存</button></div>
               <p id="impact"></p>
-              <b>送信・変更を許可するファイル</b>
+              <div data-panel="request"><b>送信・変更を許可するファイル</b>
               <div id="targets"></div>
               <label
                 >変更行数の上限（追加＋削除）<input type="number" id="limit" min="1" value="100"
               /></label>
               <label>雛形<select id="template"></select></label>
               <b>規約</b> <small id="source"></small>
-              <div id="rules"></div>
+              <div id="rules"></div></div>
             </fieldset>
           </aside>
         </div>
-        <section id="comparison" tabindex="-1" hidden></section>
-        <section id="confirmation" hidden>
+        <section data-panel="choose" id="comparison" tabindex="-1" hidden></section>
+        <section data-panel="request choose" id="confirmation" hidden>
           <h2 id="stage">外部送信の確認</h2>
           <p id="references"></p>
           <p id="destination"></p>
@@ -94,7 +94,7 @@
           <pre id="payload" tabindex="0"></pre>
           <button id="send" class="primary"></button> <button id="back">編集に戻る</button>
         </section>
-        <section id="approval"></section>
+        <section data-panel="approve" id="approval"></section>
       </div>
     </main>
   </body>

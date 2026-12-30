@@ -98,7 +98,7 @@ browserTest('生成したタスクと保存済みタスクから観点表設定�
   await page.unroute(endpoint);
   await settings.click();
   await page.waitForURL(
-    url.origin + '/inspection?taskId=' + task() + '&purpose=implementation' + url.hash,
+    url.origin + '/inspection?taskId=' + task() + '&purpose=implementation&projectId=PROJECT-a&view=tables' + url.hash,
   );
   await page.goto(target);
   if (overview.taskChecklists) {
@@ -127,7 +127,7 @@ browserTest('生成したタスクと保存済みタスクから観点表設定�
     await list.filter({ hasText: '対応状況' }).waitFor();
   }
   await page.locator('#implement').click();
-  await page.waitForURL(url.origin + '/?taskId=' + task() + url.hash);
+  await page.waitForURL(url.origin + '/review?view=impact&projectId=PROJECT-a&planId=PLAN-a&taskId=' + task() + url.hash);
 });
 
 browserTest('2件目のタスクと手動指定の実装観点表を設定画面と実装支援へ引き継ぐ', async (t) => {
@@ -205,7 +205,7 @@ browserTest('2件目のタスクと手動指定の実装観点表を設定画面
   }
   await follow(
     page.getByRole('link', { name: '実装観点表を見直す' }),
-    '/inspection?' + new URLSearchParams({ taskId, purpose }),
+    '/inspection?' + new URLSearchParams({ taskId, purpose, projectId, view: 'tables' }),
   );
   assert.equal(await page.locator('#target').inputValue(), taskId);
   assert.equal(await page.locator('#purpose').inputValue(), purpose);
@@ -215,7 +215,7 @@ browserTest('2件目のタスクと手動指定の実装観点表を設定画面
   assert.ok(resolution.includes('保存の検証') && resolution.includes(reason));
 
   await page.goto(target);
-  await follow(page.locator('#implement'), '/?' + new URLSearchParams({ taskId }));
+  await follow(page.locator('#implement'), '/review?' + new URLSearchParams({ view:'impact', projectId, planId:plan.id, taskId }));
   assert.equal(await page.locator('#checklist').inputValue(), 'CHECK-b');
   assert.equal(await page.locator('#checklist option:checked').textContent(), '保存の検証');
   assert.ok((await page.locator('#checklist-note').innerText()).includes(reason));

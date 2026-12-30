@@ -344,9 +344,9 @@ test('生成と再生成、既存タスクの再取得で判定を更新し、�
   assert.equal(list.querySelector('img'), null);
   assert.equal(
     list.querySelectorAll('a')[2].href,
-    'http://localhost/inspection?taskId=t%261&purpose=security#sample',
+    'http://localhost/inspection?taskId=t%261&purpose=security&projectId=p%261&view=tables#sample',
   );
-  assert.equal(get('implement').href, 'http://localhost/?taskId=t%261#sample');
+  assert.equal(get('implement').href, 'http://localhost/review?view=impact&projectId=p%261&planId=a&taskId=t%261#sample');
   get('generate').click();
   await tick();
   assert.match(list.textContent, /入力検証2/);
@@ -383,7 +383,7 @@ test('タスク・計画・プロジェクトの切替前の応答は成功も�
   reads[0].resolve(inspection('t&1', '古いタスク'));
   await tick();
   assert.match(get('checklists').textContent, /後のタスク/);
-  assert.equal(get('implement').search, '?taskId=t2');
+  assert.equal(get('implement').search, '?view=impact&projectId=p%261&planId=a&taskId=t2');
   get('list').firstElementChild.click();
   get('plan').value = 'b';
   get('plan').onchange();

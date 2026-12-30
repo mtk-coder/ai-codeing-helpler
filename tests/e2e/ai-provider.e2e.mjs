@@ -245,7 +245,11 @@ test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信し
   await page.locator('#history summary').click();
   assert.match(await page.locator('#history textarea').last().inputValue(), /<img src=x>/);
   assert.equal(await page.locator('#history img').count(), 0);
-  assert.equal(await $('review').getAttribute('href'), '/' + url.hash);
+  const reviewUrl = new URL(await $('review').getAttribute('href'), url);
+  assert.ok(reviewUrl.hash === url.hash);
+  assert.equal(reviewUrl.pathname, '/review');
+  assert.equal(reviewUrl.searchParams.get('view'), 'proposal');
+  assert.equal(reviewUrl.searchParams.get('taskId'), taskId);
   assert.ok(
     await page.evaluate(
       () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,

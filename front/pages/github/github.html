@@ -36,7 +36,7 @@
             <button id="cancel">取消</button>
           </div>
         </div>
-        <details id="setup">
+        <details data-panel="connect" id="setup">
           <summary>GitHub App の設定方法</summary>
           <ol>
             <li>
@@ -61,7 +61,7 @@
         </details>
       </section>
       <p role="status" id="notice"></p>
-      <div id="workspace" hidden>
+      <div data-panel="repositories" id="workspace" hidden>
         <section>
           <form id="search" class="actions">
             <input

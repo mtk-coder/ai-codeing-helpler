@@ -22,7 +22,7 @@ test('Chromium renders the review and requires the approval checkbox', async t=>
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true});
  t.after(()=>browser.close());
  const page=await browser.newPage();
- await page.goto(url.href);
+ await page.goto(url.origin+'/review?view=cli'+url.hash);
  await page.getByRole('heading',{name:'サンプル計画'}).waitFor();
  assert.equal(await page.getByRole('heading',{name:'操作ガイド'}).isVisible(),true);
  assert.equal(await page.locator('#description ol li').count(),2);
@@ -65,7 +65,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:320,height:720}});
   page.setDefaultTimeout(8000);
-  await page.goto(url.href);
+  await page.goto(url.origin+'/review?view=impact'+url.hash);
   // 共通ナビ導入前の単体 CI だけ、確認済みプロジェクトの通知を代行する。
   const withNav=existsSync(new URL('../../front/layouts/nav.js',import.meta.url));
   if(!withNav)await page.locator('#app-nav').evaluate(nav=>{
@@ -73,9 +73,11 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
     nav.dispatchEvent(new globalThis.CustomEvent('ach:project-state',{bubbles:true}));
   });
   const jump=async target=>{
-    await page.locator('main [data-target="'+target+'"]').first().press('Enter');
-    assert.equal(await page.locator(':focus').getAttribute('id'),target);
-    assert.ok(page.url()===url.href);
+    const view={'cli-title':'cli','impl-title':'impact','proposal-title':'proposal','blocks-title':'blocks','summary-label':'git'}[target];
+    await page.locator('.screen-links a[href*="view='+view+'"]').press('Enter');
+    assert.ok(await page.locator('#'+target).isVisible());
+    assert.ok(new URL(page.url()).hash===url.hash);
+    assert.equal(new URL(page.url()).searchParams.get('view'),view);
   };
   await jump('cli-title');
   await jump('impl-title');
@@ -88,7 +90,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   await page.locator('#reasons').fill('先頭を追加\n末尾を更新');
   if(withNav){
     await page.evaluate(()=>globalThis.dispatchEvent(new globalThis.Event('focus')));
-    await page.locator('#targets').waitFor();
+    await page.locator('#reasons').waitFor();
     assert.equal(await page.locator('#patch-file').evaluate(el=>el.files.length),1);
     assert.equal(await page.locator('#reasons').inputValue(),'先頭を追加\n末尾を更新');
   }
@@ -133,6 +135,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   assert.equal(await page.locator('html').evaluate(el=>el.scrollWidth),320);
   if(withNav){
     const picker=page.locator('#app-project');
+    page.on('dialog',dialog=>dialog.accept());
     const snapshot=()=>[git(repo,'write-tree'),git(repo,'rev-parse','HEAD'),readFileSync(file,'utf8'),
       readProjects(context(repo)).projects[0].records];
     const initial=snapshot();
@@ -221,6 +224,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   const saved=readProjects(context(repo));
   await page.route('**/api/inspection?*',route=>route.fulfill({status:409,json:{error:'取得失敗'}}));
   await page.locator('#load-project').click();
+  await jump('proposal-title');
   await page.locator('#checklist-note').filter({hasText:'紐付けを確認できません'}).waitFor();
   assert.deepEqual(await page.locator('#checklist option').evaluateAll(options=>options.map(o=>o.value)),['','CHECKLIST-1']);
   assert.equal(await page.locator('#checklist').inputValue(),'');
@@ -230,6 +234,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   await jump('summary-label');
   await page.locator('#show-staged').press('Enter');
   await page.locator('#current-diff').filter({hasText:'+first'}).waitFor();
+  await jump('blocks-title');
   assert.equal(await page.locator('html').evaluate(el=>el.scrollWidth),320);
   await checks.first().check();
   await page.locator('#ai-review button').press('Enter');
@@ -350,7 +355,7 @@ browserTest('案件・工程・タスクの実装観点を解決し、不明時�
   const $=id=>page.locator('#'+id);
   const posts=[];
   page.on('request',request=>{if(request.method()==='POST')posts.push(new URL(request.url()).pathname);});
-  await page.goto(url.href);
+  await page.goto(url.origin+'/review?view=proposal'+url.hash);
   await $('task').waitFor();
   const {overview}=await import('../../app/services/inspection/checklists.mjs');
   if(overview(project).taskChecklists){
@@ -361,7 +366,7 @@ browserTest('案件・工程・タスクの実装観点を解決し、不明時�
     }
     const target=new URL(await $('settings-link').getAttribute('href'),url);
     assert.ok(target.origin===url.origin&&target.hash===url.hash);
-    assert.equal(target.pathname+target.search,'/inspection?taskId=TASK-4&purpose=implementation');
+    assert.equal(target.pathname+target.search,'/inspection?taskId=TASK-4&purpose=implementation&projectId=PROJECT-1&view=tables');
     // クエリ付き HTML の配信を導入した構成で実際の画面間遷移も確認する。
     const entry=url.origin+'/?taskId='+linkedTask;
     if((await fetch(entry)).ok){
@@ -370,6 +375,7 @@ browserTest('案件・工程・タスクの実装観点を解決し、不明時�
       await $('task').waitFor();
       assert.equal(await $('task').inputValue(),linkedTask);
       assert.equal(await $('checklist').inputValue(),'CHECKLIST-3');
+      await page.locator('.screen-links a[href*=proposal]').click();
       await $('settings-link').click();
       await $('assignment').waitFor();
       assert.equal(await $('task').inputValue(),linkedTask);
@@ -381,7 +387,7 @@ browserTest('案件・工程・タスクの実装観点を解決し、不明時�
       assert.ok(await $('task-work').isHidden());
     }
     updateProjects(c,db=>{db.projects[0].defaults={};});
-    await page.goto(url.href);
+    await page.goto(url.origin+'/review?view=proposal'+url.hash);
     await $('checklist-note').filter({hasText:'複数'}).waitFor();
     assert.equal(await $('checklist').inputValue(),'');
     updateProjects(c,db=>{db.projects[0].checklists.splice(1);});
@@ -450,6 +456,7 @@ browserTest('タスク画面の実リンクから開いた手動指定の表と�
   await $('targets').fill('note.txt');
   await $('analyze').click();
   await $('impact').filter({hasText:'直接変更'}).waitFor();
+  await page.locator('.screen-links a[href*=proposal]').click();
   await $('patch-file').setInputFiles(diff);
   await $('reasons').fill('処理を更新');
   await $('propose-ai').click();
@@ -496,12 +503,12 @@ browserTest('同一差分の工程でも表示した案件と Git ルートの�
     assert.equal(res.status,409);
     assert.deepEqual(state(),initial);
   };
-  await page.goto(url.href);
+  await page.goto(url.origin+'/review?view=cli'+url.hash);
   const confirm=page.locator('#confirmed');
   const apply=page.locator('#apply');
   const confirmAfterLoad=async target=>{
     // 工程の表示後も実装支援の初期照合が続く。途中で案件を替えるとナビがページを再読込する。
-    await page.locator('#impl-message').filter({hasText:'タスクがありません'}).waitFor();
+    await page.locator('#impl-message').filter({hasText:'タスクがありません'}).waitFor({state:'attached'});
     assert.ok((await page.locator('#project-name').innerText()).includes(target.id));
     assert.ok((await page.locator('#cli-target').innerText()).includes(target.c.root));
     await confirm.check();

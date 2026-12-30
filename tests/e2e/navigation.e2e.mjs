@@ -396,7 +396,7 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
   page.once('dialog', (dialog) => dialog.accept());
   await nav.locator('.move[data-step=impact]').press('Enter');
   await current('impact');
-  await page.locator('#request').waitFor();
+  await page.locator('#files').waitFor();
   assert.equal(await page.locator('#task').inputValue(), tasks[1].id);
   const impactUrl = page.url();
   await nav.locator('.move[data-step=tasks]').press('Enter');
@@ -407,7 +407,7 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
   assert.equal(query.get('taskId'), tasks[1].id);
   await page.goto(impactUrl);
   await current('impact');
-  await page.locator('#request').waitFor();
+  await page.locator('#files').waitFor();
   await step('request').press('Enter');
   await current('request');
   assert.equal(await page.locator(':focus').getAttribute('id'), 'request');
@@ -452,9 +452,9 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
   await page.locator('#status').filter({ hasText: '見つかりません' }).waitFor();
   assert.equal(await page.locator('#task').inputValue(), '');
   await page.locator('#task').selectOption(tasks[1].id);
-  await page.locator('#request').waitFor();
+  await page.locator('#history').waitFor();
   await page.reload();
-  await page.locator('#request').waitFor();
+  await page.locator('#history').waitFor();
   assert.equal(await page.locator('#task').inputValue(), tasks[1].id);
   assert.deepEqual(writes, []);
   assert.deepEqual(readProjects(c).projects[0].tasks, tasks);
@@ -536,13 +536,14 @@ for (const width of [1366, 320])
       assert.equal(await page.locator('#plan').inputValue(), 'PLAN-B');
       assert.equal(await page.locator('#status').inputValue(), 'in_progress');
       const target = new URL(page.url());
+      target.searchParams.delete('view');
       assert.equal(target.pathname + target.search, full);
       assert.ok(target.hash === url.hash);
     };
     await go(plan);
     await page.locator('#list button').filter({ hasText: 'B作業中' }).press('Enter');
     await nav.locator('.move[data-step=impact]').press('Enter');
-    await page.locator('#request').waitFor();
+    await page.locator('#files').waitFor();
     assert.equal(await page.locator('#task').inputValue(), tasks[2].id);
     await nav.locator('.move[data-step=tasks]').press('Enter');
     await restored();
@@ -639,14 +640,9 @@ test('共通メニューをキーボードで開閉し、本文と認証を保�
     await page
       .locator('#app-nav[data-project-state=ready] .track [data-step=test]')
       .waitFor({ state: 'attached' });
-    assert.equal(await page.locator('.review-row').count(), 2);
-    for (const row of await page.locator('.review-row').all()) {
-      const boxes = await row
-        .locator(':scope > section')
-        .evaluateAll((items) => items.map((el) => el.getBoundingClientRect()));
-      assert.equal(boxes.length, 2);
-      assert.equal(boxes[0].top === boxes[1].top, width > 760);
-    }
+    assert.equal(await page.locator('.review-row').count(), 0);
+    await page.locator('#destinations a[href*="view=cli"]').waitFor();
+    assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth));
     await menu.press('Enter');
     await drawer.waitFor();
     assert.ok(await focused(drawer.locator('.drawer-title button')));

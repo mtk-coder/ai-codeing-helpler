@@ -47,7 +47,7 @@ test('工程承認POSTの保留中に別案件へ往復したら拒否し、再�
     await page.locator('#apply').click();
   };
   const response = () => page.waitForResponse((r) => r.url().endsWith('/api/apply'));
-  await page.goto(url.href);
+  await page.goto(url.origin + '/review?view=cli' + url.hash);
   const refused = response();
   await approve();
   const route = await held.promise;

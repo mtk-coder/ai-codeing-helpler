@@ -1,0 +1,60 @@
+# 画面ルート一覧
+
+[基本機能](requirements/基本機能.md)の流れに沿って、ヘッダー・ドロワー・縦ナビ・フッターから移動できます。起動時の URL の末尾には認証用フラグメントがあります。以下にはパスと公開可能な引数だけを示します。起動 URL は共有しないでください。
+
+## ページと作業欄
+
+| ページ | 用途・直接開く URL |
+| --- | --- |
+| `/` | ダッシュボード。作業案件の概要、登録件数、作業へのリンク。 |
+| `/projects` | `/projects?view=manage` 案件登録・切替・Git ルート、`/projects?view=materials` 資料の初期設定、`/projects?view=trace` 仕様から検証結果までの関連情報。 |
+| `/design` | `/design?view=documents` 仕様書・設計書・図、`/design?view=plans` 実装計画・依存関係、`/design?view=originals` 削除済み対象の原本管理。 |
+| `/inspection` | `/inspection?view=tables` 観点表の編集・割当、`/inspection?view=check` 確認開始、`/inspection?view=history` 確認履歴と判定。 |
+| `/ai-rules.html` | `/ai-rules.html?view=rules` 規約・雛形、`/ai-rules.html?view=compose` 指示の作成・プレビュー・送信確認、`/ai-rules.html?view=history` タスク別の指示履歴。 |
+| `/consistency` | 文書整合性。比較位置と照合結果は同じ入力に依存するため一連の操作として扱います。 |
+| `/tasks` | `/tasks?view=list` タスクの進捗・編集・観点、`/tasks?view=pause` 中断記録と再開、`/tasks?view=branches` Branch Tree（ブランチ計画）。画面表示は GitHub 認証不要です。履歴取得の可否は導入済みの機能と接続状態に依存します。計画がない場合も案件を照合して履歴欄を開きます。 |
+| `/implementation-chat` | `/implementation-chat?step=impact` 影響分析、`/implementation-chat?step=request` 対象・規約・依頼文、`/implementation-chat?step=choose` 照合履歴と候補、`/implementation-chat?step=approve` 結果と部分承認。再読込後に生成可能な候補がなければ依頼から再照合します。 |
+| `/review` | `/review?view=impact` タスクの影響分析（既定）、`/review?view=proposal` 観点設定と AI 結果・差分ファイルの登録、`/review?view=blocks` ブロック単位の承認、`/review?view=cli` CLI 計画・工程承認・サマリー、`/review?view=git` Git 状態と差分。 |
+| `/security` | `/security?view=tables` 専用観点表、`/security?view=scan` 変更案の検査、`/security?view=history` 検査履歴。 |
+| `/testing` | `/testing?step=test` ケース生成、`/testing?step=record` 手動実行・実測値の記録、`/testing?step=results` 判定・履歴と修正案。 |
+| `/settings` | `/settings?view=menu` 接続・案件・ナレッジへの入口、`/settings?view=storage` データ保存先。 |
+| `/knowledge` | `/knowledge?view=search` 事例の検索と再発防止、`/knowledge?view=create` 事例登録。 |
+| `/github` | `/github?view=connect` 接続と設定方法、`/github?view=repositories` リポジトリ検索と詳細。 |
+| `/ai-settings` | `/ai-settings?view=codex` Codex の接続、`/ai-settings?view=claude` Claude の設定確認。 |
+
+## 遷移図
+
+```mermaid
+flowchart TD
+  H[ダッシュボード] --> A
+  subgraph 設計
+    A[1 資料・規約の登録] --> B[2 タスク確認] --> C[3 影響分析]
+    A --> D[設計資料・実装計画] --> B
+    B --> BR[Branch Tree]
+  end
+  subgraph 実装
+    C --> E[4 指示と仕様照合] --> F[5 候補選択] --> G[6 差分確認・承認]
+  end
+  subgraph テスト
+    G --> T[7 テスト設計] --> R[8 手動実行・結果記録] --> S[9 結果確認・修正]
+  end
+  S --> E
+  H --> I[実装支援] --> P[変更案登録] --> K[部分承認] --> T
+  H --> L[CLI 工程承認] --> J[Git 状態]
+  H --> M[設定] --> N[接続・案件・ナレッジ・保存先]
+```
+
+## 引数・履歴・互換性
+
+- `view` または `step` は一覧の値を一つ指定します。既存の引数なしの画面も開けます。従来の複合画面は引数省略時にまとめて表示でき、作業リンクから個別表示に切り替えられます。移動だけで進捗・承認・外部送信は発生しません。
+- 例として `/tasks?view=list&projectId=PROJECT-a&planId=PLAN-b&taskId=TASK-c` は案件・計画・タスクの所属を照合します。タスク確認で taskId を指定する場合は他の二つも必要です。チャット・変更レビュー・テスト間の移動でも選択情報を渡します。案件切替時にこれらを解除します。URL による案件の自動切替は行いません。
+- 旧 `/?taskId=TASK-…` は発行済み形式（小文字 UUID v4）の単独指定で実装支援を開きます。`/inspection?taskId=TASK-a&purpose=implementation` の purpose は implementation、review、security、test です。旧リンクに案件指定がない場合は現在の案件内で解決します。
+- 同一文書の切替は History API と popstate で表示を復元し、入力欄を保持します。文書を離れる場合や再読込では未保存入力が失われるため、保存してから移動してください。認証値はフラグメントと同一オリジンの API 認証ヘッダーだけで扱い、クエリ、ログ、保存領域に書きません。
+- 未登録パスや許可外のルート直下クエリは HTML を返しません（認証なしは 403、認証済みの未登録経路は 404）。未知・重複・別ページ用の view / step は画面でエラーを表示し、作業を停止します。
+
+## ルートの追加
+
+1. 新規ページの場合は HTML と静的ファイルを `app/server/web.mjs` の固定表に登録します。API や任意のファイルを画面として配信しません。`GET /api/pages` で導入済みページを確認します。
+2. `front/layouts/routes.js` の screens にキーと表示名を登録し、HTML の対象欄に `data-panel` でキーを空白区切りで指定します。複数の工程で使う対象選択欄は共有します。動的な要素には画面側の表示条件も追加してください。
+3. `front/layouts/nav.js` の工程・共通操作・設定・ダッシュボードのうち必要な入口を追加し、選択情報と未保存入力の扱いを確認します。
+4. この表と [画面の使い方](screens/README.md) を更新し、`npm run ci` と `npm run test:e2e` で HTTP、直接アクセス、再読込、リンク、履歴、PC・狭幅の表示を確認します。

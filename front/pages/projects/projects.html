@@ -14,7 +14,7 @@
     <div id="app-nav"></div>
     <main>
       <header>
-        <a id="back">変更レビューに戻る</a>
+        <a id="back">ダッシュボードに戻る</a>
         <p class="eyebrow">PROJECTS</p>
         <h1>プロジェクト管理</h1>
         <p>設計資料・タスク・設定を切り替えます。変更レビューには Git ルートを登録してください。</p>
@@ -23,14 +23,14 @@
       <button id="retry" hidden>再読み込み</button>
       <p>① 名前とフォルダを登録 → ② 必要な資料を設定 → ③ 設計で実装計画を作成</p>
       <div class="columns" inert>
-        <aside>
+        <aside data-panel="manage">
           <h2>登録一覧</h2>
           <button id="add">＋ 新規登録</button>
           <p id="hint"></p>
           <div id="list"></div>
         </aside>
         <div>
-          <section>
+          <section data-panel="manage">
             <h2 id="heading">新規登録</h2>
             <p id="identity"></p>
             <p>
@@ -75,14 +75,14 @@
               </div>
             </form>
           </section>
-          <section>
+          <section data-panel="materials">
             <h2>資料の初期設定（任意）</h2>
             <p id="setup-hint">登録して切り替えると、仕様書・観点表・規約を設定できます。</p>
             <div id="setup"></div>
             <h3>次の操作</h3>
             <div id="next" class="actions"></div>
           </section>
-          <section id="trace" hidden>
+          <section data-panel="trace" id="trace" hidden>
             <h2>設計資料・タスクと関連情報</h2>
             <p>項目を選ぶと、関連する仕様・作業・検証結果を表示します。</p>
             <button id="all">全件表示</button>

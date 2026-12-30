@@ -7,7 +7,7 @@ const types = new Map([...$('type').options].map((o) => [o.value, o.text]));
 let documents = [],
   plans = [],
   editing,
-  planning = false,
+  planning = new URLSearchParams(location.search).get('view') === 'plans',
   steps = [],
   busy = false;
 
@@ -468,7 +468,7 @@ async function load(version) {
       });
       if (!(await verifyProject(version)) || !matchesNav(version)) return;
       ({ documents, plans } = data);
-      openItem(documents[0], false);
+      openItem(planning ? plans[0] : documents[0], false);
       loaded = true;
       checkDraft?.refresh();
     }

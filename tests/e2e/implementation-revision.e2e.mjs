@@ -130,13 +130,13 @@ for (const ai of [false, true])
           delete db.projects[0].records.find((row) => row.id === change.id).sourceVersion;
         });
         const legacy = state();
-        await page.goto(url.href);
+        await page.goto(url.origin + '/review?view=blocks' + url.hash);
         await page.locator('#ai-review').filter({ hasText: '再分析' }).waitFor();
         assert.equal(await check.count(), 0);
         assert.deepEqual(state(), legacy);
         change = await propose();
         await page.reload();
-      } else await page.goto(url.href);
+      } else await page.goto(url.origin + '/review?view=blocks' + url.hash);
       for (let i = 0; i < 2; i++) {
         await check.waitFor();
         const { selectionRevision } = readProjects(c);

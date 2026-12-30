@@ -243,6 +243,7 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
     const received = page.waitForRequest(
       (req) => req.method() === 'POST' && req.url().endsWith('/api/projects'),
     );
+    page.once('dialog', dialog => dialog.accept());
     await field('app-project').selectOption({ index: 0 });
     await received;
     try {
