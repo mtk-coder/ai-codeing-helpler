@@ -208,3 +208,14 @@ button[aria-pressed='true'] {
 #progress {
   flex-basis: 100%;
 }
+
+.layout:has(aside[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+#extras {
+  margin: .75rem 0;
+}
+#materials {
+  padding: .75rem;
+  overflow-wrap: anywhere;
+}

@@ -150,11 +150,10 @@ test('設定の再取得で入力を保持し、IME・送信中の連打と送�
 
 test('相談は未分析で確認でき、切替前の確認と回答を再利用しない', async (t) => {
   const late = Promise.withResolvers();
+  const preview = Promise.withResolvers();
   const { $, w, handlers, calls } = setup(t, (path, body) => {
     if (path.endsWith('?consult'))
-      return body.action === 'preview'
-        ? { references: ['対象', '仕様'], confirmation: 'single', payload: { model: 'mock' } }
-        : late.promise;
+      return body.action === 'preview' ? preview.promise : late.promise;
   });
   handlers['/api/ai-rules'].targets.a = [];
   handlers['/api/ai-rules'].templates = [];
@@ -165,17 +164,22 @@ test('相談は未分析で確認でき、切替前の確認と回答を再利�
   $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
   $('preview').click();
   await flush();
-  assert.equal($('confirmation').hidden, false);
+  assert.equal($('confirmation').hidden, true);
   assert.equal(calls[0].targetPaths.length, 0);
   $('implement').click();
-  $('send').click();
+  preview.resolve({ confirmation: 'single', materials: '' });
+  await flush();
   assert.equal(calls.length, 1);
   assert.ok($('preview').disabled);
   $('consult').click();
   $('preview').click();
   await flush();
-  $('send').click();
+  $('preview').click();
   await flush();
+  assert.deepEqual(
+    calls.map((c) => c.action),
+    ['preview', 'preview', 'send'],
+  );
   $('implement').click();
   $('consult').click();
   assert.ok($('preview').disabled);
@@ -205,4 +209,28 @@ test('タスク変更後の一覧に旧応答・添付選択を混ぜない', as
   assert.equal($('task').value, 'b');
   assert.doesNotMatch($('tracked').textContent, /stale/);
   assert.equal($('tracked').querySelectorAll('input:checked').length, 0);
+});
+
+test('応答後に案件が往復していれば本文を捨て、受信した事実だけを表示する', async (t) => {
+  const { $, w, handlers, calls } = setup(t, (_, body) => {
+    if (body?.action === 'preview')
+      return { materials: '', confirmation: 'once', traceId: 'local-id' };
+    if (body?.action === 'send') {
+      handlers['/api/implementation'].selectionRevision = 3;
+      return { status: 'answered', delivery: 'received', answer: '古い案件の回答' };
+    }
+  });
+  handlers['/api/implementation'].selectionRevision = 1;
+  await flush();
+  $('request').value = 'テスト';
+  $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
+  $('preview').click();
+  await flush();
+  assert.ok($('workspace').hidden);
+  assert.match($('status').textContent, /回答受信済み.*local-id/);
+  assert.doesNotMatch(w.document.body.textContent, /古い案件の回答/);
+  assert.deepEqual(
+    calls.map((c) => c.action),
+    ['preview', 'send'],
+  );
 });
