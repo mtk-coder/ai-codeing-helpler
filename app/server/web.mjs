@@ -12,13 +12,15 @@ import {streamLimit,jsonLimit} from './request-size.mjs';
 
 // ルート名は固定し、未導入の機能だけをスキップする。
 const handlers=new Map([['projects',projects],['related',projects]]);
-for(const name of ['security','inspection','tasks','design','implementation','knowledge','ai-rules','ai-settings','consistency','testing','github']){
+for(const name of ['security','inspection','tasks','design','implementation','knowledge','ai-rules','ai-settings','draft-check','consistency','testing','github']){
  const file=new URL('./'+name+'.mjs',import.meta.url);
  if(existsSync(file))handlers.set(name,async args=>(await import(file.href)).handle(args));
 }
 const front = new URL('../../front/', import.meta.url);
 // 公開するファイルだけを登録し、画面の URL と保存場所を分ける。
 const pages = new Map([
+  ['/static/shared/draft-undo.js', ['shared/draft-undo.js','text/javascript']],
+  ['/static/shared/draft-check.js', ['shared/draft-check.js','text/javascript']],
   ['/shared/chat-approval.js', ['shared/chat-approval.js','text/javascript']],
   ['/shared/attachments.js', ['shared/attachments.js','text/javascript']],
   ['/static/pages/projects/setup.js', ['pages/projects/setup.js','text/javascript']],
@@ -143,7 +145,7 @@ export function server(c,port,routes=handlers,apply=applyStep) {
         }
       }
       if(handle&&(method==='GET'||method==='POST')){
-        const result=await handle(name==='github'?{c,method,url,body,session:srv}:{c,method,url,body,registrationId:req.headers['x-registration-id']});
+        const result=await handle(['github','draft-check'].includes(name)?{c,method,url,body,session:srv}:{c,method,url,body,registrationId:req.headers['x-registration-id']});
         if(result!==undefined)return json(200,result);
       }
       return json(404,{error:'見つかりません。'});

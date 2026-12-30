@@ -76,6 +76,8 @@ export function change(db, input) {
     const defaults = input.defaults === undefined ? p.defaults : input.defaults;
     if (!defaults || typeof defaults !== 'object' || Array.isArray(defaults))
       throw new Error('初期設定はオブジェクトで指定してください。');
+    if (Object.hasOwn(defaults, 'draftCheck') && typeof defaults.draftCheck !== 'boolean')
+      throw new Error('下書きのAIチェックには true または false を指定してください。');
     const language = field(input.language === undefined ? p.language : input.language);
     const framework = field(input.framework === undefined ? p.framework : input.framework);
     Object.assign(p, { name, directory, language, framework, defaults });

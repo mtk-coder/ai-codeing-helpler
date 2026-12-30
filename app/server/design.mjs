@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { digest } from '../core/patch.mjs';
 import { generateSpec, registerOnce } from '../services/tasks/materials.mjs';
 import { createRequire } from 'node:module';
 import { createPlan, editDocument } from '../services/design/catalog.mjs';
@@ -9,16 +11,112 @@ function select(db, projectId) {
   return project;
 }
 
+// 正本やタスクの入力に混ぜず、直前の一括反映だけを保存する。
+function remember(project, doc, previous, body) {
+  const id = doc.id;
+  const old = project.draftUndos?.[id];
+  if (body.action === 'delete') {
+    if (old) delete project.draftUndos[id];
+    return;
+  }
+  if (
+    old &&
+    (old.id !== id || old.projectId !== project.id || old.hash !== digest(JSON.stringify(previous)))
+  )
+    throw new Error('反映記録と資料の版が一致しません。');
+  if (body.undoRevision !== undefined && body.undoRevision !== (old?.revision ?? null))
+    throw new Error('反映記録が変更されました。下書きを控えて再読み込みしてください。');
+  if (body.undoCleared === true) {
+    if (!old || body.undoRevision !== old.revision || body.draftUndo !== undefined)
+      throw new Error('取消対象を確認してください。');
+    delete project.draftUndos[id];
+    return;
+  }
+  // 未取得は取消ではない。改題・出典変更なら保存ロック内で照合値を更新する。
+  if (body.draftUndo === undefined) {
+    if (!old) return;
+    if (previous.content !== doc.content)
+      throw new Error('反映記録を確認できません。下書きを控えて再読み込みしてください。');
+    old.hash = digest(JSON.stringify(doc));
+    old.revision = randomUUID();
+    return;
+  }
+  if (old && body.undoRevision !== old.revision) throw new Error('反映記録を再確認してください。');
+  const changes = body.draftUndo;
+  if (
+    !['SPEC', 'DESIGN'].includes(doc.type) ||
+    !Array.isArray(changes) ||
+    !changes.length ||
+    changes.length > 20
+  )
+    throw new Error('反映記録が不正です。');
+  const content = doc.content.replace(/\r\n?/g, '\n');
+  let referenced = 0;
+  const ranges = changes
+    .map((change) => {
+      const { start, before, length } = change ?? {};
+      let after = change?.after;
+      if (!Number.isSafeInteger(start) || start < 0) throw new Error('反映位置が不正です。');
+      if (length !== undefined) {
+        if (
+          after !== undefined ||
+          !Number.isSafeInteger(length) ||
+          length <= 0 ||
+          start + length > content.length
+        )
+          throw new Error('反映範囲が不正です。');
+        referenced += length;
+        if (referenced > content.length) throw new Error('反映範囲が重複しています。');
+        after = content.slice(start, start + length);
+      }
+      if (
+        ![before, after].every(
+          (value) => typeof value === 'string' && value.trim() && value.isWellFormed(),
+        )
+      )
+        throw new Error('反映記録が不正です。');
+      return { start, before, after };
+    })
+    .sort((a, b) => a.start - b.start);
+  const conflict = ranges.some(
+    ({ start, after }, i) =>
+      !content.startsWith(after, start) ||
+      (i && ranges[i - 1].start + ranges[i - 1].after.length > start),
+  );
+  (project.draftUndos ??= {})[id] = {
+    projectId: project.id,
+    id,
+    revision: randomUUID(),
+    hash: digest(JSON.stringify(doc)),
+    changes: ranges,
+    conflict: conflict || body.undoConflict === true,
+  };
+}
+
 export function handle({ c, method, url, body, registrationId }, dependencies = {}) {
   if (url.pathname !== '/api/design' || !['GET', 'POST'].includes(method)) return;
   const storage = dependencies.storage ?? require('../storage/projects.mjs');
   if (method === 'GET') {
-    const project = select(storage.readProjects(c), url.searchParams.get('projectId'));
+    const db = storage.readProjects(c);
+    const project = select(db, url.searchParams.get('projectId'));
     const { documents = [], plans = [] } = project;
     const id = url.searchParams.get('id');
     if (id === null) return { documents, plans };
     const item = [...documents, ...plans].find((entry) => entry.id === id);
     if (!item) throw new Error('資料または計画が見つかりません。');
+    if (url.searchParams.has('undo')) {
+      if (project.id !== db.activeProjectId || !['SPEC', 'DESIGN'].includes(item.type))
+        throw new Error('取消対象を確認してください。');
+      const record = project.draftUndos?.[id];
+      if (
+        record &&
+        (record.id !== id ||
+          record.projectId !== project.id ||
+          record.hash !== digest(JSON.stringify(item)))
+      )
+        throw new Error('反映記録と資料の版が一致しません。');
+      return { document: item, record, selectionRevision: db.selectionRevision };
+    }
     return item;
   }
   const trace = dependencies.trace ?? require('../core/trace.mjs');
@@ -38,6 +136,7 @@ export function handle({ c, method, url, body, registrationId }, dependencies = 
     function save() {
       const previous = project.documents?.find((row) => row.id === body.id);
       const doc = editDocument(project, body, trace);
+      remember(project, doc, previous, body);
       return doc.type === 'SPEC' ? generateSpec(project, doc, previous, trace) : doc;
     }
     return body.type === 'SPEC'

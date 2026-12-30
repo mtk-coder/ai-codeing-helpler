@@ -20,6 +20,18 @@ const manual = new Map();
 let attachments;
 let unmount;
 let editorVersion = 0;
+let checkDraft;
+const checkModule = '/static/shared/draft-check.js';
+import(checkModule)
+  .then(({ mountCheck }) => {
+    checkDraft = mountCheck(
+      $('size'),
+      () => data?.projectId,
+      () => $('kind').value === 'RULE',
+      () => ({ kind: 'RULE', title: $('title').value, content: $('text').value }),
+    );
+  })
+  .catch(() => {});
 
 function detach() {
   editorVersion++;
@@ -91,6 +103,7 @@ function materials() {
             stopped
           )
             return;
+          checkDraft?.reset();
           $('text').value += ($('text').value ? '\n\n' : '') + text;
           showDraft();
           invalidate();
@@ -318,6 +331,8 @@ function edit() {
   $('save').textContent = item ? '更新' : '新規保存';
   $('status').textContent = '';
   materials();
+  checkDraft?.reset();
+  checkDraft?.refresh();
 }
 
 async function history() {

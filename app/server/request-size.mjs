@@ -27,7 +27,7 @@ export function streamLimit(path) {
   if (path === '/api/inspection') return 32 * MiB;
   if (['/api/design', '/api/projects', '/api/tasks'].includes(path)) return 16 * MiB + 53;
   if (path === rules) return MiB + 53;
-  if (path === instructions) return MiB;
+  if (path === instructions || path === '/api/draft-check') return MiB;
   if (path === '/api/security') return 5 * MiB;
   if (documents.has(path)) return 16 * MiB;
   return implementation.has(path) ? 2 * MiB : standard;

@@ -195,3 +195,119 @@ test('共通登録簿から計画を再読込し、仕様と工程を双方向�
   assert.ok(related(p, spec.id).records.some((r) => r.id === last.id));
   assert.ok(related(p, last.id).records.some((r) => r.id === spec.id));
 });
+
+test(
+  '直前の一括反映を発行済みIDで保持し、別案件からの読取と不正な上書きを拒否',
+  integration,
+  async (t) => {
+    const { aux, send, get, projectId, post, list } = await api(t);
+    const draftUndo = [{ start: 0, before: '原文', after: '修正版' }];
+    const doc = await post({
+      action: 'create',
+      type: 'DESIGN',
+      title: '下書き',
+      content: '修正版',
+      draftUndo,
+    });
+    const path = '/api/design?projectId=' + projectId + '&id=' + doc.id + '&undo=1';
+    const saved = await get(path);
+    assert.deepEqual(saved.record.changes, draftUndo);
+    assert.equal(saved.record.projectId, projectId);
+    assert.equal(saved.record.id, doc.id);
+    assert.deepEqual((await list()).documents, [doc]);
+    await post({ action: 'update', id: doc.id, draftUndo: [{ start: -1 }] }, 409);
+    assert.deepEqual(await get(path), saved);
+    await send('/api/projects', { action: 'create', name: '別案件', directory: aux });
+    assert.match((await get(path)).error, /取消対象/);
+    await send('/api/projects', { action: 'switch', id: projectId });
+    assert.notEqual((await get(path)).selectionRevision, saved.selectionRevision);
+    const update = { action: 'update', id: doc.id };
+    await post({ ...update, title: '改題' });
+    const renamed = await get(path);
+    assert.deepEqual(renamed.record.changes, draftUndo);
+    assert.notEqual(renamed.record.revision, saved.record.revision);
+    for (const input of [
+      {},
+      { undoCleared: true, undoRevision: saved.record.revision },
+      { draftUndo: null },
+      { draftUndo: [{ start: 0, length: 3, before: '旧' }], undoRevision: renamed.record.revision },
+    ]) {
+      await post({ ...update, title: '失敗', content: '原文', ...input }, 409);
+      assert.deepEqual(await get(path), renamed);
+    }
+    await post({
+      ...update,
+      content: '原文',
+      undoCleared: true,
+      undoRevision: renamed.record.revision,
+    });
+    assert.equal((await get(path)).record, undefined);
+  },
+);
+
+test(
+  'HTTPで長文の反映範囲を復元し、記録込み16 MiBの境界超過時は全体を拒否する',
+  integration,
+  async (t) => {
+    const { post, list, get, projectId } = await api(t);
+    const after = 'あ'.repeat(2800000);
+    const create = {
+      action: 'create',
+      type: 'DESIGN',
+      title: '容量',
+      content: after + '/乙節/丙節',
+      sourceIds: [],
+      undoConflict: false,
+    };
+    const range = { start: 0, before: '甲節' };
+    await post({ ...create, draftUndo: [{ ...range, after }] }, 413);
+    const compact = { ...create, draftUndo: [{ ...range, length: after.length }] };
+    const size = 16 * 1024 * 1024;
+    const padding = size - Buffer.byteLength(JSON.stringify({ projectId, ...compact }));
+    const exact = { ...compact, content: compact.content + 'x'.repeat(padding) };
+    await post({ ...exact, content: exact.content + 'x' }, 413);
+    assert.equal((await list()).documents.length, 0);
+    const doc = await post(exact);
+    const saved = await get('/api/design?projectId=' + projectId + '&id=' + doc.id + '&undo=1');
+    assert.ok(saved.document.content === exact.content);
+    assert.ok(saved.record.changes[0].after === after);
+  },
+);
+
+test(
+  'HTTPで未保存の反映取消後に元の記録をずらして保存し、再取得した版でのみ次の反映を保存する',
+  integration,
+  async (t) => {
+    const { post, get, projectId } = await api(t);
+    const { id } = await post({
+      action: 'create',
+      type: 'DESIGN',
+      title: '既存',
+      content: '甲節/乙節',
+      draftUndo: [{ start: 0, before: '原文', length: 2 }],
+    });
+    const read = () => get('/api/design?projectId=' + projectId + '&id=' + id + '&undo=1');
+    const first = await read();
+    const update = { action: 'update', id };
+    await post({
+      ...update,
+      content: '手入力甲節/乙節',
+      draftUndo: [{ start: 3, before: '原文', length: 2 }],
+      undoRevision: first.record.revision,
+    });
+    const saved = await read();
+    assert.deepEqual(saved.record.changes, [{ start: 3, before: '原文', after: '甲節' }]);
+    const next = {
+      ...update,
+      content: '手入力甲節/新案',
+      draftUndo: [{ start: 6, before: '乙節', length: 2 }],
+    };
+    await post(next, 409);
+    await post({ ...next, undoRevision: first.record.revision }, 409);
+    assert.deepEqual(await read(), saved);
+    await post({ ...next, undoRevision: (await read()).record.revision });
+    const current = await read();
+    assert.deepEqual(current.record.changes, [{ start: 6, before: '乙節', after: '新案' }]);
+    assert.equal(current.document.content, next.content);
+  },
+);

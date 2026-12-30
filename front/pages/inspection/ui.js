@@ -25,6 +25,22 @@ const invalidMessage = '指定されたタスクが見つかりません。タ�
 const moduleUrl = '/shared/attachments.js';
 const shared = import(moduleUrl).catch(() => null);
 let unmount;
+let checkDraft;
+import('/static/shared/draft-check.js')
+  .then(({ mountCheck }) => {
+    checkDraft = mountCheck(
+      byId('items'),
+      () => data?.projectId,
+      () => !invalidTask,
+      () => ({
+        kind: 'CHECKLIST',
+        title: byId('title').value,
+        purpose: purpose.value,
+        items: Array.from(byId('items').querySelectorAll('textarea'), (row) => row.value),
+      }),
+    );
+  })
+  .catch(() => {});
 let mountVersion = 0;
 async function attachments() {
   const version = ++mountVersion;
@@ -57,6 +73,7 @@ async function attachments() {
         (input) => !input.value && !input.dataset.id,
       );
       const input = blank ?? addRow();
+      checkDraft?.reset();
       input.value = text;
       edited = true;
       input.focus();
@@ -154,6 +171,7 @@ function startState() {
 target.onchange = startState;
 
 function addRow(item = {}) {
+  checkDraft?.reset();
   const row = element('p');
   row.className = 'item';
   const label = element('label', '観点 ');
@@ -168,6 +186,7 @@ function addRow(item = {}) {
   remove.onclick = () => {
     const next = row.nextElementSibling ?? row.previousElementSibling;
     edited = true;
+    checkDraft?.reset();
     row.remove();
     (next?.querySelector('textarea') ?? byId('add')).focus();
   };
@@ -188,6 +207,8 @@ function addRow(item = {}) {
   return input;
 }
 function edit() {
+  checkDraft?.reset();
+  checkDraft?.refresh();
   assignment();
   attachments();
   selectedTable = table.value;

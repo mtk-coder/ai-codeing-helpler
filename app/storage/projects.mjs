@@ -12,7 +12,11 @@ function validate(c, db) {
     db.selectionRevision < 0 ||
     !Array.isArray(db.projects) ||
     !db.projects.every(
-      (p) => typeof p?.id === 'string' && Array.isArray(p.records) && Array.isArray(p.links),
+      (p) =>
+        typeof p?.id === 'string' &&
+        Number.isSafeInteger(p.draftCheckRevision ?? 0) &&
+        Array.isArray(p.records) &&
+        Array.isArray(p.links),
     ) ||
     new Set(db.projects.map((p) => p.id)).size !== db.projects.length ||
     (db.activeProjectId !== null && !db.projects.some((p) => p.id === db.activeProjectId))
@@ -39,10 +43,16 @@ function trackSelection(db, initializingGit) {
   const { activeProjectId, selectionRevision } = db;
   const directory = () => db.projects.find((p) => p.id === db.activeProjectId)?.directory;
   const before = directory();
+  const checks = new Map(db.projects.map((p) => [p.id, p.defaults?.draftCheck === true]));
   // 同じ登録先の Git 初期化も操作先の変更。副作用の前に上限を確認する。
   if (initializingGit && selectionRevision === Number.MAX_SAFE_INTEGER)
     throw new Error('作業対象の変更回数が上限に達しました。');
   return () => {
+    // 同じ案件でオフ→オンに戻しても、以前の送信確認は無効にする。
+    for (const project of db.projects) {
+      if ((checks.get(project.id) ?? false) !== (project.defaults?.draftCheck === true))
+        project.draftCheckRevision = (project.draftCheckRevision ?? 0) + 1;
+    }
     const changed =
       initializingGit || db.activeProjectId !== activeProjectId || directory() !== before;
     db.selectionRevision = changed ? selectionRevision + 1 : selectionRevision;
