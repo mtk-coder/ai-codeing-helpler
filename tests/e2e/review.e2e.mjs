@@ -25,8 +25,24 @@ test('Chromium renders the review and requires the approval checkbox', async t=>
  assert.equal(await page.locator('#description strong').textContent(),'変更');
  assert.equal(await page.locator('#description code').textContent(),'app.txt');
  assert.equal(await page.locator('#description img').count(),0);
+ // 同一の CLI 計画を両幅で確認。検査ツールはテストプロセスからのみ読み込む。
+ await page.evaluate(readFileSync('node_modules/axe-core/axe.min.js','utf8'));
+ for(const width of [1440,390]){
+   await page.setViewportSize({width,height:844});
+   await page.locator('header .shortcut').first().waitFor();
+   assert.equal(await page.locator('header .shortcut').count(),4);
+   assert.ok(await page.evaluate(()=>globalThis.document.documentElement.scrollWidth<=globalThis.innerWidth));
+
+   const violations=await page.evaluate(async()=> (await globalThis.axe.run()).violations.map(v=>v.id));
+   assert.deepEqual(violations,[]);
+ }
  await page.locator('#guide summary').click();
  assert.equal(await page.locator('#description').isVisible(),false);
+ const jump=page.getByRole('button',{name:'工程の差分を見る'});
+ await jump.press('Enter');
+ assert.equal(await page.locator(':focus').getAttribute('id'),'review-label');
+ assert.ok(page.url()===url.href);
+ assert.equal(await page.locator('#flow .chip').textContent(),'承認待ち');
  const button=page.getByRole('button',{name:'承認してこの工程を適用'});
  await button.waitFor();
  assert.equal(await button.isDisabled(),true);
@@ -34,6 +50,8 @@ test('Chromium renders the review and requires the approval checkbox', async t=>
  await page.getByRole('checkbox').check();
  await button.click();
  await page.getByText('適用しました: 一段階').waitFor();
+ await jump.waitFor({state:'detached'});
+ assert.equal(await page.locator('#flow .chip').textContent(),'適用済み');
  assert.equal(readFileSync(file,'utf8'),'新\n');
  const downloaded=page.waitForEvent('download');
  await page.getByRole('button',{name:'サマリーをダウンロード'}).click();
@@ -112,6 +130,8 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
     assert.deepEqual([git(repo,'write-tree'),git(repo,'rev-parse','HEAD'),readFileSync(file,'utf8')],beforeView);
   };
   await inspect('pending');
+  await page.getByRole('button',{name:'タスクの差分を見る'}).press('Enter');
+  assert.equal(await page.locator(':focus').getAttribute('id'),'blocks-title');
   page.once('dialog',dialog=>dialog.dismiss());
   await nav.locator('.move[data-step=test]').press('Enter');
   assert.equal(await page.locator('#reasons').inputValue(),'先頭を追加\n末尾を更新');

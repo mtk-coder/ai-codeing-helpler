@@ -21,6 +21,32 @@ function readablePath(line){
     catch{return escaped;}
   });
 }
+// 表示用の要約だけを渡す。承認情報と入力欄は既存の処理が管理する。
+function dashboard(model){
+  const steps=model?.plan?.steps??[];
+  const detail=model && gitSelection && {
+    plan:model.plan?.title,
+    steps:steps.map(step=>({
+      id:step.id,title:step.position+'. '+step.title,status:step.status,label:labels[step.status]||step.status,
+      fields:[['観点',step.perspective],['理由',step.reason],['確認方法（計画）',step.verify],
+        ...(step.appliedAt?[['適用日時',new Date(step.appliedAt).toLocaleString('ja-JP')]]:[])]
+    })),
+    applied:steps.filter(step=>step.status==='applied').length,
+    pending:steps.find(step=>step.status==='proposed')?.title,
+    changed:Boolean(model.summary.status)
+  };
+  // React 未導入時だけ同じデータを従来の DOM で表示する。
+  if(document.dispatchEvent(new document.defaultView.CustomEvent('ach:dashboard',{detail,cancelable:true}))){
+    const flow=$('flow');flow.replaceChildren();
+    for(const step of detail?.steps??[]){
+      const card=el('li',undefined,step.status);
+      const dl=el('dl');
+      for(const [name,value] of step.fields)dl.append(el('dt',name),el('dd',value));
+      card.append(el('h4',step.title),el('span',step.label,'chip'),dl);
+      flow.append(card);
+    }
+  }
+}
 function render(model){
   const {activeProjectId,gitRoot}=model;
   gitSelection=typeof gitRoot==='string'&&gitRoot.trim()&&
@@ -36,18 +62,6 @@ function render(model){
   $('guide').hidden=!p?.description;
   renderMarkdown($('description'),p?.description);
   $('title').textContent=p?p.title:'まだ計画がありません。CLI の start で計画を作成できます。';
-  const flow=$('flow');flow.replaceChildren();
-  for(const step of p?.steps??[]){
-    const card=el('li',undefined,step.status);
-    const chip=el('span',labels[step.status]||step.status,'chip');
-    card.append(el('h4',step.position+'. '+step.title),chip);
-    const dl=el('dl');
-    for(const [k,v] of [['観点',step.perspective],['理由',step.reason],['確認方法（計画）',step.verify]]){
-      dl.append(el('dt',k),el('dd',v));
-    }
-    if(step.appliedAt){dl.append(el('dt','適用日時'),el('dd', new Date(step.appliedAt).toLocaleString('ja-JP')));}
-    card.append(dl);flow.append(card);
-  }
   proposed=p?.steps.find(s=>s.status==='proposed')||null;
   // 承認対象は工程と一緒に表示した値に固定し、送信直前の再取得で更新しない。
   if(proposed){
@@ -60,7 +74,7 @@ function render(model){
   const proposal=$('proposal');proposal.replaceChildren();
   if(proposed){
     proposal.append(el('h3',proposed.title),el('pre',proposed.stat),el('p','SHA-256: '+proposed.digest,'hash'));
-    const diff=el('pre',undefined,'diff');
+    const diff=el('pre',undefined,'diff');diff.tabIndex=0;
     const fragment=document.createDocumentFragment();
     let header=true;
     for(const raw of proposed.patch.replace(/\n$/,'').split('\n')){
@@ -87,12 +101,14 @@ async function refresh(clear=true){
   $('confirmed').checked=false;
   $('apply').disabled=true;
   proposed=null;
+  dashboard(null);
   gitSelection=null;
   try{
     const model=await api('/api/state',{cache:'no-store'});
     if(request!==stateRequest)return false;
     diffRequest++;
     render(model);
+    dashboard(model);
     if(clear)note('');
     return true;
   }catch(e){
@@ -252,6 +268,7 @@ function syncSelection(){
   diffRequest++;
   gitSelection=null;
   proposed=null;
+  dashboard(null);
   $('review').hidden=true;
   $('apply').disabled=true;
   $('confirmed').checked=false;
@@ -365,6 +382,7 @@ function showChange(change){
     }
     diff.append(el('span',line+'\n',({'+':'add','-':'remove','@':'meta'})[line[0]]));
   }
+  for(const block of panel.querySelectorAll('pre.diff'))block.tabIndex=0;
   if(change.resultId&&diffs.length!==change.blocks.length){
     panel.append(el('p','差分と変更理由の件数が一致しません。','danger'));
     return;
