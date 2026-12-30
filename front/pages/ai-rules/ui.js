@@ -1,5 +1,9 @@
-const { document, location, confirm, navigator, CSSStyleSheet } = globalThis;
+import { createView, statuses } from '/static/pages/ai-rules/view.js';
+
+const { document, location, confirm, navigator } = globalThis;
 const $ = (id) => document.getElementById(id);
+const view = createView(document);
+const { options, selectedRules } = view;
 const base = '/api/ai-rules';
 const log = '/instructions';
 let api;
@@ -49,29 +53,7 @@ function editorInput(action = $('item').value ? 'update' : 'create') {
 }
 
 function showDraft() {
-  const input = editorInput();
-  const bytes = (value) => new globalThis.Blob([JSON.stringify(value)]).size;
-  const size = bytes({ ...input, projectId: data.projectId });
-  const limit = 1048576 + (input.id ? bytes({ id: input.id }) - 1 : 0);
-  $('size').textContent =
-    '保存用 JSON 全体 ' +
-    size.toLocaleString('ja-JP') +
-    ' バイト / 上限 ' +
-    limit.toLocaleString('ja-JP') +
-    ' バイト（1 MiB、更新時のみ ID 欄の増分を加算）。旧サーバーでは 4,096 バイトまでです。' +
-    (size > limit ? '。本文を短くしてください。' : '');
-  const target = $('markdown');
-  target.replaceChildren();
-  if (!$('render').open) return;
-  if (attachments) {
-    try {
-      attachments.renderMarkdown(target, $('text').value);
-      return;
-    } catch {
-      /* 原文に戻す */
-    }
-  }
-  target.textContent = 'Markdown 表示を利用できないため原文を表示します。\n' + $('text').value;
+  view.renderDraft(editorInput(), data.projectId, attachments);
 }
 
 function materials() {
@@ -126,97 +108,7 @@ function clearDelivery() {
 
 function chooseTargets(codexReady) {
   clearDelivery();
-  $('external').disabled = draft?.ai !== 'Claude' && !(draft?.ai === 'Codex' && codexReady);
-  if (draft?.ai === 'Codex' && !codexReady)
-    $('delivery').textContent = '直接送信には AI接続設定 でログインし、指示を再確認してください。';
-  if (draft) $('deliver').textContent = '確認した内容を ' + draft.ai + ' に送信';
-  $('targets').replaceChildren();
-  if ($('external').disabled) return;
-  const { allowedPaths, deniedPaths } = draft.policy;
-  const key = (s) => s.normalize('NFC').toLowerCase();
-  const match = (path, p) => (p.endsWith('/') ? path.startsWith(p) : path === p);
-  for (const path of new Set(data.targets?.[draft.taskId] ?? [])) {
-    if (
-      !allowedPaths.some((p) => match(path, p)) ||
-      deniedPaths.some((p) => match(key(path), key(p)))
-    )
-      continue;
-    const label = document.createElement('label');
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.value = path;
-    label.append(box, path);
-    $('targets').append(label);
-  }
-  $('prepare').disabled = !$('targets').childElementCount;
-  if ($('prepare').disabled)
-    $('delivery').textContent =
-      '対象がありません。実装支援で影響を分析し、再読込して許可範囲を確認してください。';
-}
-
-const statuses = {
-  pending: '送信中または結果不明',
-  success: '成功',
-  invalid: '応答形式または内容を確認できません',
-  unknown: '結果不明',
-  failed: '送信失敗',
-};
-
-function showResult(details, row) {
-  const info = document.createElement('p');
-  info.textContent = [
-    statuses[row.status],
-    row.endpoint,
-    row.model,
-    row.resultId,
-    row.analysisId,
-    row.targetVersion,
-    ...row.targetPaths,
-    ...row.changeIds,
-  ].join(' · ');
-  details.append(info);
-  if (row.status === 'success') {
-    const result = document.createElement('textarea');
-    result.readOnly = true;
-    result.rows = 9;
-    result.setAttribute('aria-label', '未検証の生成結果 ' + row.resultId);
-    result.value = row.text;
-    details.append(result);
-  }
-}
-
-// 既存の配信パスと CSP を維持し、この画面だけにスタイルを適用する。
-if (CSSStyleSheet?.prototype.replaceSync) {
-  const sheet = new CSSStyleSheet();
-  sheet.replaceSync(`
-    #instructions {overflow-wrap:anywhere}
-    #instructions .pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
-    #instructions label {display:block;margin:10px 0;min-width:0}
-    #instructions :is(input:not([type=checkbox]),textarea,select) {
-      display:block;width:100%;margin:4px 0 10px;padding:9px 12px;
-      font:inherit;color:var(--text);background:var(--surface);
-      border:1px solid var(--border);border-radius:8px;resize:vertical
-    }
-    #instructions fieldset {min-width:0;border:1px solid var(--border);border-radius:8px}
-    #instructions input[type=checkbox] {width:18px;height:18px;vertical-align:middle;margin-right:10px;accent-color:var(--accent)}
-    #instructions summary {padding:10px 0;cursor:pointer;border-top:1px solid var(--border)}
-    #instructions :focus-visible {outline:2px solid var(--accent);outline-offset:3px}
-    #instructions :is(a,[role=status],#missing) {color:var(--accent)}
-    #instructions #remove {color:#ffb8ad}
-    #instructions :is(#markdown,pre) {white-space:pre-wrap;max-height:28rem;overflow:auto}
-    #instructions .actions {flex-wrap:wrap}
-    #instructions #attachments {overflow:auto}
-    #instructions #attachments table {border-collapse:collapse}
-    #instructions #attachments td {padding:4px;border:1px solid var(--border)}
-    #instructions h3 {margin-top:20px}
-    #instructions p {color:var(--muted)}
-    @media(max-width:600px){
-      #instructions {padding:20px 12px}
-      #instructions section {padding:14px}
-      #instructions .pair {grid-template-columns:minmax(0,1fr)}
-    }
-  `);
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  view.renderTargets(draft, data?.targets, codexReady);
 }
 
 function invalidate() {
@@ -308,19 +200,6 @@ function report(error, output) {
   $(output).textContent = error.status ? error.message : '通信に失敗しました。再度お試しください。';
 }
 
-function options(id, items) {
-  const previous = $(id).value;
-  $(id).replaceChildren(
-    ...items.map((item) => {
-      const option = document.createElement('option');
-      option.value = item.id;
-      option.textContent = item.title;
-      return option;
-    }),
-  );
-  if (items.some((item) => item.id === previous)) $(id).value = previous;
-}
-
 function edit() {
   const items = $('kind').value === 'RULE' ? data.rules : data.templates;
   options('item', [{ id: '', title: '新規作成' }, ...items]);
@@ -349,37 +228,7 @@ async function history() {
     if (!(await verify(generation)) || generation !== revision || version !== historyVersion)
       return;
     if (result.projectId !== data.projectId) return mismatch();
-    list.textContent = 'このタスクの記録はありません。';
-    if (result.instructions.length)
-      list.replaceChildren(
-        ...result.instructions.reverse().map((item) => {
-          const details = document.createElement('details');
-          const summary = document.createElement('summary');
-          summary.textContent =
-            new Date(item.createdAt).toLocaleString('ja-JP') + ' · ' + item.ai + ' · ' + item.id;
-          const text = document.createElement('textarea');
-          text.readOnly = true;
-          text.rows = 8;
-          text.setAttribute('aria-label', '記録した指示 ' + item.id);
-          text.value = item.instruction;
-          details.append(summary, text);
-          const row = result.results?.find((r) => r.instructionId === item.id);
-          if (row) {
-            summary.textContent += ' · ' + statuses[row.status];
-            showResult(details, row);
-          }
-          return details;
-        }),
-      );
-    if (result.hiddenCount) {
-      if (!result.instructions.length) list.replaceChildren();
-      const warning = document.createElement('p');
-      warning.textContent =
-        '本文またはパスの安全性を確認できない指示と関連する結果を非表示にしました（指示 ' +
-        result.hiddenCount +
-        ' 件）。保存内容は変更していません。';
-      list.append(warning);
-    }
+    view.renderHistory(list, result);
   } catch (error) {
     if (version === historyVersion) report(error, 'history');
   } finally {
@@ -387,48 +236,10 @@ async function history() {
   }
 }
 
-const selectedRules = () => Array.from($('rules').querySelectorAll(':checked'), (box) => box.value);
-
 const activeTask = () => data.tasks.find((task) => task.id === $('task').value);
-const sources = {
-  manual: '手動で変更',
-  task: 'タスクの初期値',
-  project: '案件の初期値',
-  none: '初期値は未指定',
-};
 
 function renderRules() {
-  const task = activeTask();
-  const source = manual.has(task?.id) ? 'manual' : (task?.ruleSource ?? 'none');
-  const selected = manual.get(task?.id) ?? task?.ruleIds ?? [];
-  $('rules').replaceChildren();
-  for (const rule of data.rules) {
-    const label = document.createElement('label');
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.value = rule.id;
-    box.checked = Array.isArray(selected) && selected.includes(rule.id);
-    label.append(box, rule.title);
-    $('rules').append(label);
-  }
-  describeRules(source, selected);
-}
-
-function describeRules(source, selected) {
-  const task = activeTask();
-  const missing = !Array.isArray(selected) || selected.length !== selectedRules().length;
-  $('reason').textContent =
-    sources[source] +
-    '。' +
-    (missing
-      ? '利用できない規約があります。選び直してください。'
-      : selected.length
-        ? selected.length + ' 件を適用します。'
-        : '適用なし。規約を選択してください。');
-  $('resetRules').disabled = source !== 'manual';
-  $('storeRules').hidden = $('inheritRules').hidden = $('ruleHelp').hidden = !task?.canSetRules;
-  $('storeRules').disabled = missing;
-  $('inheritRules').disabled = task?.ruleSource !== 'task';
+  view.renderRules(activeTask(), data.rules, manual);
 }
 
 async function saveRules(inherit) {
@@ -734,7 +545,7 @@ $('rules').onchange = () => {
   invalidate();
   const selected = selectedRules();
   manual.set($('task').value, selected);
-  describeRules('manual', selected);
+  view.describeRules(activeTask(), 'manual', selected);
 };
 $('resetRules').onclick = () => {
   invalidate();

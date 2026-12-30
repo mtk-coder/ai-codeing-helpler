@@ -1,0 +1,249 @@
+import { inspectReply } from '../../core/chat-response.mjs';
+import {
+  collect,
+  sources,
+  comparisonPrompt,
+  generationPrompt,
+  comparison,
+  generated,
+  ensure,
+  fingerprint,
+  chosen,
+  validateSnapshot,
+} from '../../core/chat-plan.mjs';
+import {
+  candidateSeal,
+  snapshotTargets,
+  instructionVersion,
+  manualPolicyText,
+} from '../../core/ai-results.mjs';
+import { codexMessage, endpoint as codexEndpoint } from '../../integrations/codex.mjs';
+import { endpoint as claudeEndpoint, message } from '../../integrations/claude.mjs';
+import { find, instruct, instructionLimit, proof, saveInstruction } from './instructions.mjs';
+
+// 過去の判断は表示専用。登録簿の内部スナップショットや切替世代は公開しない。
+export function publicComparison({ comparison: decision, binding, snapshot, comparisonHash }) {
+  try {
+    ensure(comparisonHash === fingerprint([binding, snapshot, decision]));
+    sources(snapshot);
+    return { decision, references: sourceIndex(snapshot) };
+  } catch {
+    return {};
+  }
+}
+
+function sourceIndex(snapshot) {
+  return snapshot.evidence.map(({ id, sourceId, location, kind, checklistId, itemId }, index) => ({
+    ref: 'E' + (index + 1),
+    id,
+    sourceId,
+    location,
+    kind,
+    checklistId,
+    itemId,
+  }));
+}
+function latest(project, taskId) {
+  return project.aiResults?.findLast((r) => r.taskId === taskId && r.chatStage === 'compare');
+}
+
+function checkReview(project, review, binding) {
+  ensure(review === latest(project, review.taskId) && review.binding === binding);
+  const record = find(project.aiRules.instructions, review.instructionId);
+  ensure(
+    record.taskId === review.taskId &&
+      instructionVersion(project, record) === review.instructionVersion,
+  );
+}
+export function chat(db, project, data, task, input, trace, client) {
+  const { chatStage, ai, ruleIds, templateId, policy, comparisonId, candidateId } = input;
+  const compare = chatStage === 'compare';
+  ensure(Array.isArray(ruleIds) && input.projectId === db.activeProjectId);
+  ensure(
+    compare
+      ? comparisonId === undefined && candidateId === undefined
+      : chatStage === 'generate' && comparisonId && candidateId,
+  );
+  ensure(ai !== 'Codex' || client);
+  const draft = instruct(project, data, task, { ...input, action: 'preview' }, trace, client);
+  const snapshot = collect(db, input);
+  const full = snapshotTargets(project, task.id, policy, input.targetPaths);
+  const version = instructionVersion(project, { taskId: task.id, ruleIds, templateId });
+  const binding = fingerprint([
+    draft.instruction,
+    ai,
+    version,
+    full.targetVersion,
+    snapshot.version,
+  ]);
+  let candidate, review;
+  if (!compare) {
+    ({ row: review, candidate } = chosen(project, comparisonId, candidateId));
+    checkReview(project, review, binding);
+    ensure(review.taskId === task.id && !review.selectedResultId);
+    validateSnapshot(db, review.snapshot);
+  }
+  const previewId = proof(
+    'chat',
+    'preview',
+    chatStage,
+    draft.previewId,
+    binding,
+    comparisonId,
+    candidateId,
+    latest(project, task.id)?.resultId,
+  );
+  if (input.action === 'preview') return { ...draft, previewId };
+  ensure(input.previewId === previewId);
+  const paths = compare
+    ? full.targetPaths
+    : [...new Set(candidate.targets.map((t) => t.path))].sort();
+  const { files, ...target } = compare ? full : snapshotTargets(project, task.id, policy, paths);
+  const actual =
+    draft.instruction.slice(0, -manualPolicyText(policy).length) +
+    '許可（指定ファイル以外は禁止） ' +
+    JSON.stringify(paths) +
+    '\n\n上限 ' +
+    paths.length +
+    ' ファイル、追加と削除の合計 ' +
+    policy.maxLines +
+    ' 行';
+  const body = message(actual, files);
+  body.system = compare ? comparisonPrompt : generationPrompt;
+  body.messages[0].content += '\n\n根拠抜粋\n' + JSON.stringify(sources(snapshot));
+  if (candidate)
+    body.messages[0].content += '\n\n選択案\n' + JSON.stringify({ candidateId, ...candidate });
+  const endpoint = client ? codexEndpoint : claudeEndpoint;
+  const payload = client ? codexMessage(body) : body;
+  ensure(Buffer.byteLength(JSON.stringify(payload)) <= 128 * 1024);
+  const deliveryId = fingerprint([binding, endpoint, payload]);
+  const confirmation = proof('chat', 'send', chatStage, previewId, [
+    deliveryId,
+    comparisonId,
+    candidateId,
+    latest(project, task.id)?.resultId,
+    client?.ticket(),
+  ]);
+  const previous = project.aiResults?.find((r) => r.deliveryId === deliveryId);
+  if (previous) {
+    if (
+      compare &&
+      input.action === 'providerPreview' &&
+      previous === latest(project, task.id) &&
+      previous.status === 'compared' &&
+      !previous.selectedResultId
+    ) {
+      ensure(previous.comparisonHash === fingerprint([binding, snapshot, previous.comparison]));
+      return {
+        reused: true,
+        comparisonId: previous.resultId,
+        comparison: previous.comparison,
+        references: sourceIndex(snapshot),
+      };
+    }
+    throw new Error('同じ依頼は送信手続き済みです。履歴を確認してください。');
+  }
+  if (input.action === 'providerPreview') {
+    ensure(
+      Buffer.byteLength(
+        JSON.stringify({ ...input, action: 'send', confirmation, approved: true }),
+      ) <= instructionLimit,
+    );
+    return { endpoint, payload, confirmation, ...target, references: sourceIndex(snapshot) };
+  }
+  ensure(input.action === 'send' && input.approved === true && input.confirmation === confirmation);
+  if (!client && !process.env.ANTHROPIC_API_KEY?.trim())
+    throw new Error('Claude 接続設定を確認してください。');
+  const record = saveInstruction(
+    project,
+    data,
+    task,
+    input,
+    trace,
+    { ...policy, allowedPaths: paths, maxFiles: paths.length },
+    actual,
+  );
+  const row = {
+    resultId: compare ? trace.createId('COMPARISON') : 'RESULT-' + trace.createId('CHAT'),
+    projectId: project.id,
+    taskId: task.id,
+    instructionId: record.id,
+    ai,
+    ...target,
+    endpoint,
+    model: payload.model,
+    deliveryId,
+    confirmation,
+    instructionVersion: instructionVersion(project, record),
+    status: 'pending',
+    createdAt: record.createdAt,
+    chatStage,
+    binding,
+    ...(compare ? { snapshot } : { comparisonId, candidateId, evidenceRequired: true }),
+  };
+  if (review) {
+    review.selectedResultId = row.resultId;
+    review.candidateId = candidateId;
+  }
+  (project.aiResults ??= []).push(row);
+  // 生応答は finishChat で最新の登録簿と照合した後にだけ保存する。
+  return {
+    row,
+    payload,
+    validate: (raw) => {
+      ensure(typeof raw === 'string' && Buffer.byteLength(raw) <= 128 * 1024);
+      return raw;
+    },
+  };
+}
+
+export function finishChat(db, project, row, result) {
+  row.finishedAt = new Date().toISOString();
+  row.status = ['unknown', 'failed'].includes(result.status) ? result.status : 'invalid';
+  const compare = row.chatStage === 'compare';
+  if (row.status === 'invalid' && result.failure === 'empty') row.failure = 'empty';
+  let verifiedScope = false;
+  if (result.status === 'success') {
+    try {
+      const review = compare ? row : chosen(project, row.comparisonId, row.candidateId).row;
+      checkReview(project, review, row.binding);
+      validateSnapshot(db, review.snapshot);
+      const record = find(project.aiRules.instructions, row.instructionId);
+      ensure(instructionVersion(project, record) === row.instructionVersion);
+      const current = snapshotTargets(project, row.taskId, record.policy, row.targetPaths);
+      ensure(current.targetVersion === row.targetVersion);
+      if (!compare)
+        ensure(review.selectedResultId === row.resultId && review.candidateId === row.candidateId);
+      verifiedScope = true;
+      if (compare) {
+        row.comparison = comparison(result.text, row.snapshot, row.targetPaths);
+        row.comparisonHash = fingerprint([row.binding, row.snapshot, row.comparison]);
+        row.status = 'compared';
+        return {
+          status: row.status,
+          comparisonId: row.resultId,
+          comparison: row.comparison,
+          references: sourceIndex(row.snapshot),
+        };
+      }
+      const { candidate } = chosen(project, row.comparisonId, row.candidateId);
+      const answer = generated(result.text, review.snapshot, candidate, row.candidateId);
+      row.chatBlocks = answer.blocks;
+      row.text = answer.text;
+      row.seal = candidateSeal(row, review);
+      row.status = 'success';
+    } catch {
+      row.status = 'invalid';
+      const detail = verifiedScope
+        ? inspectReply(result.text, row.chatStage)
+        : { failure: 'stale' };
+      row.failure = detail.failure;
+      return { status: row.status, resultId: row.resultId, ...detail };
+    }
+  }
+  return {
+    status: row.status,
+    resultId: row.resultId,
+    ...(row.failure ? { failure: row.failure } : {}),
+  };
+}

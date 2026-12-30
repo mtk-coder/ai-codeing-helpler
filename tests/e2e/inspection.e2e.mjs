@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -19,7 +18,6 @@ test('観点表の判定、変更後の再確認、別プロジェクトへの�
   page.on('request', (req) => {
     if (req.url().split('#')[0].includes(url.hash.slice(1))) leaked = true;
   });
-  const integrated = existsSync(new URL('../../front/layouts/nav.js', import.meta.url));
   const el = (selector) => page.locator(selector);
   await page.goto(url.origin + '/inspection' + url.hash);
   await el('#projects').waitFor();
@@ -67,36 +65,27 @@ test('観点表の判定、変更後の再確認、別プロジェクトへの�
   await el('#history details').nth(1).locator('summary').waitFor();
   assert.equal(await status.inputValue(), '');
   assert.equal(await first.locator('textarea').inputValue(), '');
-  if (integrated) {
-    await el('#app-nav a[aria-current="page"]').waitFor();
-    assert.equal(
-      await el('.filters').evaluate(
-        (node) => node.ownerDocument.defaultView.getComputedStyle(node).display,
-      ),
-      'grid',
-    );
-    assert.equal(await el('html').evaluate((root) => root.scrollWidth > root.clientWidth), false);
-  }
+  await el('#app-nav a[aria-current="page"]').waitFor();
+  assert.equal(
+    await el('.filters').evaluate(
+      (node) => node.ownerDocument.defaultView.getComputedStyle(node).display,
+    ),
+    'grid',
+  );
+  assert.equal(await el('html').evaluate((root) => root.scrollWidth > root.clientWidth), false);
   updateProjects(c, (db) => change(db, { action: 'create', name: '別の作業', directory: aux }));
   await el('#start').click();
-  if (!integrated) {
-    await el('#reload').waitFor();
-    assert.equal(await el('#workspace').textContent(), '');
-    await el('#reload').click();
-  }
   await page.locator('#project').filter({ hasText: '別の作業' }).waitFor();
   assert.equal(await el('#history details').count(), 0);
   assert.equal(readProjects(c).projects[1].inspections, undefined);
-  if (integrated) {
-    const id = readProjects(c).projects[0].id;
-    await el('#app-project').selectOption(id);
-    await el('#project').filter({ hasText: '検証' }).waitFor();
-    await el('#history details').nth(1).locator('summary').waitFor();
-    await page.getByRole('link', { name: 'プロジェクト管理' }).press('Enter');
-    assert.ok(
-      new URL(page.url()).pathname === '/projects' && new URL(page.url()).hash === url.hash,
-    );
-  }
+  const id = readProjects(c).projects[0].id;
+  await el('#app-project').selectOption(id);
+  await el('#project').filter({ hasText: '検証' }).waitFor();
+  await el('#history details').nth(1).locator('summary').waitFor();
+  await page.getByRole('link', { name: 'プロジェクト管理' }).press('Enter');
+  assert.ok(
+    new URL(page.url()).pathname === '/projects' && new URL(page.url()).hash === url.hash,
+  );
   assert.ok(!leaked);
   assert.ok(await page.evaluate(() => !localStorage.length && !sessionStorage.length));
 });
@@ -158,8 +147,7 @@ test(
     await page.locator('#history textarea').fill('確認済み');
     const second = await page.context().newPage();
     second.setDefaultTimeout(6000);
-    const nav = existsSync(new URL('../../front/layouts/nav.js', import.meta.url));
-    await second.goto(url.origin + (nav ? '/inspection' : '/projects') + url.hash);
+    await second.goto(url.origin + '/inspection' + url.hash);
     const held = Promise.withResolvers();
     await page.route('**/api/inspection', async (route) => {
       if (route.request().method() !== 'POST') return route.continue();
@@ -171,26 +159,22 @@ test(
     assert.equal(response.status(), 200);
     // 別タブ通知後のナビの GET を保留し、ページが再読込される前に旧 POST を届ける。
     const refresh = Promise.withResolvers();
-    if (nav)
-      await page.route(
-        '**/api/projects',
-        (request) => {
-          refresh.resolve(request);
-        },
-        { times: 1 },
-      );
+    await page.route(
+      '**/api/projects',
+      (request) => {
+        refresh.resolve(request);
+      },
+      { times: 1 },
+    );
     const switched = second.waitForResponse(
       (r) => r.request().method() === 'POST' && r.url().endsWith('/api/projects'),
     );
-    if (nav) await second.locator('#app-project').selectOption(otherId);
-    else await second.getByRole('button', { name: '切替先', exact: true }).click();
+    await second.locator('#app-project').selectOption(otherId);
     assert.equal((await switched).status(), 200);
     assert.equal(readProjects(c).activeProjectId, otherId);
-    if (nav) {
-      await refresh.promise;
-      assert.ok(await page.locator('#workspace').evaluate((node) => node.inert && node.hidden));
-      assert.equal(await page.locator('#project').textContent(), '');
-    }
+    await refresh.promise;
+    assert.ok(await page.locator('#workspace').evaluate((node) => node.inert && node.hidden));
+    assert.equal(await page.locator('#project').textContent(), '');
     const delivered = page.waitForResponse(
       (r) => r.request().method() === 'POST' && r.url().endsWith('/api/inspection'),
     );
@@ -200,25 +184,15 @@ test(
     assert.equal(await page.locator('#workspace').textContent(), '');
     assert.equal(await page.locator('#project').textContent(), '');
     assert.doesNotMatch(await page.locator('#message').textContent(), /保存しました/);
-    if (nav) {
-      await (await refresh.promise).continue();
-      await page.locator('#project').filter({ hasText: '切替先' }).waitFor();
-      assert.equal(await page.locator('#history details').count(), 0);
-      assert.equal(await page.locator('#title').inputValue(), '');
-    }
+    await (await refresh.promise).continue();
+    await page.locator('#project').filter({ hasText: '切替先' }).waitFor();
+    assert.equal(await page.locator('#history details').count(), 0);
+    assert.equal(await page.locator('#title').inputValue(), '');
     const db = readProjects(c);
     assert.equal(db.projects[1].inspections[0].items[0].status, 'pass');
     assert.equal(db.projects[0].inspections, undefined);
   },
 );
-
-async function supportSettingsUrl(page, url) {
-  // 共通配信の導入前はサーバーへのページ要求だけクエリを外す。
-  if (!existsSync(new URL('../../front/shared/attachments.js', import.meta.url)))
-    await page.route('**/inspection?taskId=*', (route) =>
-      route.continue({ url: url.origin + '/inspection' }),
-    );
-}
 
 test('タスクの設定リンクから手動指定を保持し、解除して未設定から作成へ進む', async (t) => {
   const { page, c, url } = await fixture(t);
@@ -227,7 +201,6 @@ test('タスクの設定リンクから手動指定を保持し、解除して�
     project.tasks = [{ id: 'TASK-A', title: '保存', planId: 'P', stepId: 'S' }];
     project.plans = [{ id: 'P', steps: [{ id: 'S', title: '確認' }] }];
   });
-  await supportSettingsUrl(page, url);
   const el = (id) => page.locator('#' + id);
   await page.goto(url.origin + '/inspection?taskId=TASK-A&purpose=implementation' + url.hash);
   await el('resolution').filter({ hasText: '用途が一致する表が1件' }).waitFor();
@@ -262,10 +235,6 @@ test('タスクの設定リンクから手動指定を保持し、解除して�
 test('添付の確認と長文保存を分け、再読込後もMarkdownを表示する', async (t) => {
   const { page, c } = await fixture(t);
   const attachment = page.locator('#attachments');
-  if (!existsSync(new URL('../../front/shared/attachments.js', import.meta.url))) {
-    await attachment.filter({ hasText: '直接入力' }).waitFor();
-    return;
-  }
   const md = '**確認**\n' + '入力値を検証する。\n'.repeat(500) + '終端';
   const choose = attachment.locator('input[type=file]');
   await choose.setInputFiles({
@@ -306,7 +275,6 @@ test('無効なタスク指定では別対象の選択・履歴保存を拒否�
     ];
     project.records.push({ ...project.tasks[1] });
   });
-  await supportSettingsUrl(page, url);
   const el = (id) => page.locator('#' + id);
   const open = async (query) => {
     const href = url.origin + '/inspection' + query + url.hash;
@@ -365,11 +333,6 @@ test('無効なタスク指定では別対象の選択・履歴保存を拒否�
 
 test(
   '16 MiBちょうどで作成し同長変更の発行ID分を許可して超過時に下書きを保持する',
-  {
-    skip:
-      !existsSync(new URL('../../app/server/request-size.mjs', import.meta.url)) &&
-      '共通受信上限の導入後に実行',
-  },
   async (t) => {
     const { page, c } = await fixture(t);
     page.setDefaultTimeout(90000);
