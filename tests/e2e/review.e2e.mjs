@@ -128,23 +128,25 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
     for(const width of [1366,320]){
       await page.setViewportSize({width,height:780});
       assert.equal(await page.locator('main h1').textContent(),'差分確認・承認');
-      assert.match(await nav.locator('.hint strong').textContent(),/閲覧中.*実装.*変更レビュー.*差分確認・承認/);
-      assert.equal(await nav.locator('.directions .primary').textContent(),
+      assert.match(await nav.locator('.hint strong').textContent(),/差分確認・承認/);
+      assert.equal(await page.locator('.directions .primary').textContent(),
         state==='approved'?'テスト設計へ進む':'差分を確認する');
-      assert.equal(await nav.locator('.move[data-step=test]').textContent(),
+      assert.equal(await page.locator('.directions .move[data-step=test]').textContent(),
         state==='approved'?'テスト設計へ進む':'テスト設計を見る');
       assert.ok(await nav.evaluate(el=>el.scrollWidth<=el.clientWidth));
       if(width===320){
-        const toggle=nav.getByRole('button',{name:'設計',exact:true});
+        await nav.locator(".menu-toggle").click();
+        const toggle=nav.getByRole('button',{name:'1 設計',exact:true});
         const setup=nav.locator('.track a[data-step=setup]');
         assert.ok(await setup.isHidden());
         await toggle.press('Enter');
         assert.ok(await setup.isVisible());
         await toggle.press('Space');
         assert.ok(await setup.isHidden());
-        assert.ok(await nav.locator('.move[data-step=chat]').isVisible());
+        await page.keyboard.press('Escape');
+        assert.ok(await page.locator('.directions .move[data-step=chat]').isVisible());
       }
-      await nav.locator('.check-diff').press('Enter');
+      await page.locator('.check-diff').press('Enter');
       if(['pending','partial','approved'].includes(state))
         assert.equal(await page.locator(':focus').getAttribute('id'),'blocks-title');
     }
@@ -157,7 +159,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   assert.equal(await page.locator(':focus').getAttribute('id'),'blocks-title');
   assert.equal(new URL(page.url()).searchParams.get('view'),'blocks');
   page.once('dialog',dialog=>dialog.dismiss());
-  await nav.locator('.move[data-step=test]').press('Enter');
+  await page.locator('.directions .move[data-step=test]').press('Enter');
   assert.equal(await page.locator('#reasons').inputValue(),'保存後の追加下書き');
   await jump('blocks-title');
   assert.equal(await page.locator('html').evaluate(el=>el.scrollWidth),320);

@@ -83,7 +83,7 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
     await page
       .locator('#app-nav a[aria-current="page"]')
       .filter({ hasText: 'セキュリティ' })
-      .waitFor();
+      .waitFor({state:'attached'});
   await field('name').fill('設定の点検');
   await page.getByRole('checkbox').first().check();
   await page.getByRole('checkbox').last().check();

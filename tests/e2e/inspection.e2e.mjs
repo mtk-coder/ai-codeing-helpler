@@ -65,7 +65,7 @@ test('観点表の判定、変更後の再確認、別プロジェクトへの�
   await el('#history details').nth(1).locator('summary').waitFor();
   assert.equal(await status.inputValue(), '');
   assert.equal(await first.locator('textarea').inputValue(), '');
-  await el('#app-nav a[aria-current="page"]').waitFor();
+  await el('#app-nav a[aria-current="page"]').waitFor({state:'attached'});
   assert.equal(
     await el('.filters').evaluate(
       (node) => node.ownerDocument.defaultView.getComputedStyle(node).display,
@@ -82,6 +82,7 @@ test('観点表の判定、変更後の再確認、別プロジェクトへの�
   await el('#app-project').selectOption(id);
   await el('#project').filter({ hasText: '検証' }).waitFor();
   await el('#history details').nth(1).locator('summary').waitFor();
+  await page.locator('.menu-toggle').click();
   await page.getByRole('link', { name: 'プロジェクト管理' }).press('Enter');
   assert.ok(
     new URL(page.url()).pathname === '/projects' && new URL(page.url()).hash === url.hash,

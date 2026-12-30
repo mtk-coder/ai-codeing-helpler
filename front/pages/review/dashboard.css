@@ -179,3 +179,259 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+body:has(.home) #app-nav .app-bar {
+  min-height: clamp(95px, 10.2vw, 175px);
+}
+body main.home {
+  --accent: #a3f1da;
+  --panel: #182432;
+  --border: #354555;
+  font-size: clamp(16px, 1.38vw, 24px);
+  font-weight: 500;
+}
+.home .metrics {
+  display: grid;
+  grid-template-columns: 1.25fr repeat(4, 1fr);
+  align-items: center;
+  background: var(--panel);
+  border-radius: 14px;
+  padding: 1.08em 0;
+  text-align: center;
+  margin-bottom: 1.95em;
+}
+.metrics > div + div {
+  border-left: 1px solid #566577;
+}
+.metrics strong {
+  display: block;
+  font-size: 2.65em;
+  line-height: 1.24;
+  font-variant-numeric: tabular-nums;
+}
+.completion {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.completion strong {
+  position: absolute;
+  font-size: 1.9em;
+}
+.completion small {
+  font-size: 0.7em;
+}
+.completion canvas {
+  width: 6.75em;
+}
+.home-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 1.7em;
+  padding-left: 0.45em;
+}
+.home-grid h2 {
+  font-size: 1.32em;
+  letter-spacing: 0.04em;
+  margin: 0;
+  font-weight: 700;
+}
+.home-grid aside {
+  background: var(--panel);
+  padding: 0 1.1em 1em;
+  border-radius: 14px;
+  align-self: start;
+  min-height: 22.2em;
+}
+.home-grid aside h2,
+.task-tools {
+  min-height: 3.65em;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+}
+.home-grid a {
+  color: var(--text);
+  text-decoration: none;
+}
+.home-grid svg {
+  flex: none;
+}
+.home-grid a:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.home-grid aside a {
+  display: flex;
+  align-items: center;
+  gap: 1.1em;
+  padding: 0.78em;
+  border-bottom: 1px solid var(--border);
+}
+.home-grid aside .review-action {
+  justify-content: center;
+  border-radius: 0.5em;
+  margin-top: 1.25em;
+  background: var(--accent);
+  color: #102225;
+  font-weight: 700;
+  padding: 0.6em;
+}
+.task-tools {
+  gap: 1.6em;
+  padding: 0.5em 0;
+}
+.task-tools h2 {
+  margin-right: auto;
+}
+.task-tools label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  font-size: 0.85em;
+  max-width: 100%;
+}
+.task-tools svg {
+  position: absolute;
+  pointer-events: none;
+}
+.task-tools svg:last-child {
+  right: 0;
+}
+.task-tools label:first-of-type svg {
+  left: 0.75em;
+}
+body .task-tools input,
+body .task-tools select {
+  font: inherit;
+  margin: 0;
+  padding: 0.32em 0.75em 0.42em 2.6em;
+  border: 1px solid #506072;
+  width: 16em;
+}
+.task-tools input::placeholder {
+  color: #b6c3cf;
+}
+body .home .task-tools select {
+  width: auto;
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
+  border: 0;
+  padding-inline: 1.8em;
+}
+.task-tools option {
+  background: var(--panel);
+}
+.home-grid table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+}
+.home-grid th,
+.home-grid td {
+  border-bottom: 1px solid var(--border);
+  padding: 0.68em 1.25em;
+}
+.home-grid th {
+  color: #ced7e1;
+  font-weight: 500;
+  font-size: 0.85em;
+  padding: 0.75em 1.48em;
+}
+.home-grid td:last-child,
+.home-grid th:last-child {
+  width: 36%;
+  white-space: nowrap;
+}
+.home-grid tbody tr:hover {
+  background: var(--panel);
+}
+.home-grid .task-badge {
+  font-size: 0.85em;
+}
+@media (max-width: 1240px) {
+  .task-tools {
+    gap: 0.6em;
+  }
+  .task-tools label:first-of-type {
+    flex: 1;
+    min-width: 10em;
+  }
+  .home-grid {
+    gap: 1em;
+  }
+  .home-grid aside {
+    padding-inline: 0.75em;
+  }
+}
+@media (max-width: 960px) {
+  .home-grid {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0;
+  }
+  .home-grid aside {
+    min-height: 0;
+  }
+  .completion canvas {
+    width: 5em;
+  }
+  .completion strong {
+    font-size: 1.4em;
+  }
+  .metrics strong {
+    font-size: 2em;
+  }
+}
+@media (max-width: 620px) {
+  .home .metrics {
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem 0;
+    margin-bottom: 1rem;
+  }
+  .completion {
+    grid-column: 1/-1;
+  }
+  .completion canvas {
+    width: 6em;
+  }
+  .metrics > div:nth-child(even) {
+    border: 0;
+  }
+  .task-tools h2 {
+    width: 100%;
+  }
+  .task-tools label:first-of-type {
+    min-width: 8em;
+  }
+  .task-tools label svg {
+    width: 1.2em;
+  }
+  .home-grid th,
+  .home-grid td {
+    padding: 0.75em 0.25em;
+  }
+  .home-grid .task-badge {
+    font-size: 13px;
+  }
+}
+
+.home-grid aside h2 {
+  min-height: 2.77em;
+}
+.home-grid .more {
+  background: transparent;
+  color: var(--accent);
+  border: 0;
+  margin-top: 1em;
+}
+.home-grid .task-badge :is(.lucide-play, .lucide-pause) {
+  fill: currentColor;
+}
+.home-grid .task-badge {
+  letter-spacing: 0.05em;
+}
+.home-grid td a,
+.home-grid aside a {
+  letter-spacing: 0.055em;
+}

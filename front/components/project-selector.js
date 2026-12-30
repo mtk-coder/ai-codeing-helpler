@@ -40,10 +40,12 @@ export function showProjects({ projects, activeProjectId }) {
     const item = document.createElement('option');
     item.value = id;
     item.textContent = name + ' — ' + directory;
+    if (!projects.some((p) => p.id !== id && p.name === name)) item.label = name;
     select.append(item);
   }
   select.value = active?.id ?? '';
   select.disabled = !projects.length;
+  select.title = active?.directory ?? '';
   status.textContent = active ? '' : 'プロジェクト管理で登録または選択してください。';
   publishProjectState('ready', select.value);
 }

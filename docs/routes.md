@@ -1,12 +1,12 @@
 # 画面ルート一覧
 
-[基本機能](requirements/基本機能.md)の流れに沿って、ヘッダー・ドロワー・縦ナビ・フッターから移動できます。起動時の URL の末尾には認証用フラグメントがあります。以下にはパスと公開可能な引数だけを示します。起動 URL は共有しないでください。
+[基本機能](requirements/基本機能.md)の流れに沿って、左メニュー（狭幅ではドロワー）とフッターから移動できます。起動時の URL の末尾には認証用フラグメントがあります。以下にはパスと公開可能な引数だけを示します。起動 URL は共有しないでください。
 
 ## ページと作業欄
 
 | ページ | 用途・直接開く URL |
 | --- | --- |
-| `/` | ダッシュボード。作業案件の概要、登録件数、作業へのリンク。ローカルビルドがある場合は React と Tailwind CSS で承認待ち・工程数・Git 状態を要約し、対象の部分承認や工程承認を開きます。 |
+| `/` | ダッシュボード。ローカルビルド時は選択案件のタスク完了率・件数、検索と状態絞り込み、承認待ちを表示します。各タスクの編集、対象の部分承認、工程承認、Git 状態などを開けます。 |
 | `/projects` | `/projects?view=manage` 案件登録・切替・Git ルート、`/projects?view=materials` 資料の初期設定、`/projects?view=trace` 仕様から検証結果までの関連情報。 |
 | `/design` | `/design?view=documents` 仕様書・設計書・図、`/design?view=plans` 実装計画・依存関係、`/design?view=originals` 削除済み対象の原本管理。 |
 | `/inspection` | `/inspection?view=tables` 観点表の編集・割当、`/inspection?view=check` 確認開始、`/inspection?view=history` 確認履歴と判定。 |
@@ -17,7 +17,7 @@
 | `/review` | `/review?view=impact` タスクの影響分析（既定）、`/review?view=proposal` 観点設定と AI 結果・差分ファイルの登録、`/review?view=blocks` ブロック単位の承認、`/review?view=cli` CLI 計画・工程承認・サマリー、`/review?view=git` Git 状態と差分。 |
 | `/security` | `/security?view=tables` 専用観点表、`/security?view=scan` 変更案の検査、`/security?view=history` 検査履歴。 |
 | `/testing` | `/testing?step=test` ケース生成、`/testing?step=record` 手動実行・実測値の記録、`/testing?step=results` 判定・履歴と修正案。 |
-| `/settings` | `/settings?view=menu` 接続・案件・ナレッジへの入口、`/settings?view=storage` データ保存先。 |
+| `/settings` | `/settings?view=menu` 接続・案件・ナレッジへの入口、`/settings?view=tools` Tool設定、`/settings?view=storage` データ保存先。 |
 | `/knowledge` | `/knowledge?view=search` 事例の検索と再発防止、`/knowledge?view=create` 事例登録。 |
 | `/github` | `/github?view=connect` 接続と設定方法、`/github?view=repositories` リポジトリ検索と詳細。 |
 | `/ai-settings` | `/ai-settings?view=codex` Codex の接続、`/ai-settings?view=claude` Claude の設定確認。 |

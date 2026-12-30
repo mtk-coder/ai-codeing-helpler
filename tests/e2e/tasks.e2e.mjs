@@ -198,7 +198,7 @@ browserTest('計画から生成し、循環を修正して中断・再開し、�
   const click = (id) => at(id).click();
   await page.goto(url.origin + '/tasks' + url.hash);
   await at('projects').waitFor();
-  await page.locator('#app-nav a[aria-current="page"]').filter({ hasText: 'タスク' }).waitFor();
+  await page.locator('#app-nav a[aria-current="page"]').filter({ hasText: 'タスク' }).waitFor({state:'attached'});
   const id = 'PLAN-a';
   updateProjects(c, (db) => {
     db.activeProjectId = 'PROJECT-a';
@@ -380,7 +380,7 @@ browserTest('作成応答の喪失時は一覧を確認するまで再送しな�
   await picker.selectOption('PROJECT-other');
   assert.equal(await picker.inputValue(), projectId);
   assert.equal(readProjects(c).activeProjectId, projectId);
-  await page.locator('#app-nav .move[data-step=impact]').press('Enter');
+  await page.locator('.directions .move[data-step=impact]').press('Enter');
   assert.ok(new URL(page.url()).pathname === '/tasks');
   assert.ok(await at('confirm-result').isHidden());
   await at('retry').click();
