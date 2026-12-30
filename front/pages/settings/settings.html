@@ -55,8 +55,8 @@
             <label>許可する定義だけを JSON 配列で指定してください。空の配列で解除します。
               <textarea id="tool-tests" rows="5" spellcheck="false"></textarea>
             </label>
-            <p>例　[{"taskId":"TASK-a","path":"note.txt","contains":"保存"}]</p>
-            <p>保存すると対象タスクの差分生成時に変更後の本文に指定文字列が含まれるか確認します。定義は AI に送りません。</p>
+            <p>例　[{"taskId":"TASK-a","path":"price.js","exportName":"double","input":3,"expected":6}]</p>
+            <p>保存すると候補全体と承認する各選択範囲で、指定した関数の戻り値を期待値と比較します。対象は引数1個の名前付き export function です。単純な演算・分岐だけを隔離して評価し、未対応の構文・環境不足・不一致は反映を止めます。定義は AI に送りません。</p>
           </details>
           <button id="save-tools" type="button">Tool設定を保存</button>
         </fieldset>

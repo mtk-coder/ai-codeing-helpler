@@ -268,10 +268,10 @@ test('必須オフ・送信中の変更・意味不一致とテスト失敗は�
     return clear;
   });
   assert.equal(stale.status, 'invalid');
-  change(5, ['compare_design'], [{ taskId: 'TASK-a', path: 'note.txt', contains: 'absent' }]);
+  change(5, ['compare_design'], [{ taskId: 'TASK-a', path: 'note.txt', exportName:'multiply',input:3,expected:6 }]);
   const request = '編集してテスト';
   const { comparisonId } = await post(preview(request), () => clear);
-  const bad = answer(patch.patch, ['変更']);
+  const bad = answer(patch.patch.replace('+updated','+export function multiply(x) { return x + 2; }'), ['変更']);
   bad.blocks[0].checks[0] = { ok: false, difference: '保存できない', fix: '保存を追加' };
   const result = await post(preview(request, { comparisonId, candidateId: 'C1' }), () => bad);
   assert.equal(result.checksPassed, false);

@@ -77,7 +77,7 @@ export function edited(source, section, path) {
   return crlf ? result.replace(/\n/g, '\r\n') : result;
 }
 
-export function expectedTargets(root, paths, patch, files, expected) {
+export function expectedTargets(root, paths, patch, files, expected, candidate) {
   const sections = patch.split(/(?=^diff --git )/m);
   requireValid(sections.length === files.length && files.every((f) => paths.includes(f.path)));
   return paths.map((path, i) => {
@@ -93,8 +93,10 @@ export function expectedTargets(root, paths, patch, files, expected) {
     const raw = readFileSync(file);
     if (expected) requireValid(expected[i] === digest(raw));
     const index = files.findIndex((f) => f.path === path);
-    if (index < 0) return digest(raw);
+    if (index < 0 && !candidate) return digest(raw);
     const source = new TextDecoder('utf8', { fatal: true, ignoreBOM: true }).decode(raw);
-    return digest(edited(source, sections[index], path));
+    const next = index < 0 ? source : edited(source, sections[index], path);
+    candidate?.set(path, next);
+    return digest(next);
   });
 }

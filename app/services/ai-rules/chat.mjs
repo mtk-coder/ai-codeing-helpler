@@ -318,13 +318,18 @@ export function callTool(db, name, args, scope) {
   verifyReport(project, review, row, false);
   const files = checkedFiles(project, row);
   const result = report(project, review, row, files, name).results.find((r) => r.name === name);
+  if (name === 'run_tests' && result?.status === 'skipped') return result;
   ensure(
     fingerprint([result]) === fingerprint([row.toolReport.results.find((r) => r.name === name)]),
   );
   const output = result ?? {
     name,
     status: 'skipped',
-    details: ['未実施または対象なし'],
+    details: [
+      name === 'run_tests'
+        ? '未実施　生成前または許可された動作試験がありません。'
+        : '未実施または対象なし',
+    ],
   };
   for (const line of output.details) checkPublic(line);
   return { name, status: output.status, details: output.details };

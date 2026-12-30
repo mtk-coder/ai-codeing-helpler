@@ -52,7 +52,10 @@ test('SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限�
   await once(srv, 'listening');
   const compare = structuredClone(clear);
   for (const candidate of compare.candidates) candidate.evidenceIds = ['E1', 'E2', 'E3', 'E4'];
-  const generation = answer(patch.patch, ['変更']);
+  const generation = answer(
+    patch.patch.replace('+updated', '+export function updated(x) { return x * 2; }'),
+    ['変更'],
+  );
   generation.blocks[0].evidenceIds = [...compare.candidates[0].evidenceIds];
   generation.blocks[0].checks.push({ ok: true, difference: '一致', fix: '不要' });
   const http = fetch;
@@ -81,7 +84,7 @@ test('SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限�
   const config = await api(settings);
   delete config.tools;
   delete config.sourceSwitches;
-  const tests = [{ taskId, path: 'note.txt', contains: 'updated' }];
+  const tests = [{ taskId, path: 'note.txt', exportName: 'updated', input: 3, expected: 6 }];
   const ready = await api(settings, { ...config, tests });
   delete ready.tools;
   delete ready.sourceSwitches;

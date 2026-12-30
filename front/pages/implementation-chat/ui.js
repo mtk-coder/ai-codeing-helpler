@@ -584,7 +584,7 @@ function renderHistory(history, wanted) {
       );
       if (row.checks) {
         const log = node('details', '');
-        const failed = row.checks.some((r) => r.status === 'failed') || row.stale;
+        const failed = row.checks.some((r) => r.status !== 'passed') || row.stale;
         log.open = Boolean(failed);
         log.append(
           node(
@@ -601,9 +601,18 @@ function renderHistory(history, wanted) {
         );
         for (const result of row.checks) {
           const info = node('details', '');
-          info.open = result.status === 'failed';
+          info.open = result.status !== 'passed';
           info.append(
-            node('summary', result.name + ' · ' + (result.status === 'passed' ? '合格' : '要修正')),
+            node(
+              'summary',
+              result.name +
+                ' · ' +
+                (result.status === 'passed'
+                  ? '合格'
+                  : result.status === 'skipped'
+                    ? '未実施'
+                    : '要修正'),
+            ),
           );
           for (const line of result.details) info.append(node('p', line));
           log.append(info);

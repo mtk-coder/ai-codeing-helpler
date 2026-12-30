@@ -256,7 +256,15 @@ export function mountChatApproval(
           );
           onChange?.({ resultId, changeId: updated.id });
           if (active()) load();
-        } catch {
+        } catch (error) {
+          if (
+            active() &&
+            error?.status === 409 &&
+            error.message?.startsWith('選択範囲の動作試験で反映を停止しました。')
+          ) {
+            load(error.message + ' 関連ブロックを一緒に選択するか、候補を修正してください。');
+            return;
+          }
           if (active())
             load(
               '処理結果を確認できません。履歴と Git 状態を確認し、案件・候補・資料と指示の版を再照合してください。',
@@ -277,6 +285,10 @@ export function mountChatApproval(
           );
         for (const approval of change.approvals) {
           panel.append(el('h4', '適用済み ' + approval.appliedAt));
+          if (approval.testReceipt)
+            panel.append(
+              el('p', '選択範囲の動作試験　' + approval.testReceipt.details.join(' / ')),
+            );
           if (approval.pendingBlockIds)
             panel.append(
               el(

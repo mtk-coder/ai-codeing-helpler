@@ -1,5 +1,6 @@
 import { callTool } from '../services/ai-rules/chat.mjs';
-import { settings, requireTool, requireAvailable } from '../services/review/tools.mjs';
+import { runCandidateTests } from '../services/testing/candidate.mjs';
+import { settings, requireTool, requireAvailable, testsFor } from '../services/review/tools.mjs';
 import { parseResponse, expectedTargets } from '../services/review/ai-result.mjs';
 import { overview as inspectionOverview } from '../services/inspection/checklists.mjs';
 import { validatePolicy } from '../core/ai-rules.mjs';
@@ -366,6 +367,7 @@ function approve(c, project, task, body, tools) {
     record.blockedReason = error.message;
     return { blockedReason: error.message };
   }
+  let testReceipt;
   if ('resultId' in record) {
     const source = sourceResult(project, task, record, tools);
     const allFiles = [...record.approvals.flatMap((a) => a.files), ...files, ...pendingFiles];
@@ -376,19 +378,38 @@ function approve(c, project, task, body, tools) {
         record.expectedTargets.length !== source.targetPaths.length)
     )
       throw new Error('部分承認後の対象版を確認できません。');
+    // 分割時も、実際に適用するブロックだけを現在の承認済み状態に重ね直す。
+    const tests = testsFor(project, task.id);
+    const candidate = tests.length ? new Map() : undefined;
     const nextTargets = expectedTargets(
       c.root,
       source.targetPaths,
       accepted,
       files,
       record.expectedTargets,
+      candidate,
     );
+    if (candidate) {
+      requireTool(project, 'run_tests');
+      const outcome = runCandidateTests(tests, candidate);
+      if (outcome.status !== 'passed')
+        throw new Error('選択範囲の動作試験で反映を停止しました。' + outcome.details.join(' / '));
+      testReceipt = {
+        ...outcome,
+        patchDigest: digest(accepted),
+        targets: nextTargets,
+        conditions: digest(
+          JSON.stringify([project.id, task.id, source.resultId, project.toolSettings]),
+        ),
+      };
+    }
     if (!record.approvals.length) tools.assertAiResultCurrent(project, record.resultId);
     record.expectedTargets = nextTargets;
   }
   git(c.root, ['apply', '--index', '--whitespace=nowarn', '-'], accepted);
   delete record.blockedReason;
   record.approvals.push({
+    ...(testReceipt ? { testReceipt } : {}),
     changeId: record.id,
     digest: record.digest,
     stepId: record.stepId,
@@ -510,7 +531,7 @@ export async function handle({ c, method, url, body }, injected) {
     if (directory.dev !== root.dev || directory.ino !== root.ino)
       throw new Error('プロジェクトには Git ルートを指定してください。');
     if (url.pathname.endsWith('/impact')) {
-      requireTool(project,'get_files');
+      requireTool(project, 'get_files');
       requireTool(project, 'analyze_impact');
       const report = { ...impact(repo, body.targets), id: tools.createId('IMPACT') };
       (project.impacts ??= {})[task.id] = {

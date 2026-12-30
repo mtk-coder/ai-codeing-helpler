@@ -28,9 +28,9 @@ test('全 Tool の独立した設定と実行条件を検査し、任意コマ�
   }
   for (const testCase of [
     { command: 'npm test' },
-    { contains: 'x', path: '../x' },
-    { contains: 'x', path: 'x', command: 'sh' },
-    { contains: 'secret=x', path: 'x' },
+    { exportName: 'f', input: 1, expected: 1, path: '../x' },
+    { exportName: 'f', input: 1, expected: 1, path: 'x', command: 'sh' },
+    { exportName: 'f', input: 'secret=x', expected: 1, path: 'x' },
   ])
     assert.throws(() =>
       settings(db, { ...settings(db), tests: [{ taskId: task.id, ...testCase }] }),
@@ -38,7 +38,7 @@ test('全 Tool の独立した設定と実行条件を検査し、任意コマ�
   settings(db, {
     ...settings(db),
     disabled: ['run_tests'],
-    tests: [{ taskId: task.id, contains: 'x', path: 'x' }],
+    tests: [{ taskId: task.id, exportName: 'double', input: 3, expected: 6, path: 'x' }],
   });
   assert.throws(() => requireAvailable(project, task));
 });

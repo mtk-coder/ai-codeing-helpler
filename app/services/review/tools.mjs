@@ -1,7 +1,6 @@
 import { fingerprint, ensure } from '../../core/chat-plan.mjs';
 import { checkChanges } from '../../core/ai-rules.mjs';
-import { checkPublic } from '../../integrations/claude.mjs';
-import { evaluate } from '../testing/cases.mjs';
+import { runCandidateTests, validateTest } from '../testing/candidate.mjs';
 import { edited } from './ai-result.mjs';
 
 const definitions = [
@@ -83,8 +82,8 @@ const definitions = [
   [
     'run_tests',
     '許可済みのテストを実施',
-    '生成後に設定で明示許可されたタスク別の文字列包含テストだけをメモリー内の変更後本文で実施。対象なし・期待不一致で停止',
-    'note.txt に 保存 を含む',
+    '生成後と承認直前に、明示許可したタスクの変更後の関数をメモリー内で構文解析し、入力に対する戻り値を期待値と比較。未対応・環境不足は未実施、失敗とともに反映を停止',
+    'price.js の double に 3 を渡し 6 を期待',
     '許可定義あり',
   ],
 ];
@@ -159,7 +158,7 @@ export function requireTool(project, name) {
   if (!enabled(project, name))
     throw new Error(name + ' がオフです。設定 → Tool設定で有効にしてください。');
 }
-const testsFor = (project, id) =>
+export const testsFor = (project, id) =>
   (project.toolSettings?.tests ?? []).filter((t) => t.taskId === id);
 export function requireAvailable(project, task) {
   const design = project.documents?.some(
@@ -204,19 +203,15 @@ export function settings(db, body) {
       tests.some(
         (t) =>
           !t ||
-          Object.keys(t).length !== 3 ||
+          Object.keys(t).length !== 5 ||
           !project.tasks?.some((task) => task.id === t.taskId) ||
           typeof t.path !== 'string' ||
-          typeof t.contains !== 'string' ||
-          !t.contains.trim() ||
-          t.contains.length > 512 ||
           t.path.length > 256,
       )
     )
       throw new Error('Tool とテスト定義を確認してください。');
     for (const t of tests) {
-      checkPublic(t.contains);
-      checkPublic(t.path);
+      validateTest(t);
       checkChanges({ allowedPaths: [t.path], deniedPaths: [], maxFiles: 1, maxLines: 1 }, [
         { path: t.path, added: 0, removed: 0 },
       ]);
@@ -374,22 +369,8 @@ export function report(project, review, row, files, requested) {
       }
       add(name, details, ok && details.length > 0);
     }
-    if (names.includes('run_tests')) {
-      const tests = testsFor(project, task.id).map(({ path, contains }, i) => {
-        const passed =
-          evaluate({ expected: true }, isolated?.after.get(path)?.includes(contains) ?? false)
-            .status === 'passed';
-        return {
-          passed,
-          label: 'テスト ' + (i + 1) + '　' + (passed ? '一致' : '対象なし・期待値と不一致'),
-        };
-      });
-      add(
-        'run_tests',
-        tests.map((t) => t.label),
-        tests.every((t) => t.passed),
-      );
-    }
+    if (names.includes('run_tests'))
+      data.set('run_tests', runCandidateTests(testsFor(project, task.id), isolated?.after));
   }
   const results = [...data.values()];
   return {
@@ -400,7 +381,7 @@ export function report(project, review, row, files, requested) {
 }
 function reportVersion(project, review, row, results) {
   return fingerprint([
-    1,
+    2,
     review.snapshot.version,
     review.comparisonHash,
     row.projectId,

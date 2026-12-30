@@ -11,13 +11,19 @@ import * as ai from '../../app/core/ai-results.mjs';
 const evidence = new URL('../../app/services/consistency/chat-evidence.mjs', import.meta.url);
 const candidates = new URL('../helpers/chat-candidates.mjs', import.meta.url);
 
-async function fixture(t, chat) {
-  const { project, ids, state, from, to } = await chatFixture(t);
+async function fixture(t, chat, sample) {
+  const { project, ids, state, from, to } = await chatFixture(t, undefined, sample);
   const c = context(project.directory);
   const { projectId, taskId, instructionId } = ids;
   const [task] = project.tasks;
   const [instruction] = project.aiRules.instructions;
   task.dependsOn = [];
+  if (sample)
+    project.toolSettings = {
+      revision: 1,
+      disabled: [],
+      tests: [{ taskId, path: 'note.txt', exportName: 'double', input: 3, expected: 6 }],
+    };
   project.records.push({ id: 'SPEC-1', title: '仕様' });
   project.aiRules.templates = [{ id: 'TEMPLATE-1', text: '雛形' }];
   instruction.templateId = 'TEMPLATE-1';
@@ -147,7 +153,7 @@ async function fixture(t, chat) {
       },
       200,
     );
-  const apply = (change, status = 200, view = initialView) =>
+  const apply = (change, status = 200, view = initialView, indexes = [0]) =>
     post(
       'implementation/apply',
       {
@@ -158,7 +164,7 @@ async function fixture(t, chat) {
         changeId: change.id,
         digest: change.digest,
         approved: true,
-        blockIds: [change.blocks[0].id],
+        blockIds: indexes.map((i) => change.blocks[i].id),
       },
       status,
     );
@@ -327,4 +333,42 @@ test('表示時の選択世代を初回と残承認で要求し、往復後は�
       assert.deepEqual(snapshot(), held);
     }
   }
+});
+
+test('候補全体の動作試験が合格でも、選択したブロックだけで期待値が異なれば反映しない', async (t) => {
+  const middle = '\n'.repeat(15);
+  const from =
+    'export function double(x) {\n if (x === 3) return 6;' + middle + 'return x + 2;\n}\n';
+  const to = from.replace('=== 3', '=== 0').replace('x + 2', 'x * 2');
+  const { apply, propose, snapshot, initialView, edit } = await fixture(t, true, { from, to });
+  const change = await propose();
+  const before = snapshot();
+  const rejected = await apply(change, 409);
+  assert.match(rejected.error, /選択範囲の動作試験/);
+  assert.deepEqual(snapshot(), before);
+  const partial = await apply(change, 200, initialView, [1]);
+  assert.equal(partial.approvals[0].testReceipt.status, 'passed');
+  assert.equal(snapshot()[2], from.replace('x + 2', 'x * 2'));
+  const held = snapshot();
+  edit((p) => {
+    p.toolSettings.tests[0].expected = 7;
+  });
+  await apply(partial, 409);
+  assert.deepEqual(snapshot(), held);
+  edit((p) => {
+    p.toolSettings.tests[0].expected = 6;
+    p.toolSettings.disabled = ['run_tests'];
+  });
+  await apply(partial, 409);
+  assert.deepEqual(snapshot(), held);
+  edit((p) => {
+    p.toolSettings.disabled = [];
+  });
+  const applied = await apply(partial);
+  assert.equal(applied.status, 'applied');
+  assert.equal(snapshot()[2], to);
+  assert.notDeepEqual(
+    applied.approvals[0].testReceipt.targets,
+    applied.approvals[1].testReceipt.targets,
+  );
 });
