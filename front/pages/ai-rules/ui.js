@@ -318,6 +318,7 @@ async function save(action) {
     const result = await post('', target);
     if (!result) return;
     saved = true;
+    $('editor').dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
     $('item').value = '';
     await load(data.projectId);
     if (stopped || version !== revision) return;
@@ -421,6 +422,7 @@ async function record() {
   try {
     if (!(await post(log, { ...draft, action: 'record' }))) return;
     invalidate();
+    $('compose').dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
     recordedTask = $('task').value;
     showRecorded();
   } catch (error) {
@@ -516,6 +518,7 @@ $('deliver').onclick = async () => {
   try {
     const result = await post(log, { ...input, action: 'send', approved: true });
     if (!result) return;
+    $('compose').dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
     message = statuses[result.status] + ' · ' + result.resultId + '。履歴を確認してください。';
   } catch (error) {
     message = error.status

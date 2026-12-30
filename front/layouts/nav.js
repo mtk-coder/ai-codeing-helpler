@@ -453,6 +453,9 @@ if (root) {
     )
       edits.add(target);
   });
+  main?.addEventListener('ach:saved', ({ target }) => {
+    for (const field of target.elements) edits.delete(field);
+  });
   function leavePage(detail = 'navigate') {
     if (['/projects', '/tasks'].includes(location.pathname))
       return document.dispatchEvent(
