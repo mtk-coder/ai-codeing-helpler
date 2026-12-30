@@ -76,6 +76,18 @@ test('初期設定のMarkdownと個別画面のExcelから登録。再送・導�
     const planId = saved.plans.at(-1).id;
     planIds.push(planId);
     assert.ok(replies.every((r) => r.taskGeneration.planIds[0] === planId));
+    if (initial) {
+      // 正本は保存済みでも、案件の既定資料への追加はまだ未保存。
+      const before = page.url();
+      let warned = false;
+      page.once('dialog', dialog => {
+        warned = true;
+        return dialog.dismiss();
+      });
+      await link.click();
+      assert.ok(warned && page.url() === before);
+      page.once('dialog', dialog => dialog.accept());
+    }
     const loaded = page.waitForResponse(
       (r) => r.request().isNavigationRequest() && new URL(r.url()).pathname === '/tasks',
     );
