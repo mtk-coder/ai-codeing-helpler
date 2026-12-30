@@ -1,10 +1,18 @@
 import { createRequire } from 'node:module';
+import { existsSync } from 'node:fs';
 import { changeTasks, progress, indexTask } from '../services/tasks/plan.mjs';
 
 // 共通ストアはタスク API を使用するときだけロードする。
 const require = createRequire(import.meta.url);
 
-export function handle({ c, method, url, body }, services) {
+export function handle(args, services) {
+  const { c, method, url, body } = args;
+  if (url.pathname === '/api/tasks/branches')
+    return import('./branches.mjs').then((module) => module.handle(args));
+  if (url.pathname === '/api/tasks/branch-proposals') {
+    const file = new URL('./branch-proposals.mjs', import.meta.url);
+    if (existsSync(file)) return import(file.href).then((module) => module.handle(args));
+  }
   if (url.pathname !== '/api/tasks' || !['GET', 'POST'].includes(method)) return;
   const store = services ?? require('../storage/projects.mjs');
   const input = method === 'GET' ? Object.fromEntries(url.searchParams) : body;

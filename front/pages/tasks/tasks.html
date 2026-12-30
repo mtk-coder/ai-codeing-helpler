@@ -43,6 +43,19 @@
             <div class="row"><strong id="summary"></strong><span id="counts"></span></div>
             <progress max="100" aria-label="完了率"></progress>
           </section>
+          <section id="branches" aria-labelledby="branch-title">
+            <div class="row">
+              <h2 id="branch-title">ブランチ計画</h2>
+              <button id="branch-open">GitHub の履歴と予定を表示</button>
+            </div>
+            <p class="hint">
+              実線は GitHub の実績、破線はこの計画だけの予定です。ブランチ作成・外部割当・Bot
+              起動は行いません。
+            </p>
+            <p id="branch-message" role="status"></p>
+            <a id="branch-link" hidden>GitHub の接続を確認</a>
+            <div id="branch-panel"></div>
+          </section>
           <div class="columns">
             <section>
               <div class="row">

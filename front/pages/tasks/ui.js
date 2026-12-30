@@ -1,5 +1,6 @@
 import { api } from '/static/api/client.js';
 import { el } from '/static/utils/dom.js';
+import { branchPanel } from './branches.js';
 
 const $ = (id) => document.getElementById(id);
 const statuses = {
@@ -33,7 +34,9 @@ let revision = 0,
 function matches() {
   return nav.projectState === 'ready' && nav.activeProjectId === projectId;
 }
+const branches = branchPanel();
 function stop(message) {
+  branches.reset();
   // 切替前の非同期処理が finally まで進んでも操作を再開させない。
   revision++;
   verified = busy = false;
@@ -285,9 +288,30 @@ function choose(task) {
   edit(task);
   $(task ? 'heading' : 'title').focus();
 }
+function bindBranches(reopen) {
+  const version = revision;
+  branches.bind(
+    {
+      projectId,
+      planId,
+      tasks,
+      active: () =>
+        matches() &&
+        revision === version &&
+        displayed?.planId === planId &&
+        $('plan').value === planId,
+      current: () => current(version),
+    },
+    reopen,
+  );
+}
 function render(data, id) {
+  const reopen =
+    branches.open && displayed?.projectId === projectId && displayed?.planId === planId;
+  branches.reset();
   displayed = { projectId, planId };
   tasks = data.tasks;
+  bindBranches(reopen);
   $('summary').textContent =
     '完了 ' + data.counts.done + ' / ' + data.total + ' 件（' + data.percent + '%）';
   document.querySelector('#content progress').value = data.percent;
@@ -393,7 +417,10 @@ async function loadTasks(version) {
   }
   if (!unchanged)
     render(result, requestedTask ?? (displayed?.planId === planId ? selected?.id : undefined));
-  else guidance(selected);
+  else {
+    if (!$('branch-open').onclick) bindBranches(false);
+    guidance(selected);
+  }
   $('content').hidden = false;
   verified = true;
   $('workspace').hidden = false;
@@ -491,6 +518,7 @@ $('confirm-result').onclick = () => run(confirmResult);
 $('retry').onclick = () => run(recover);
 
 function save(action, fields = {}, message = '保存しました。') {
+  if (!branches.discard()) return;
   const taskId = selected?.id;
   const body = JSON.stringify({ projectId, planId, action, ...fields });
   run(async (version) => {
@@ -540,14 +568,14 @@ $('refresh').onclick = () => {
     sync();
     return;
   }
-  if (discard()) location.reload();
+  if (discard() && branches.discard()) location.reload();
 };
 $('generate').onclick = () => {
   if (discard()) save('generate', {}, '工程を反映しました。');
 };
 $('add').onclick = () => choose();
 $('plan').onchange = () => {
-  if (!discard()) {
+  if (!discard() || !branches.discard()) {
     $('plan').value = planId;
     return;
   }
