@@ -78,7 +78,15 @@ function showOptions() {
     ...options.map(
       (r, i) =>
         new Option(
-          [r.cwd, r.language, r.version, r.manager, r.test, r.origin, r.conflict ? '競合' : '']
+          [
+            r.cwd,
+            r.conflict ? '競合・要確認' : '',
+            r.language,
+            r.version,
+            r.manager,
+            r.test,
+            r.origin,
+          ]
             .filter(Boolean)
             .join(' · '),
           String(i),
@@ -96,7 +104,12 @@ function showOptions() {
 }
 field('options').onchange = () => {
   const r = config.detection.options[field('options').selectedIndex];
-  field('evidence').textContent = r ? '根拠　' + r.evidence.join('、') + ' / ' + r.origin : '';
+  field('evidence').textContent = r
+    ? (r.conflict ? '競合または所属不明です。指定とロックを確認してください。 ' : '') +
+      r.origin +
+      ' / 根拠　' +
+      r.evidence.join('、')
+    : '';
 };
 field('use').onclick = () => {
   const r = config.detection.options[field('options').selectedIndex];

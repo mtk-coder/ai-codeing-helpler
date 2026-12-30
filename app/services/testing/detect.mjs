@@ -1,5 +1,6 @@
 import { lstatSync, opendirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { digest } from '../../core/patch.mjs';
 import { checkPublic } from '../../integrations/claude.mjs';
 
@@ -36,7 +37,7 @@ const families = [
   ['Rust', /\.rs$|^Cargo\.(toml|lock)$/, 'cargo', 'cargo test --offline'],
 ];
 const manifest =
-  /^(package(-lock)?\.json|tsconfig.*\.json|(?:jest|vitest)\.config\.[cm]?[jt]s|\.nvmrc|\.node-version|\.python-version|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|pyproject\.toml|requirements.*\.txt|pytest\.ini|tox\.ini|setup\.cfg|uv\.lock|poetry\.lock|Pipfile|pom\.xml|build\.gradle(\.kts)?|.*\.(csproj|sln)|go\.mod|composer\.json|phpunit\.xml(.dist)?|Cargo\.toml)$/;
+  /^(package(-lock)?\.json|tsconfig.*\.json|(?:jest|vitest)\.config\.[cm]?[jt]s|\.nvmrc|\.node-version|\.python-version|pnpm-(?:lock|workspace)\.yaml|yarn\.lock|bun\.lockb?|pyproject\.toml|requirements.*\.txt|pytest\.ini|tox\.ini|setup\.cfg|uv\.lock|poetry\.lock|Pipfile|pom\.xml|build\.gradle(\.kts)?|.*\.(csproj|sln)|go\.mod|composer\.json|phpunit\.xml(.dist)?|Cargo\.toml)$/;
 export function executionDefinition(path) {
   return manifest.test(posix.basename(path));
 }
@@ -49,15 +50,138 @@ function safe(value) {
     return '';
   }
 }
-function candidates(cwd, entries) {
+// 走査済みのファイルだけを参照する。glob は所属判定にのみ使い、ディスクを探索しない。
+function nodeProject(cwd, entries) {
+  let pkg = {};
+  const groups = [];
+  try {
+    if (entries.has('package.json')) pkg = JSON.parse(entries.get('package.json')) ?? {};
+    if (Object.hasOwn(pkg, 'workspaces'))
+      groups.push(['package.json workspaces', pkg.workspaces?.packages ?? pkg.workspaces]);
+  } catch {
+    groups.push(['package.json', null]);
+  }
+  if (entries.has('pnpm-workspace.yaml')) {
+    let patterns;
+    try {
+      patterns = parseYaml(entries.get('pnpm-workspace.yaml'), {
+        maxAliasCount: 0,
+        logLevel: 'error',
+      })?.packages;
+    } catch {
+      /* 読取不能時は所属不明 */
+    }
+    groups.push(['pnpm-workspace.yaml', patterns]);
+  }
+  const declared = safe(pkg.packageManager);
+  const manager = /^(npm|pnpm|yarn|bun)(?:@[\w.+-]+)?$/.exec(declared)?.[1];
+  const versions = [
+    ['package.json engines.node', safe(pkg.engines?.node)],
+    ...['.nvmrc', '.node-version'].map((file) => [file, safe(entries.get(file)?.trim())]),
+  ].filter(([, value]) => value);
+  return {
+    cwd,
+    entries,
+    pkg,
+    groups,
+    manager,
+    declared,
+    versions,
+  };
+}
+function member(path, patterns) {
+  if (!Array.isArray(patterns) || patterns.length > 128) return undefined;
+  let included = false;
+  for (const pattern of patterns) {
+    if (typeof pattern !== 'string' || pattern.length > 200) return undefined;
+    const glob = pattern.replace(/^!/, '').replace(/^\.\//, '').replace(/\/$/, '');
+    if (
+      !glob ||
+      glob.split('/').some((s) => !s || s === '.' || s === '..' || !/^[\p{L}\p{N}_@.*-]+$/u.test(s))
+    )
+      return undefined;
+    if (posix.matchesGlob(path, glob)) {
+      if (pattern.startsWith('!')) return false;
+      included = true;
+    }
+  }
+  return included;
+}
+function nodeSettings(local, projects) {
+  const evidence = [];
+  let parent,
+    conflict = false;
+  if (local.entries.has('package.json') && local.cwd !== '.') {
+    for (let dir = posix.dirname(local.cwd); ; dir = posix.dirname(dir)) {
+      const candidate = projects.get(dir);
+      if (candidate?.groups.length) {
+        const matches = candidate.groups.map(([, patterns]) =>
+          member(posix.relative(dir, local.cwd), patterns),
+        );
+        const source = candidate.groups.map(([file]) => posix.join(dir, file)).join('、');
+        if (matches.every(Boolean)) {
+          parent = candidate;
+          evidence.push('所属 ' + source);
+        } else if (matches.some((v) => v !== false)) {
+          conflict = true;
+          evidence.push('所属不明 ' + source);
+        } else evidence.push('対象外 ' + source);
+        break;
+      }
+      if (dir === '.') break;
+    }
+  }
+  const levels = parent ? [local, parent] : [local];
+  const versions = [];
+  const managers = new Map();
+  const label = (p) => (p === local ? '直接' : '所属先');
+  for (const p of levels) {
+    if (p.manager) {
+      const source =
+        label(p) + '指定 ' + posix.join(p.cwd, 'package.json') + ' packageManager ' + p.declared;
+      evidence.push(source);
+      if (!managers.has(p.manager)) managers.set(p.manager, source);
+    } else if (Object.hasOwn(p.pkg, 'packageManager')) {
+      conflict = true;
+      evidence.push(label(p) + '指定を判定できません');
+    }
+    for (const [file, version] of p.versions) {
+      versions.push(version);
+      evidence.push(label(p) + ' ' + posix.join(p.cwd, file) + ' ' + version);
+    }
+  }
+  for (const p of levels) {
+    for (const [file, name] of [
+      ['pnpm-lock.yaml', 'pnpm'],
+      ['yarn.lock', 'yarn'],
+      ['package-lock.json', 'npm'],
+      ['bun.lock', 'bun'],
+      ['bun.lockb', 'bun'],
+    ]) {
+      if (!p.entries.has(file)) continue;
+      const source = label(p) + 'ロック ' + posix.join(p.cwd, file);
+      evidence.push(source);
+      if (!managers.has(name)) managers.set(name, source);
+    }
+  }
+  if (!managers.size) managers.set('npm', '慣例から推定（指定・ロックなし）');
+  return {
+    managers,
+    version: versions[0] ?? '',
+    evidence,
+    conflict:
+      conflict ||
+      managers.size > 1 ||
+      new Set(versions).size > 1 ||
+      new Set(levels.map((p) => p.declared).filter(Boolean)).size > 1,
+  };
+}
+function candidates(cwd, entries, projects) {
   const names = [...entries.keys()];
   const get = (n) => entries.get(n) ?? '';
-  let pkg = {};
-  try {
-    pkg = JSON.parse(get('package.json')) ?? {};
-  } catch {
-    /* 手動指定可能 */
-  }
+  const local = projects.get(cwd);
+  const { pkg } = local;
+  const settings = nodeSettings(local, projects);
   const found = [];
   for (const [language, pattern, fallback, conventional] of families) {
     const evidence = names.filter((n) => pattern.test(n));
@@ -69,23 +193,9 @@ function candidates(cwd, entries) {
       analysis = '';
     const node = language.endsWith('Script');
     if (node) {
-      managers = [
-        ['pnpm-lock.yaml', 'pnpm'],
-        ['yarn.lock', 'yarn'],
-        ['package-lock.json', 'npm'],
-        ['bun.lock', 'bun'],
-        ['bun.lockb', 'bun'],
-      ]
-        .filter(([file]) => entries.has(file))
-        .map(([, name]) => name);
-      const declared = safe(pkg.packageManager).split('@')[0];
-      if (['npm', 'pnpm', 'yarn', 'bun'].includes(declared)) managers.unshift(declared);
-      version = safe(pkg.engines?.node) || safe((get('.nvmrc') || get('.node-version')).trim());
+      managers = [...settings.managers.keys()];
+      version = settings.version;
       if (entries.has('package.json')) evidence.unshift('package.json');
-      for (const file of names.filter((n) =>
-        /^(pnpm-lock.yaml|yarn.lock|package-lock.json|bun.lockb?|\.nvmrc|\.node-version)$/.test(n),
-      ))
-        evidence.push(file);
     } else if (language === 'Python') {
       const py = get('pyproject.toml');
       version =
@@ -149,11 +259,16 @@ function candidates(cwd, entries) {
           build,
           analysis,
           test: key ? manager + ' run ' + key : test,
-          origin: key ? '定義 package.json scripts.' + key : '慣例から推定',
-          conflict: choices.length > 1,
-          evidence: [...new Set(evidence)]
-            .sort((a, b) => Number(manifest.test(b)) - Number(manifest.test(a)))
-            .slice(0, 8),
+          origin:
+            (key ? '定義 ' + posix.join(cwd, 'package.json') + ' scripts.' + key : '慣例から推定') +
+            (node ? ' / 管理方式 ' + settings.managers.get(manager) : ''),
+          conflict: node ? settings.conflict : choices.length > 1,
+          evidence: [
+            ...(node ? settings.evidence : []),
+            ...[...new Set(evidence)]
+              .sort((a, b) => Number(manifest.test(b)) - Number(manifest.test(a)))
+              .slice(0, 8),
+          ],
         });
       }
     }
@@ -227,9 +342,10 @@ export function detect(root) {
     if (!groups.has(cwd)) groups.set(cwd, new Map());
     groups.get(cwd).set(posix.relative(cwd, posix.join(dir, name)), '');
   }
+  const projects = new Map([...groups].map(([cwd, entries]) => [cwd, nodeProject(cwd, entries)]));
   const options = [...groups]
     .sort(([a], [b]) => a.localeCompare(b))
-    .flatMap(([cwd, entries]) => candidates(cwd, entries));
+    .flatMap(([cwd, entries]) => candidates(cwd, entries, projects));
   return {
     options: options.slice(0, 100),
     limited: limited || options.length > 100,
