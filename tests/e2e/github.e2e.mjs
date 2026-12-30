@@ -44,11 +44,9 @@ browserTest('GitHub 配信・サーバー分離・模擬ログインと失効', 
     new URL(route.request().url()).origin === first.origin ? route.continue() : route.abort(),
   );
   await page.goto(first.href);
-  const nav = page.locator('nav a[href^="/github"]');
-  await page.locator('nav a').first().waitFor();
-  if (process.env.ACH_REQUIRE_GITHUB_NAV) assert.equal(await nav.count(), 1);
-  if (await nav.count()) await nav.click();
-  else await page.goto(first.origin + '/github' + first.hash);
+  await page.locator('#app-footer a[href^="/settings"]').click();
+  const nav = page.locator('#app-settings a[href^="/github"]');
+  await nav.click();
   await page.click('#login');
   await page.waitForSelector('#code:text("TEST-CODE")');
   await page.click('#cancel');

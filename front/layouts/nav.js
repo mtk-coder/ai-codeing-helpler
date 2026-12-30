@@ -10,6 +10,9 @@ import {
 
 const root = document.getElementById('app-nav');
 if (root) {
+  const node = (tag, className, text = '') =>
+    Object.assign(document.createElement(tag), { className, textContent: text });
+  root.setAttribute('role', 'banner');
   const nav = document.createElement('nav');
   nav.setAttribute('aria-label', '機能一覧');
   const label = document.createElement('label');
@@ -35,14 +38,59 @@ if (root) {
   summary.onclick = () => showGuide(guide.hidden);
   showGuide(false);
   guide.append(
-    'まずプロジェクト管理で名前とフォルダを登録し、資料を設定します。共通操作の「設計資料・実装計画」で計画を作成してください。工程は自由に移動できます。実際の進捗は「タスク確認」に表示されます。切替前に入力を保存してください。',
+    'まずプロジェクト管理で名前とフォルダを登録し、資料を設定します。「設計資料・実装計画」で計画を作成してください。工程は自由に移動できます。実際の進捗は「タスク確認」に表示されます。切替前に入力を保存してください。',
   );
   const skip = document.createElement('button');
   skip.type = 'button';
   skip.textContent = '作業欄へ ↓';
   skip.className = 'skip';
   skip.onclick = () => focusStep(nav.querySelector('[aria-current=page]')?.dataset.step);
-  root.replaceChildren(label, status, summary, skip, guide, nav);
+  const menu = node('button', 'menu-toggle', 'メニュー');
+  menu.type = 'button';
+  menu.setAttribute('aria-haspopup', 'dialog');
+  menu.setAttribute('aria-expanded', 'false');
+  const drawer = node('dialog', '');
+  drawer.id = 'app-drawer';
+  drawer.setAttribute('aria-labelledby', 'app-drawer-title');
+  const heading = node('strong', '', '機能メニュー');
+  heading.id = 'app-drawer-title';
+  const close = node('button', '', '閉じる');
+  close.type = 'button';
+  close.autofocus = true;
+  const drawerNav = node('nav', '');
+  drawerNav.setAttribute('aria-label', '工程と共通操作');
+  const top = node('div', 'drawer-title');
+  top.append(heading, close);
+  drawer.append(top, drawerNav);
+  menu.onclick = () => {
+    document.body.append(drawer);
+    drawer.showModal();
+    drawer.scrollTop = 0;
+    menu.setAttribute('aria-expanded', 'true');
+  };
+  close.onclick = () => drawer.close();
+  drawer.onclose = () => {
+    if (drawer.open) return;
+    menu.setAttribute('aria-expanded', 'false');
+    drawer.remove();
+  };
+  const bar = node('nav', 'app-bar');
+  bar.setAttribute('aria-label', 'ヘッダーメニュー');
+  const brand = node('strong', 'brand');
+  bar.append(menu, brand, label, summary, skip);
+  root.replaceChildren(bar, status, guide, nav);
+  const footer = node('footer', '');
+  footer.id = 'app-footer';
+  const bottom = node('nav', '');
+  bottom.setAttribute('aria-label', 'フッターメニュー');
+  const back = node('button', '', 'ページ上部へ');
+  back.type = 'button';
+  back.onclick = () => {
+    menu.focus();
+    root.scrollIntoView();
+  };
+  footer.append(node('strong', '', '変更レビュー'), bottom, back);
+  document.body.append(footer);
 
   const chat = '/implementation-chat';
   const stages = ['設計', '実装', 'テスト'];
@@ -115,13 +163,15 @@ if (root) {
     ['/consistency', '文書整合性', 0],
     ['/', '実装・変更レビュー', 5],
     ['/security', 'セキュリティ', 5],
+  ];
+  const settings = document.getElementById('app-settings');
+  const managed = [
+    ['/settings', '設定'],
     ['/knowledge', 'ナレッジ'],
     ['/github', 'GitHub'],
     ['/ai-settings', 'AI接続設定'],
   ];
   const view = document.defaultView;
-  const node = (tag, className, text = '') =>
-    Object.assign(document.createElement(tag), { className, textContent: text });
   let available = ['/projects', '/'];
 
   const approvalLabels = {
@@ -152,10 +202,14 @@ if (root) {
     next?.replaceChildren();
     const track = node('ol', 'track');
     const common = node('div', 'common');
-    common.append(node('strong', '', '共通操作'));
+    const references = node('div', 'app-links');
+    const utilities = node('div', 'app-links');
+    references.append(node('strong', '', '設計資料'));
+    utilities.append(node('strong', '', '共通操作'));
     const path = location.pathname;
     const query = new URLSearchParams(location.search);
-    const tool = tools.find(([url]) => url === path);
+    const managedPage = managed.find(([url]) => url === path);
+    const tool = managedPage ?? tools.find(([url]) => url === path);
     const direct = steps.findIndex(([key, url]) => url === path && key === query.get('step'));
     const current = tool
       ? tool[2]
@@ -191,7 +245,7 @@ if (root) {
         if (url === '/tasks') next?.append(anchor(url, 'タスク'));
       }
       if (row.childElementCount <= 1) continue;
-      if (steps[current] && !row.classList.contains('here')) {
+      if ((steps[current] || managedPage) && !row.classList.contains('here')) {
         const toggle = node('button', 'expand', stage);
         toggle.type = 'button';
         toggle.setAttribute('aria-expanded', 'false');
@@ -205,11 +259,11 @@ if (root) {
       }
       track.append(row);
     }
-    for (const [url, title] of tools) {
+    for (const [url, title, stage] of tools) {
       if (!paths.includes(url)) continue;
       const link = anchor(url, title);
       if (url === path) link.setAttribute('aria-current', 'page');
-      common.append(link);
+      (stage === 0 ? references : utilities).append(link);
       if (['/design', '/inspection', '/ai-rules.html'].includes(url))
         next?.append(anchor(url, title));
     }
@@ -217,9 +271,17 @@ if (root) {
     const hint = node('div', 'hint');
     hint.setAttribute('role', 'status');
     const step = steps[current];
-    const where = step ? stages[Math.floor(current / 3)] + ' / ' + step[2] : '共通操作';
+    const where = step
+      ? stages[Math.floor(current / 3)] + ' / ' + step[2]
+      : managedPage
+        ? '設定'
+        : '共通操作';
     hint.append(
-      node('strong', '', '閲覧中　' + where + (tool && path !== '/' ? ' ・ ' + tool[1] : '')),
+      node(
+        'strong',
+        '',
+        '閲覧中　' + where + (tool && path !== '/' && path !== '/settings' ? ' ・ ' + tool[1] : ''),
+      ),
     );
     if (path === '/') hint.append(node('span', 'approval-state'));
     else if (!tool && step) hint.append(node('span', '', step[3]));
@@ -264,7 +326,60 @@ if (root) {
         '次へ　',
       );
     nav.replaceChildren(track, controls);
-    if (common.childElementCount > 1) nav.append(common);
+    for (const group of [references, utilities]) {
+      if (group.childElementCount > 1) common.append(group);
+    }
+    if (common.childElementCount) nav.append(common);
+
+    // 導入済みの画面と認証フラグメントを各メニューで共有する。
+    drawerNav.replaceChildren();
+    for (const [index, stage] of stages.entries()) {
+      const links = [...entries].filter(([i]) => Math.floor(i / 3) === index);
+      if (links.length) drawerNav.append(node('strong', '', stage));
+      for (const [, link] of links) drawerNav.append(link.cloneNode(true));
+    }
+    for (const group of common.children) drawerNav.append(group.cloneNode(true));
+    if (paths.includes('/settings')) {
+      const button = node('button', 'settings-button', '設定');
+      button.type = 'button';
+      const icon = node('span', 'gear', '⚙︎');
+      icon.setAttribute('aria-hidden', 'true');
+      button.prepend(icon);
+      button.onclick = () => {
+        if (path === '/settings') {
+          drawer.close();
+          focusStep();
+        } else if (leavePage()) {
+          drawer.close();
+          location.assign('/settings' + location.hash);
+        }
+      };
+      drawerNav.append(button);
+    }
+    if (settings) {
+      for (const link of settings.querySelectorAll('[data-page]')) {
+        link.hidden = !paths.includes(link.dataset.page);
+        if (!link.hidden) link.href = link.dataset.page + location.hash;
+        else link.removeAttribute('href');
+      }
+      for (const section of settings.querySelectorAll('section'))
+        section.hidden = !section.querySelector('a[href]');
+    }
+    brand.replaceChildren(paths.includes('/') ? anchor('/', 'ダッシュボード') : '変更レビュー');
+    bottom.replaceChildren();
+    for (const [url, title] of [
+      ['/', 'ダッシュボード'],
+      ['/projects', '案件管理'],
+      ['/tasks', 'タスク一覧'],
+      ['/settings', '設定'],
+    ]) {
+      if (!paths.includes(url)) continue;
+      const link = anchor(url, title);
+      if (url === path) link.setAttribute('aria-current', 'page');
+      bottom.append(link);
+    }
+    if (managedPage && path !== '/settings' && paths.includes('/settings'))
+      controls.append(anchor('/settings', '設定に戻る'));
     if (path === '/') updateReview();
     else if (current === 5 && entries.has(6))
       controls.querySelector('[data-step=test]').textContent = 'テスト設計を見る';
@@ -333,7 +448,7 @@ if (root) {
     return url;
   }
 
-  root.addEventListener('click', (event) => {
+  function navigate(event) {
     const link = event.target.closest('a');
     if (
       !link ||
@@ -349,6 +464,7 @@ if (root) {
         event.preventDefault();
         return;
       }
+      if (drawer.open) drawer.close();
       const url = destination(link);
       if (url) {
         event.preventDefault();
@@ -357,6 +473,7 @@ if (root) {
       return;
     }
     event.preventDefault();
+    if (drawer.open) drawer.close();
     if (
       link.dataset.step &&
       new URL(link.href).searchParams.get('step') !==
@@ -369,7 +486,8 @@ if (root) {
       renderLinks(available);
     }
     focusStep(link.dataset.step);
-  });
+  }
+  for (const target of [root, drawer, footer]) target.addEventListener('click', navigate);
   view.addEventListener('popstate', () => renderLinks(available));
   document.addEventListener('ach:workflow', ({ detail }) => {
     if (!steps.some(([key, path]) => key === detail && path === location.pathname)) return;

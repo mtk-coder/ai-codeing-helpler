@@ -53,4 +53,10 @@ test('導入済み画面と許可した資産だけを配信する', async (t) =
     }
   }
   assert.equal((await (await get('/api/pages')).json()).length, 9);
+  const settings = join(dir, 'front/pages/settings');
+  mkdirSync(settings);
+  writeFileSync(join(settings, 'settings.html'), 'settings');
+  assert.equal(await (await get('/settings')).text(), 'settings');
+  assert.ok((await (await get('/api/pages')).json()).includes('/settings'));
+  assert.equal((await get('/static/pages/settings/ui.js')).status, 404);
 });

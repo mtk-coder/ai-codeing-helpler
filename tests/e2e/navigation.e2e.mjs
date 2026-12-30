@@ -59,11 +59,15 @@ test('共通ナビで切替・再読込・画面遷移を行い、認証情報�
     ['loading', ''],
     ['ready', ''],
   ]);
-  await nav.getByRole('link', { name: 'ナレッジ' }).waitFor();
+  await page.locator('#app-footer a[href^="/settings"]').waitFor();
   assert.equal(await nav.locator('[aria-current=page]').getAttribute('data-step'), 'setup');
   const paths = await (await request('/api/pages')).json();
   const links = await nav.locator('a').evaluateAll((items) => items.map((a) => a.pathname));
-  assert.deepEqual([...new Set(links)].sort(), paths.sort());
+  const managed = ['/github', '/ai-settings', '/knowledge', '/settings'];
+  assert.deepEqual(
+    [...new Set(links)].sort(),
+    paths.filter((path) => !managed.includes(path)).sort(),
+  );
   for (const [name, path] of [
     ['青', repo],
     ['緑', aux],
@@ -135,7 +139,8 @@ test('共通ナビで切替・再読込・画面遷移を行い、認証情報�
       () => globalThis.localStorage.length === 0 && globalThis.sessionStorage.length === 0,
     ),
   );
-  await nav.getByRole('link', { name: 'ナレッジ' }).press('Enter');
+  await page.locator('#app-footer a[href^="/settings"]').press('Enter');
+  await page.locator('#app-settings a[href][data-page="/knowledge"]').press('Enter');
   await page.waitForURL((target) => target.pathname === '/knowledge');
   assert.equal(new URL(page.url()).pathname, '/knowledge');
   assert.ok(new URL(page.url()).hash === url.hash);
@@ -301,7 +306,9 @@ for (const [path, name] of [
         exposed = true;
     });
     await page.route('**/api/pages', (route) =>
-      route.fulfill({ json: installed ? ['/projects', path] : ['/projects'] }),
+      route.fulfill({
+        json: installed ? ['/projects', '/settings', path] : ['/projects', '/settings'],
+      }),
     );
     await page.route(
       (target) => target.pathname === path,
@@ -312,7 +319,9 @@ for (const [path, name] of [
         }),
     );
     await page.goto(url.origin + '/projects' + url.hash);
-    const link = nav.getByRole('link', { name });
+    const github = path === '/github';
+    const link = (github ? page.locator('#app-settings') : nav).getByRole('link', { name });
+    if (github) await page.locator('#app-footer a[href^="/settings"]').click();
     await nav.locator('nav:not(:has(.common)) .track a').first().waitFor();
     assert.equal(await link.count(), 0);
     assert.equal(await nav.locator('a[href^="/implementation-chat"]').count(), 0);
@@ -323,7 +332,8 @@ for (const [path, name] of [
       await toggle.press('Enter');
     }
     await link.click();
-    await nav.locator('[aria-current=page]').filter({ hasText: name }).waitFor();
+    if (github) await nav.locator('.hint strong').filter({ hasText: name }).waitFor();
+    else await nav.locator('[aria-current=page]').filter({ hasText: name }).waitFor();
     assert.ok(new URL(page.url()).hash === url.hash);
     assert.equal(new URL(page.url()).pathname, path);
     assert.ok(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth));
@@ -606,3 +616,87 @@ for (const width of [1366, 320])
       }
     }
   });
+
+test('共通メニューをキーボードで開閉し、本文と認証を保持する', async (t) => {
+  const { repo } = setup(t);
+  const { url, request } = await launch(t, repo);
+  await request('/api/projects', {
+    method: 'POST',
+    headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'create', name: '合成案件', directory: repo }),
+  });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  const menu = page.locator('#app-nav .menu-toggle');
+  const drawer = page.locator('#app-drawer');
+  const focused = (el) => el.evaluate((node) => node.ownerDocument.activeElement === node);
+  for (const width of [1366, 390]) {
+    await page.setViewportSize({ width, height: 820 });
+    await page.goto(url.href);
+    await page
+      .locator('#app-nav[data-project-state=ready] .track [data-step=test]')
+      .waitFor({ state: 'attached' });
+    assert.equal(await page.locator('.review-row').count(), 2);
+    for (const row of await page.locator('.review-row').all()) {
+      const boxes = await row
+        .locator(':scope > section')
+        .evaluateAll((items) => items.map((el) => el.getBoundingClientRect()));
+      assert.equal(boxes.length, 2);
+      assert.equal(boxes[0].top === boxes[1].top, width > 760);
+    }
+    await menu.press('Enter');
+    await drawer.waitFor();
+    assert.ok(await focused(drawer.locator('.drawer-title button')));
+    assert.equal(await drawer.locator('[data-step]').count(), 9);
+    await page.keyboard.press('Tab');
+    assert.ok(await focused(drawer.locator('[data-step=setup]')));
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'detached' });
+    assert.ok(await focused(menu));
+    await menu.press('Space');
+    await drawer.locator('.drawer-title button').press('Enter');
+    await drawer.waitFor({ state: 'detached' });
+    assert.ok(await focused(menu));
+    const project = await page.locator('#app-project').inputValue();
+    for (const path of ['/github', '/ai-settings', '/knowledge']) {
+      await menu.press('Enter');
+      assert.equal(await drawer.locator('a[href^="' + path + '"]').count(), 0);
+      const settings = drawer.locator('nav > button:last-child');
+      await settings.press('Enter');
+      await page.locator('#app-settings a[href][data-page="' + path + '"]').press('Enter');
+      await page.waitForURL((target) => target.pathname === path);
+      await page.locator('#app-nav[data-project-state=ready]').waitFor();
+      assert.ok(new URL(page.url()).hash === url.hash);
+      assert.equal(await page.locator('#app-project').inputValue(), project);
+      await page.goBack();
+      await page.locator('#app-settings a[href^="/projects"]').waitFor();
+    }
+    await menu.press('Enter');
+    await drawer.locator('a[href^="/design"]').press('Enter');
+    await page.locator('#add').click();
+    assert.ok(new URL(page.url()).hash === url.hash);
+    const input = page.locator('#content');
+    const text = '# 合成仕様書\n\n## 入力確認\n- 空欄の場合は案内を表示します。\n'.repeat(25);
+    await input.fill(text);
+    await page.locator('#preview summary').click();
+    await page.locator('#markdown').getByText('合成仕様書').first().waitFor();
+    assert.ok(
+      await input.evaluate((el) => el.clientHeight >= 280 && el.scrollWidth <= el.clientWidth),
+    );
+    await menu.press('Space');
+    page.once('dialog', (d) => d.dismiss());
+    await drawer.locator('.settings-button').press('Enter');
+    assert.ok(await drawer.isVisible());
+    await page.keyboard.press('Escape');
+    page.once('dialog', (d) => d.dismiss());
+    await page.locator('#app-footer a[href^="/tasks"]').press('Enter');
+    assert.equal(await input.inputValue(), text);
+    assert.ok(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
+      ),
+    );
+  }
+});

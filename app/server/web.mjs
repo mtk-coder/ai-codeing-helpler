@@ -28,6 +28,7 @@ const pages = new Map([
   ['/static/components/project-selector.js', ['components/project-selector.js', 'text/javascript']],
   ['/ai-rules.html', ['../app/public/ai-rules.html', 'text/html']],
   ['/ai-rules.js', ['../app/public/ai-rules.js', 'text/javascript']],
+  ['/settings', ['pages/settings/settings.html', 'text/html']],
   ['/', ['pages/review/review.html', 'text/html']],
   ['/ui.js', ['pages/review/ui.js', 'text/javascript']],
   ['/ui.css', ['pages/review/ui.css', 'text/css']],

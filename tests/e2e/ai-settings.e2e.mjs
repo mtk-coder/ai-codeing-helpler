@@ -102,6 +102,7 @@ browserTest('模擬Codexでブラウザー認証、確認送信、履歴参照�
   await page.locator('#ai-review input').waitFor();
   assert.equal(readFileSync(file, 'utf8'), 'initial\n');
   assert.equal(calls.filter((c) => c.method === 'turn/start').length, 1);
+  await page.locator('#app-footer a[href^="/settings"]').click();
   await page.getByRole('link', { name: 'AI接続設定' }).click();
   await $('logout').click();
   await $('login').waitFor();
