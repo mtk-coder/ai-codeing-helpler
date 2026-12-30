@@ -6,6 +6,7 @@
     <title>設定 | 変更レビュー</title>
     <link rel="stylesheet" href="/shared/base.css" />
     <link rel="stylesheet" href="/shared/nav.css" />
+    <link rel="stylesheet" href="/static/pages/settings/ui.css" />
     <script type="module" src="/shared/nav.js"></script>
   </head>
   <body>
@@ -50,6 +51,31 @@
           <p>相談のタスク・仕様書・設計書・規約は上の get_task・search_spec・search_design・get_rules で制御します。オンでも相談には選択した項目だけを添付します。</p>
           <p>実装では analyze_impact と get_scope で分析済みの許可範囲を、check_consistency で採用案を確認します。分析レポート・過去の差分・ナレッジ・相談履歴は自動送信しません。</p>
           <div id="tool-sources"></div>
+          <h3>案件のビルドとテスト</h3>
+          <p>検出は読み取り専用です。再検出しても入力値は変わりません。競合する場合は使用する環境を選んでください。</p>
+          <button type="button" id="runner-detect">再検出</button>
+          <p id="runner-status" role="status"></p>
+          <label>作業場所別の候補<select id="runner-options"></select></label>
+          <p id="runner-evidence"></p>
+          <button type="button" id="runner-use">候補を入力欄にコピー</button>
+          <fieldset id="runner-fields">
+            <legend>実行設定</legend>
+            <label>実行環境<select id="runner-runtime"><option value="">旧定義のみ（Docker 設定を解除）</option><option value="docker">Docker Linux（全タスクで必須）</option></select></label>
+            <label>言語<input id="runner-language" type="text" /></label>
+            <label>バージョン<input id="runner-version" type="text" /></label>
+            <label>パッケージ管理<input id="runner-manager" type="text" /></label>
+            <label>作業場所（案件ルートは .）<input id="runner-cwd" type="text" /></label>
+            <label>信頼済みローカルイメージ ID<input id="runner-image" placeholder="sha256:…" type="text" /></label>
+            <p>依存物は事前にイメージへ用意してください。自動取得・通信・ホストの共有はしません。変更対象は全件コピーされます。機密や認証情報を含めないでください。</p>
+            <label>追加の追跡ファイル（テストや設定など案件ルートからの相対パスを1行1件）<textarea id="runner-files" rows="3"></textarea></label>
+            <p>コマンドと引数は JSON 配列です。省略する工程は [] にします。テストは必須です。</p>
+            <label>ビルド<textarea id="runner-build" rows="2"></textarea></label>
+            <label>静的解析<textarea id="runner-analysis" rows="2"></textarea></label>
+            <label>テスト<textarea id="runner-test" rows="2" placeholder='["python","-m","pytest"]'></textarea></label>
+            <label>タイムアウト（全工程で1〜120秒）<input id="runner-timeout" type="number" min="1" max="120" /></label>
+            <label><input id="runner-approved" type="checkbox" />イメージ・入力ファイル・実行内容を確認し、生成後と本人の承認時に実行を許可する</label>
+            <p>Docker 選択中は許可なし、未実施、失敗のいずれでも反映を止めます。移行時は次の旧定義を [] にしてください。</p>
+          </fieldset>
           <details>
             <summary>候補のテスト実行許可</summary>
             <label>許可する定義だけを JSON 配列で指定してください。空の配列で解除します。

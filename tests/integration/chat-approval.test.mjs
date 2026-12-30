@@ -1,3 +1,4 @@
+import { detect } from '../../app/services/testing/detect.mjs';
 import { report } from '../../app/services/review/tools.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -5,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { chatFixture } from '../helpers/chat-evidence.mjs';
 import { launch, setup } from '../helpers/review.mjs';
 import { context } from '../../app/integrations/git.mjs';
-import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
+import { openRegistry, readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import * as ai from '../../app/core/ai-results.mjs';
 
 const evidence = new URL('../../app/services/consistency/chat-evidence.mjs', import.meta.url);
@@ -30,6 +31,19 @@ async function fixture(t, chat, sample) {
           ...(sample.test ?? { input: 3, expected: 6 }),
         },
       ],
+    };
+  if (sample?.runner) {
+    task.planId = 'PLAN-1';
+    project.plans = [{ id: task.planId, steps: [] }];
+    project.records.push(...project.plans, { id: instructionId });
+    project.links.push({ fromId: task.planId, toId: task.id, relation: 'hasTask' });
+  }
+  if (sample?.runner)
+    project.toolSettings = {
+      revision: 1,
+      disabled: [],
+      tests: [],
+      runner: { ...sample.runner, detection: detect(project.directory).revision },
     };
   project.records.push({ id: 'SPEC-1', title: '仕様' });
   project.aiRules.templates = [{ id: 'TEMPLATE-1', text: '雛形' }];
@@ -191,6 +205,7 @@ async function fixture(t, chat, sample) {
     display,
     initialView,
     switchBack,
+    post,
     snapshot,
     from,
     to,
@@ -381,6 +396,73 @@ test('候補全体の動作試験が合格でも、選択したブロックだ�
     applied.approvals[1].testReceipt.targets,
   );
 });
+
+test(
+  '実 Docker はクラスと複数関数を含む候補と部分承認を個別に検証し SQLite から復元',
+  { skip: !process.env.ACH_TEST_PYTHON_IMAGE },
+  async (t) => {
+    const from =
+      'class Price:\n    def total(self, x):\n        if x == 3: return 6\n' +
+      '\n'.repeat(14) +
+      '        return x + 2\n\ndef check():\n    assert Price().total(3) == 6\n\ncheck()\n';
+    const to = from.replace('== 3', '== 0').replace('x + 2', 'x * 2');
+    const runner = {
+      runtime: 'docker',
+      approved: true,
+      image: process.env.ACH_TEST_PYTHON_IMAGE,
+      files: [],
+      cwd: '.',
+      language: 'Python',
+      manager: 'pip',
+      version: '3.11',
+      build: ['python3', '-m', 'py_compile', 'note.txt'],
+      analysis: [],
+      test: ['python3', 'note.txt'],
+      timeout: 15,
+    };
+    const { propose, apply, read, snapshot, initialView, post, edit } = await fixture(t, true, {
+      from,
+      to,
+      runner,
+    });
+    const row = read().aiResults.at(-1);
+    assert.equal(row.toolReport.passed, true, JSON.stringify(row.toolReport));
+    const args = { projectId: row.projectId, taskId: row.taskId, resultId: row.resultId };
+    const check = await post(
+      'implementation/tools/call',
+      { name: 'run_tests', arguments: args },
+      200,
+    );
+    assert.equal(check.status, 'passed');
+    const change = await propose();
+    const before = snapshot().slice(0, 3);
+    assert.match((await apply(change, 409)).error, /test 失敗/);
+    assert.deepEqual(snapshot().slice(0, 3), before);
+    assert.equal(read().records.find((r) => r.id === change.id).lastTest.status, 'failed');
+    const partial = await apply(change, 200, initialView, [1]);
+    assert.equal(partial.approvals[0].testReceipt.status, 'passed');
+    edit((p) => {
+      p.toolSettings.runner.timeout = 6;
+    });
+    await apply(partial, 409);
+    edit((p) => {
+      p.toolSettings.runner.timeout = 15;
+    });
+    const done = await apply(partial);
+    assert.equal(done.status, 'applied');
+    assert.equal(snapshot()[2], to);
+    const saved = read();
+    const { aux } = setup(t);
+    updateProjects(openRegistry(null, aux), (db) => {
+      db.projects.push(saved);
+      db.activeProjectId = saved.id;
+    });
+    const restored = readProjects(openRegistry(null, aux)).projects[0];
+    assert.deepEqual(restored.aiResults.at(-1).toolReport, row.toolReport);
+    assert.deepEqual(restored.toolSettings, saved.toolSettings);
+    assert.equal(restored.records.find((r) => r.id === change.id).approvals.length, 2);
+  },
+);
 
 for (const [language, header, footer] of [
   ['javascript', 'export function double(x, y) {\n  return (', ');\n}\n'],

@@ -134,6 +134,9 @@ export function chat(db, project, data, task, input, trace, client) {
     ' 行';
   const body = message(actual, files);
   body.system = compare ? comparisonPrompt : generationPrompt;
+  if (compare && project.toolSettings?.runner)
+    body.system +=
+      ' 複数関数・クラス・型定義や関数本文に限定できない変更は対象を「ファイル全体」と明示し、利用者の案選択を待つこと。';
   body.messages[0].content += '\n\n根拠抜粋\n' + JSON.stringify(sources(snapshot));
   if (candidate)
     body.messages[0].content += '\n\n選択案\n' + JSON.stringify({ candidateId, ...candidate });
@@ -317,7 +320,11 @@ export function callTool(db, name, args, scope) {
   }
   verifyReport(project, review, row, false);
   const files = checkedFiles(project, row);
-  const result = report(project, review, row, files, name).results.find((r) => r.name === name);
+  // MCP と HTTP の読取で Docker の起動権限を与えない。
+  const result =
+    name === 'run_tests' && project.toolSettings?.runner
+      ? row.toolReport.results.find((r) => r.name === name)
+      : report(project, review, row, files, name).results.find((r) => r.name === name);
   if (name === 'run_tests' && result?.status === 'skipped') return result;
   ensure(
     fingerprint([result]) === fingerprint([row.toolReport.results.find((r) => r.name === name)]),

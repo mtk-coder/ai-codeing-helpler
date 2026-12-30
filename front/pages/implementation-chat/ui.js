@@ -661,7 +661,13 @@ function renderHistory(history, wanted) {
           invalidate();
           followId = row.resultId;
           $('mode').textContent = '追加指示　' + followId;
-          $('context').value = answer.blocks.map((b) => b.reason).join('\n');
+          const tests = row.checks?.find(
+            (r) => r.name === 'run_tests' && r.details.some((s) => s.startsWith('Docker ')),
+          );
+          $('context').value = [
+            ...answer.blocks.map((b) => b.reason),
+            ...(tests && !row.stale ? ['run_tests ' + tests.status, ...tests.details] : []),
+          ].join('\n');
           $('follow').hidden = false;
           requirements();
           document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'request' }));

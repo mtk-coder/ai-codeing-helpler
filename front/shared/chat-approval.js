@@ -283,6 +283,8 @@ export function mountChatApproval(
                 change.chatCandidate.candidateId,
             ),
           );
+        if (change.lastTest)
+          panel.append(el('p', '直近の選択で反映を停止　' + change.lastTest.details.join(' / ')));
         for (const approval of change.approvals) {
           panel.append(el('h4', '適用済み ' + approval.appliedAt));
           if (approval.testReceipt)

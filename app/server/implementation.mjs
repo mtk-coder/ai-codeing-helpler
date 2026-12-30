@@ -1,5 +1,5 @@
 import { callTool } from '../services/ai-rules/chat.mjs';
-import { runCandidateTests } from '../services/testing/candidate.mjs';
+import { runChecks, runnerCurrent } from '../services/testing/runner.mjs';
 import { settings, requireTool, requireAvailable, testsFor } from '../services/review/tools.mjs';
 import { parseResponse, expectedTargets } from '../services/review/ai-result.mjs';
 import { overview as inspectionOverview } from '../services/inspection/checklists.mjs';
@@ -394,7 +394,7 @@ function approve(c, project, task, body, tools) {
       throw new Error('部分承認後の対象版を確認できません。');
     // 分割時も、実際に適用するブロックだけを現在の承認済み状態に重ね直す。
     const tests = testsFor(project, task.id);
-    const candidate = tests.length ? new Map() : undefined;
+    const candidate = tests.length || project.toolSettings?.runner ? new Map() : undefined;
     const nextTargets = expectedTargets(
       c.root,
       source.targetPaths,
@@ -407,11 +407,36 @@ function approve(c, project, task, body, tools) {
     );
     if (candidate) {
       requireTool(project, 'run_tests');
-      const outcome = runCandidateTests(tests, candidate);
-      if (outcome.status !== 'passed')
-        throw new Error('選択範囲の動作試験で反映を停止しました。' + outcome.details.join(' / '));
+      const { result: outcome, basis } = runChecks(project, tests, candidate);
+      if (outcome.status !== 'passed') {
+        const blockedReason =
+          '選択範囲の動作試験で反映を停止しました。' + outcome.details.join(' / ');
+        if (!project.toolSettings?.runner) throw new Error(blockedReason);
+        record.lastTest = { ...outcome, patchDigest: digest(accepted), targets: nextTargets };
+        return { blockedReason };
+      }
+      if (project.toolSettings?.runner) {
+        const original = project.aiResults.find((r) => r.resultId === source.resultId);
+        if (
+          basis !== original?.toolReport?.basis ||
+          !runnerCurrent(project, source.targetPaths, basis)
+        )
+          throw new Error('実行環境が変更されました。再照合してください。');
+        assertBase(c, record);
+        const latest = expectedTargets(
+          c.root,
+          source.targetPaths,
+          accepted,
+          files,
+          record.expectedTargets,
+        );
+        if (!isDeepStrictEqual(latest, nextTargets))
+          throw new Error('検証中に対象が変更されました。');
+        delete record.lastTest;
+      }
       testReceipt = {
         ...outcome,
+        ...(basis ? { basis } : {}),
         patchDigest: digest(accepted),
         targets: nextTargets,
         conditions: digest(
@@ -570,6 +595,7 @@ export async function handle({ c, method, url, body }, injected) {
       : approve(repo, project, task, body, tools);
   });
   // 提案では参照専用の理由も返して画面に表示する。反映時の保留はエラー。
-  if (url.pathname.endsWith('/apply') && result.blockedReason) throw new Error(result.blockedReason);
+  if (url.pathname.endsWith('/apply') && result.blockedReason)
+    throw new Error(result.blockedReason);
   return result;
 }

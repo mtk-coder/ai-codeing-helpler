@@ -1,6 +1,8 @@
 import { fingerprint, ensure } from '../../core/chat-plan.mjs';
 import { checkChanges } from '../../core/ai-rules.mjs';
-import { languageFor, runCandidateTests, validateTest } from '../testing/candidate.mjs';
+import { detect } from '../testing/detect.mjs';
+import { runChecks, runnerCurrent, validateRunner } from '../testing/runner.mjs';
+import { languageFor, validateTest } from '../testing/candidate.mjs';
 import { checkFunction, edited } from './ai-result.mjs';
 
 const definitions = [
@@ -82,7 +84,7 @@ const definitions = [
   [
     'run_tests',
     '許可済みのテストを実施',
-    '生成後と承認直前に、明示許可したタスクの変更後の関数をメモリー内で構文解析し、入力に対する戻り値を期待値と比較。未対応・環境不足は未実施、失敗とともに反映を停止',
+    '生成後と承認直前に、案件で明示許可した Docker 内でビルド・静的解析・テストを実行。旧定義は対象タスクの関数をメモリー内で検査。未対応・環境不足は未実施、失敗とともに反映を停止',
     'JavaScript は double に input 3 で 6、TypeScript の number と Python の整数は diff に args [7,3] で 4 を期待。args は0〜16個、input の配列は1引数。後者2言語は加減乗算のみ。TypeScript の宣言ファイル（.d.ts、.d.mts、.d.cts、.d.css.ts 等）は対象外',
     '許可定義あり',
   ],
@@ -107,7 +109,7 @@ export const catalog = definitions.map(([name, description, steps, example, cond
       ? '確認後の外部送信で AI が意味を比較し、プログラムが応答形式と判定を検証。'
       : 'プログラムで処理。単独の外部送信なし。') +
     '作業ファイルの変更なし。' +
-    (name === 'run_tests' ? 'コマンド実行なし。' : 'テスト実行なし。') +
+    (name === 'run_tests' ? 'Docker は案件で許可したコマンドのみ。' : 'テスト実行なし。') +
     (['get_task', 'get_rules', 'search_spec', 'search_design', 'get_scope'].includes(name)
       ? '実装依頼の送信内容に含まれる情報は、画面で確認し送信したときだけ AI に渡します。'
       : '') +
@@ -172,7 +174,8 @@ export function requiredTools(project, snapshot) {
   for (const key of ['get_files', 'get_template', 'get_viewpoints']) requireTool(project, key);
   return catalog
     .filter(({ name }) => {
-      if (name === 'run_tests') return testsFor(project, snapshot.taskId).length;
+      if (name === 'run_tests')
+        return project.toolSettings?.runner || testsFor(project, snapshot.taskId).length;
       if (name.endsWith('_design')) return snapshot.evidence.some((e) => e.kind === 'design');
       return true;
     })
@@ -186,6 +189,7 @@ export function settings(db, body) {
   const project = db.projects.find((p) => p.id === db.activeProjectId);
   if (!project) throw new Error('案件を選択してください。');
   const current = project.toolSettings ?? { revision: 0, disabled: [], tests: [] };
+  const detection = detect(project.directory);
   if (body !== undefined) {
     const { projectId, selectionRevision, revision, disabled, tests = current.tests } = body;
     if (
@@ -224,14 +228,32 @@ export function settings(db, body) {
         { path: t.path, added: 0, removed: 0 },
       ]);
     }
-    if (fingerprint([disabled, tests]) !== fingerprint([current.disabled, current.tests]))
-      project.toolSettings = { revision: revision + 1, disabled, tests };
+    const runner = body.runner === undefined ? current.runner : body.runner;
+    if (runner != null) {
+      validateRunner(runner);
+      if (tests.length) throw new Error('Docker 移行時は旧定義を [] に変更してください。');
+      if (runner.approved && fingerprint([runner]) !== fingerprint([current.runner])) {
+        if (body.confirmRunner !== true || runner.detection !== detection.revision)
+          throw new Error('再検出して内容を確認し、実行を明示許可してください。');
+      }
+    }
+    if (
+      fingerprint([disabled, tests, runner]) !==
+      fingerprint([current.disabled, current.tests, current.runner])
+    )
+      project.toolSettings = {
+        revision: revision + 1,
+        disabled,
+        tests,
+        ...(runner ? { runner } : {}),
+      };
   }
   return {
     projectId: project.id,
     name: project.name,
     selectionRevision: db.selectionRevision,
     tools: catalog,
+    detection,
     sourceSwitches,
     ...(project.toolSettings ?? current),
   };
@@ -289,6 +311,7 @@ export function report(project, review, row, files, requested) {
   const { policy } = instruction;
   const impact = project.impacts[task.id];
   const data = new Map();
+  let basis;
   function add(name, details, ok = true) {
     if (names.includes(name)) data.set(name, { name, status: ok ? 'passed' : 'failed', details });
   }
@@ -384,19 +407,33 @@ export function report(project, review, row, files, requested) {
       }
       add(name, details, ok && details.length > 0);
     }
-    if (names.includes('run_tests'))
-      data.set('run_tests', runCandidateTests(testsFor(project, task.id), isolated?.after));
+    if (names.includes('run_tests')) {
+      let candidate = isolated?.after;
+      if (candidate && project.toolSettings?.runner) {
+        try {
+          checkChanges(policy, isolated.changes);
+          candidate = new Map(files.map((f) => [f.path, candidate.get(f.path) ?? f.text]));
+        } catch {
+          candidate = undefined;
+        }
+      }
+      const checks = runChecks(project, testsFor(project, task.id), candidate);
+      basis = checks.basis;
+      data.set('run_tests', checks.result);
+    }
   }
   const results = [...data.values()];
   return {
     results,
     passed: names.every((n) => data.get(n)?.status === 'passed'),
-    version: reportVersion(project, review, row, results),
+    ...(basis ? { basis } : {}),
+    version: reportVersion(project, review, row, results, basis),
   };
 }
-function reportVersion(project, review, row, results) {
+function reportVersion(project, review, row, results, basis) {
   return fingerprint([
     5,
+    ...(basis ? [basis] : []),
     review.snapshot.version,
     review.comparisonHash,
     row.projectId,
@@ -413,9 +450,12 @@ function reportVersion(project, review, row, results) {
   ]);
 }
 export function verifyReport(project, review, row, requirePass = true) {
-  const { results, version, passed } = row.toolReport;
+  const { results, version, passed, basis } = row.toolReport;
+  if (row !== review && project.toolSettings?.runner && (passed || basis))
+    ensure(runnerCurrent(project, row.targetPaths, basis));
   ensure(
-    (!requirePass || passed === true) && version === reportVersion(project, review, row, results),
+    (!requirePass || passed === true) &&
+      version === reportVersion(project, review, row, results, basis),
   );
   ensure(
     project.aiResults.findLast((r) => r.taskId === row.taskId && r.chatStage === 'compare') ===

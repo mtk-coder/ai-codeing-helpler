@@ -1,0 +1,23 @@
+#runner-fields {
+  min-inline-size: 0;
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+}
+#runner-fields label {
+  display: block;
+  margin-bottom: 0.75rem;
+}
+#tool-settings select,
+#runner-fields input:not([type='checkbox']) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  padding: 0.55rem;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+}

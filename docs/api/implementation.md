@@ -3,6 +3,16 @@
 [基本機能 第2節](../requirements/基本機能.md) の実装支援を変更レビュー画面から開く。
 共通プロジェクト、タスク、AI 指示、実装観点表を先に登録する。プロジェクトのディレクトリは Git ルートを指定する。
 
+## 案件の検査設定
+
+`GET /api/implementation/tools` は選択案件の設定と静的検出結果 `detection`（options、revision、limited）を返す。保存は認証付き同一オリジンの POST。projectId、selectionRevision、revision、disabled、tests に加え runner を指定する。省略は維持、null は解除。新たな実行許可には approved と confirmRunner の両方が true で、runner.detection が最新の検出版であることが必要。Docker 選択中は tests を空配列にする。設定例は [Tool 設定](../tools.md) を参照。
+
+```json
+{"runtime":"docker","language":"Python","version":"3.11","manager":"pip","image":"sha256:ここを64桁のIDに変更","cwd":".","files":["test_price.py"],"build":[],"analysis":[],"test":["python3","-m","unittest","test_price"],"timeout":30,"detection":"GETのdetection.revision","approved":false}
+```
+
+`POST /api/implementation/tools/call` と MCP の run_tests は Docker の保存済み結果を照合して返す。生成結果の toolReport、承認の testReceipt、直近の選択失敗の lastTest に対象と結果を保持する。検査で反映できない場合は HTTP 409 となる。
+
 トップ `/` の移動ボタンは Enter または Space で対応する見出しに移動する。サーバーが発行した URL の末尾は認証用に保持する。共有やログへの貼り付けは避ける。
 
 | 移動先 | 対象 | 操作 |
