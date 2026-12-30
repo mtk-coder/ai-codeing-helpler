@@ -103,6 +103,56 @@ function projects(c, repo, body) {
     });
 }
 
+// セッション内で実際に表示した未解決 Issue だけを編集対象にする。
+function issueBoard(c, state, detail) {
+  if (!detail.issues.rows) return;
+  const db = readProjects(c);
+  const project = db.projects.find((p) => p.id === db.activeProjectId);
+  if (!project) return;
+  const boardId = randomUUID();
+  const repositoryId = detail.id;
+  const numbers = new Set(detail.issues.rows.map((r) => r.number));
+  const boards = (state.boards ??= new Map());
+  if (boards.size >= 32) boards.delete(boards.keys().next().value);
+  boards.set(boardId, {
+    projectId: project.id,
+    selectionRevision: db.selectionRevision,
+    repositoryId,
+    numbers,
+  });
+  const progress = {};
+  for (const number of numbers) {
+    const saved = project.githubIssueProgress?.[repositoryId]?.[number];
+    if (saved) progress[number] = saved;
+  }
+  return { boardId, projectName: project.name, progress };
+}
+
+function moveIssue(c, state, { boardId, number, status, revision }) {
+  const board = state.boards?.get(boardId);
+  if (
+    !board ||
+    !board.numbers.has(number) ||
+    number <= 0 ||
+    !['pending', 'in_progress', 'done'].includes(status)
+  )
+    throw new GitHubError('進捗の対象を再取得してください。');
+  return updateProjects(c, (db) => {
+    const project = db.projects.find((p) => p.id === board.projectId);
+    if (
+      !project ||
+      db.activeProjectId !== project.id ||
+      db.selectionRevision !== board.selectionRevision
+    )
+      throw new GitHubError('案件が変わりました。再取得してください。');
+    const progress = (project.githubIssueProgress ??= {});
+    const issues = (progress[board.repositoryId] ??= {});
+    if ((issues[number]?.revision ?? null) !== revision)
+      throw new GitHubError('別の操作で進捗が変更されました。更新して確認してください。');
+    return (issues[number] = { status, revision: randomUUID() });
+  });
+}
+
 function selected(c, projectId) {
   const db = readProjects(c);
   if (!projectId || db.activeProjectId !== projectId) return;
@@ -253,6 +303,7 @@ export async function handle(
       return status();
     }
     if (!state.token) throw new GitHubError('ログインしてください。');
+    if (action === 'progress') return { ...status(), progress: moveIssue(c, state, body) };
     const get = reader(fetcher, state.token, check);
     if (action === 'list') {
       const list = await repositories(get, { query: body.query, page: body.page });
@@ -266,6 +317,7 @@ export async function handle(
       const detail = await details(get, repo);
       check();
       detail.projects = projects(c, repo, body);
+      detail.issues.board = issueBoard(c, state, detail);
       check();
       return { ...status(), detail };
     }

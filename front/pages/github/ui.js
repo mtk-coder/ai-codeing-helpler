@@ -121,7 +121,7 @@ function items(name, group, pulls) {
       ),
     );
     section.append(itemList(name, rows, true));
-  } else issueViews(section, name, rows);
+  } else issueViews(section, name, rows, group.board);
   return section;
 }
 
@@ -133,6 +133,7 @@ function itemList(name, rows, pulls = false) {
     li.append(
       link(name + (pulls ? '/pull/' : '/issues/') + r.number, '#' + r.number + ' ' + r.title),
     );
+    if (r.localStatus) li.append(node('small', '　ローカル・' + labels[r.localStatus]));
     if (r.draft) li.append(' ドラフト');
     if (r.review) li.append(' レビュー待ち');
     if (pulls) li.append(' ・ 最新レビュー ' + r.latestReview);
@@ -141,39 +142,176 @@ function itemList(name, rows, pulls = false) {
   return ul;
 }
 
-function issueViews(section, name, issues) {
+const labels = { pending: '未着手', in_progress: '作業中', done: '完了' };
+
+function issueViews(section, name, issues, local) {
   const content = node('div');
-  const list = button('一覧', () => render(false));
-  const board = button('ボード', () => render(true));
-  const controls = row(list, board);
+  const message = node('p');
+  message.setAttribute('role', 'status');
+  const list = button('一覧', () => render(list));
+  const board = button('ボード', () => render(board));
+  board.title = '担当者別';
+  const progress = button('進捗別', () => render(progress));
+  const controls = row(list, board, progress);
   controls.setAttribute('role', 'group');
   controls.setAttribute('aria-label', 'Issue の表示形式');
-  section.append(controls, content);
+  section.append(controls);
+  if (local) {
+    section.append(
+      node(
+        'small',
+        'ローカル進捗（' + local.projectName + '）・GitHub と既存タスクは変更しません。',
+      ),
+    );
+    for (const issue of issues)
+      issue.localStatus = local.progress[issue.number]?.status ?? 'pending';
+  }
+  section.append(message, content);
+  let view,
+    saving = false,
+    dragged,
+    target;
 
-  function render(isBoard) {
-    list.setAttribute('aria-pressed', String(!isBoard));
-    board.setAttribute('aria-pressed', String(isBoard));
-    section.classList.toggle('board-view', isBoard);
-    if (!isBoard) {
-      content.replaceChildren(itemList(name, issues));
-      return;
+  function highlight(column) {
+    target?.classList.remove('drop-target');
+    target = column;
+    target?.classList.add('drop-target');
+  }
+  function cancel() {
+    highlight();
+    dragged = undefined;
+  }
+  async function move(issue, status) {
+    if (saving || !issue || status === issue.localStatus) return;
+    const { number, localStatus } = issue;
+    saving = true;
+    message.textContent = '#' + number + ' 保存中…';
+    section.setAttribute('aria-busy', 'true');
+    try {
+      const data = await api('/api/github', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'progress',
+          version,
+          boardId: local.boardId,
+          number,
+          status,
+          revision: local.progress[number]?.revision ?? null,
+        }),
+      });
+      if (!section.isConnected) return;
+      if (data.stale || data.version !== version) return sync();
+      if (!data.progress) {
+        message.textContent = '保存できません。' + (data.error || '更新して確認してください。');
+        return;
+      }
+      local.progress[number] = data.progress;
+      issue.localStatus = status;
+      message.textContent =
+        '#' + number + ' を移動しました。' + labels[localStatus] + ' → ' + labels[status];
+      const restore =
+        content.contains(document.activeElement) || document.activeElement === document.body;
+      render(view);
+      if (restore && view === progress)
+        content.querySelector('[data-number="' + number + '"] select')?.focus();
+    } catch {
+      message.textContent = '保存結果を確認できません。更新して確認してください。';
+    } finally {
+      saving = false;
+      section.removeAttribute('aria-busy');
     }
+  }
+
+  function cards(rows) {
+    const ul = node('ul');
+    for (const issue of rows) {
+      const card = node('li');
+      card.dataset.number = issue.number;
+      card.draggable = true;
+      const a = link(name + '/issues/' + issue.number, '#' + issue.number + ' ' + issue.title);
+      a.draggable = false;
+      const select = node('select');
+      select.setAttribute('aria-label', '#' + issue.number + ' のローカル進捗');
+      for (const [value, label] of Object.entries(labels)) {
+        const option = node('option', label);
+        option.value = value;
+        select.append(option);
+      }
+      select.value = issue.localStatus;
+      select.onchange = () => {
+        const value = select.value;
+        select.value = issue.localStatus;
+        move(issue, value);
+      };
+      card.ondragstart = (event) => {
+        if (saving) return event.preventDefault();
+        dragged = issue;
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', '#' + issue.number);
+      };
+      card.ondragend = cancel;
+      card.append(a, select);
+      ul.append(card);
+    }
+    return ul;
+  }
+
+  function render(mode) {
+    cancel();
+    view = mode;
+    for (const b of [list, board, progress]) b.setAttribute('aria-pressed', String(mode === b));
+    section.classList.toggle('board-view', mode !== list);
+    if (mode === list) return content.replaceChildren(itemList(name, issues));
+    const byProgress = mode === progress;
+    if (byProgress && !local) return content.replaceChildren('作業案件を選択してください。');
     const columns = node('div');
     columns.className = 'issue-board';
-    for (const [status, label] of [
-      [false, '担当者なし'],
-      [true, '担当者あり'],
-      [null, '割り当て不明'],
-    ]) {
-      const matches = issues.filter((issue) => (issue.assigned ?? null) === status);
+    const groups = byProgress
+      ? Object.entries(labels)
+      : [
+          [false, '担当者なし'],
+          [true, '担当者あり'],
+          [null, '割り当て不明'],
+        ];
+    for (const [status, label] of groups) {
+      const matches = issues.filter(
+        (issue) => (byProgress ? issue.localStatus : (issue.assigned ?? null)) === status,
+      );
       if (status === null && !matches.length) continue;
       const column = node('div');
-      column.append(node('h3', label + '　' + matches.length + ' 件'), itemList(name, matches));
+      column.append(node('h3', label + '　' + matches.length + ' 件'));
+      if (byProgress) {
+        column.dataset.status = status;
+        column.append(matches.length ? cards(matches) : node('p', 'ここにドロップ'));
+        column.ondragover = (event) => {
+          if (!dragged || dragged.localStatus === status) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          highlight(column);
+        };
+        column.ondragleave = (event) => {
+          if (target === column && !column.contains(event.relatedTarget)) highlight();
+        };
+        column.ondrop = (event) => {
+          event.preventDefault();
+          move(dragged, status);
+          cancel();
+        };
+      } else column.append(itemList(name, matches));
       columns.append(column);
     }
-    content.replaceChildren(node('p', '担当者の割り当て別（作業の進捗は含みません）'), columns);
+    content.replaceChildren(
+      node(
+        'p',
+        byProgress
+          ? 'カードを列にドラッグ、またはカード内で進捗を選択。Esc でドラッグを中止。'
+          : '担当者の割り当て別',
+      ),
+      columns,
+    );
   }
-  render(false);
+  render(list);
 }
 
 function show(d) {

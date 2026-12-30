@@ -1,35 +1,55 @@
-import { updateProjects, readProjects } from '../../app/storage/projects.mjs';
-import { setup } from '../helpers/review.mjs';
+import { openRegistry, updateProjects, readProjects } from '../../app/storage/projects.mjs';
+import { setup, git } from '../helpers/review.mjs';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { browserTest } from '../helpers/browser-test.mjs';
-import { fixture, mockGitHub } from '../helpers/github.mjs';
+import { mockGitHub } from '../helpers/github.mjs';
 import { server } from '../../app/server/web.mjs';
 
 browserTest('GitHub 模擬接続・Issue 表示切替・案件切替と失効', async (t) => {
-  const c = fixture(t);
+  const { aux, repo: root } = setup(t);
+  const c = openRegistry(null, aux);
+  git(root, 'remote', 'add', 'origin', 'git@github.com:Team/Repo.git');
   const { repo } = setup(t);
   updateProjects(c, (db) => {
-    db.projects.push({
-      id: 'PROJECT-2',
-      name: '案件B',
-      directory: repo,
-      records: [],
-      links: [],
-      tasks: [],
-    });
+    const plan = { id: 'PLAN-1', steps: [] };
+    const tasks = ['done', 'pending'].map((status, i) => ({
+      id: 'TASK-' + (i + 1),
+      planId: plan.id,
+      title: '検索結果の並び順を確認する',
+      status,
+    }));
+    db.activeProjectId = 'PROJECT-1';
+    db.projects.push(
+      {
+        id: 'PROJECT-1',
+        name: '案件A',
+        directory: root,
+        tasks,
+        plans: [plan],
+        records: [plan, ...tasks],
+        links: tasks.map((task) => ({ fromId: plan.id, toId: task.id, relation: 'hasTask' })),
+      },
+      {
+        id: 'PROJECT-2',
+        name: '案件B',
+        directory: repo,
+        records: [],
+        links: [],
+        tasks: [],
+      },
+    );
   });
   const mock = mockGitHub();
-  mock.delay = Promise.resolve(
-    Response.json([
-      { number: 1, title: '検索結果の並び順を確認する', assignees: [] },
-      { number: 2, pull_request: {} },
-      { number: 3, title: '設定画面の説明を見直す', assignees: [{}, {}] },
-      { number: 4, title: 'モバイル表示を確認する' },
-      { number: 5, title: '長い件名の折り返し <img> ' + 'x'.repeat(100), assignees: [] },
-    ]),
-  );
+  const issues = [
+    { number: 1, title: '検索結果の並び順を確認する', assignees: [] },
+    { number: 2, pull_request: {} },
+    { number: 3, title: '設定画面の説明を見直す', assignees: [{}, {}] },
+    { number: 4, title: 'モバイル表示を確認する' },
+    { number: 5, title: '長い件名の折り返し <img> ' + 'x'.repeat(100), assignees: [] },
+  ];
+  mock.delay = Response.json(issues);
   const native = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', (url, options) =>
     String(url).startsWith('http://127.0.0.1:') ? native(url, options) : mock.fetch(url, options),
@@ -76,7 +96,7 @@ browserTest('GitHub 模擬接続・Issue 表示切替・案件切替と失効', 
     executablePath: process.env.CHROMIUM_PATH || undefined,
   });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ hasTouch: true });
   page.setDefaultTimeout(6000);
   await page.route('**/*', (route) =>
     new URL(route.request().url()).origin === first.origin ? route.continue() : route.abort(),
@@ -141,6 +161,69 @@ browserTest('GitHub 模擬接続・Issue 表示切替・案件切替と失効', 
   assert.equal(await page.inputValue('#query'), 'team');
   assert.equal(await page.locator('[data-repo="5"]').getAttribute('aria-pressed'), 'true');
   assert.equal(mock.calls.length, before);
+  const progress = page.getByRole('button', { name: '進捗別' });
+  await progress.tap();
+  const card = page.locator('[data-number="1"]');
+  const active = page.locator('[data-status="in_progress"]');
+  const done = page.locator('[data-status="done"]');
+  const notice = page.locator('#detail [role=status]');
+  const saved = () =>
+    readProjects(openRegistry(null, aux)).projects[0].githubIssueProgress?.[5]?.[1];
+  await card.locator('select').tap();
+  await page.keyboard.press('Escape');
+  await card.locator('select').selectOption('in_progress');
+  await active.locator('[data-number="1"]').waitFor();
+  assert.equal(saved().status, 'in_progress');
+  assert.ok(
+    await page
+      .locator('html')
+      .evaluate((el) => el.scrollWidth <= el.ownerDocument.defaultView.innerWidth),
+  );
+  if (process.env.ACH_BOARD_CAPTURE)
+    await page
+      .locator('.board-view')
+      .screenshot({ path: 'docs/screens/github/progress-mobile.png' });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.locator('.issue-board').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+
+  const source = await card.locator('a').boundingBox();
+  const dest = await done.boundingBox();
+
+  await page.mouse.move(source.x + 5, source.y + 3);
+  await page.mouse.down();
+  await page.mouse.move(dest.x + 20, dest.y + 30, { steps: 15 });
+  await page.mouse.move(dest.x + 25, dest.y + 32);
+
+  await page.locator('.drop-target').waitFor();
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await page.locator('.drop-target').waitFor({ state: 'detached' });
+  assert.equal(saved().status, 'in_progress');
+  await card.dragTo(done);
+  await done.locator('[data-number="1"]').waitFor();
+  assert.match(await notice.innerText(), /作業中 → 完了/);
+  if (process.env.ACH_BOARD_CAPTURE)
+    await page.locator('.board-view').screenshot({ path: 'docs/screens/github/progress-pc.png' });
+  await page.route('**/api/github', (route) => route.abort(), { times: 1 });
+  await card.locator('select').press('ArrowUp');
+  await notice.filter({ hasText: '保存結果' }).waitFor();
+  assert.equal(await card.locator('select').inputValue(), 'done');
+  assert.equal(saved().status, 'done');
+  await list.click();
+  assert.match(await page.locator('#detail li').first().innerText(), /ローカル・完了/);
+  assert.deepEqual(await links(), expected);
+  assert.equal(mock.calls.length, before);
+  assert.equal(await page.inputValue('#query'), 'team');
+  assert.equal(await page.locator('[data-repo="5"]').getAttribute('aria-pressed'), 'true');
+  await page.reload();
+  await page.waitForSelector('#account:text("sample")');
+  await page.click('#refresh');
+  mock.delay = Response.json(issues);
+  await page.click('[data-repo="5"]');
+  await progress.click();
+  await done.locator('[data-number="1"]').waitFor();
+  await card.locator('select').press('ArrowUp');
+  await active.locator('[data-number="1"]').waitFor();
   mock.delay = Promise.resolve(Response.json([]));
   await page.setViewportSize({ width: 1280, height: 720 });
   page.once('dialog', (d) => d.accept());
@@ -152,6 +235,16 @@ browserTest('GitHub 模擬接続・Issue 表示切替・案件切替と失効', 
   await page.click('#refresh');
   await board.click();
   assert.deepEqual(await links(), expected.slice(0, 1));
+  await progress.click();
+  await page.setViewportSize({ width: 360, height: 900 });
+  await page.locator('.issue-board').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await card.dragTo(done);
+  await done.locator('[data-number="1"]').waitFor();
+  assert.equal(saved().status, 'done');
+  assert.deepEqual(
+    readProjects(c).projects[0].tasks.map((t) => t.status),
+    ['done', 'pending'],
+  );
   page.once('dialog', (dialog) => dialog.accept());
   await Promise.all([page.waitForEvent('load'), page.selectOption('#app-project', 'PROJECT-2')]);
   await page.waitForSelector('#account:text("sample")');
