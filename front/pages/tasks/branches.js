@@ -280,7 +280,19 @@ function localView(root, data, tasks, chosen, save) {
       submit.dataset.action = linked ? 'localUnlink' : 'localLink';
       submit.textContent = linked ? '紐付けを解除' : '実枝に紐付ける';
     }
-    task.onchange = branch.onchange = update;
+    branch.onchange = update;
+    task.onchange = () => {
+      if (document.body.dataset.view === 'branches') {
+        // 一覧側の選択手続きで編集中の破棄確認も行い、キャンセル時は元の選択に戻す。
+        const list = [...document.querySelectorAll('#list button')];
+        list
+          .find((b) => b.value === task.value && b.getAttribute('aria-current') !== 'true')
+          ?.click();
+        const selected = list.find((b) => b.getAttribute('aria-current') === 'true');
+        if (selected) task.value = selected.value;
+      }
+      update();
+    };
     update();
     form.append(submit);
     root.append(form);
@@ -308,13 +320,15 @@ export function branchPanel() {
     message = get('message'),
     link = get('link');
   link.href = '/github' + location.hash;
-  let lastLocal = false;
+  let lastLocal = false,
+    routeObserver;
   let epoch = 0,
     dirty = false,
     disconnect,
     disconnectHistory;
   function reset() {
     epoch++;
+    routeObserver?.disconnect();
     get('local')?.remove();
     disconnect?.();
     disconnectHistory?.();
@@ -754,7 +768,11 @@ export function branchPanel() {
           panel,
           data,
           tasks,
-          change?.fields ?? { taskId: query.get('taskId') },
+          change?.fields ?? {
+            taskId:
+              document.querySelector('#list button[aria-current=true]')?.value ??
+              new URLSearchParams(location.search).get('taskId'),
+          },
           (action, fields) => {
             if (live()) loadLocal({ action, fields, before });
           },
@@ -812,7 +830,23 @@ export function branchPanel() {
         render();
       });
     };
-    if (query.get('view') === 'branches' || !planId || (reopen && lastLocal)) loadLocal();
+    // 同じ /tasks 内の画面遷移ではモジュールも一覧も再初期化されない。
+    routeObserver?.disconnect();
+    routeObserver = new document.defaultView.MutationObserver(() => {
+      if (
+        document.body.dataset.view === 'branches' &&
+        !dirty &&
+        (lastLocal || !panel.childElementCount)
+      )
+        loadLocal();
+    });
+    routeObserver.observe(document.body, { attributes: true, attributeFilter: ['data-view'] });
+    if (
+      query.get('view') === 'branches' ||
+      (!planId && !query.has('view')) ||
+      (reopen && lastLocal)
+    )
+      loadLocal();
     else if (reopen) open.onclick();
   }
   return {
