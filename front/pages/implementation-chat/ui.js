@@ -305,7 +305,14 @@ async function refresh(wanted = selectedId, message = '') {
     if (version !== generation) return;
     if (data.projectId !== projectId || impl.projectId !== projectId) throw new Error();
     const tasks = data.tasks.filter((t) => impl.tasks.some((i) => i.id === t.id));
-    const requested = new URLSearchParams(location.search).getAll('taskId');
+    const query = new URLSearchParams(location.search);
+    const requested = query.getAll('taskId');
+    if (query.has('projectId') && query.get('projectId') !== projectId) {
+      resetDraft();
+      $('task').replaceChildren();
+      notice('リンク先の案件と一致しません。タスク管理で対象を確認してください。');
+      return;
+    }
     const wantedTask = taskId || (requested.length === 1 ? requested[0] : '');
     const task =
       tasks.find((t) => t.id === wantedTask) ?? (requested.length ? undefined : tasks[0]);
@@ -322,6 +329,8 @@ async function refresh(wanted = selectedId, message = '') {
       return;
     }
     $('task').value = task.id;
+    const planId = impl.tasks.find((item) => item.id === task.id)?.planId;
+    if (planId) $('task').selectedOptions[0].dataset.planId = planId;
     $('task').disabled = false;
     const history = await api(endpoint + '?taskId=' + encodeURIComponent(task.id));
     if (!(await verify(version, projectId)) || generation !== version) return;

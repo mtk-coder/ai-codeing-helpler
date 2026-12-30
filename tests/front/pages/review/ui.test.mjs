@@ -548,3 +548,31 @@ test('工程の送信前照合中に切替が始まれば旧工程を再表示�
   assert.equal(get('confirmed').checked,false);
   assert.equal(get('apply').disabled,true);
 });
+
+test('最新の変更案と承認記録が一致する場合だけ全承認と案内する',async t=>{
+  const {root,data,get,notify}=implementationPage(t);
+  const change=data.changes[0];
+  const blocks=[{id:'block',reason:'修正'}];
+  const approval={changeId:'CHANGE-1',digest:'current',blocks};
+  Object.assign(change,{id:approval.changeId,digest:'current',status:'applied',blocks,approvals:[approval]});
+  t.mock.method(globalThis,'fetch',async path=>Response.json(
+    path==='/api/implementation'?data:{activeProjectId:data.projectId,gitRoot:'/repo',plan:null,summary:{}}
+  ));
+  await import(new URL('pages/review/ui.js?review-state',root));
+  await new Promise(resolve=>setImmediate(resolve));
+  const state=()=>get('app-nav').dataset.review;
+  assert.equal(state(),'approved');
+  for(const record of [{digest:'old'},{changeId:'other'},{blocks:[{id:'other'}]},{pendingBlockIds:['other']}]){
+    change.approvals=[{...approval,...record}];
+    await get('load-project').onclick();
+    assert.equal(state(),'unknown');
+  }
+  change.approvals=[];
+  await get('load-project').onclick();
+  assert.equal(state(),'unknown');
+  change.approvals=[approval];
+  await get('load-project').onclick();
+  assert.equal(state(),'approved');
+  notify('switching');
+  assert.equal(state(),'unknown');
+});

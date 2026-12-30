@@ -166,7 +166,81 @@
 #app-nav a[aria-current]:hover {
   background: #bdf9e7;
 }
+#app-nav .expand {
+  display: none;
+}
+#app-nav .approval-state {
+  color: #f7d28a;
+  font-weight: 700;
+}
+#app-nav[data-review='approved'] .approval-state {
+  color: #aae7d4;
+}
+#app-nav .check-diff {
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  border-radius: 0.5rem;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid #637691;
+  background: transparent;
+  color: #edf3fc;
+}
+#app-nav .directions .primary {
+  background: #aae7d4;
+  color: #10241d;
+  border-color: #aae7d4;
+  font-weight: 700;
+}
+#app-nav .directions .primary:hover {
+  background: #c9f9eb;
+}
 @media (max-width: 48rem) {
+  #app-nav .wide-title,
+  #app-nav .stage:has(.expand[aria-expanded='false']) a {
+    display: none;
+  }
+  #app-nav .expand {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: 1;
+    color: inherit;
+    background: transparent;
+    padding: 0 0.5rem 0 0;
+    border: 0;
+    min-height: 2.35rem;
+    cursor: pointer;
+    font: inherit;
+  }
+  #app-nav .expand::after {
+    content: '開く ＋' / '';
+    font-size: 0.85rem;
+    font-weight: 400;
+  }
+  #app-nav .expand[aria-expanded='true']::after {
+    content: '閉じる −' / '';
+  }
+  #app-nav .stage:has(.expand[aria-expanded='false']) {
+    padding-bottom: 0.1rem;
+  }
+  #app-nav .check-diff {
+    flex-basis: 100%;
+  }
+  #app-nav .directions:has(.check-diff) .move {
+    flex: 1 1 auto;
+  }
+  #app-nav .directions:has(.check-diff) .primary {
+    order: 1;
+    flex-basis: 100%;
+  }
+  #app-nav .directions:has(.check-diff) .check-diff:not(.primary) {
+    flex: 1 1 auto;
+  }
+  #app-nav .directions:has(.check-diff) .hint {
+    flex-basis: 100%;
+  }
+
   #app-nav .stage {
     grid-template-columns: 2rem minmax(0, 1fr);
     gap: 0.35rem 0.65rem;

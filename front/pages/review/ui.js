@@ -82,6 +82,7 @@ function render(model){
 let stateRequest=0;
 let diffRequest=0;
 async function refresh(clear=true){
+  reviewState();
   const request=++stateRequest;
   $('confirmed').checked=false;
   $('apply').disabled=true;
@@ -177,6 +178,30 @@ let resyncRequested=false;
 function matchesGit(target){
   return gitSelection&&target?.activeProjectId===gitSelection.activeProjectId&&target.gitRoot===gitSelection.gitRoot;
 }
+// CLI の工程と区別し、選択中のタスクの最新提案だけを案内する。
+function reviewState(state='unknown'){
+  nav.dataset.review=state;
+  nav.dispatchEvent(new document.defaultView.Event('ach:review'));
+}
+function describeChange(change){
+  if(approvalLocked||!project||!taskId()||project.projectId!==activeProject()||
+    gitSelection?.activeProjectId!==project.projectId||gitSelection.gitRoot!==project.gitRoot)return reviewState();
+  if(!change)return reviewState('empty');
+  const analysis=project.impacts[taskId()];
+  if(change.taskId!==taskId()||!change.impact?.id||change.impact.id!==analysis?.id||
+    change.impact.root!==project.gitRoot||analysis.root!==project.gitRoot||
+    !Array.isArray(change.approvals)||change.blockedReason)return reviewState();
+  if(change.status==='proposed')return reviewState(change.approvals.length?'partial':'pending');
+  const last=change.approvals.at(-1);
+  const confirmed=change.status==='applied'&&change.id&&change.digest&&
+    project.changes.findLast(row=>row.taskId===taskId())===change&&
+    !project.changes.some(row=>row.taskId===taskId()&&row.status==='proposed')&&
+    change.approvals.every(a=>a.changeId===change.id&&a.digest&&a.blocks?.length)&&
+    last?.digest===change.digest&&change.blocks?.length&&last.blocks.length===change.blocks.length&&
+    change.blocks.every(b=>b.id&&last.blocks.some(item=>item.id===b.id))&&
+    !last.pendingBlockIds?.length;
+  reviewState(confirmed?'approved':'unknown');
+}
 function activeProject(){
   return nav.dataset.projectState==='ready' ? nav.dataset.activeProjectId : '';
 }
@@ -256,7 +281,9 @@ function syncSelection(){
 }
 function options(id,rows,label){
   $(id).replaceChildren(...rows.map(row=>{
-    const option=el('option',label(row));option.value=row.id;return option;
+    const option=el('option',label(row));option.value=row.id;
+    if(id==='task'&&row.planId)option.dataset.planId=row.planId;
+    return option;
   }));
 }
 function impactText(report){
@@ -291,6 +318,7 @@ async function runImplementation(action,focus){
   }
 }
 async function sendImplementation(action,data){
+  reviewState();
   const version=selectionVersion;
   if(!project||!taskId())throw new Error(switchMessage);
   const id=project.projectId;
@@ -304,6 +332,7 @@ async function sendImplementation(action,data){
   return result;
 }
 function showChange(change){
+  describeChange(change);
   const panel=$('ai-review');panel.replaceChildren();
   if(approvalLocked){
     panel.append(el('p','承認するにはプロジェクトを再読込してください。','danger'));
@@ -476,6 +505,7 @@ function clearInputs(){
   $('targets').value='';$('reasons').value='';$('patch-file').value='';
 }
 function showTask(restore=false){
+  reviewState();
   if(!project)return;
   const id=taskId();
   $('task-work').hidden=!id;
@@ -496,6 +526,7 @@ function showTask(restore=false){
   showChange(project.changes.findLast(r=>r.taskId===id));
 }
 function clearProject(keepDraft=false){
+  reviewState();
   project=null;
   approvalLocked=true;
   $('impl-work').hidden=true;

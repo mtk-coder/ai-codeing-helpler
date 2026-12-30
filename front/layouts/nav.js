@@ -124,6 +124,28 @@ if (root) {
     Object.assign(document.createElement(tag), { className, textContent: text });
   let available = ['/projects', '/'];
 
+  const approvalLabels = {
+    unknown: '承認状態を確認できていません',
+    empty: '変更案なし',
+    pending: '未承認',
+    partial: '部分承認済み・残りは承認待ち',
+    approved: '全ブロック承認済み',
+  };
+  function updateReview() {
+    const label = nav.querySelector('.approval-state');
+    if (!label) return;
+    const state = root.dataset.review;
+    label.textContent = '選択タスクの変更案　' + (approvalLabels[state] ?? approvalLabels.unknown);
+    const test = nav.querySelector('.move[data-step=test]');
+    const approved = state === 'approved';
+    if (test) {
+      test.textContent = approved ? 'テスト設計へ進む' : 'テスト設計を見る';
+      test.classList.toggle('primary', approved);
+    }
+    nav.querySelector('.check-diff').classList.toggle('primary', !approved || !test);
+  }
+  root.addEventListener('ach:review', updateReview);
+
   function renderLinks(paths) {
     available = paths;
     const next = document.getElementById('next');
@@ -168,7 +190,20 @@ if (root) {
         row.append(link);
         if (url === '/tasks') next?.append(anchor(url, 'タスク'));
       }
-      if (row.childElementCount > 1) track.append(row);
+      if (row.childElementCount <= 1) continue;
+      if (steps[current] && !row.classList.contains('here')) {
+        const toggle = node('button', 'expand', stage);
+        toggle.type = 'button';
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.onclick = () => {
+          toggle.setAttribute(
+            'aria-expanded',
+            String(toggle.getAttribute('aria-expanded') !== 'true'),
+          );
+        };
+        title.lastChild.replaceWith(node('span', 'wide-title', stage), toggle);
+      }
+      track.append(row);
     }
     for (const [url, title] of tools) {
       if (!paths.includes(url)) continue;
@@ -183,18 +218,12 @@ if (root) {
     hint.setAttribute('role', 'status');
     const step = steps[current];
     const where = step ? stages[Math.floor(current / 3)] + ' / ' + step[2] : '共通操作';
-    hint.append(node('strong', '', '閲覧中　' + where + (tool ? ' ・ ' + tool[1] : '')));
-    if (!tool && step) hint.append(node('span', '', step[3]));
-    else if (tool)
-      hint.append(
-        node(
-          'span',
-          '',
-          path === '/'
-            ? '変更案の差分と反映先を確認します。承認後はテスト設計へ進めます。'
-            : '作業に戻るには、目的の工程を選んでください。',
-        ),
-      );
+    hint.append(
+      node('strong', '', '閲覧中　' + where + (tool && path !== '/' ? ' ・ ' + tool[1] : '')),
+    );
+    if (path === '/') hint.append(node('span', 'approval-state'));
+    else if (!tool && step) hint.append(node('span', '', step[3]));
+    else if (tool) hint.append(node('span', '', '作業に戻るには、目的の工程を選んでください。'));
     controls.append(hint);
     const move = (i, prefix) => {
       const target = entries.get(i);
@@ -214,6 +243,20 @@ if (root) {
     if (current == null && paths.includes('/')) {
       controls.append(anchor('/', '← ダッシュボードに戻る'));
     }
+    if (path === '/') {
+      const check = node('button', 'check-diff', '差分を確認する');
+      check.type = 'button';
+      check.onclick = () => {
+        const target = ['blocks-title', 'review-label', 'impl-title']
+          .map((id) => document.getElementById(id))
+          .find((el) => el?.getClientRects().length);
+        if (!target) return;
+        target.tabIndex = -1;
+        target.focus();
+        target.scrollIntoView({ block: 'start' });
+      };
+      controls.append(check);
+    }
     if (current === 8) move(entries.has(3) ? 3 : 5, '修正へ　');
     else
       move(
@@ -222,6 +265,9 @@ if (root) {
       );
     nav.replaceChildren(track, controls);
     if (common.childElementCount > 1) nav.append(common);
+    if (path === '/') updateReview();
+    else if (current === 5 && entries.has(6))
+      controls.querySelector('[data-step=test]').textContent = 'テスト設計を見る';
   }
 
   function focusStep(key) {
@@ -247,9 +293,46 @@ if (root) {
     )
       edited = true;
   });
-  function leavePage() {
+  function leavePage(detail = 'navigate') {
+    if (['/projects', '/tasks'].includes(location.pathname))
+      return document.dispatchEvent(
+        new view.CustomEvent('ach:before-leave', { cancelable: true, detail }),
+      );
     return !edited || view.confirm('未保存の入力がある場合は失われます。移動しますか？');
   }
+  // 各画面で照合済みの選択を優先する。ルート画面は既存の taskId 単独 URL に限定。
+  function destination(link) {
+    const projectId = root.dataset.activeProjectId;
+    if (!projectId || ![chat, '/', '/testing', '/tasks'].includes(link.pathname)) return;
+    const query = new URLSearchParams(location.search);
+    const same = query.get('projectId') === projectId;
+    const picker = document.getElementById('task');
+    let taskId = picker?.value;
+    let planId = picker?.selectedOptions?.[0]?.dataset.planId;
+    if (location.pathname === '/tasks') {
+      taskId = document.querySelector('#list button[aria-current=true]')?.value;
+      planId = document.getElementById('plan')?.value;
+    } else if (location.pathname === '/testing' && same) {
+      taskId = query.get('taskId');
+      planId = query.get('planId');
+    } else if (location.pathname === chat && same && taskId === query.get('taskId')) {
+      planId = query.get('planId');
+    }
+    if (!taskId || (link.pathname === '/tasks' && !planId)) return;
+    if (
+      link.pathname === '/' &&
+      !/^TASK-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(taskId)
+    )
+      return;
+    const url = new URL(link.href);
+    if (link.pathname !== '/') {
+      url.searchParams.set('projectId', projectId);
+      if (planId) url.searchParams.set('planId', planId);
+    }
+    url.searchParams.set('taskId', taskId);
+    return url;
+  }
+
   root.addEventListener('click', (event) => {
     const link = event.target.closest('a');
     if (
@@ -262,60 +345,14 @@ if (root) {
     )
       return;
     if (link.pathname !== location.pathname) {
-      const fromTasks = document.getElementById('implement');
-      // タスク画面では保存中・再照合中の停止と下書き確認を既存の遷移処理に合わせる。
-      if (location.pathname === '/tasks' && fromTasks?.href && fromTasks.onclick) {
-        fromTasks.onclick(event);
-        if (event.defaultPrevented) return;
-      } else if (!leavePage()) {
+      if (!leavePage()) {
         event.preventDefault();
         return;
       }
-      const query = new URLSearchParams(location.search);
-      const projectId = root.dataset.activeProjectId;
-      if (
-        link.pathname === '/tasks' &&
-        location.pathname === chat &&
-        projectId &&
-        query.get('projectId') === projectId &&
-        query.get('planId')
-      ) {
-        const url = new URL(link.href);
-        url.searchParams.set('projectId', projectId);
-        url.searchParams.set('planId', query.get('planId'));
+      const url = destination(link);
+      if (url) {
         event.preventDefault();
         location.assign(url.href);
-        return;
-      }
-      if ([chat, '/', '/testing'].includes(link.pathname)) {
-        const task = document.getElementById('task');
-        let id = task?.value;
-        if (location.pathname === '/tasks' && fromTasks?.href)
-          id = new URL(fromTasks.href).searchParams.get('taskId');
-        if (
-          location.pathname === '/testing' &&
-          query.get('projectId') === root.dataset.activeProjectId
-        )
-          id = query.get('taskId');
-        if (
-          root.dataset.projectState === 'ready' &&
-          id &&
-          ((link.pathname === chat && location.pathname !== '/testing') ||
-            /^TASK-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id))
-        ) {
-          const url = new URL(link.href);
-          url.searchParams.set('taskId', id);
-          if (link.pathname === '/testing') url.searchParams.set('projectId', projectId);
-          if (location.pathname === '/tasks' && link.pathname === chat) {
-            const planId = document.getElementById('plan')?.value;
-            if (planId && projectId) {
-              url.searchParams.set('projectId', projectId);
-              url.searchParams.set('planId', planId);
-            }
-          }
-          event.preventDefault();
-          location.assign(url.href);
-        }
       }
       return;
     }
@@ -350,7 +387,7 @@ if (root) {
 
   function reloadProject() {
     // 別案件の同名タスクに引き継がない。認証用フラグメントと工程は維持する。
-    if ([chat, '/testing'].includes(location.pathname)) {
+    if ([chat, '/testing', '/tasks', '/'].includes(location.pathname)) {
       const url = new URL(location.href);
       url.searchParams.delete('taskId');
       url.searchParams.delete('projectId');
@@ -407,8 +444,12 @@ if (root) {
   select.onchange = async () => {
     const id = select.value;
     if (!id || select.disabled) return;
-    if (location.pathname === chat && document.getElementById('request')?.value && !leavePage()) {
-      select.value = snapshot.activeProjectId;
+    if (
+      (['/projects', '/tasks'].includes(location.pathname) ||
+        (location.pathname === chat && document.getElementById('request')?.value)) &&
+      !leavePage('switch')
+    ) {
+      select.value = snapshot.activeProjectId ?? '';
       return;
     }
     switching = true;

@@ -345,12 +345,13 @@ browserTest('計画から生成し、循環を修正して中断・再開し、�
 });
 
 browserTest('作成応答の喪失時は一覧を確認するまで再送しない', async (t) => {
-  const { repo } = setup(t);
+  const { repo, aux } = setup(t);
   const c = context(repo);
   const projectId = 'PROJECT-a',
     planId = 'PLAN-b';
   updateProjects(c, (db) => {
     db.activeProjectId = projectId;
+    db.projects.push({id:'PROJECT-other',name:'別案件',directory:aux,records:[],links:[]});
     const plans = ['PLAN-a', planId].map((id) => ({ id, title: id, specIds: [], steps: [] }));
     db.projects.push({
       id: projectId,
@@ -411,6 +412,12 @@ browserTest('作成応答の喪失時は一覧を確認するまで再送しな�
     );
   }
   await blocked();
+  const picker = page.locator('#app-project');
+  await picker.selectOption('PROJECT-other');
+  assert.equal(await picker.inputValue(), projectId);
+  assert.equal(readProjects(c).activeProjectId, projectId);
+  await page.locator('#app-nav .move[data-step=impact]').press('Enter');
+  assert.ok(new URL(page.url()).pathname === '/tasks');
   assert.ok(await at('confirm-result').isHidden());
   await at('retry').click();
   await wait('message', '一覧の取得に失敗');
@@ -514,6 +521,7 @@ browserTest('切替応答喪失・別タブ切替・復帰時に古い対象の�
     assert.ok(saved.ok());
     await intercepted.abort();
   });
+  page.once('dialog', (dialog) => dialog.accept());
   await page.locator('#app-project').selectOption('B');
   await ready(page, 'B');
   await page.unroute('**/api/projects');

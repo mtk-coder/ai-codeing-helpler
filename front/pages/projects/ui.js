@@ -263,6 +263,14 @@ $('select-git').onclick = (event) => {
   });
 };
 
+function unsavedProject() {
+  return Array.from(editor.elements).some((field) => field.name && field.value !== field.defaultValue);
+}
+document.addEventListener('ach:before-leave', (event) => {
+  if ((unsavedProject() || setup?.hasDraft()) && !confirm('保存していない入力を破棄しますか？'))
+    event.preventDefault();
+});
+
 function edit(project) {
   $('defaults-conflict').hidden = true;
   clearFolder();
@@ -300,10 +308,10 @@ function render({ projects, activeProjectId }, refreshing) {
     }),
   );
   // 自動再取得で下書きの基準を新しい設定に付け替えない。保存後の明示的な再描画は除く。
+  if (refreshing && !active && unsavedProject()) return;
   if (refreshing && active && active.id === selected?.id) {
-    const json = editor.elements.namedItem('defaults');
     const changed = setupKey !== settingsKey(selected);
-    if (json.value !== json.defaultValue || (changed && setup?.hasDraft())) {
+    if (unsavedProject() || (changed && setup?.hasDraft())) {
       $('defaults-conflict').hidden = !changed;
       return;
     }
