@@ -326,7 +326,10 @@ function render(data, id) {
   document.querySelector('#content progress').value = data.percent;
   $('counts').textContent =
     Object.entries(statuses)
-      .map(([key, label]) => label + ' ' + data.counts[key])
+      .map(([key, label]) => {
+        const paused = key === 'in_progress' ? data.resume.length : 0;
+        return label + ' ' + (data.counts[key] - paused);
+      })
       .join('　') +
     '　中断中 ' +
     data.resume.length;
@@ -338,7 +341,11 @@ function render(data, id) {
     button.append(
       el('small', task.id),
       el('strong', task.title),
-      el('span', task.checkpoint ? '中断中' : statuses[task.status], task.status),
+      el(
+        'span',
+        task.checkpoint ? '中断中' : statuses[task.status],
+        'task-badge ' + (task.checkpoint ? 'paused' : task.status),
+      ),
     );
     if (task.blockedBy.length)
       button.append(

@@ -31,10 +31,12 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
   const nav = page.locator('#app-nav');
   const step = (key) => nav.locator('.track [data-step="' + key + '"]');
   const current = async (key) => {
-    await nav.locator('[aria-current=page][data-step="' + key + '"]').waitFor();
+    await nav
+      .locator('[aria-current=page][data-step="' + key + '"]')
+      .waitFor({ state: 'attached' });
     assert.equal(await nav.locator('.here').count(), 1);
     assert.equal(await nav.locator('.stage').count(), 3);
-    assert.equal(await nav.locator('.track a').count(), 7);
+    assert.equal(await nav.locator('.track a[data-step]').count(), 7);
     assert.ok(new URL(page.url()).hash === url.hash);
     assert.ok(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth));
   };
@@ -50,12 +52,12 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
   await step('impact').press('Enter');
   assert.equal(await page.locator('#title').inputValue(), '変更途中');
   page.once('dialog', (dialog) => dialog.accept());
-  await nav.locator('.move[data-step=impact]').press('Enter');
+  await page.locator('.directions .move[data-step=impact]').press('Enter');
   await current('impact');
   await page.locator('#scope').waitFor();
   assert.equal(await page.locator('#task').inputValue(), tasks[1].id);
   const impactUrl = page.url();
-  await nav.locator('.move[data-step=tasks]').press('Enter');
+  await page.locator('.directions .move[data-step=tasks]').press('Enter');
   await current('tasks');
   const query = new URL(page.url()).searchParams;
   assert.equal(query.get('projectId'), 'PROJECT-a');
@@ -64,19 +66,24 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
   await page.goto(impactUrl);
   await current('impact');
   await page.locator('#scope').waitFor();
+  await nav.getByRole('button', { name: '2 実装', exact: true }).click();
   await step('chat').press('Enter');
   await current('chat');
   assert.equal(await page.locator(':focus').getAttribute('id'), 'request');
   await page.locator('#request').fill('下書きを保持');
+  await nav.getByRole('button', { name: '1 設計', exact: true }).click();
   await step('impact').press('Enter');
   await current('impact');
   await page.goBack();
   await current('chat');
   page.once('dialog', (dialog) => dialog.dismiss());
+  await nav.getByRole('button', { name: '3 テスト', exact: true }).click();
   await step('test').click();
+  await nav.getByRole('button', { name: '3 テスト', exact: true }).click();
   assert.equal(await page.locator('#request').inputValue(), '下書きを保持');
   await page.setViewportSize({ width: 320, height: 780 });
-  const toggle = nav.getByRole('button', { name: 'テスト', exact: true });
+  await nav.locator('.menu-toggle').click();
+  const toggle = nav.getByRole('button', { name: '3 テスト', exact: true });
   assert.ok(await step('test').isHidden());
   await toggle.press('Space');
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
@@ -88,14 +95,16 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
   page.once('dialog', (dialog) => dialog.accept());
   await step('test').press('Enter');
   await current('test');
-  await nav.locator('.move[data-step=record]').press('Enter');
+  await page.locator('.directions .move[data-step=record]').press('Enter');
   await current('record');
+  await nav.locator('.menu-toggle').click();
   await step('results').press('Enter');
   await current('results');
-  await nav.locator('.move[data-step=record]').press('Enter');
+  await page.locator('.directions .move[data-step=record]').press('Enter');
   await current('record');
+  await nav.locator('.menu-toggle').click();
   await step('results').press('Enter');
-  await nav.locator('.move[data-step=chat]').press('Enter');
+  await page.locator('.directions .move[data-step=chat]').press('Enter');
   await current('chat');
   await page.locator('#request').waitFor();
   assert.equal(await page.locator('#task').inputValue(), tasks[1].id);
@@ -112,9 +121,9 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
     assert.equal(await page.locator('#task').inputValue(), tasks[1].id);
     assert.ok(await page.locator('#request').isVisible());
     assert.ok(await page.locator('#analyze').isHidden());
-    assert.equal(await nav.locator('.track .here a').count(), 1);
-    assert.ok(await nav.locator('.move[data-step=impact]').isVisible());
-    assert.ok(await nav.locator('.move[data-step=test]').isVisible());
+    assert.equal(await nav.locator('.track .here a[data-step]').count(), 1);
+    assert.ok(await page.locator('.directions .move[data-step=impact]').isVisible());
+    assert.ok(await page.locator('.directions .move[data-step=test]').isVisible());
   }
   await page.goto(url.origin + '/implementation-chat?step=choose&taskId=missing' + url.hash);
   await current('chat');
@@ -175,6 +184,7 @@ for (const width of [1366, 320])
     const picker = nav.locator('#app-project');
     const go = async (path) => page.goto(url.origin + path + url.hash);
     const step = async (key) => {
+      if (width <= 960) await nav.locator('.menu-toggle').click();
       const link = nav.locator('.track [data-step=' + key + ']');
       if (await link.isHidden()) await link.locator('..').locator('.expand').press('Enter');
       await link.press('Enter');
@@ -201,17 +211,17 @@ for (const width of [1366, 320])
     };
     await go(plan);
     await page.locator('#list button').filter({ hasText: 'B作業中' }).press('Enter');
-    await nav.locator('.move[data-step=impact]').press('Enter');
+    await page.locator('.directions .move[data-step=impact]').press('Enter');
     await page.locator('#scope').waitFor();
     assert.equal(await page.locator('#task').inputValue(), tasks[2].id);
-    await nav.locator('.move[data-step=tasks]').press('Enter');
+    await page.locator('.directions .move[data-step=tasks]').press('Enter');
     await restored();
     await step('test');
     await page
       .locator('#app-nav[data-project-state=ready] .track [aria-current=page][data-step=test]')
-      .waitFor();
+      .waitFor({ state: 'attached' });
     await step('results');
-    await nav.locator('.move[data-step=chat]').press('Enter');
+    await page.locator('.directions .move[data-step=chat]').press('Enter');
     await page.locator('#request').waitFor();
     assert.equal(await page.locator('#task').inputValue(), tasks[2].id);
     await step('tasks');

@@ -18,7 +18,7 @@ export const screens = new Map([
   ],
   ['/security', { tables: '専用観点表', scan: '検査対象', history: '検査履歴' }],
   ['/testing', { test: 'テスト設計', record: '手動実行・結果記録', results: '結果確認・修正' }],
-  ['/settings', { menu: '設定一覧', storage: 'データ保存先' }],
+  ['/settings', { menu: '設定一覧', tools: 'Tool設定', storage: 'データ保存先' }],
   ['/knowledge', { search: '事例検索', create: '事例登録' }],
   ['/github', { connect: '接続', repositories: 'リポジトリ検索' }],
   ['/ai-settings', { codex: 'Codex', claude: 'Claude' }],

@@ -2,9 +2,6 @@ main{overflow-wrap:anywhere}
 main a{color:var(--accent)}
 main :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 main [tabindex="-1"]{scroll-margin-top:6rem}
-.destinations{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:20px 0}
-.destinations a{border:1px solid var(--border);border-radius:12px;background:var(--surface);text-decoration:none;text-align:left;color:var(--accent);padding:14px}
-.destinations span{display:block;font-size:.85rem;color:var(--muted);font-weight:400}
 main button:enabled:hover{border-color:var(--accent)}
 main .actions{align-items:center;gap:12px}
 #flow li{min-width:0}

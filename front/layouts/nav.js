@@ -1,3 +1,59 @@
+/* Lucide React (static markup for unbundled pages)
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+const icons = {
+  Menu: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-menu" aria-hidden="true"><path d="M4 5h16"></path><path d="M4 12h16"></path><path d="M4 19h16"></path></svg>',
+  House:
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-house lucide-home" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>',
+  Parallelogram:
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-parallelogram" aria-hidden="true"><path d="M21 3a1 1 0 0 1 .95 1.314L16.9 19.627A2 2 0 0 1 15 21H3a1 1 0 0 1-.95-1.314L7.1 4.373A2 2 0 0 1 9 3z"></path></svg>',
+  ChevronDown:
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>',
+  Settings:
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-settings" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"></path><circle cx="12" cy="12" r="3"></circle></svg>',
+};
 import { screens, route, resolveScreen, showScreen, parameter } from '/static/layouts/routes.js';
 import { api } from '/static/api/client.js';
 import {
@@ -14,14 +70,20 @@ if (root) {
   const node = (tag, className, text = '') =>
     Object.assign(document.createElement(tag), { className, textContent: text });
   root.setAttribute('role', 'banner');
-  const nav = document.createElement('nav');
+  const nav = node('nav', 'rail');
+  const icon = (name) => {
+    const template = document.createElement('template');
+    template.innerHTML = icons[name];
+    return template.content.firstElementChild;
+  };
   nav.setAttribute('aria-label', '機能一覧');
   const label = document.createElement('label');
-  label.append('作業プロジェクト');
+  label.className = 'project-picker';
   const select = document.createElement('select');
   select.disabled = true;
   select.id = 'app-project';
-  label.append(select);
+  select.setAttribute('aria-label', '作業プロジェクト');
+  label.append(select, icon('ChevronDown'));
   const status = document.createElement('span');
   status.id = 'app-project-status';
   status.setAttribute('role', 'status');
@@ -48,6 +110,8 @@ if (root) {
   skip.onclick = () => focusStep(nav.querySelector('[aria-current=page]')?.dataset.step);
   const menu = node('button', 'menu-toggle', 'メニュー');
   menu.type = 'button';
+  menu.setAttribute('aria-label', 'メニュー');
+  menu.replaceChildren(icon('Menu'));
   menu.setAttribute('aria-haspopup', 'dialog');
   menu.setAttribute('aria-expanded', 'false');
   const drawer = node('dialog', '');
@@ -58,13 +122,12 @@ if (root) {
   const close = node('button', '', '閉じる');
   close.type = 'button';
   close.autofocus = true;
-  const drawerNav = node('nav', '');
-  drawerNav.setAttribute('aria-label', '工程と共通操作');
   const top = node('div', 'drawer-title');
   top.append(heading, close);
-  drawer.append(top, drawerNav);
+  drawer.append(top);
   menu.onclick = () => {
-    document.body.append(drawer);
+    root.append(drawer);
+    drawer.append(nav);
     drawer.showModal();
     drawer.scrollTop = 0;
     menu.setAttribute('aria-expanded', 'true');
@@ -73,13 +136,20 @@ if (root) {
   drawer.onclose = () => {
     if (drawer.open) return;
     menu.setAttribute('aria-expanded', 'false');
+    root.append(nav);
     drawer.remove();
   };
-  const bar = node('nav', 'app-bar');
-  bar.setAttribute('aria-label', 'ヘッダーメニュー');
-  const brand = node('strong', 'brand');
-  bar.append(menu, brand, label, summary, skip);
-  root.replaceChildren(bar, status, guide, nav);
+  document.defaultView.matchMedia?.('(min-width: 961px)').addEventListener('change', (e) => {
+    if (e.matches && drawer.open) drawer.close();
+  });
+  const bar = node('div', 'app-bar');
+  const crumb = node('div', 'hint');
+  const brand = node('strong', 'brand', 'ACH');
+  brand.prepend(icon('Parallelogram'));
+  bar.append(menu, label, node('span', 'divider', '/'), crumb);
+  root.replaceChildren(skip, bar, status, guide, nav);
+  const controls = node('nav', 'directions');
+  controls.setAttribute('aria-label', '工程の前後移動');
   const footer = node('footer', '');
   footer.id = 'app-footer';
   const bottom = node('nav', '');
@@ -87,11 +157,11 @@ if (root) {
   const back = node('button', '', 'ページ上部へ');
   back.type = 'button';
   back.onclick = () => {
-    menu.focus();
+    select.disabled ? skip.focus() : select.focus();
     root.scrollIntoView();
   };
-  footer.append(node('strong', '', '変更レビュー'), bottom, back);
-  document.body.append(footer);
+  footer.append(bottom, summary, back);
+  document.body.append(controls, footer);
 
   const path = location.pathname === '/' && location.search ? '/review' : location.pathname;
   const main = document.querySelector('main');
@@ -156,7 +226,7 @@ if (root) {
     ['/ai-rules.html', 'AI指示・規約', 0],
     ['/consistency', '文書整合性', 0],
     ['/review', '実装・変更レビュー', 3],
-    ['/security', 'セキュリティ', 3],
+    ['/security', 'セキュリティ', 4],
   ];
   const settings = document.getElementById('app-settings');
   const managed = [
@@ -176,17 +246,17 @@ if (root) {
     approved: '全ブロック承認済み',
   };
   function updateReview() {
-    const label = nav.querySelector('.approval-state');
+    const label = controls.querySelector('.approval-state');
     if (!label) return;
     const state = root.dataset.review;
     label.textContent = '選択タスクの変更案　' + (approvalLabels[state] ?? approvalLabels.unknown);
-    const test = nav.querySelector('.move[data-step=test]');
+    const test = controls.querySelector('.move[data-step=test]');
     const approved = state === 'approved';
     if (test) {
       test.textContent = approved ? 'テスト設計へ進む' : 'テスト設計を見る';
       test.classList.toggle('primary', approved);
     }
-    nav.querySelector('.check-diff').classList.toggle('primary', !approved || !test);
+    controls.querySelector('.check-diff').classList.toggle('primary', !approved || !test);
   }
   root.addEventListener('ach:review', updateReview);
 
@@ -195,12 +265,7 @@ if (root) {
     const next = document.getElementById('next');
     next?.replaceChildren();
     const track = node('ol', 'track');
-    const common = node('div', 'common');
-    const references = node('div', 'app-links');
-    const utilities = node('div', 'app-links');
-    references.append(node('strong', '', '設計資料'));
-    utilities.append(node('strong', '', '共通操作'));
-
+    const groups = [];
     const query = new URLSearchParams(location.search);
     const screen = resolveScreen(path, query);
     const managedPage = managed.find(([url]) => url === path);
@@ -222,9 +287,17 @@ if (root) {
     };
     for (const [index, stage] of stages.entries()) {
       const row = node('li', 'stage');
-      const title = node('strong', 'stage-title');
-      title.append(node('span', 'number', String(index + 1)), stage);
-      row.append(title);
+      const toggle = node('button', 'expand');
+      toggle.type = 'button';
+      toggle.setAttribute('aria-label', index + 1 + ' ' + stage);
+      toggle.append(node('span', 'number', String(index + 1)), stage, icon('ChevronDown'));
+      toggle.onclick = () =>
+        toggle.setAttribute(
+          'aria-expanded',
+          String(toggle.getAttribute('aria-expanded') !== 'true'),
+        );
+      row.append(toggle);
+      groups.push(row);
       for (const i of stageSteps[index]) {
         const [key, page, name, , , screen] = steps[i];
         const url = key === 'chat' && !paths.includes(chat) ? '/review' : page;
@@ -234,64 +307,66 @@ if (root) {
           url === '/review' ? '変更レビュー' : name,
         );
         link.dataset.step = key;
-        if (screen) link.append(node('small', '', screen));
-        if (i === current) {
+        if (screen) link.textContent = screen;
+        if (i === current && (!tool || (path === '/review' && !paths.includes(chat)))) {
           row.classList.add('here');
-          link.setAttribute('aria-current', tool ? 'step' : 'page');
+          link.setAttribute('aria-current', 'page');
         }
         entries.set(i, link);
         row.append(link);
         if (url === '/tasks') next?.append(anchor(url, 'タスク'));
       }
-      if (row.childElementCount <= 1) continue;
-      if ((steps[current] || path === '/settings') && !row.classList.contains('here')) {
-        const toggle = node('button', 'expand', stage);
-        toggle.type = 'button';
-        toggle.setAttribute('aria-expanded', 'false');
-        toggle.onclick = () => {
-          toggle.setAttribute(
-            'aria-expanded',
-            String(toggle.getAttribute('aria-expanded') !== 'true'),
-          );
-        };
-        title.lastChild.replaceWith(node('span', 'wide-title', stage), toggle);
+      if (index === 1 && paths.includes(chat))
+        row.append(anchor(chat + '?step=choose', '候補選択'));
+      if (index === 1 && paths.includes('/review') && paths.includes(chat)) {
+        const diff = anchor(route('/review', 'blocks'), '差分承認');
+        diff.className = 'diff-link';
+        if (path === '/review') diff.setAttribute('aria-current', 'page');
+        row.append(diff);
       }
-      track.append(row);
     }
     for (const [url, title, stage] of tools) {
       if (!paths.includes(url)) continue;
       const link = anchor(route(url), title);
       if (url === path) link.setAttribute('aria-current', 'page');
-      (stage === 0 ? references : utilities).append(link);
+      if (url !== '/review')
+        groups[stageSteps.findIndex((indices) => indices.includes(stage))].append(link);
       if (['/design', '/inspection', '/ai-rules.html'].includes(url))
         next?.append(anchor(url, title));
     }
-    const controls = node('div', 'directions');
-    const hint = node('div', 'hint');
-    hint.setAttribute('role', 'status');
+    const initial = stageSteps.findIndex((indices) => indices.includes(current));
+    for (const [index, row] of groups.entries()) {
+      if (row.childElementCount === 1) continue;
+      const active = index === (initial < 0 ? (paths.includes(chat) ? 1 : 0) : initial);
+      row.firstChild.setAttribute('aria-expanded', String(active));
+      if (active) row.classList.add('here');
+      track.append(row);
+    }
+    nav.replaceChildren(brand);
+    if (paths.includes('/')) {
+      const dash = anchor('/', 'ダッシュボード');
+      dash.className = 'home-link';
+      dash.prepend(icon('House'));
+      if (path === '/') dash.setAttribute('aria-current', 'page');
+      nav.append(dash);
+    }
+    nav.append(track);
+    showCount();
+    if (paths.includes('/settings')) {
+      const config = anchor(route('/settings'), '設定');
+      config.className = 'settings-button';
+      config.prepend(icon('Settings'));
+      if (managedPage)
+        config.setAttribute('aria-current', path === '/settings' ? 'page' : 'location');
+      nav.append(config);
+    }
     const step = steps[current];
-    const where =
-      path === '/'
-        ? 'ダッシュボード'
-        : step
-          ? stages[stageSteps.findIndex((indices) => indices.includes(current))] + ' / ' + step[2]
-          : managedPage
-            ? '設定'
-            : '共通操作';
-    hint.append(
-      node(
-        'strong',
-        '',
-        '閲覧中　' +
-          where +
-          (tool && path !== '/' && path !== '/settings' ? ' ・ ' + tool[1] : '') +
-          (screen && parameter(path) === 'view' ? ' ・ ' + screens.get(path)[screen] : ''),
-      ),
-    );
-    if (path === '/review') hint.append(node('span', 'approval-state'));
-    else if (!tool && step) hint.append(node('span', '', step[3]));
-    else if (tool) hint.append(node('span', '', '作業に戻るには、目的の工程を選んでください。'));
-    controls.append(hint);
+    const title =
+      (screen && screens.get(path)?.[screen]) || tool?.[1] || step?.[2] || originalTitle;
+    crumb.replaceChildren(node('strong', '', title));
+    controls.replaceChildren();
+    controls.hidden = path === '/';
+    if (path === '/review') controls.append(node('span', 'approval-state'));
     const move = (i, prefix) => {
       const target = entries.get(i);
       if (!target) return;
@@ -330,39 +405,6 @@ if (root) {
         indices.find((i) => i > (current ?? -1)),
         '次へ　',
       );
-    nav.replaceChildren(track, controls);
-    for (const group of [references, utilities]) {
-      if (group.childElementCount > 1) common.append(group);
-    }
-    if (common.childElementCount) nav.append(common);
-
-    // 導入済みの画面と認証フラグメントを各メニューで共有する。
-    drawerNav.replaceChildren();
-    for (const [index, stage] of stages.entries()) {
-      const links = [...entries].filter(([i]) => stageSteps[index].includes(i));
-      if (links.length) drawerNav.append(node('strong', '', stage));
-      for (const [, link] of links) drawerNav.append(link.cloneNode(true));
-    }
-    if (paths.includes('/')) drawerNav.append(anchor('/', 'ダッシュボード'));
-    for (const group of common.children) drawerNav.append(group.cloneNode(true));
-    if (paths.includes('/settings')) {
-      const button = node('button', 'settings-button', '設定');
-      button.type = 'button';
-      const icon = node('span', 'gear', '⚙︎');
-      icon.setAttribute('aria-hidden', 'true');
-      button.prepend(icon);
-      button.onclick = () => {
-        if (path === '/settings') {
-          drawer.close();
-          changeScreen('menu');
-          focusStep();
-        } else if (leavePage()) {
-          drawer.close();
-          location.assign(route('/settings') + location.hash);
-        }
-      };
-      drawerNav.append(button);
-    }
     if (settings) {
       for (const link of settings.querySelectorAll('[data-page]')) {
         link.hidden = !paths.includes(link.dataset.page);
@@ -401,7 +443,6 @@ if (root) {
       if (screen === key) link.setAttribute('aria-current', 'page');
       local.append(link);
     }
-    brand.replaceChildren(paths.includes('/') ? anchor('/', 'ダッシュボード') : '変更レビュー');
     bottom.replaceChildren();
     for (const [url, title] of [
       ['/', 'ダッシュボード'],
@@ -421,7 +462,24 @@ if (root) {
       controls.querySelector('[data-step=test]').textContent = 'テスト設計を見る';
   }
 
-  const reviewTargets = { impact:'impl-title', proposal:'proposal-title', blocks:'blocks-title', cli:'cli-title', git:'summary-label' };
+  let waiting = 0;
+  function showCount() {
+    const diff = nav.querySelector('.diff-link');
+    if (!diff) return;
+    diff.querySelector('small')?.remove();
+    if (waiting) diff.append(node('small', '', String(waiting)));
+  }
+  root.addEventListener('ach:waiting', (event) => {
+    waiting = event.detail;
+    showCount();
+  });
+  const reviewTargets = {
+    impact: 'impl-title',
+    proposal: 'proposal-title',
+    blocks: 'blocks-title',
+    cli: 'cli-title',
+    git: 'summary-label',
+  };
   function focusStep(key) {
     const step = steps.find(([id]) => id === key);
 
@@ -434,7 +492,8 @@ if (root) {
       step?.[4]
         .split(', ')
         .map((s) => document.querySelector(s))
-        .find((el) => el?.getClientRects().length) ?? document.querySelector('main h1');
+        .find((el) => el?.getClientRects().length) ??
+      document.querySelector('main h1');
     if (!target) return;
     if (target.tabIndex < 0) target.tabIndex = -1;
     target.focus();
@@ -443,12 +502,20 @@ if (root) {
 
   // 変更を戻した入力や保存後に残る値は、破棄確認の対象にしない。
   const edits = new WeakSet();
-  const edited = () => main && [...main.querySelectorAll('input,textarea,select')].some(field => edits.has(field) &&
-    (field.type === 'file' ? field.files.length > 0 :
-      field.type === 'checkbox' || field.type === 'radio' ? field.checked !== field.defaultChecked :
-      field.tagName === 'SELECT' || field.value !== field.defaultValue));
+  const edited = () =>
+    main &&
+    [...main.querySelectorAll('input,textarea,select')].some(
+      (field) =>
+        edits.has(field) &&
+        (field.type === 'file'
+          ? field.files.length > 0
+          : field.type === 'checkbox' || field.type === 'radio'
+            ? field.checked !== field.defaultChecked
+            : field.tagName === 'SELECT' || field.value !== field.defaultValue),
+    );
   document.querySelector('main')?.addEventListener('input', ({ target }) => {
     if (
+      !home &&
       target.matches('textarea, input:not([type=checkbox], [type=radio]), form select, form input')
     )
       edits.add(target);
@@ -543,7 +610,11 @@ if (root) {
     if (link.pathname !== path || path === '/design' || main?.inert) {
       // テスト読込直後に前の工程へ戻る場合も、照合済みの ID だけで移動する。
       const workspace = path === '/testing' && document.getElementById('workspace');
-      if (workspace?.selectionReady && workspace.hidden && [chat, '/tasks', '/review'].includes(link.pathname)) {
+      if (
+        workspace?.selectionReady &&
+        workspace.hidden &&
+        [chat, '/tasks', '/review'].includes(link.pathname)
+      ) {
         event.preventDefault();
         const pending = workspace.selectionReady;
         await pending;
@@ -567,7 +638,14 @@ if (root) {
     if (drawer.open) drawer.close();
     const key = resolveScreen(path, new URL(link.href).searchParams);
     if (key) changeScreen(key);
-    focusStep(path === '/review' ? key : link.dataset.step ?? key);
+    if (link.search.includes('step=choose')) {
+      const history = document.getElementById('history');
+      if (history) {
+        (document.querySelector('#comparison:not([hidden])') ?? history).focus();
+        return;
+      }
+    }
+    focusStep(path === '/review' ? key : (link.dataset.step ?? key));
   }
   // 本文の動的リンクも同じ経路で確認する。再描画でリンクが外れる前に一度だけ扱う。
   document.addEventListener('click', navigate);

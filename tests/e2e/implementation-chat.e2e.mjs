@@ -109,11 +109,12 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   );
   const path = '/implementation-chat';
   await page.goto(url.origin + '/ai-settings' + url.hash);
+  await page.locator('.menu-toggle').click();
   await page.getByRole('link', { name: '実装チャット' }).click();
   await page
     .locator('#app-nav [aria-current="page"]')
     .filter({ hasText: '実装チャット' })
-    .waitFor();
+    .waitFor({state:'attached'});
   const input = $('request');
   const long = '編集依頼です'.repeat(300);
   assert.equal(Buffer.byteLength(long), 5400);

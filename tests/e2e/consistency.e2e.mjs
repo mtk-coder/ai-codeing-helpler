@@ -49,7 +49,8 @@ test(
       await page.goto(url.origin + '/consistency' + url.hash);
       await page.locator('#projects').waitFor();
       const nav = page.locator('#app-nav');
-      await nav.locator('a[aria-current="page"]').filter({ hasText: '文書整合性' }).waitFor();
+      await nav.locator('a[aria-current="page"]').filter({ hasText: '文書整合性' }).waitFor({state:'attached'});
+      await page.locator('.menu-toggle').click();
       await nav.getByRole('link', { name: 'プロジェクト管理' }).click();
       await page.locator('#editor').waitFor({ state: 'attached' });
       assert.equal(new URL(page.url()).pathname, '/projects');

@@ -68,9 +68,12 @@ for (const width of [1366, 320])
         await page.locator('#branch-local:enabled').waitFor();
         await page.locator('.log-entry').first().waitFor();
       }
-      await page
-        .locator('body[data-view="' + key + '"] .screen-links [aria-current=page]')
-        .waitFor();
+      const tab = page.locator('body[data-view="' + key + '"] .screen-links [aria-current=page]');
+      await tab.waitFor();
+      assert.ok(await tab.evaluate((el) => {
+        const { color, backgroundColor } = globalThis.getComputedStyle(el);
+        return color !== backgroundColor;
+      }));
       assert.ok(new URL(page.url()).hash === url.hash);
       assert.ok(
         await page.evaluate(

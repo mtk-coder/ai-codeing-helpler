@@ -1,6 +1,7 @@
 ﻿import { browserTest as test } from '../helpers/browser-test.mjs';
 import assert from 'node:assert/strict';
-import { reviewWorkspace, reviewPage } from '../helpers/review-browser.mjs';
+import { reviewWorkspace, reviewPage, taskRecords } from '../helpers/review-browser.mjs';
+import { updateProjects } from '../../app/storage/projects.mjs';
 import { chromium } from 'playwright';
 
 test('共通ナビで切替・再読込・画面遷移を行い、認証情報を外に出さない', async (t) => {
@@ -59,7 +60,7 @@ test('共通ナビで切替・再読込・画面遷移を行い、認証情報�
   assert.equal(await nav.locator('[aria-current=page]').getAttribute('data-step'), 'setup');
   const paths = await (await request('/api/pages')).json();
   const links = await nav.locator('a').evaluateAll((items) => items.map((a) => a.pathname));
-  const managed = ['/github', '/ai-settings', '/knowledge', '/settings'];
+  const managed = ['/github', '/ai-settings', '/knowledge'];
   assert.deepEqual(
     [...new Set(links)].sort(),
     paths.filter((path) => !managed.includes(path)).sort(),
@@ -314,12 +315,17 @@ for (const [path, name] of [
     installed = true;
     await page.reload();
     if (path === '/implementation-chat') {
-      const toggle = nav.getByRole('button', { name: '実装', exact: true });
+      await nav.locator('.menu-toggle').click();
+      const toggle = nav.getByRole('button', { name: '2 実装', exact: true });
       await toggle.press('Enter');
     }
     await link.click();
-    if (github) await nav.locator('.hint strong').filter({ hasText: name }).waitFor();
-    else await nav.locator('[aria-current=page]').filter({ hasText: name }).waitFor();
+    if (github) await nav.locator('.hint strong').filter({ hasText: '接続' }).waitFor();
+    else
+      await nav
+        .locator('[aria-current=page]')
+        .filter({ hasText: name })
+        .waitFor({ state: 'attached' });
     assert.ok(new URL(page.url()).hash === url.hash);
     assert.equal(new URL(page.url()).pathname, path);
     assert.ok(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth));
@@ -344,13 +350,21 @@ test('共通メニューをキーボードで開閉し、本文と認証を保�
       .waitFor({ state: 'attached' });
     assert.equal(await page.locator('.review-row').count(), 0);
     await page.locator('#destinations a[href*="view=cli"]').waitFor();
-    assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.ok(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth));
+    if (width > 960) {
+      assert.ok(await menu.isHidden());
+      assert.ok(await page.locator('.rail').isVisible());
+      assert.equal(await page.locator('.expand[aria-expanded=true]').count(), 1);
+      await page.locator('.settings-button').press('Enter');
+      await page.locator('#app-settings').waitFor();
+      continue;
+    }
     await menu.press('Enter');
     await drawer.waitFor();
     assert.ok(await focused(drawer.locator('.drawer-title button')));
     assert.equal(await drawer.locator('[data-step]').count(), 7);
     await page.keyboard.press('Tab');
-    assert.ok(await focused(drawer.locator('[data-step=setup]')));
+    assert.ok(await focused(drawer.locator('.home-link')));
     await page.keyboard.press('Escape');
     await drawer.waitFor({ state: 'detached' });
     assert.ok(await focused(menu));
@@ -362,7 +376,7 @@ test('共通メニューをキーボードで開閉し、本文と認証を保�
     for (const path of ['/github', '/ai-settings', '/knowledge']) {
       await menu.press('Enter');
       assert.equal(await drawer.locator('a[href^="' + path + '"]').count(), 0);
-      const settings = drawer.locator('nav > button:last-child');
+      const settings = drawer.locator('.settings-button');
       await settings.press('Enter');
       await page.locator('#app-settings a[href][data-page="' + path + '"]').press('Enter');
       await page.waitForURL((target) => target.pathname === path);
@@ -373,6 +387,7 @@ test('共通メニューをキーボードで開閉し、本文と認証を保�
       await page.locator('#app-settings a[href^="/projects"]').waitFor();
     }
     await menu.press('Enter');
+    await drawer.getByRole('button', { name: '1 設計', exact: true }).press('Enter');
     await drawer.locator('a[href^="/design"]').press('Enter');
     await page.locator('#add').click();
     assert.ok(new URL(page.url()).hash === url.hash);
@@ -398,4 +413,66 @@ test('共通メニューをキーボードで開閉し、本文と認証を保�
       ),
     );
   }
+});
+
+test('案件の集計、検索、状態、差分の対象と失敗時の表示を確認する', async (t) => {
+  const { repo, registry, launch } = reviewWorkspace(t);
+  const tasks = ['pending', 'in_progress', 'done', 'awaiting_approval', 'in_progress', 'done'].map(
+    (status, i) => ({
+      title: '検証項目' + i,
+      status,
+      id: 'TASK-00000000-0000-4000-8000-00000000000' + i,
+      planId: 'PLAN-1',
+      specIds: [],
+      dependsOn: [],
+      stepId: null,
+      checkpoint: i === 4 ? { checked: [], remaining: ['確認'] } : null,
+    }),
+  );
+  updateProjects(registry, (db) => {
+    db.activeProjectId = 'PROJECT-a';
+    db.projects.push({
+      id: db.activeProjectId,
+      name: '確認用',
+      directory: repo,
+      ...taskRecords(tasks),
+    });
+  });
+  const { url } = await launch();
+  const page = await reviewPage(t);
+  page.setDefaultTimeout(10000);
+  for (const width of [1366, 320]) {
+    await page.setViewportSize({ width, height: 820 });
+    await page.goto(url.href);
+    await page.getByRole('progressbar').waitFor();
+    assert.equal(await page.getByRole('progressbar').getAttribute('aria-valuenow'), '33');
+    assert.deepEqual(await page.locator('.metrics > div + div strong').allTextContents(), [
+      '6',
+      '1',
+      '1',
+      '2',
+    ]);
+    assert.equal(await page.locator('tbody tr').count(), 5);
+    await page.getByRole('button', { name: '全6件を表示' }).click();
+    assert.equal(await page.locator('tbody tr').count(), 6);
+    await page.getByLabel('状態でフィルター').selectOption('paused');
+    assert.equal(await page.locator('tbody a').textContent(), '検証項目4');
+    await page.getByLabel('タスクを検索').fill('検証項目3');
+    await page.getByText('条件に一致するタスクはありません。').waitFor();
+    await page.getByLabel('状態でフィルター').selectOption('');
+    assert.equal(await page.locator('tbody a').textContent(), '検証項目3');
+    assert.ok(await page.locator('html').evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await page.getByRole('link', { name: '差分を確認', exact: true }).press('Enter');
+    await page.waitForURL((u) => u.pathname === '/review');
+    const dest = new URL(page.url());
+    assert.ok(dest.hash === url.hash);
+    assert.equal(dest.searchParams.get('view'), 'blocks');
+    assert.equal(dest.searchParams.get('taskId'), tasks[3].id);
+    assert.equal(dest.searchParams.get('planId'), 'PLAN-1');
+    assert.equal(dest.searchParams.get('projectId'), 'PROJECT-a');
+  }
+  await page.route('**/api/implementation', (r) => r.abort());
+  await page.goto(url.href);
+  await page.getByText(/進捗を取得できません/).waitFor();
+  assert.equal(await page.locator('.review-action').count(), 0);
 });

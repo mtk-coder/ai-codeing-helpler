@@ -2,7 +2,23 @@ import React from 'react';
 import { api } from '../../api/client.js';
 import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
-import { ArrowDown, FileCode2, GitBranch, ListChecks, Workflow, ShieldCheck } from 'lucide-react';
+import {
+  Circle,
+  Play,
+  Clock,
+  Check,
+  Pause,
+  File,
+  Funnel,
+  Search,
+  ChevronDown,
+  ArrowDown,
+  FileCode2,
+  GitBranch,
+  ListChecks,
+  Workflow,
+  ShieldCheck,
+} from 'lucide-react';
 
 const destinations = [
   ['impl-title', FileCode2, '実装支援'],
@@ -31,8 +47,6 @@ function jump(target) {
   const view = views[target];
   if (home) {
     const query = new URLSearchParams({ view });
-    if (target === 'blocks-title' && current?.selection)
-      for (const [key, value] of Object.entries(current.selection)) query.set(key, value);
     location.assign('/review?' + query + location.hash);
     return;
   }
@@ -84,7 +98,7 @@ function Dashboard({ state, task }) {
   ];
   return (
     <>
-      {!home && createPortal(<Steps steps={state?.steps ?? []} />, document.getElementById('flow'))}
+      {createPortal(<Steps steps={state?.steps ?? []} />, document.getElementById('flow'))}
       <div className="dash:flex dash:flex-wrap dash:items-center dash:justify-between dash:gap-3">
         <div>
           <h1>{home ? 'ダッシュボード' : '差分確認・承認'}</h1>
@@ -126,7 +140,7 @@ function Dashboard({ state, task }) {
                 </span>
               </span>
             </Jump>
-            {!home && createPortal(<Icon size={21} aria-hidden="true" />, slots[i])}
+            {createPortal(<Icon size={21} aria-hidden="true" />, slots[i])}
           </React.Fragment>
         ))}
       </nav>
@@ -147,60 +161,262 @@ function Dashboard({ state, task }) {
 // /ui.js で照合が完了した最新の状態のみ反映する。
 let current = null;
 function render() {
-  root.render(<Dashboard state={current} task={home ? current?.task : nav.dataset.review} />);
+  root.render(<Dashboard state={current} task={nav.dataset.review} />);
 }
-document.addEventListener('ach:dashboard', (event) => {
-  event.preventDefault();
-  current = event.detail;
-  render();
-});
-nav.addEventListener('ach:review', render);
-// 入口では概要だけを表示する。承認は遷移先で改めて案件・分析・差分を照合する。
+const labels = {
+  pending: ['未着手', Circle],
+  in_progress: ['作業中', Play],
+  awaiting_approval: ['承認待ち', Clock],
+  done: ['完了', Check],
+  paused: ['中断中', Pause],
+};
+function Status({ status }) {
+  const [name, Icon] = labels[status] ?? ['状態不明', Circle];
+  return (
+    <span className={'task-badge ' + status}>
+      <Icon aria-hidden="true" size="1.1em" />
+      {name}
+    </span>
+  );
+}
+function Ring({ value }) {
+  const ref = React.useRef(null);
+  React.useEffect(() => {
+    const ctx = ref.current.getContext('2d');
+    ctx.lineWidth = 30;
+    for (const [percent, color] of [
+      [100, '#435262'],
+      [value, '#a3f1da'],
+    ]) {
+      ctx.beginPath();
+      ctx.strokeStyle = color;
+      ctx.arc(150, 150, 135, -Math.PI / 2, (percent / 50 - 0.5) * Math.PI);
+      ctx.stroke();
+    }
+  }, [value]);
+  return (
+    <div className="completion" role="progressbar" aria-label="タスク完了率" aria-valuenow={value}>
+      <canvas ref={ref} width="300" height="300" />
+      <strong>
+        {value}
+        <small>%</small>
+      </strong>
+    </div>
+  );
+}
+function Home({ state }) {
+  const [all, showAll] = React.useState(false);
+  const [query, search] = React.useState('');
+  const [status, filter] = React.useState('');
+  const tasks = state?.tasks ?? [];
+  const approvals = tasks.filter((t) => t.status === 'awaiting_approval');
+  const diff = approvals.find((t) => t.review) ?? approvals[0];
+  const done = tasks.filter((t) => t.status === 'done').length;
+  const visible = tasks.filter(
+    (t) =>
+      (!status || status === t.status) &&
+      t.title.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const link = (task, review = false) => {
+    const params = new URLSearchParams({
+      view: review ? 'blocks' : 'list',
+      projectId: state.projectId,
+      taskId: task.id,
+    });
+    if (task.planId) params.set('planId', task.planId);
+    return (review ? '/review?' : '/tasks?') + params + location.hash;
+  };
+  return (
+    <>
+      <h1 className="assist">ダッシュボード</h1>
+      {state?.message ? (
+        <p role="status">{state.message}</p>
+      ) : (
+        <>
+          <div className="metrics">
+            <Ring value={tasks.length ? Math.round((done * 100) / tasks.length) : 0} />
+            {Object.entries({
+              全タスク: tasks.length,
+              作業中: tasks.filter((t) => t.status === 'in_progress').length,
+              承認待ち: approvals.length,
+              完了: done,
+            }).map(([label, count]) => (
+              <div key={label}>
+                {label}
+                <strong>{count}</strong>
+              </div>
+            ))}
+          </div>
+          <div className="home-grid">
+            <div>
+              <div className="task-tools dash:flex dash:items-center dash:flex-wrap">
+                <h2>タスク一覧</h2>
+                <label>
+                  <Search aria-hidden="true" />
+                  <input
+                    type="search"
+                    aria-label="タスクを検索"
+                    placeholder="タスクを検索"
+                    value={query}
+                    onChange={(e) => search(e.target.value)}
+                  />
+                </label>
+                <label>
+                  <Funnel aria-hidden="true" />
+                  <select
+                    aria-label="状態でフィルター"
+                    value={status}
+                    onChange={(e) => filter(e.target.value)}
+                  >
+                    <option value="">フィルター</option>
+                    {Object.entries(labels).map(([key, [label]]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown aria-hidden="true" />
+                </label>
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>タスク</th>
+                    <th>状態</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visible.slice(0, all ? undefined : 5).map((t) => (
+                    <tr key={t.id}>
+                      <td>
+                        <a href={link(t)}>{t.title}</a>
+                      </td>
+                      <td>
+                        <Status status={t.status} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {visible.length > 5 && (
+                <button className="more" aria-expanded={all} onClick={() => showAll(!all)}>
+                  {all ? '5件に戻す' : '全' + visible.length + '件を表示'}
+                </button>
+              )}
+              {!visible.length && (
+                <p role="status">
+                  {tasks.length
+                    ? '条件に一致するタスクはありません。'
+                    : 'タスクがありません。実装計画からタスクを登録してください。'}
+                </p>
+              )}
+            </div>
+            <aside>
+              <h2>承認待ち</h2>
+              {approvals.map((t) => (
+                <a key={t.id} href={link(t, true)}>
+                  <File aria-hidden="true" />
+                  {t.title}
+                </a>
+              ))}
+              {diff ? (
+                <a className="review-action" href={link(diff, true)}>
+                  <GitBranch aria-hidden="true" />
+                  差分を確認
+                </a>
+              ) : (
+                <p>承認待ちのタスクはありません。</p>
+              )}
+            </aside>
+          </div>
+        </>
+      )}
+      {state?.pending && (
+        <p className="pending-step">
+          {state.pending}
+          <Jump target="review-label">工程の差分を見る</Jump>
+        </p>
+      )}
+    </>
+  );
+}
 let revision = 0;
+function publish(state) {
+  nav.dispatchEvent(
+    new CustomEvent('ach:waiting', {
+      detail: state.tasks?.filter((t) => t.status === 'awaiting_approval').length ?? 0,
+    }),
+  );
+  root.render(<Home state={state} />);
+}
 async function overview() {
   const version = ++revision;
-  current = null;
-  render();
-  if (nav.dataset.projectState !== 'ready') return;
   const projectId = nav.dataset.activeProjectId;
+  const ready = nav.dataset.projectState === 'ready';
+  publish({
+    message: nav.dataset.projectState === 'error' ? '案件を取得できません。' : '進捗を読み込み中…',
+  });
+  if (!ready) return;
   try {
     const [state, project] = await Promise.all([
       api('/api/state', { cache: 'no-store' }),
-      projectId && api('/api/implementation', { cache: 'no-store' }).catch(() => null),
+      projectId && api('/api/implementation', { cache: 'no-store' }),
     ]);
-    if (version !== revision || (state.activeProjectId ?? '') !== projectId || !state.gitRoot)
+    if (version !== revision) return;
+    if (
+      (state.activeProjectId ?? '') !== projectId ||
+      (projectId &&
+        (project.projectId !== projectId ||
+          project.gitRoot !== state.gitRoot ||
+          project.selectionRevision !== state.selectionRevision))
+    ) {
+      publish({ message: '案件が変更されました。再読み込みしてください。' });
       return;
-    const steps = state.plan?.steps ?? [];
-    current = {
-      plan: state.plan?.title,
-      steps,
-      applied: steps.filter((s) => s.status === 'applied').length,
-      pending: steps.find((s) => s.status === 'proposed')?.title,
-      changed: Boolean(state.summary.status),
-    };
-    if (project?.projectId === projectId && project.gitRoot === state.gitRoot) {
-      const pending = project.changes.findLast(
-        (c) =>
-          c.status === 'proposed' &&
-          !c.blockedReason &&
-          c.impact?.id &&
-          c.impact.id === project.impacts[c.taskId]?.id &&
-          c.impact.root === state.gitRoot &&
-          project.impacts[c.taskId].root === state.gitRoot,
-      );
-      const task = pending && project.tasks.find((t) => t.id === pending.taskId);
-      if (task) {
-        current.task = pending.approvals.length ? 'partial' : 'pending';
-        current.selection = { projectId, taskId: task.id };
-        if (task.planId) current.selection.planId = task.planId;
-      }
     }
-    render();
+    const latest = new Map((project?.changes ?? []).map((c) => [c.taskId, c]));
+    // 承認画面と同じく各タスクの最新の変更案だけを照合する。
+    const tasks = (project?.tasks ?? []).map((task) => {
+      const c = latest.get(task.id),
+        impact = project.impacts[task.id];
+      const review =
+        state.gitRoot &&
+        c?.status === 'proposed' &&
+        !c.blockedReason &&
+        impact?.id &&
+        impact.id === c.impact?.id &&
+        impact.root === state.gitRoot &&
+        c.impact.root === state.gitRoot;
+      return {
+        ...task,
+        review,
+        status: task.checkpoint
+          ? 'paused'
+          : review
+            ? 'awaiting_approval'
+            : (task.status ?? 'pending'),
+      };
+    });
+    publish({
+      tasks,
+      projectId,
+      pending: state.plan?.steps.find((s) => s.status === 'proposed')?.title,
+      message: projectId ? '' : '案件管理からプロジェクトを登録・選択してください。',
+    });
   } catch {
-    // 状態の取得に失敗した場合も、認証付きの作業リンクは利用できる。
+    if (version === revision)
+      publish({ message: '進捗を取得できません。案件と接続を確認して再読み込みしてください。' });
   }
 }
 if (home) {
+  document.getElementById('overview').hidden = true;
   document.addEventListener('ach:project-state', overview);
   overview();
-} else render();
+} else {
+  document.addEventListener('ach:dashboard', (event) => {
+    event.preventDefault();
+    current = event.detail;
+    render();
+  });
+  nav.addEventListener('ach:review', render);
+  render();
+}

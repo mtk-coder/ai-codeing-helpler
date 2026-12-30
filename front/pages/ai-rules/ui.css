@@ -44,7 +44,8 @@
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
-#instructions :is(a, [role='status'], #missing) {
+#instructions a:not(.screen-links a),
+#instructions :is([role='status'], #missing) {
   color: var(--accent);
 }
 #instructions #remove {
