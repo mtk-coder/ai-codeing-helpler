@@ -18,6 +18,9 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
     writeFileSync(join(c.root, path), path + ' content');
     git(c.root, 'add', path);
   }
+  const batch = Array.from({ length: 26 }, (_, i) => 'sample-' + i + '.txt');
+  for (const path of batch) writeFileSync(join(c.root, path), 'sample');
+  git(c.root, 'add', '--', ...batch);
   updateProjects(c, (db) => {
     const project = db.projects[0];
     delete project.impacts;
@@ -88,6 +91,27 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
     assert.equal((await post('/api/implementation/' + path, forged)).status(), 409);
   assert.deepEqual(readProjects(c), before);
   const boxes = $('tracked').locator('input');
+  const draft = {
+    projectId: 'PROJECT-a',
+    taskId: 'TASK-a',
+    ai: 'Claude',
+    request: question,
+    action: 'preview',
+  };
+  for (const count of [0, 1, 25, 26]) {
+    const targetPaths = batch.slice(0, count);
+    const response = await post('/api/ai-rules/instructions?consult', { ...draft, targetPaths });
+    assert.equal(response.status(), count > 25 ? 409 : 200);
+    if (!count || count > 25) {
+      const refused = await post('/api/implementation/impact', {
+        projectId: draft.projectId,
+        taskId: draft.taskId,
+        targets: targetPaths.map((file) => ({ file })),
+      });
+      assert.equal(refused.status(), 409);
+    }
+  }
+  assert.equal(calls.length, 1);
   await $('tracked').getByText('client/', { exact: true }).click();
   await $('tracked').locator('input[value="client/name.js"]').check();
   await $('files').fill('name.js');
@@ -110,6 +134,21 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   const routed = await page.locator('[data-panel="impact"]').count();
   const step = (key) => page.locator('.screen-links a[data-screen="' + key + '"]').click();
   if (routed) await step('impact');
+  assert.ok(await $('analyze').isDisabled());
+  await $('files').fill('sample-');
+  for (let i = 0; i < 25; i++) {
+    await boxes.nth(i).check();
+    if (!i) assert.ok(await $('analyze').isEnabled());
+  }
+  assert.ok(await boxes.last().isDisabled());
+  assert.match(await $('selected-files').innerText(), /選択 25/);
+  await $('analyze').click();
+  await $('status')
+    .getByText(/分析しました/)
+    .waitFor();
+  assert.equal(readProjects(c).projects[0].impacts['TASK-a'].direct.length, 25);
+  for (let i = 0; i < 25; i++) await boxes.nth(i).uncheck();
+  assert.ok(await $('analyze').isDisabled());
   await $('files').fill('name.js');
   await boxes.first().check();
   await boxes.last().check();
@@ -119,8 +158,10 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
     .waitFor();
   if (routed) await step('chat');
   assert.equal(await $('request').inputValue(), question);
-  await $('targets').locator('input').first().check();
   await $('rules').locator('input').check();
+  assert.ok(await $('preview').isDisabled());
+  assert.match(await $('missing').innerText(), /送信ファイルの選択/);
+  await $('targets').locator('input').first().check();
   if (routed) await step('impact');
   assert.equal(await $('tracked').locator('input:checked').count(), 2);
   if (routed) await step('chat');
