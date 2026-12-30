@@ -145,9 +145,11 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   const initial = supportsLong ? long : '対象を修正\n実行しない';
   const extra = supportsLong ? '再検討します'.repeat(300) : '別の表現に変更';
   await input.fill(initial);
+  await $('implement').click();
   assert.ok(await $('preview').isDisabled());
   await $('ai').selectOption('Claude');
   await $('files').fill('note.txt');
+  await $('tracked').locator('input').check();
   await $('analyze').click();
   await $('targets').locator('input').check();
   await $('rules').locator('input').check();

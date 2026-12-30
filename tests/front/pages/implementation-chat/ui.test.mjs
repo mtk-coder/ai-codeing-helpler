@@ -40,6 +40,7 @@ function setup(t, override = () => {}, mount = () => () => {}) {
   Object.assign($('app-nav').dataset, { projectState: 'ready', activeProjectId: 'p' });
   const tasks = ['a', 'b'].map((id) => ({ id, title: id, ruleIds: ['r'], ruleSource: 'task' }));
   const handlers = {
+    '/api/ai-rules/instructions?tracked': { projectId: 'p', paths: ['a', 'b'] },
     '/api/projects': { activeProjectId: 'p' },
     '/api/ai-settings': { state: 'ready', claudeConfigured: true },
     '/api/ai-rules': {
@@ -74,6 +75,8 @@ test('タスク変更で遅延した履歴と承認部品を破棄し結果の�
       return () => mounted.push('破棄');
     },
   );
+  await flush();
+  $('implement').click();
   await flush();
   assert.deepEqual(mounted, ['previous']);
   assert.equal($('history').querySelector('img'), null);
@@ -115,6 +118,7 @@ test('設定の再取得で入力を保持し、IME・送信中の連打と送�
   });
   handlers['/api/ai-settings'].state = 'missing';
   await flush();
+  $('implement').click();
   $('request').value = '依頼';
   $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
   assert.ok($('preview').disabled);

@@ -560,6 +560,10 @@ export function handle(
   connection,
 ) {
   const instructions = url.pathname === base + '/instructions';
+  if (instructions && (url.searchParams.has('consult') || url.searchParams.has('tracked'))) {
+    const { consult } = require('./consult.mjs');
+    return consult({ c, method, url, body }, storage ?? require('../storage/projects.mjs'), request, connection);
+  }
   if ((!instructions && url.pathname !== base) || !['GET', 'POST'].includes(method)) return;
   storage ??= require('../storage/projects.mjs');
   const client =
