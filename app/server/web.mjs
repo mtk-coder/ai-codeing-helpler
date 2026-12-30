@@ -140,7 +140,7 @@ export function server(c,port,routes=handlers,apply=applyStep) {
         }
       }
       if(handle&&(method==='GET'||method==='POST')){
-        const result=await handle(name==='github'?{c,method,url,body,session:srv}:{c,method,url,body});
+        const result=await handle(name==='github'?{c,method,url,body,session:srv}:{c,method,url,body,registrationId:req.headers['x-registration-id']});
         if(result!==undefined)return json(200,result);
       }
       return json(404,{error:'見つかりません。'});

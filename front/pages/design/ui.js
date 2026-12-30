@@ -1,4 +1,5 @@
 import { mountAttachments, renderMarkdown } from '/shared/attachments.js';
+import { showGeneration } from '/static/utils/dom.js';
 import { api } from '/static/api/client.js';
 
 const $ = (id) => document.getElementById(id);
@@ -48,6 +49,7 @@ function showSpecs() {
 function renderSources() {
   const type = planning ? 'PLAN' : $('type').value;
   $('sources').hidden = type === 'SPEC';
+  $('generation-hint').hidden = type !== 'SPEC';
   $('hint').textContent = planning
     ? '仕様に関連付けた資料を1件以上選択してください。'
     : type === 'DESIGN'
@@ -353,16 +355,35 @@ async function save(remove = false) {
     const query = new URLSearchParams({ expectedProjectId: target });
     const result = await api('/api/design?' + query, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(data.action === 'create' && data.type === 'SPEC'
+          ? { 'X-Registration-Id': globalThis.crypto.randomUUID() }
+          : {}),
+      },
       body,
     });
     if (!(await verifyProject()) || !matchesNav()) return;
-    if (planning) plans.push(result);
+    if (result.taskGeneration) {
+      const latest = await api('/api/design?' + new URLSearchParams({ projectId: target }), {
+        cache: 'no-store',
+      });
+      if (!(await verifyProject()) || !matchesNav()) return;
+      ({ documents, plans } = latest);
+    } else if (planning) plans.push(result);
     else if (remove) documents = documents.filter((d) => d !== editing);
     else if (editing) documents[documents.indexOf(editing)] = result;
     else documents.push(result);
-    openItem(remove ? undefined : result, false);
+    openItem(
+      remove
+        ? undefined
+        : result.taskGeneration
+          ? documents.find((d) => d.id === result.id)
+          : result,
+      false,
+    );
     $('status').textContent = remove ? '資料を削除しました。' : '保存しました。';
+    showGeneration($('status'), result.taskGeneration, target);
     $('status').focus();
   } catch (error) {
     if (!(await verifyProject()) || !matchesNav()) return;

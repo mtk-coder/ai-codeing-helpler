@@ -119,9 +119,20 @@ test('複数原本がある間は各対象の削除を拒否し、原本を明�
     ['inspection', 'inspection', { purpose: 'test', items: [{ text: '確認' }] }],
     ['rule', 'ai-rules', { kind: 'RULE', text: '規約' }],
   ]) {
-    const created = await post(route, { action: 'create', title: '試験', ...fields });
-    assert.equal(created.status, 200);
-    const { id } = await created.json();
+    // 自動計画から参照されない従来の仕様で、原本だけによる削除制限を検証する。
+    let id;
+    if (kind === 'spec') {
+      id = 'SPEC-old';
+      updateProjects(c, (db) => {
+        const p = db.projects[0];
+        p.documents.push({ id, title: '試験', sourceIds: [], specIds: [id], ...fields });
+        p.records.push({ id, title: '試験', specIds: [id] });
+      });
+    } else {
+      const created = await post(route, { action: 'create', title: '試験', ...fields });
+      assert.equal(created.status, 200);
+      ({ id } = await created.json());
+    }
     const scope = { kind, ownerId: id };
     const originals = [];
     for (const name of ['一.md', '二.md']) {

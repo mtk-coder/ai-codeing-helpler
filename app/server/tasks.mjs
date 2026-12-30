@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { changeTasks, progress } from '../services/tasks/plan.mjs';
+import { changeTasks, progress, indexTask } from '../services/tasks/plan.mjs';
 
 // 共通ストアはタスク API を使用するときだけロードする。
 const require = createRequire(import.meta.url);
@@ -32,15 +32,15 @@ export function handle({ c, method, url, body }, services) {
       )
     )
       throw new Error('未処理の変更案があるタスクは削除できません。');
+    // 自動計画の工程は生成済みの履歴。削除したタスクを復元しない。
+    if (input.action === 'generate' && plan.material) return progress(current);
     const tasks = changeTasks(plan, current, input, trace.createId);
     const previous = new Map(current.map((task) => [task.id, task]));
     if (input.action === 'delete') trace.removeRecord(project, input.taskId);
     for (const task of tasks) {
       const old = previous.get(task.id);
       if (old && task.id !== input.taskId) continue;
-      const { id, title, specIds, status, planId, stepId } = task;
-      trace.upsertRecord(project, { id, title, specIds, status, planId, stepId });
-      if (!old) trace.linkRecords(project, { fromId: plan.id, toId: id, relation: 'hasTask' });
+      indexTask(project, task, trace, !old);
     }
     project.tasks = [...(project.tasks ?? []).filter((task) => task.planId !== plan.id), ...tasks];
     const result = progress(tasks);

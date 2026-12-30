@@ -1,3 +1,4 @@
+import { generationResult, registerOnce } from '../services/tasks/materials.mjs';
 import { createRequire } from 'node:module';
 import { createHmac, randomBytes } from 'node:crypto';
 import { codex, codexMessage, endpoint as codexEndpoint } from '../integrations/codex.mjs';
@@ -129,6 +130,7 @@ function instruct(project, data, task, input, trace, client) {
   const prefixFor = (id) => [
     template.text,
     'タスク ' + id + ' ' + task.title,
+    ...(task.description ? ['作業内容\n' + task.description] : []),
     required(input.request),
     ...rules.map((rule) => '規約 ' + rule.title + '\n' + rule.text),
   ];
@@ -550,7 +552,13 @@ function finishChat(db, project, row, result) {
   return { status: row.status, resultId: row.resultId };
 }
 
-export function handle({ c, method, url, body }, storage, trace, request, connection) {
+export function handle(
+  { c, method, url, body, registrationId },
+  storage,
+  trace,
+  request,
+  connection,
+) {
   const instructions = url.pathname === base + '/instructions';
   if ((!instructions && url.pathname !== base) || !['GET', 'POST'].includes(method)) return;
   storage ??= require('../storage/projects.mjs');
@@ -628,6 +636,12 @@ export function handle({ c, method, url, body }, storage, trace, request, connec
         for (const change of body.changes) checkPolicyPath(required(change?.path));
       return checkChanges(record.policy, body.changes);
     }
+    if (!instructions && body.kind === 'RULE' && ['create', 'update'].includes(body.action))
+      return registerOnce(project, 'rule', body, registrationId, () => {
+        const item = edit(project, data, body, trace);
+        project.aiRules = data;
+        return generationResult(project, item);
+      });
     const result = instructions
       ? instruct(project, data, find(tasks, body.taskId), body, trace, client)
       : edit(project, data, body, trace);

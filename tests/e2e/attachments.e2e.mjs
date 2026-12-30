@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { readFileSync } from 'node:fs';
 import { setup, launch } from '../helpers/review.mjs';
+import { context } from '../../app/integrations/git.mjs';
+import { updateProjects } from '../../app/storage/projects.mjs';
 import { excel } from '../helpers/workbook.mjs';
 
 test('日本語の添付、原本の再取得、確認後の下書きと保存を分離する', async (t) => {
@@ -74,10 +76,24 @@ test('日本語の添付、原本の再取得、確認後の下書きと保存�
   assert.equal(await page.locator('#list button').count(), 0);
   await page.locator('#title').fill('資料');
   await page.locator('#save').click();
-  await page.getByText('保存しました。', { exact: true }).waitFor();
+  await page.locator('#status').filter({ hasText: '保存しました。 未着手タスク' }).waitFor();
   await page.reload();
   await area.getByText('この項目の添付').waitFor();
   assert.equal(await content.inputValue(), text);
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('#remove').click();
+  await page.locator('#error').filter({ hasText: '参照中' }).waitFor();
+  // 以降は自動計画から参照されていない旧仕様で原本保護と削除を確認する。
+  updateProjects(context(repo), (db) => {
+    const project = db.projects[0];
+    const id = 'SPEC-old',
+      title = '以前の資料',
+      specIds = [id];
+    project.documents.push({ id, title, specIds, sourceIds: [], type: 'SPEC', content: '旧版' });
+    project.records.push({ id, title, specIds });
+  });
+  await page.reload();
+  await page.locator('#list button').filter({ hasText: '以前の資料' }).click();
   const book = await excel();
   await upload('観点表.xlsx', book);
   await area.getByText(/観点表.xlsx/).waitFor();
@@ -91,7 +107,7 @@ test('日本語の添付、原本の再取得、確認後の下書きと保存�
   page.once('dialog', (dialog) => dialog.accept());
   await page.locator('#remove').click();
   await page.locator('#error').filter({ hasText: '必要な原本を取得' }).waitFor();
-  assert.equal(await page.locator('#list button').count(), 1);
+  assert.equal(await page.locator('#list button').count(), 2);
   page.once('dialog', (dialog) => dialog.accept());
   await click('削除');
   await area.locator('fieldset:enabled').waitFor();

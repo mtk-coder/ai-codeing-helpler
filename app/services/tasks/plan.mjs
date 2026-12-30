@@ -70,6 +70,13 @@ export function changeTasks(plan, current, input, createId) {
     };
   }
 
+  function setDescription(row) {
+    if (!Object.hasOwn(input, 'description')) return;
+    if (typeof input.description !== 'string')
+      throw new Error('作業内容は文字列で指定してください。');
+    row.description = input.description;
+  }
+
   switch (input.action) {
     case 'generate': {
       validate(plan.steps);
@@ -86,9 +93,12 @@ export function changeTasks(plan, current, input, createId) {
       tasks.splice(0, tasks.length, ...ordered, ...extra);
       break;
     }
-    case 'create':
-      tasks.push({ ...create(input.title), dependsOn: list(input.dependsOn ?? []) });
+    case 'create': {
+      const added = { ...create(input.title), dependsOn: list(input.dependsOn ?? []) };
+      setDescription(added);
+      tasks.push(added);
       break;
+    }
     case 'delete':
     case 'update':
     case 'pause':
@@ -97,6 +107,7 @@ export function changeTasks(plan, current, input, createId) {
       if (input.action === 'delete') {
         tasks.splice(tasks.indexOf(task), 1);
       } else if (input.action === 'update') {
+        setDescription(task);
         if ('title' in input) task.title = required(input.title);
         if ('dependsOn' in input) task.dependsOn = list(input.dependsOn);
         if ('status' in input) {
@@ -122,4 +133,18 @@ export function changeTasks(plan, current, input, createId) {
   if (progress(tasks).tasks.some((row) => row.status !== 'pending' && row.blockedBy.length))
     throw new Error('先行作業が未完了です');
   return tasks;
+}
+
+export function indexTask(project, task, trace, isNew) {
+  const { id, title, specIds, status, planId, stepId, description } = task;
+  trace.upsertRecord(project, {
+    id,
+    title,
+    specIds,
+    status,
+    planId,
+    stepId,
+    ...(description === undefined ? {} : { description }),
+  });
+  if (isNew) trace.linkRecords(project, { fromId: planId, toId: id, relation: 'hasTask' });
 }

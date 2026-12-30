@@ -1,3 +1,4 @@
+import { generationResult, registerOnce } from '../services/tasks/materials.mjs';
 import { createRequire } from 'node:module';
 import { overview, applyInspection } from '../services/inspection/checklists.mjs';
 
@@ -9,7 +10,7 @@ function active(db) {
 
 // 共通基盤が登録されたときだけ同期 API を解決する。
 const require = createRequire(import.meta.url);
-export function handle({ c, method, url, body }, storage, trace) {
+export function handle({ c, method, url, body, registrationId }, storage, trace) {
   if (url.pathname !== '/api/inspection') return;
   const { readProjects, updateProjects } = storage ?? require('../storage/projects.mjs');
   if (method === 'GET') {
@@ -23,6 +24,11 @@ export function handle({ c, method, url, body }, storage, trace) {
       const project = active(db);
       if (project.id !== body?.projectId)
         throw new Error('プロジェクトが切り替わりました。再読み込みしてください。');
-      return applyInspection(project, body, trace ?? require('../core/trace.mjs'));
+      return registerOnce(project, 'inspection', body, registrationId, () => {
+        const result = applyInspection(project, body, trace ?? require('../core/trace.mjs'));
+        return ['create', 'update'].includes(body.action)
+          ? generationResult(project, result)
+          : result;
+      });
     });
 }

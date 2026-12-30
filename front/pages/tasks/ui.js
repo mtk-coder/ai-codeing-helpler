@@ -22,6 +22,8 @@ let busy = false,
   edited = false;
 const discard = () => !dirty || confirm('保存していない入力を破棄しますか？');
 const nav = $('app-nav').dataset;
+const target = new URLSearchParams(location.search);
+let automatic = new Map();
 let revision = 0,
   verified = false,
   resyncRequested = false,
@@ -115,6 +117,7 @@ let guidanceVersion = 0;
 
 function clearGuidance() {
   guidanceVersion++;
+  $('rules').textContent = '';
   $('checklists').replaceChildren();
   $('implement').hidden = true;
   $('implement').removeAttribute('href');
@@ -145,13 +148,47 @@ function showChecklists(taskId, rows) {
     const title = missing ? '' : ' ・ ' + row.title;
     group.append(
       el('strong', label + '：' + sources[row.source] + title, missing ? 'blocked' : ''),
-      el('p', row.reason, 'hint'),
+      el('p', (missing ? '要確認：' : '') + row.reason, 'hint'),
     );
     // 応答中の URL に認証情報を付けず、許可したパスと引数だけで組み立てる。
     const link = el('a', label + '観点表を' + (missing ? '設定する' : '見直す'));
     link.href = '/inspection?' + new URLSearchParams({ taskId, purpose }) + location.hash;
     link.onclick = follow;
     group.append(link);
+  }
+}
+
+async function showRules(taskId, version) {
+  const node = $('rules');
+  node.textContent = '規約を確認中…';
+  try {
+    const data = await api('/api/ai-rules', { cache: 'no-store' });
+    if (version !== guidanceVersion || !matches()) return;
+    const task = data.tasks.find((row) => row.id === taskId);
+    if (data.projectId !== projectId || !Array.isArray(task?.ruleIds)) throw new Error();
+    const names = data.rules.map((rule) => rule.title + '（' + rule.id + '）');
+    if (task.ruleSource === 'none') {
+      node.textContent =
+        '要確認：規約は未指定です。' +
+        (names.length ? '案件内の候補：' + names.join('、') : '規約を登録してください。');
+    } else {
+      const selected = task.ruleIds.map((id) => {
+        const rule = data.rules.find((row) => row.id === id);
+        return rule ? rule.title + '（' + id + '）' : '要確認：参照先なし';
+      });
+      node.textContent =
+        '適用規約（' +
+        (task.ruleSource === 'task' ? 'タスク指定' : '案件の既定') +
+        '）：' +
+        (selected.join('、') || 'なし');
+    }
+    const link = el('a', '規約を確認する');
+    link.href = '/ai-rules.html' + location.hash;
+    link.onclick = follow;
+    node.append(' ', link);
+  } catch {
+    if (version === guidanceVersion && matches())
+      node.textContent = '要確認：規約を取得できません。';
   }
 }
 
@@ -167,6 +204,7 @@ async function guidance(task) {
   $('implement').hidden = false;
   list.textContent = '観点表を確認中…';
   const version = guidanceVersion;
+  if (task.origin) showRules(taskId, version);
   try {
     const data = await api('/api/inspection?' + new URLSearchParams({ projectId }), {
       cache: 'no-store',
@@ -197,6 +235,18 @@ function edit(task, resumed) {
     ? [task.id, task.stepId, ...task.specIds].filter(Boolean).join(' ・ ')
     : '';
   $('title').value = task?.title ?? '';
+  $('description').value = task?.description ?? '';
+  $('origin').textContent = task?.origin
+    ? '生成時の仕様 ' +
+      task.specIds.join('、') +
+      ' ・ ' +
+      task.origin.line +
+      '行目：' +
+      task.origin.excerpt +
+      (automatic.get(planId)?.review
+        ? ' ・ 要確認：仕様が改訂されています。生成時の内容と照合してください。'
+        : '')
+    : '';
   $('state').hidden = !task;
   $('status').value = task?.status ?? 'pending';
   $('status').disabled = !!task?.checkpoint;
@@ -292,6 +342,7 @@ async function loadTasks(version) {
   verified = false;
   $('content').hidden = true;
   planId = $('plan').value;
+  $('generate').disabled = automatic.has(planId);
   const result = await readTasks();
   if (!(await current(version))) return;
   // 同じ対象へのフォーカス復帰では、一覧に変更がなければ未保存の入力も維持する。
@@ -320,14 +371,27 @@ async function load(version) {
   });
   if (!(await current(version))) return;
   $('project').textContent = project.name;
+  if (target.has('projectId') && target.get('projectId') !== projectId) {
+    stop('リンク先のプロジェクトと一致しません。作業対象を確認してください。');
+    $('projects').hidden = false;
+    return;
+  }
   if (!plans.length) {
     $('design').hidden = false;
     notify('実装計画がありません。先に設計資料から計画を作成してください。');
     return;
   }
+  const requested = target.get('planId');
+  if (target.has('planId') && !plans.some((p) => p.id === requested)) {
+    stop('リンク先のプロジェクトまたは計画と一致しません。作業対象を確認してください。');
+    $('projects').hidden = false;
+    return;
+  }
+  automatic = new Map(plans.filter((p) => p.material).map((p) => [p.id, p.material]));
   $('plan').replaceChildren(...plans.map((p) => option(p.id, p.title + ' ・ ' + p.id)));
   if (displayed?.projectId === projectId && plans.some((p) => p.id === displayed.planId))
     $('plan').value = displayed.planId;
+  else if (requested) $('plan').value = requested;
   if (pending?.projectId === projectId) {
     $('plan').value = planId = pending.planId;
     verified = true;
@@ -462,8 +526,11 @@ $('edit').onsubmit = (event) => {
     return;
   }
   const dependsOn = Array.from($('dependencies').querySelectorAll(':checked'), (box) => box.value);
-  if (!selected) return save('create', { title, dependsOn });
+  const description = $('description').value;
+  if (!selected)
+    return save('create', { title, dependsOn, ...(description ? { description } : {}) });
   const fields = { taskId: selected.id };
+  if (description !== (selected.description ?? '')) fields.description = description;
   if (title !== selected.title) fields.title = title;
   if (JSON.stringify(dependsOn) !== JSON.stringify(selected.dependsOn))
     fields.dependsOn = dependsOn;
