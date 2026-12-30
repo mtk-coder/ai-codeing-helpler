@@ -82,3 +82,46 @@ li {
 #detail .actions {
   margin-top: 12px;
 }
+
+#detail button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--panel);
+}
+.board-view {
+  grid-column: 1 / -1;
+}
+.issue-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+}
+.issue-board > div {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+}
+.board-view p {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.issue-board h3 {
+  font-size: 1rem;
+}
+.issue-board ul {
+  list-style: none;
+  padding: 4px;
+  margin: 0;
+}
+.issue-board a {
+  display: block;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  text-decoration: none;
+}
+.issue-board a:hover,
+.issue-board a:focus-visible {
+  text-decoration: underline;
+  outline: 2px solid var(--accent);
+}
