@@ -1,7 +1,7 @@
 import { normalizePatch } from '../core/patch.mjs';
 
 export const endpoint = 'https://api.anthropic.com/v1/messages';
-const model = 'claude-haiku-5-5';
+export const model = 'claude-haiku-5-5';
 const limit = 128 * 1024;
 const credentialName =
   /password|passwd|secret|token|api[_. -]?key|authorization|cookie|private[_. -]?key|credentials?|パスワード|秘密鍵|認証情報/iu;
