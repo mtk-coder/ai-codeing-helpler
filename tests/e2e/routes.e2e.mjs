@@ -60,6 +60,11 @@ for (const width of [1366, 320])
       await page.locator('#app-nav[data-project-state=ready]').waitFor();
     };
     const verify = async (key) => {
+      // 履歴を読み込む構成では、リクエスト完了前に次の文書へ移動しない。
+      if (key === 'branches' && (await page.locator('#branch-local').count())) {
+        await page.locator('#branch-local:enabled').waitFor();
+        await page.locator('.log-entry').first().waitFor();
+      }
       await page
         .locator('body[data-view="' + key + '"] .screen-links [aria-current=page]')
         .waitFor();
