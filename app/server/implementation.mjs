@@ -1,3 +1,5 @@
+import { callTool } from '../services/ai-rules/chat.mjs';
+import { settings, requireTool, requireAvailable } from '../services/review/tools.mjs';
 import { parseResponse, expectedTargets } from '../services/review/ai-result.mjs';
 import { overview as inspectionOverview } from '../services/inspection/checklists.mjs';
 import { validatePolicy } from '../core/ai-rules.mjs';
@@ -183,6 +185,11 @@ function proposal(c, project, task, body, tools) {
   let { annotations, patch: input } = body;
   let source;
   const { instruction, checklist } = references(project, task.id, body);
+  if (
+    !('resultId' in body) &&
+    project.aiResults?.some((r) => r.instructionId === instructionId && r.chatStage)
+  )
+    throw new Error('実装チャットは検査済みの結果 ID を指定してください。');
   const refs = {
     instruction: checkedInstruction(tools, instruction),
     checklist: structuredClone(checklist),
@@ -265,6 +272,7 @@ function proposal(c, project, task, body, tools) {
       targetPaths: [...targetPaths],
       responseDigest: digest(source.text),
     });
+    if (source.evidenceRequired) requireAvailable(project, task);
     checkChatEvidence(tools.db, project, record, tools, true);
   }
   for (const previous of project.records) {
@@ -321,12 +329,16 @@ function approve(c, project, task, body, tools) {
     throw new Error('先行作業が未完了です。先行タスク ID: ' + blockedBy.join(', '));
   // 元の対象版は部分適用で変わるが、送信時の指示版は最後の承認まで固定する。
   // 版違いは blockedReason も書き込まず、ロック内の更新全体を中止する。
-  if (!('resultId' in record) && (record.responseDigest || record.sourceVersion || record.chatCandidate))
+  if (
+    !('resultId' in record) &&
+    (record.responseDigest || record.sourceVersion || record.chatCandidate)
+  )
     throw new Error('保存結果との対応を確認できません。再提案してください。');
   if ('resultId' in record) {
     if (typeof tools.assertAiInstructionCurrent !== 'function')
       throw new Error('AI 指示の版を確認できません。');
     tools.assertAiInstructionCurrent(project, record.resultId);
+    if (record.chatCandidate) requireAvailable(project, task);
     checkChatEvidence(tools.db, project, record, tools);
   }
   const { accepted, pending, reasons } = partition(record.patch, record.blocks, body.blockIds);
@@ -397,6 +409,27 @@ function approve(c, project, task, body, tools) {
 export async function handle({ c, method, url, body }, injected) {
   // ロック内の db をこの要求に限って共有する。注入元には保持しない。
   if (injected) injected = { ...injected };
+  if (method === 'POST' && url.pathname === '/api/implementation/tools/call') {
+    const tools = injected ?? (await dependencies());
+    const db = tools.readProjects(c);
+    if (
+      c?.sqlite &&
+      c.root &&
+      db.projects.find((p) => p.id === db.activeProjectId)?.directory !== c.root
+    )
+      throw new Error('起動時の Git 対象と異なります。');
+    try {
+      return callTool(db, body.name, body.arguments);
+    } catch {
+      throw new Error('対象・根拠・検査結果または Tool設定を確認してください。');
+    }
+  }
+  if (url.pathname === '/api/implementation/tools') {
+    const tools = injected ?? (await dependencies());
+    if (method === 'GET') return settings(tools.readProjects(c));
+    if (method === 'POST' && body) return tools.updateProjects(c, (db) => settings(db, body));
+    throw new Error('設定内容が必要です。');
+  }
   if (method === 'GET' && url.pathname === '/api/implementation') {
     const tools = injected ?? (await dependencies());
     const db = tools.readProjects(c);
@@ -455,17 +488,21 @@ export async function handle({ c, method, url, body }, injected) {
     tools.db = db;
     const task = project?.tasks?.find((r) => r.id === body.taskId && r.id.startsWith('TASK-'));
     if (!task) throw new Error('対象プロジェクトとタスクを確認してください。');
-    if (url.pathname.endsWith('/apply') && (
-      !Number.isSafeInteger(body.selectionRevision) || body.selectionRevision < 0 ||
-      body.selectionRevision !== db.selectionRevision
-    )) throw new Error('作業対象が変わりました。提案を再確認してください。');
+    if (
+      url.pathname.endsWith('/apply') &&
+      (!Number.isSafeInteger(body.selectionRevision) ||
+        body.selectionRevision < 0 ||
+        body.selectionRevision !== db.selectionRevision)
+    )
+      throw new Error('作業対象が変わりました。提案を再確認してください。');
     const plan = project.plans?.find((p) => p.id === task.planId);
     if (
       task.stepId !== null &&
       !plan?.steps.some((step) => step.id === task.stepId && step.id.startsWith('STEP-'))
     )
       throw new Error('計画の工程が見つかりません。');
-    if (c?.sqlite && c.root && project.directory !== c.root) throw new Error('起動時の Git 対象と異なります。');
+    if (c?.sqlite && c.root && project.directory !== c.root)
+      throw new Error('起動時の Git 対象と異なります。');
     const repo = context(project.directory);
     // Windows の短縮名・大文字小文字の違いを許し、サブディレクトリは拒否する。
     const directory = statSync(project.directory, { bigint: true });
@@ -473,6 +510,7 @@ export async function handle({ c, method, url, body }, injected) {
     if (directory.dev !== root.dev || directory.ino !== root.ino)
       throw new Error('プロジェクトには Git ルートを指定してください。');
     if (url.pathname.endsWith('/impact')) {
+      requireTool(project, 'analyze_impact');
       const report = { ...impact(repo, body.targets), id: tools.createId('IMPACT') };
       (project.impacts ??= {})[task.id] = {
         ...report,

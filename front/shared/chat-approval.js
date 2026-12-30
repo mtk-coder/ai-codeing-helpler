@@ -148,7 +148,7 @@ export function mountChatApproval(
           ' ／ 根拠とフロー',
       ),
     );
-    const kinds = { spec: '仕様', viewpoint: '観点', rule: '規約' };
+    const kinds = { spec: '仕様', design: '設計', viewpoint: '観点', rule: '規約' };
     for (const ref of references) {
       details.append(
         el('strong', kinds[ref.kind] + ' ' + ref.sourceId + ' · ' + ref.location),

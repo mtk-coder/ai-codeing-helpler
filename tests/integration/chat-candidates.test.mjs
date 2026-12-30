@@ -160,6 +160,10 @@ test(
     );
     assert.equal(additionalAnswer.status, 'success');
     for (const mutate of [
+      (p) => delete p.aiResults.at(-1).toolReport,
+      (p) => p.aiResults.at(-1).toolReport.results.pop(),
+      (p) => (p.aiResults.at(-1).toolReport.results[0].status = 'failed'),
+      (p) => (p.impacts['TASK-a'].direct = []),
       (p) => delete p.aiResults.at(-1).evidenceRequired,
       (p) => (p.aiResults.at(-1).candidateId = 'C2'),
       (p) => (p.aiResults.at(-1).chatBlocks[0].reason = '別の理由'),
@@ -241,3 +245,37 @@ test(
     assert.equal(calls.length, 1);
   },
 );
+
+test('必須オフ・送信中の変更・意味不一致とテスト失敗は承認不可、未設定の設計は任意', async (t) => {
+  const { post, preview, c, calls } = prepare(t);
+  const change = (revision, disabled, tests = []) =>
+    updateProjects(c, (db) => {
+      db.projects[0].toolSettings = { revision, disabled, tests };
+    });
+  change(1, ['check_consistency']);
+  assert.throws(() => preview('停止'), /Tool設定/);
+  assert.equal(calls.length, 0);
+  change(2, ['search_design']);
+  const stale = await post(preview('再設定'), () => {
+    change(3, ['get_scope']);
+    change(4, []);
+    return clear;
+  });
+  assert.equal(stale.status, 'invalid');
+  change(5, ['compare_design'], [{ taskId: 'TASK-a', path: 'note.txt', contains: 'absent' }]);
+  const request = '編集してテスト';
+  const { comparisonId } = await post(preview(request), () => clear);
+  const bad = answer(patch.patch, ['変更']);
+  bad.blocks[0].checks[0] = { ok: false, difference: '保存できない', fix: '保存を追加' };
+  const result = await post(preview(request, { comparisonId, candidateId: 'C1' }), () => bad);
+  assert.equal(result.checksPassed, false);
+  const db = readProjects(c);
+  const checks = db.projects[0].aiResults.at(-1).toolReport.results;
+  assert.deepEqual(
+    checks.filter((r) => r.status === 'failed').map((r) => r.name),
+    ['compare_spec', 'run_tests'],
+  );
+  assert.throws(() =>
+    assertChatCandidateCurrent(db, { projectId: 'PROJECT-a', resultId: result.resultId }),
+  );
+});

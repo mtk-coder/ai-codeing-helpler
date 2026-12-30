@@ -132,6 +132,22 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   await $('targets').locator('input').check();
   await $('rules').locator('input').check();
   assert.equal(await input.inputValue(), initial);
+  const controls=await browserContext.newPage();
+  await controls.goto(url.origin+'/settings'+url.hash);
+  const toggle=controls.locator('#tool-list input[value="check_consistency"]');
+  for(const enabled of [false,true]){
+    await toggle.setChecked(enabled);
+    const saved=controls.waitForResponse(r=>r.url().endsWith('/api/implementation/tools')&&r.request().method()==='POST');
+    await controls.locator('#save-tools').click();
+    assert.equal((await saved).status(),200);
+    if(!enabled){
+      await $('preview').click();
+      await $('status').getByText(/check_consistency.*Tool設定/).waitFor();
+      assert.ok(await $('confirmation').isHidden());
+      assert.equal(calls.length,0);
+    }
+  }
+  await controls.close();
   // 履歴のある検証環境では旧画面の2ファイルだけを差し替える。共通JSは現行版。
   const previousCommit = 'f7a23ffa0eeb9b7a43e71c083c54227fefacc7d6';
   let assets;
@@ -264,6 +280,7 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   assert.equal(calls.length, 1);
   await $('send').click();
   await $('history').getByText(/成功/).waitFor();
+  await $('history').getByText(/必須項目に合格/).waitFor();
   const project = () => readProjects(c).projects[0];
   const [, result] = project().aiResults;
   assert.equal(calls.length, 2);

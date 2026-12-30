@@ -1,0 +1,73 @@
+import { browserTest as test } from '../helpers/browser-test.mjs';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { setup } from '../helpers/review.mjs';
+import { isolated, serve } from '../helpers/sqlite.mjs';
+
+test('Tool設定は開閉・個別変更・再起動と案件切替を分離する', async (t) => {
+  const { repo, aux } = isolated(t, setup);
+  const second = setup(t);
+  let srv = await serve(t, aux);
+  const create = async (directory, name) => {
+    const r = await srv.request('/api/projects', { action: 'create', directory, name });
+    assert.equal(r.status, 200);
+  };
+  await create(repo, '最初');
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6000);
+  let writes = 0;
+  page.on('request', (req) => {
+    if (req.method() === 'POST') writes++;
+  });
+  const open = async () => {
+    await page.goto(srv.url.origin + '/settings' + srv.url.hash);
+    await page.locator('#tool-list input').first().waitFor();
+  };
+  await open();
+  const boxes = page.locator('#tool-list input');
+  assert.equal(await boxes.count(), 12);
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (let i = 0; i < 12; i++) {
+      const box = boxes.nth(i);
+      const detail = page.locator('#tool-list details').nth(i);
+      const summary = detail.locator('summary');
+      await summary.press('Enter');
+      assert.match(await detail.innerText(), /例.*変更なし.*オフ時/s);
+      assert.equal(await box.isChecked(), true);
+      await box.press('Space');
+      assert.equal(await box.isChecked(), false);
+      assert.equal(await detail.getAttribute('open'), '');
+      await summary.press('Space');
+      assert.equal(await box.isChecked(), false);
+      await box.press('Space');
+    }
+    assert.ok(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
+      ),
+    );
+  }
+  assert.equal(writes, 0);
+  await boxes.nth(4).uncheck();
+  const save = page.locator('#save-tools');
+  await save.click();
+  await page
+    .locator('#tool-status')
+    .getByText(/保存しました/)
+    .waitFor();
+  assert.equal(writes, 1);
+  await srv.stop();
+  srv = await serve(t, aux);
+  await open();
+  assert.equal(await boxes.nth(4).isChecked(), false);
+  assert.equal(await page.locator('#tool-list input:checked').count(), 11);
+  await create(second.repo, '次');
+  await save.click();
+  await page.getByText(/保存を確認できません/).waitFor();
+  await page.reload();
+  await boxes.first().waitFor();
+  assert.equal(await page.locator('#tool-list input:checked').count(), 12);
+});

@@ -1,3 +1,4 @@
+import { requireTool } from '../services/review/tools.mjs';
 import { generationResult, registerOnce } from '../services/tasks/materials.mjs';
 import { createRequire } from 'node:module';
 import { codex } from '../integrations/codex.mjs';
@@ -5,6 +6,7 @@ import { checkChanges } from '../core/ai-rules.mjs';
 import { ensure } from '../core/chat-plan.mjs';
 import {
   assertStoredInstructionSafe,
+  assertChatCandidateCurrent,
   safeStoredInstructionForDisplay,
 } from '../core/ai-results.mjs';
 import { callClaude, checkPolicyPath } from '../integrations/claude.mjs';
@@ -40,7 +42,18 @@ function edit(project, data, input, trace) {
   return item;
 }
 
-function history(project, taskId, visibleIds) {
+function currentChecks(db, project, resultId) {
+  try {
+    assertChatCandidateCurrent(db, { projectId: project.id, resultId });
+    return { checksPassed: true };
+  } catch {
+    return {
+      checksPassed: false,
+      stale: project.aiResults.find((r) => r.resultId === resultId)?.toolReport?.passed === true,
+    };
+  }
+}
+function history(project, taskId, visibleIds, db) {
   return (project.aiResults ?? [])
     .filter(
       (r) => r.taskId === taskId && r.projectId === project.id && visibleIds.has(r.instructionId),
@@ -75,6 +88,8 @@ function history(project, taskId, visibleIds) {
         )
           ? { failure: internal.failure }
           : {}),
+        ...(internal.toolReport ? { checks: internal.toolReport.results } : {}),
+        ...(comparisonId ? currentChecks(db, project, resultId) : {}),
         ...(status === 'compared' ? publicComparison(internal) : {}),
         ...(comparisonId && candidateId ? { comparisonId, candidateId } : {}),
         changeIds: project.records
@@ -157,7 +172,7 @@ export function handle(
       const visible = stored.map(safeStoredInstructionForDisplay).filter(Boolean);
       return {
         projectId: project.id,
-        results: history(project, taskId, new Set(visible.map((i) => i.id))),
+        results: history(project, taskId, new Set(visible.map((i) => i.id)), db),
         instructions: visible,
         hiddenCount: stored.length - visible.length,
       };
@@ -189,6 +204,7 @@ export function handle(
       );
     }
     if (instructions && body.action === 'check') {
+      requireTool(project, 'check_rules');
       const record = find(data.instructions, body.id);
       if (record.taskId !== body.taskId) throw new Error('タスクが一致しません。');
       assertStoredInstructionSafe(record);

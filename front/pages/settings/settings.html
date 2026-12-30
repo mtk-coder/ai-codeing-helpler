@@ -39,6 +39,26 @@
           >
         </section>
       </nav>
+      <div id="tool-settings" data-panel="tools">
+        <h2>Tool設定</h2>
+        <p id="tool-project"></p>
+        <p>オンにしても自動送信しません。設定変更後は再照合が必要です。</p>
+        <fieldset id="tool-fields" disabled>
+          <legend>実装チェック</legend>
+          <div id="tool-list"></div>
+          <details>
+            <summary>候補のテスト実行許可</summary>
+            <label>許可する定義だけを JSON 配列で指定してください。空の配列で解除します。
+              <textarea id="tool-tests" rows="5" spellcheck="false"></textarea>
+            </label>
+            <p>例　[{"taskId":"TASK-a","path":"note.txt","contains":"保存"}]</p>
+            <p>保存すると対象タスクの差分生成時に変更後の本文に指定文字列が含まれるか確認します。定義は AI に送りません。</p>
+          </details>
+          <button id="save-tools" type="button">Tool設定を保存</button>
+        </fieldset>
+        <p role="status" id="tool-status"></p>
+        <button id="reload-tools" type="button">Tool設定を再読込</button>
+      </div>
       <div data-panel="storage" id="storage">
         <h2>データ保存先</h2>
         <p>現在の保存先　<strong id="current-store"></strong></p>

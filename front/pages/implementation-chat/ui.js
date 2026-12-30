@@ -567,6 +567,40 @@ function renderHistory(history, wanted) {
           ),
         ),
       );
+      if (row.checks) {
+        const log = node('details', '');
+        const failed = row.checks.some((r) => r.status === 'failed') || row.stale;
+        log.open = Boolean(failed);
+        log.append(
+          node(
+            'summary',
+            '実装チェック · ' +
+              (row.stale
+                ? '再照合が必要です'
+                : failed
+                  ? '停止'
+                  : row.decision
+                    ? '生成前の確認済み'
+                    : '必須項目に合格'),
+          ),
+        );
+        for (const result of row.checks) {
+          const info = node('details', '');
+          info.open = result.status === 'failed';
+          info.append(
+            node('summary', result.name + ' · ' + (result.status === 'passed' ? '合格' : '要修正')),
+          );
+          for (const line of result.details) info.append(node('p', line));
+          log.append(info);
+        }
+        if (row.comparisonId && !row.checks.some((r) => r.name === 'run_tests'))
+          log.append(node('p', 'run_tests · 未実施（許可定義なし）'));
+        if (row.comparisonId && !row.checks.some((r) => r.name === 'compare_design'))
+          log.append(node('p', '設計照合 · 関連設計なし'));
+        if (failed)
+          log.append(node('p', 'Tool設定・根拠と依頼文を確認し、修正後に再照合してください。'));
+        entry.append(log);
+      }
       if (row.decision) {
         const log = node('details', '');
         const report = node('div', '');
@@ -580,7 +614,7 @@ function renderHistory(history, wanted) {
       if (row.status === 'success') {
         if (row.comparisonId)
           entry.append(node('p', '採用案　' + row.candidateId + ' · ' + row.comparisonId));
-        rows.set(row.resultId, row);
+        if (row.checksPassed !== false || row.changeIds.length) rows.set(row.resultId, row);
         const details = node('details', '');
         const answer = JSON.parse(row.text);
         details.append(
@@ -611,7 +645,10 @@ function renderHistory(history, wanted) {
         };
         details.open = row.resultId === wanted;
         entry.append(details);
-        if (!consulting) entry.append(select, ' ', follow);
+        if (!consulting) {
+          select.disabled = row.checksPassed === false;
+          entry.append(select, ' ', follow);
+        }
       }
     }
     list.append(entry);
@@ -630,9 +667,14 @@ function renderHistory(history, wanted) {
   if (!list.children.length) list.append('> このタスクの履歴はありません。');
   if (history.hiddenCount)
     list.append(node('p', history.hiddenCount + ' 件の指示を安全のため非表示にしました。'));
-  if (followId && !rows.has(followId)) clearFollow();
+  if (followId && !history.results.some((r) => r.resultId === followId && r.status === 'success'))
+    clearFollow();
   list.scrollTop = list.scrollHeight;
-  const row = rows.get(wanted) ?? [...rows.values()].at(-1);
+  const row =
+    rows.get(wanted) ??
+    (history.results.some((r) => r.resultId === wanted && r.checksPassed === false)
+      ? null
+      : [...rows.values()].at(-1));
   if (row && !consulting) {
     if (row.resultId === wanted)
       progress.textContent = '差分と理由を確認してください。承認した変更だけが反映されます。';
@@ -892,7 +934,7 @@ async function run(kind, choice) {
     if (sendingNow) {
       const result = await post(chatEndpoint, { ...body, action: 'send', approved: true });
       if (version !== generation) return;
-      if (result.status === 'success') {
+      if (result.status === 'success' && result.checksPassed !== false) {
         document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'approve' }));
         $('request').value = '';
         clearFollow();

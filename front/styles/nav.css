@@ -632,3 +632,12 @@ body[data-view]:not([data-view=""]) main :is(.layout,.columns):has(> .outside-ro
     padding: 24px 14px;
   }
 }
+
+#tool-settings { margin: 2rem 0; line-height: 1.65; overflow-wrap: anywhere; }
+#tool-fields { min-inline-size: 0; padding: 0; border: 0; }
+#tool-list > div { border-bottom: 1px solid var(--border); padding-block: .8rem; }
+#tool-settings summary { cursor: pointer; color: var(--accent); padding: .4rem 0; }
+#tool-settings label { cursor: pointer; }
+#tool-settings input { width: 1.15rem; height: 1.15rem; vertical-align: middle; }
+#tool-settings button { padding: .6rem; margin-top: .5rem; }
+#tool-settings textarea { width: 100%; box-sizing: border-box; }

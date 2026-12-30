@@ -35,6 +35,11 @@ export function answer(patch, reasons) {
       hunkIndex,
       functionName: 'ファイル全体',
       evidenceIds: candidate.evidenceIds,
+      checks: candidate.evidenceIds.map(() => ({
+        ok: true,
+        difference: '見出しを短縮した',
+        fix: '不要',
+      })),
       reason,
       impact: '表示',
       tests: ['表示確認'],

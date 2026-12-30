@@ -1,0 +1,169 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { fixture, reply, answer as patch } from '../helpers/ai-provider.mjs';
+import { attachSpec, answer, clear } from '../helpers/chat-candidates.mjs';
+import { openRegistry, readProjects, updateProjects } from '../../app/storage/projects.mjs';
+import { server } from '../../app/server/web.mjs';
+import { setup } from '../helpers/review.mjs';
+
+test('SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限分離まで確認する', async (t) => {
+  const { aux: home } = setup(t);
+  const { project, input, file } = fixture(t);
+  const c = openRegistry(null, home);
+  const { taskId, projectId } = input;
+  attachSpec(project);
+  const plan = { id: 'PLAN-a', title: '計画', steps: [], specIds: ['SPEC-a'] };
+  const design = {
+    id: 'DESIGN-a',
+    title: '設計',
+    type: 'DESIGN',
+    specIds: ['SPEC-a'],
+    content: '先頭行を更新',
+  };
+  project.documents.push(design);
+  project.plans = [plan];
+  project.records.push(plan, design);
+  project.tasks[0].planId = project.records[0].planId = plan.id;
+  project.links.push({ fromId: plan.id, toId: taskId, relation: 'hasTask' });
+  project.checklists = [
+    { id: 'CL-a', purpose: 'implementation', items: [{ id: 'IT-a', text: '表示' }] },
+  ];
+  updateProjects(c, (db) => {
+    db.activeProjectId = projectId;
+    db.projects.push(project);
+  });
+  const previous = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'synthetic-only';
+  t.after(() => {
+    if (previous === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = previous;
+  });
+  let url;
+  t.mock.method(console, 'log', (line) => {
+    if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
+  });
+  const srv = server(c, 0);
+  t.after(() => srv.close());
+  await once(srv, 'listening');
+  const compare = structuredClone(clear);
+  for (const candidate of compare.candidates) candidate.evidenceIds = ['E1', 'E2', 'E3', 'E4'];
+  const generation = answer(patch.patch, ['変更']);
+  generation.blocks[0].evidenceIds = [...compare.candidates[0].evidenceIds];
+  generation.blocks[0].checks.push({ ok: true, difference: '一致', fix: '不要' });
+  const http = fetch;
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    assert.match(options.body, /先頭行を更新/);
+    assert.doesNotMatch(options.body, /updated/);
+    return reply(++calls === 1 ? compare : generation);
+  });
+  const api = async (path, body, status = 200) => {
+    const response = await http(new URL('/api/' + path, url), {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        Authorization: 'Bearer ' + url.hash.slice(1),
+        Origin: url.origin,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json();
+    assert.equal(response.status, status, JSON.stringify(data.error));
+    return data;
+  };
+  const settings = 'implementation/tools',
+    chat = 'ai-rules/instructions?chat';
+  const config = await api(settings);
+  delete config.tools;
+  const tests = [{ taskId, path: 'note.txt', contains: 'updated' }];
+  const ready = await api(settings, { ...config, tests });
+  delete ready.tools;
+  await api(settings, { ...config, disabled: ['get_task'] }, 409);
+  const send = async (choice) => {
+    const draft = {
+      ...input,
+      ...choice,
+      chatStage: choice ? 'generate' : 'compare',
+      targetPaths: ['note.txt'],
+    };
+    const { previewId } = await api(chat, { ...draft, action: 'preview' });
+    const { confirmation } = await api(chat, { ...draft, action: 'providerPreview', previewId });
+    return api(chat, { ...draft, action: 'send', previewId, confirmation, approved: true });
+  };
+  const { comparisonId } = await send();
+  assert.ok(comparisonId);
+  const { resultId, checksPassed } = await send({ comparisonId, candidateId: 'C1' });
+  assert.equal(calls, 2);
+  assert.equal(checksPassed, true);
+  const args = { projectId, taskId, resultId };
+  const child = spawn(
+    process.execPath,
+    [fileURLToPath(new URL('../../app/mcp.mjs', import.meta.url)), projectId, taskId, resultId],
+    { env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ['pipe', 'pipe', 'ignore'] },
+  );
+  t.after(() => child.kill());
+  const reader = createInterface({ input: child.stdout });
+  const invoke = async (method, params) => {
+    const next = once(reader, 'line', { signal: AbortSignal.timeout(5000) });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) + '\n');
+    return JSON.parse((await next)[0]).result;
+  };
+  assert.ok((await invoke('initialize', { protocolVersion: '2025-06-18' })).capabilities.tools);
+  const { tools } = await invoke('tools/list');
+  assert.equal(tools.length, 12);
+  for (const tool of tools) {
+    const params = { name: tool.name, arguments: args };
+    const result = await invoke('tools/call', params);
+    assert.equal(result.structuredContent?.status, 'passed', tool.name);
+    assert.deepEqual(result.structuredContent, await api(settings + '/call', params));
+    assert.doesNotMatch(
+      JSON.stringify(result),
+      /synthetic-only|原本を送信しない|blocked.txt|diff --git/,
+    );
+  }
+  for (const params of [
+    { name: 'apply', arguments: args },
+    ...['projectId', 'taskId', 'resultId', 'command'].map((k) => ({
+      name: 'get_task',
+      arguments: { ...args, [k]: 'other' },
+    })),
+  ]) {
+    assert.equal((await invoke('tools/call', params)).isError, true);
+    await api(settings + '/call', params, 409);
+  }
+  const row = readProjects(c).projects[0].aiResults.at(-1);
+  const proposal = {
+    ...args,
+    instructionId: row.instructionId,
+    checklistId: 'CL-a',
+    itemId: 'IT-a',
+  };
+  const change = await api('implementation/propose', proposal);
+  const view = await api('implementation');
+  const apply = {
+    projectId,
+    taskId,
+    changeId: change.id,
+    digest: change.digest,
+    gitRoot: view.gitRoot,
+    selectionRevision: view.selectionRevision,
+    blockIds: [change.blocks[0].id],
+    approved: true,
+  };
+  await api('implementation/apply', { ...apply, approved: false }, 409);
+  const disabled = await api(settings, { ...ready, disabled: ['check_rules'] });
+  delete disabled.tools;
+  const params = { name: 'check_rules', arguments: args };
+  assert.equal((await invoke('tools/call', params)).isError, true);
+  await api(settings + '/call', params, 409);
+  await api('implementation/apply', apply, 409);
+  await api(settings, { ...disabled, disabled: [] });
+  await api('implementation/apply', apply, 409);
+  assert.equal(readFileSync(file, 'utf8'), 'initial\n');
+  assert.equal(calls, 2);
+});

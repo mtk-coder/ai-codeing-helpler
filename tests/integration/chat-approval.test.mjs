@@ -1,3 +1,4 @@
+import { report } from '../../app/services/review/tools.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -94,6 +95,8 @@ async function fixture(t, chat) {
         chatBlocks: checked.blocks,
         text: checked.text,
       });
+      review.toolReport = report(p, review, review, row.files);
+      row.toolReport = report(p, review, row, row.files);
       row.seal = ai.candidateSeal(row, review);
       p.aiResults.unshift(review);
     });

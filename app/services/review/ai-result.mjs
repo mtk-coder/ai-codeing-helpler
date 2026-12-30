@@ -34,7 +34,7 @@ export function parseResponse(text) {
 
 // Git が読み飛ばす前置きや余分なパッチを許さず、各 hunk を指定位置で照合する。
 // 適用前の内容から次の期待値を計算し、適用後の実ファイルを基準に採用しない。
-function edited(source, section, path) {
+export function edited(source, section, path) {
   const [header, ...hunks] = section.split(/(?=^@@ -)/m);
   const lines = header.split('\n');
   requireValid(lines.shift() === 'diff --git a/' + path + ' b/' + path);

@@ -1,0 +1,400 @@
+import { fingerprint, ensure } from '../../core/chat-plan.mjs';
+import { checkChanges } from '../../core/ai-rules.mjs';
+import { checkPublic } from '../../integrations/claude.mjs';
+import { evaluate } from '../testing/cases.mjs';
+import { edited } from './ai-result.mjs';
+
+const definitions = [
+  [
+    'get_task',
+    '作業タスクを確認',
+    '送信前に案件内のタスク ID、名称と説明を取得し、対象を照合',
+    '保存処理を追加',
+  ],
+  [
+    'get_scope',
+    '変更範囲を確認',
+    '送信前に分析済みの対象から許可パス、禁止パス、行数と件数上限を確認',
+    'note.txt のみ、10行以内',
+  ],
+  [
+    'search_design',
+    '関連する設計を検索',
+    '送信前にタスクの仕様 ID から設計本文を行単位で抽出',
+    '保存設計 / 入力 / 3行目',
+    '設計あり',
+  ],
+  [
+    'search_spec',
+    '仕様と実装観点を検索',
+    '送信前にタスクの仕様本文と、タスク・工程・案件既定の順で解決した観点を抽出',
+    '保存仕様 / 2行目、必須入力',
+  ],
+  [
+    'get_rules',
+    '適用規約を取得',
+    '送信前に選択した案件内の規約 ID を本文と照合し行単位で抽出',
+    '命名規約 / 4行目',
+  ],
+  [
+    'analyze_impact',
+    '変更の影響を分析',
+    '分析時に選択ファイルの依存・呼出を調べ、生成時には保存済みの直接対象との対応を確認',
+    '直接1件、リスク中',
+  ],
+  [
+    'compare_design',
+    '差分と設計を照合',
+    '生成時に各変更箇所と設計の条件・処理順を比較し、根拠の欠落や不一致で停止',
+    '保存順が逆。検証後に移動',
+    '設計あり',
+    true,
+  ],
+  [
+    'compare_spec',
+    '差分と仕様・観点を照合',
+    '生成時に変更箇所ごとに仕様・観点と動作を比較し、不一致や不明点で停止',
+    '空欄でも保存。必須判定を追加',
+    null,
+    true,
+  ],
+  [
+    'check_scope',
+    '許可外の変更を検出',
+    '生成時に差分ヘッダーと元の行を照合し、送信対象外・禁止パス・重複を拒否',
+    '未許可パスで停止',
+  ],
+  [
+    'check_rules',
+    '規約違反を検出',
+    '生成時に追加と削除の合計・ファイル数を上限と比較し、文章規約との不一致も拒否',
+    '上限10行に対し12行',
+    null,
+    true,
+  ],
+  [
+    'check_consistency',
+    '依頼と根拠の矛盾を検出',
+    '生成前に依頼と仕様・設計・観点・規約を比較し、矛盾・曖昧・不足なら利用者の修正と再照合まで停止',
+    '空欄許可が仕様と矛盾。必須に変更',
+    null,
+    true,
+  ],
+  [
+    'run_tests',
+    '許可済みのテストを実施',
+    '生成後に設定で明示許可されたタスク別の文字列包含テストだけをメモリー内の変更後本文で実施。対象なし・期待不一致で停止',
+    'note.txt に 保存 を含む',
+    '許可定義あり',
+  ],
+];
+const string = { type: 'string' };
+const schema = (properties) => ({
+  type: 'object',
+  properties,
+  additionalProperties: false,
+  required: Object.keys(properties),
+});
+export const catalog = definitions.map(([name, description, steps, example, condition, ai]) => ({
+  name,
+  description,
+  requirement: condition ? '条件付き必須（' + condition + '）' : '必須',
+  detail:
+    steps +
+    '。例　' +
+    example +
+    '。' +
+    (ai
+      ? '確認後の外部送信で AI が意味を比較し、プログラムが応答形式と判定を検証。'
+      : 'プログラムで処理。単独の外部送信なし。') +
+    '作業ファイルの変更なし。' +
+    (name === 'run_tests' ? 'コマンド実行なし。' : 'テスト実行なし。') +
+    (['get_task', 'get_rules', 'search_spec', 'search_design', 'get_scope'].includes(name)
+      ? '実装依頼の送信内容に含まれる情報は、画面で確認し送信したときだけ AI に渡します。'
+      : '') +
+    'オフ時は' +
+    (condition ? condition + 'のときだけ' : '') +
+    '実装依頼と反映を停止。',
+  inputSchema: schema({ projectId: string, taskId: string, resultId: string }),
+  outputSchema: schema({
+    name: { const: name, type: 'string' },
+    status: { type: 'string', enum: ['passed', 'failed', 'skipped'] },
+    details: { type: 'array', items: string },
+  }),
+}));
+export const enabled = (project, name) => !project.toolSettings?.disabled.includes(name);
+export function requireTool(project, name) {
+  if (!enabled(project, name))
+    throw new Error(name + ' がオフです。設定 → Tool設定で有効にしてください。');
+}
+const testsFor = (project, id) =>
+  (project.toolSettings?.tests ?? []).filter((t) => t.taskId === id);
+export function requireAvailable(project, task) {
+  const design = project.documents?.some(
+    (d) =>
+      d.type === 'DESIGN' &&
+      (d.specIds ?? d.sourceIds ?? []).some((id) => task.specIds?.includes(id)),
+  );
+  return requiredTools(project, { taskId: task.id, evidence: design ? [{ kind: 'design' }] : [] });
+}
+export function requiredTools(project, snapshot) {
+  return catalog
+    .filter(({ name }) => {
+      if (name === 'run_tests') return testsFor(project, snapshot.taskId).length;
+      if (name.endsWith('_design')) return snapshot.evidence.some((e) => e.kind === 'design');
+      return true;
+    })
+    .map(({ name }) => {
+      requireTool(project, name);
+      return name;
+    });
+}
+
+export function settings(db, body) {
+  const project = db.projects.find((p) => p.id === db.activeProjectId);
+  if (!project) throw new Error('案件を選択してください。');
+  const current = project.toolSettings ?? { revision: 0, disabled: [], tests: [] };
+  if (body !== undefined) {
+    const { projectId, selectionRevision, revision, disabled, tests = current.tests } = body;
+    if (
+      project.id !== projectId ||
+      selectionRevision !== db.selectionRevision ||
+      revision !== current.revision
+    )
+      throw new Error('案件または設定が変更されました。再読込してください。');
+    if (
+      !Array.isArray(disabled) ||
+      new Set(disabled).size !== disabled.length ||
+      !disabled.every((n) => catalog.some((t) => t.name === n)) ||
+      !Array.isArray(tests) ||
+      tests.length > 25 ||
+      tests.some(
+        (t) =>
+          !t ||
+          Object.keys(t).length !== 3 ||
+          !project.tasks?.some((task) => task.id === t.taskId) ||
+          typeof t.path !== 'string' ||
+          typeof t.contains !== 'string' ||
+          !t.contains.trim() ||
+          t.contains.length > 512 ||
+          t.path.length > 256,
+      )
+    )
+      throw new Error('Tool とテスト定義を確認してください。');
+    for (const t of tests) {
+      checkPublic(t.contains);
+      checkPublic(t.path);
+      checkChanges({ allowedPaths: [t.path], deniedPaths: [], maxFiles: 1, maxLines: 1 }, [
+        { path: t.path, added: 0, removed: 0 },
+      ]);
+    }
+    if (fingerprint([disabled, tests]) !== fingerprint([current.disabled, current.tests]))
+      project.toolSettings = { revision: revision + 1, disabled, tests };
+  }
+  return {
+    projectId: project.id,
+    name: project.name,
+    selectionRevision: db.selectionRevision,
+    tools: catalog,
+    ...(project.toolSettings ?? current),
+  };
+}
+
+// 候補を実ディスクに展開しない。厳密に一致した既存ファイルの編集だけを再生する。
+function isolate(row, files, policy) {
+  const sections = JSON.parse(row.text).patch.split(/(?=^diff --git )/m);
+  const after = new Map(),
+    changes = [];
+  for (const section of sections) {
+    const file = files.find((f) =>
+      section.startsWith('diff --git a/' + f.path + ' b/' + f.path + '\n'),
+    );
+    ensure(file && !after.has(file.path) && row.targetPaths.includes(file.path));
+    const text = edited(file.text, section, file.path);
+    ensure(text !== file.text);
+    after.set(file.path, text);
+    const lines = section.slice(section.indexOf('\n@@ ')).split('\n');
+    changes.push({
+      path: file.path,
+      added: lines.filter((l) => l.startsWith('+')).length,
+      removed: lines.filter((l) => l.startsWith('-')).length,
+    });
+  }
+  checkChanges(
+    { ...policy, maxLines: Number.MAX_SAFE_INTEGER, maxFiles: Number.MAX_SAFE_INTEGER },
+    changes,
+  );
+  return { after, changes };
+}
+function stages(project, review, row) {
+  const names = requiredTools(project, review.snapshot);
+  return row === review
+    ? names.filter(
+        (n) =>
+          !['check_scope', 'check_rules', 'compare_design', 'compare_spec', 'run_tests'].includes(
+            n,
+          ),
+      )
+    : names;
+}
+export function report(project, review, row, files, requested) {
+  const { snapshot, comparison } = review;
+  const names = stages(project, review, row).filter((name) => !requested || name === requested);
+  const task = project.tasks.find((t) => t.id === row.taskId);
+  const instruction = project.aiRules.instructions.find((i) => i.id === row.instructionId);
+  const { policy } = instruction;
+  const impact = project.impacts[task.id];
+  const data = new Map();
+  function add(name, details, ok = true) {
+    if (names.includes(name)) data.set(name, { name, status: ok ? 'passed' : 'failed', details });
+  }
+  add('get_task', [task.title, task.description].filter(Boolean));
+  add('get_scope', [
+    ...row.targetPaths,
+    '上限 ' + policy.maxFiles + '件 / ' + policy.maxLines + '行',
+    '禁止 ' + policy.deniedPaths.length + '件',
+  ]);
+  for (const [name, kinds] of [
+    ['search_design', ['design']],
+    ['search_spec', ['spec', 'viewpoint']],
+    ['get_rules', ['rule']],
+  ]) {
+    const lines = snapshot.evidence
+      .filter((e) => kinds.includes(e.kind))
+      .map((e) => e.location + '　' + e.excerpt);
+    add(name, lines, lines.length > 0);
+  }
+  add(
+    'analyze_impact',
+    ['直接 ' + impact.direct.length + '件 / ' + (impact.risk ?? 'リスク未算定')],
+    row.targetPaths.every((path) => impact.direct.some((d) => d.file === path && !d.newFile)),
+  );
+  add(
+    'check_consistency',
+    comparison.status === 'clear'
+      ? comparison.candidates.map((c) => c.reason)
+      : comparison.findings.map((f) =>
+          [f.part, ...f.evidenceIds, f.impact, f.question, f.resolution].join('　'),
+        ),
+    comparison.status === 'clear',
+  );
+  if (
+    row !== review &&
+    (!requested ||
+      ['check_scope', 'check_rules', 'compare_spec', 'compare_design', 'run_tests'].includes(
+        requested,
+      ))
+  ) {
+    let isolated;
+    try {
+      isolated = isolate(row, files, policy);
+      add(
+        'check_scope',
+        isolated.changes.map((c) => c.path + ' +' + c.added + ' -' + c.removed),
+      );
+    } catch {
+      add('check_scope', ['許可範囲・元の行・差分形式を確認してください。'], false);
+    }
+    for (const [name, kinds] of [
+      ['compare_spec', ['spec', 'viewpoint']],
+      ['compare_design', ['design']],
+      ['check_rules', ['rule']],
+    ]) {
+      if (!names.includes(name)) continue;
+      const details = [];
+      let ok = true;
+      for (const b of row.chatBlocks) {
+        for (const kind of kinds) {
+          const index = b.evidenceIds.findIndex((id) =>
+            snapshot.evidence.some((e) => e.id === id && e.kind === kind),
+          );
+          if (index < 0) ok = false;
+        }
+        b.evidenceIds.forEach((id, i) => {
+          const e = snapshot.evidence.find((e) => e.id === id);
+          if (kinds.includes(e.kind)) {
+            const check = b.checks[i];
+            ok &&= check.ok;
+            details.push(
+              b.path +
+                ' #' +
+                (b.hunkIndex + 1) +
+                ' / ' +
+                e.location +
+                '　' +
+                check.difference +
+                '　修正案 ' +
+                check.fix,
+            );
+          }
+        });
+      }
+      if (name === 'check_rules') {
+        try {
+          const counts = checkChanges(policy, isolated.changes);
+          details.push(counts.files + '件 / ' + counts.lines + '行');
+        } catch {
+          ok = false;
+          details.push('範囲または上限を確認してください。');
+        }
+      }
+      add(name, details, ok && details.length > 0);
+    }
+    if (names.includes('run_tests')) {
+      const tests = testsFor(project, task.id).map(({ path, contains }, i) => {
+        const passed =
+          evaluate({ expected: true }, isolated?.after.get(path)?.includes(contains) ?? false)
+            .status === 'passed';
+        return {
+          passed,
+          label: 'テスト ' + (i + 1) + '　' + (passed ? '一致' : '対象なし・期待値と不一致'),
+        };
+      });
+      add(
+        'run_tests',
+        tests.map((t) => t.label),
+        tests.every((t) => t.passed),
+      );
+    }
+  }
+  const results = [...data.values()];
+  return {
+    results,
+    passed: names.every((n) => data.get(n)?.status === 'passed'),
+    version: reportVersion(project, review, row, results),
+  };
+}
+function reportVersion(project, review, row, results) {
+  return fingerprint([
+    1,
+    review.snapshot.version,
+    review.comparisonHash,
+    row.projectId,
+    row.taskId,
+    row.resultId,
+    row.targetVersion,
+    row.targetPaths,
+    project.aiRules.instructions.find((i) => i.id === row.instructionId),
+    project.impacts[row.taskId],
+    row.text,
+    row.chatBlocks,
+    project.toolSettings,
+    results,
+  ]);
+}
+export function verifyReport(project, review, row, requirePass = true) {
+  const { results, version, passed } = row.toolReport;
+  ensure(
+    (!requirePass || passed === true) && version === reportVersion(project, review, row, results),
+  );
+  ensure(
+    project.aiResults.findLast((r) => r.taskId === row.taskId && r.chatStage === 'compare') ===
+      review,
+  );
+  if (!requirePass) return;
+  const names = stages(project, review, row);
+  ensure(
+    results.length === names.length &&
+      names.every((n) => results.some((r) => r.name === n && r.status === 'passed')),
+  );
+}
