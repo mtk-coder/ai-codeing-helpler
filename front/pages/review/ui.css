@@ -47,3 +47,13 @@ pre{font:13px/1.5 ui-monospace,Consolas,monospace;background:#0b121b;padding:12p
 #implementation :is(#manual-note,#result-note,#analysis-note,#missing,#task-note){color:var(--muted);font-size:.94rem}
 #implementation p:empty{display:none}
 #task-work h3{padding-top:16px;border-top:1px solid var(--border)}
+
+.review-dashboard {width:min(1200px,100%)}
+.review-row {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:18px 0}
+.review-row > section {margin:0;min-width:0}
+.review-row > section > h2:first-child {margin-top:0;color:var(--accent);font-size:1.25rem}
+.review-row .diff {white-space:pre;overflow:auto}
+.review-row #review {padding:0;border:0;border-top:1px solid var(--border);border-radius:0;padding-top:16px}
+@media(max-width:760px){
+  .review-row,.review-dashboard .destinations {grid-template-columns:minmax(0,1fr)}
+}

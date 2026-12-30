@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>設定 | 変更レビュー</title>
+    <link rel="stylesheet" href="/shared/base.css" />
+    <link rel="stylesheet" href="/shared/nav.css" />
+    <script type="module" src="/shared/nav.js"></script>
+  </head>
+  <body>
+    <div id="app-nav"></div>
+    <main id="app-settings">
+      <header>
+        <p class="eyebrow">変更レビュー</p>
+        <h1>設定</h1>
+        <p>接続先や作業プロジェクトの資料を管理します。</p>
+      </header>
+      <nav aria-label="設定項目">
+        <section hidden>
+          <h2>接続</h2>
+          <a data-page="/github"
+            ><strong>GitHub</strong>アカウントを接続し、リポジトリとの連携を確認します。</a
+          >
+          <a data-page="/ai-settings"
+            ><strong>AI接続設定</strong>Codex のログインや Claude
+            の接続状態を確認します。全案件で共通です。</a
+          >
+        </section>
+        <section hidden>
+          <h2>プロジェクト</h2>
+          <a data-page="/projects"
+            ><strong>案件と資料の初期設定</strong
+            >作業フォルダを登録し、仕様書・観点表・規約の初期設定を変更します。</a
+          >
+          <a data-page="/knowledge"
+            ><strong>ナレッジ</strong
+            >過去の指摘や対策を記録し、観点表に追加する項目を検討します。</a
+          >
+        </section>
+      </nav>
+    </main>
+  </body>
+</html>

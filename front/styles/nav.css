@@ -36,7 +36,7 @@
   text-overflow: ellipsis;
 }
 
-#app-nav nav {
+#app-nav nav:not(.app-bar) {
   width: 100%;
   display: grid;
   gap: 0.65rem;
@@ -278,6 +278,7 @@
 #app-nav .skip {
   margin-left: auto;
 }
+#app-nav .menu-toggle,
 #app-nav .skip,
 #app-nav button[aria-controls='app-guide'] {
   background: transparent;
@@ -290,4 +291,325 @@
 }
 #app-nav #app-guide {
   width: 100%;
+}
+
+#app-nav .app-bar,
+#app-footer,
+#app-footer nav,
+#app-nav .app-links,
+#app-drawer .drawer-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+#app-nav .app-bar {
+  width: 100%;
+  padding-bottom: 0.8rem;
+  border-bottom: 1px solid #3a485d;
+}
+#app-nav .brand a {
+  color: #edf3fc;
+  padding: 0.4rem 0;
+}
+#app-nav .brand {
+  font-size: 1.1rem;
+  margin-right: auto;
+}
+#app-nav .menu-toggle {
+  background: #22334a;
+  color: #edf3fc;
+}
+#app-nav .common {
+  display: grid;
+  gap: 0.75rem;
+}
+#app-nav .app-links {
+  gap: 0.15rem;
+}
+#app-nav .app-links strong {
+  color: #b3bfd2;
+}
+#app-nav + main {
+  min-width: 0;
+  box-sizing: border-box;
+}
+#app-footer,
+#app-drawer {
+  box-sizing: border-box;
+  background: #111923;
+  color: #edf3fc;
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+#app-footer {
+  padding: 1.25rem max(1rem, (100% - 72rem)/2);
+  border-top: 1px solid #3a485d;
+  justify-content: space-between;
+}
+#app-footer a,
+#app-drawer a {
+  display: block;
+  color: #ced9ec;
+  padding: 0.55rem;
+  text-decoration: none;
+  border-radius: 0.45rem;
+}
+#app-footer button,
+#app-drawer button {
+  margin: 0;
+  background: #1a2331;
+  border: 1px solid #637691;
+  color: #aae7d4;
+  padding: 0.55rem 0.85rem;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 0.5rem;
+}
+#app-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(23rem, 95vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0 1.25rem 1rem;
+  border: 0;
+  border-right: 1px solid #3a485d;
+  border-radius: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 5rem;
+}
+#app-drawer::backdrop {
+  background: rgb(3 9 16 / 72%);
+}
+#app-drawer .drawer-title {
+  position: sticky;
+  top: 0;
+  background: #111923;
+  padding: 1rem 0;
+  justify-content: space-between;
+  border-bottom: 1px solid #3a485d;
+  font-size: 1.05rem;
+}
+#app-drawer nav strong {
+  display: block;
+  color: #aae7d4;
+  margin: 0.6rem 0 0.15rem;
+}
+#app-drawer .app-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#app-drawer .app-links strong {
+  grid-column: 1/-1;
+}
+#app-drawer .app-links a {
+  padding-inline: 0.3rem;
+}
+#app-drawer small {
+  margin-left: 0.75em;
+}
+#app-drawer a[aria-current] {
+  background: #aae7d4;
+  color: #10241d;
+  font-weight: bold;
+}
+#app-drawer a:hover,
+#app-footer a:hover {
+  text-decoration: underline;
+}
+#app-drawer :focus-visible,
+#app-footer :focus-visible {
+  outline: 2px solid #aae7d4;
+  outline-offset: 2px;
+}
+@media (min-width: 64rem) {
+  #app-nav nav:not(.app-bar),
+  #app-nav .common {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 0.75rem 1.25rem;
+  }
+  #app-nav .common {
+    grid-column: 1/-1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid #3a485d;
+    padding-top: 0.55rem;
+  }
+  #app-nav .directions {
+    align-content: center;
+    padding: 0.85rem 1rem;
+    border: 1px solid #3a485d;
+    border-radius: 0.75rem;
+    background: #1a2331;
+  }
+  #app-nav .stage {
+    grid-template-columns: 6rem repeat(3, minmax(0, 1fr));
+  }
+  #app-nav .stage a {
+    flex-direction: column;
+    gap: 0;
+    min-height: 3.35rem;
+    text-align: center;
+    padding: 0.25rem;
+  }
+  #app-nav .stage a[aria-current] {
+    flex-direction: row;
+    gap: 0.25rem;
+  }
+}
+@media (max-width: 48rem) {
+  #app-nav .app-bar label {
+    width: 100%;
+    order: 1;
+  }
+  #app-nav select {
+    flex: 1;
+  }
+  #app-nav .skip {
+    margin-left: 0;
+  }
+  #app-footer nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+}
+
+/* 本文以外の確認項目、図のソース、依頼・コード入力には適用しない。 */
+#setup details:is([data-kind='spec'], [data-kind='rule']) > form > label:has(> textarea),
+#editor:has(#type option:is([value='SPEC'], [value='DESIGN']):checked) #body-label,
+#instructions #editor label:has(> #text) {
+  color: var(--accent);
+  font-weight: 700;
+  margin-block: 1.25rem 0.75rem;
+  max-width: 46rem;
+}
+#setup details:is([data-kind='spec'], [data-kind='rule']) > form > label > textarea,
+#editor:has(#type option:is([value='SPEC'], [value='DESIGN']):checked) #content,
+#instructions #editor #text {
+  font:
+    400 1rem/1.9 system-ui,
+    sans-serif;
+  color: var(--text);
+  width: 100%;
+  min-height: clamp(18rem, 46vh, 32rem);
+  padding: clamp(0.85rem, 2.6vw, 2rem);
+  margin-top: 0.55rem;
+  background: #182433;
+  border: 1px solid #61758d;
+  border-radius: 0.5rem;
+  resize: vertical;
+  tab-size: 4;
+}
+#setup details[data-kind][open] > summary {
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+#setup details[data-kind] > form > h3 {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.6rem;
+}
+#setup details[data-kind] > form > details > div:not(:empty),
+#editor #markdown:not(:empty) {
+  max-width: 46rem;
+  max-height: 30rem;
+  overflow: auto;
+  padding: 1rem;
+  background: var(--panel);
+  line-height: 1.85;
+  border-inline-start: 3px solid var(--accent);
+}
+#setup details[data-kind] > form > details > div,
+#editor #markdown {
+  & :is(h1, h2, h3, h4) {
+    color: var(--accent);
+    line-height: 1.45;
+    margin: 1em 0 0.45em;
+  }
+  & h1 {
+    font-size: 1.4rem;
+  }
+  & h2 {
+    font-size: 1.2rem;
+  }
+  & h3,
+  & h4 {
+    font-size: 1.05rem;
+  }
+  & pre,
+  & table {
+    max-width: 100%;
+    overflow: auto;
+  }
+}
+@media (max-width: 760px) {
+  #setup details[data-kind] > form {
+    padding: 0.7rem;
+  }
+}
+
+#app-drawer .settings-button {
+  width: 100%;
+  margin-top: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-weight: 700;
+  text-align: left;
+}
+#app-drawer .gear {
+  font:
+    1.45rem/1 'Segoe UI Symbol',
+    system-ui;
+}
+#app-footer a[aria-current] {
+  color: #aae7d4;
+  text-decoration: underline;
+}
+#app-settings nav section:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+#app-settings h2 {
+  grid-column: 1/-1;
+  font-size: 1.15rem;
+  margin: 0;
+}
+#app-settings a {
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--muted);
+  text-decoration: none;
+}
+#app-settings strong {
+  display: block;
+  color: var(--accent);
+  font-size: 1.15rem;
+  margin-bottom: 0.45rem;
+}
+#app-settings a:hover {
+  background: var(--surface);
+}
+#app-settings a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+@media (max-width: 760px) {
+  #app-settings nav section:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #app-settings {
+    padding: 24px 14px;
+  }
 }
