@@ -411,6 +411,7 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
           await $('project').getByText(name).waitFor();
         }
         await other.close();
+        await $('implement').click();
         await approval.getByText(/承認保留中/).waitFor();
         assert.ok(await boxes.first().isDisabled());
         const denied = await applyRemaining();
