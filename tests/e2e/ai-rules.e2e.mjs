@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -283,8 +282,6 @@ test('別タブのプロジェクト切替とコピー直前の通信失敗で�
   assert.equal(await page.evaluate(() => globalThis.navigator.clipboard.readText()), '変更前');
 });
 
-const shared = existsSync(new URL('../../front/shared/attachments.js', import.meta.url));
-
 test('案件既定から明示解除を保存し、案件継承へ戻す。添付の取込は下書きに限定', async (t) => {
   const { repo } = setup(t);
   const c = context(repo);
@@ -365,7 +362,7 @@ test('案件既定から明示解除を保存し、案件継承へ戻す。添�
     .waitFor();
   assert.equal(await $('preview').inputValue(), '');
   await first.check();
-  await $('request').fill('あ'.repeat(shared ? 1800 : 10));
+  await $('request').fill('あ'.repeat(1800));
   await $('generate').click();
   await $('feedback')
     .getByText(/作成しました/)
@@ -380,14 +377,6 @@ test('案件既定から明示解除を保存し、案件継承へ戻す。添�
   const md = '# 範囲\n<img src=x onerror=alert(1)>';
   await $('render').locator('summary').click();
   const panel = $('attachments');
-  if (!shared) {
-    await panel.getByText(/共通添付を利用できません/).waitFor();
-    await $('text').fill(md);
-    assert.match(await $('markdown').textContent(), /<img/);
-    assert.equal(await $('markdown').locator('img').count(), 0);
-    assert.deepEqual(posts, []);
-    return;
-  }
   const button = (name) => panel.getByRole('button', { name, exact: true });
   async function upload(name, buffer) {
     await panel
@@ -488,7 +477,6 @@ test('案件既定から明示解除を保存し、案件継承へ戻す。添�
 
 test(
   '規約と雛形の上限ちょうどの作成、同長更新、1バイト超過で本文維持',
-  { skip: !shared },
   async (t) => {
     const { repo } = setup(t);
     const { url, request } = await launch(t, repo);

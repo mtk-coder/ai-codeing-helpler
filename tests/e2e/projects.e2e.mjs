@@ -1,14 +1,13 @@
 import { browserTest as test } from '../helpers/browser-test.mjs';
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
+import { reviewWorkspace, reviewPage } from '../helpers/review-browser.mjs';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { server } from '../../app/server/web.mjs';
 import { handle } from '../../app/server/projects.mjs';
-import { context } from '../../app/integrations/git.mjs';
 import { readProjects } from '../../app/storage/projects.mjs';
-import { setup, launch, git } from '../helpers/review.mjs';
+import { git } from '../helpers/review.mjs';
 
 async function pickerPage(t, c, pick) {
   let url;
@@ -20,17 +19,14 @@ async function pickerPage(t, c, pick) {
   t.after(() => srv.close());
   await once(srv, 'listening');
   log.mock.restore();
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
-  t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await reviewPage(t);
   page.setDefaultTimeout(8000);
   await page.goto(url.origin + '/projects' + url.hash);
   return page;
 }
 
 test('全角空白で終わるGitを選択・手入力し、保存・再読込・切替後も兄弟と区別する', async (t) => {
-  const { repo, aux } = setup(t);
-  const c = context(repo);
+  const { aux, registry: c } = reviewWorkspace(t);
   const plain = join(realpathSync(aux), 'git-test');
   const exact = plain + '\u3000';
   for (const path of [plain, exact]) {
@@ -85,9 +81,9 @@ test('全角空白で終わるGitを選択・手入力し、保存・再読込�
 });
 
 test('選択・取消・失敗・復帰・切替で登録候補だけを更新する', async (t) => {
-  const { repo, aux } = setup(t);
-  const c = context(repo);
-  const sub = join(c.root, '日本語 空白');
+  const { repo, aux, registry: c } = reviewWorkspace(t);
+  const root = realpathSync(repo);
+  const sub = join(root, '日本語 空白');
   mkdirSync(sub);
   let pick = () => null;
   let calls = 0;
@@ -124,7 +120,8 @@ test('選択・取消・失敗・復帰・切替で登録候補だけを更新�
   delayed.resolve(sub);
   await page.getByText(/実装支援を使う場合/).waitFor();
   assert.equal(await directory.inputValue(), sub);
-  assert.ok((await page.locator('#folder').textContent()).includes('Git ルート ' + c.root));
+  assert.ok((await page.locator('#folder').textContent()).includes('Git ルート ' + root));
+  assert.ok(existsSync(c.sqlite));
   assert.equal(existsSync(join(c.dir, 'projects.json')), false);
   assert.equal(readProjects(c).activeProjectId, null);
   await page.getByLabel('プロジェクト名').fill('候補');
@@ -152,11 +149,9 @@ test('選択・取消・失敗・復帰・切替で登録候補だけを更新�
 });
 
 test('プロジェクト画面で登録・編集・切替・解除する', async (t) => {
-  const { repo, aux, file } = setup(t);
-  const { url } = await launch(t, repo);
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
-  t.after(() => browser.close());
-  const page = await browser.newPage();
+  const { repo, aux, file, launch } = reviewWorkspace(t);
+  const { url } = await launch();
+  const page = await reviewPage(t);
   page.setDefaultTimeout(5000);
   await page.goto(url.origin + '/projects' + url.hash);
   const click = (name) => page.getByRole('button', { name, exact: true }).click();
@@ -182,11 +177,9 @@ test('プロジェクト画面で登録・編集・切替・解除する', async
 });
 
 test('4060バイトの既存登録を差分だけで編集し、送信前にUTF-8上限を検証する', async (t) => {
-  const { repo } = setup(t);
-  const { url, request } = await launch(t, repo);
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
-  t.after(() => browser.close());
-  const page = await browser.newPage();
+  const { repo, launch } = reviewWorkspace(t);
+  const { url, request } = await launch();
+  const page = await reviewPage(t);
   page.setDefaultTimeout(5000);
   const bodies = [];
   page.on('request', (req) => {
