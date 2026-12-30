@@ -27,6 +27,7 @@ const views = {
   'summary-label': 'git',
 };
 function jump(target) {
+  if (nav.dataset.projectState === 'switching') return;
   const view = views[target];
   if (home) {
     const query = new URLSearchParams({ view });

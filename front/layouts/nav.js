@@ -534,6 +534,11 @@ if (root) {
       event.altKey
     )
       return;
+    // 切替中は作業欄が閉じ、元の承認ボタンの位置に別のリンクが移動する場合がある。
+    if (switching) {
+      event.preventDefault();
+      return;
+    }
     const attempt = ++navigation;
     if (link.pathname !== path || path === '/design' || main?.inert) {
       // テスト読込直後に前の工程へ戻る場合も、照合済みの ID だけで移動する。

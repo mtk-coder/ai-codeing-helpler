@@ -173,6 +173,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
       await checks.first().check();
       const button=page.locator('#ai-review button');
       const previous=await button.elementHandle();
+      const beforeSwitch=page.url();
       const point=await button.boundingBox();
       const hold=Promise.withResolvers();
       const started=Promise.withResolvers();
@@ -189,6 +190,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
       await page.keyboard.press('Enter');
       await page.keyboard.press('Escape');
       await page.mouse.click(point.x+4,point.y+4);
+      assert.ok(page.url()===beforeSwitch);
       await previous.evaluate(el=>el.click());
       assert.equal(attempts,0);
       assert.deepEqual(snapshot(),initial);
