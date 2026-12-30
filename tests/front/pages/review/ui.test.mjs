@@ -460,7 +460,7 @@ test('用途と案件が一致する紐付けだけ使い、今回の手動指�
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   await tick();
   assert.equal(get('checklist').value,'b');
-  assert.equal(get('settings-link').getAttribute('href'),'/inspection?taskId=task&purpose=implementation#sample');
+  assert.equal(get('settings-link').getAttribute('href'),'/inspection?taskId=task&purpose=implementation&projectId=PROJECT-1&view=tables#sample');
   get('checklist').value='a';
   get('checklist').onchange();
   const resume=async()=>{notify('loading');notify('ready',data.projectId);await tick();};

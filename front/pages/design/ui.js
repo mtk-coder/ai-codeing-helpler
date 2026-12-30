@@ -7,7 +7,7 @@ const types = new Map([...$('type').options].map((o) => [o.value, o.text]));
 let documents = [],
   plans = [],
   editing,
-  planning = false,
+  planning = new URLSearchParams(location.search).get('view') === 'plans',
   steps = [],
   busy = false;
 
@@ -410,6 +410,7 @@ async function save(remove = false) {
       false,
     );
     $('status').textContent = remove ? '資料を削除しました。' : '保存しました。';
+    $('editor').dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
     showGeneration($('status'), result.taskGeneration, target);
     $('status').focus();
   } catch (error) {
@@ -468,7 +469,7 @@ async function load(version) {
       });
       if (!(await verifyProject(version)) || !matchesNav(version)) return;
       ({ documents, plans } = data);
-      openItem(documents[0], false);
+      openItem(planning ? plans[0] : documents[0], false);
       loaded = true;
       checkDraft?.refresh();
     }

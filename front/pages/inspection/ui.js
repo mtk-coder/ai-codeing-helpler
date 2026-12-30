@@ -283,6 +283,7 @@ function resultForm(run, item, progress) {
         },
         () => {
           pending.delete(form);
+          form.dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
           progress.textContent = counts(run);
           output.textContent = '保存しました。';
           button.focus();
@@ -354,6 +355,7 @@ async function load(id) {
   const next = await api(endpoint);
   if (!(await verifyProject(next.projectId)) || stopped) return;
   const initial = !data;
+  if (query.has('projectId') && (query.getAll('projectId').length !== 1 || query.get('projectId') !== next.projectId)) return mismatch();
   const wanted = initial ? query.get('taskId') : selectedTask || null;
   data = next;
   const targetIds = new Set(data.targets.map((x) => x.id));
@@ -562,6 +564,8 @@ async function submit(input, afterSave, growingItems) {
     });
     if (stopped) return;
     saved = true;
+    if (['create', 'update'].includes(input.action))
+      byId('editor').dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
     // 他の項目に入力途中の内容があるため、判定の保存ではフォームを作り直さない。
     if (input.action === 'record') {
       if (!(await verifyProject(data.projectId)) || stopped) return;
@@ -657,6 +661,10 @@ byId('start').onclick = () =>
       targetId: target.value,
       targetHash: data.targets.find((x) => x.id === target.value)?.hash,
     },
-    () => byId('history').querySelector('summary')?.focus(),
+    () => {
+      if (document.body.dataset.view === 'check')
+        document.dispatchEvent(new document.defaultView.CustomEvent('ach:workflow',{detail:'history'}));
+      byId('history').querySelector('summary')?.focus();
+    },
   );
 navigationChanged();

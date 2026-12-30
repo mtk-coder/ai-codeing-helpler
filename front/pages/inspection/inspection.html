@@ -36,7 +36,7 @@
           >
           <label>観点表<select id="table"></select></label>
         </div>
-        <section>
+        <section data-panel="tables">
           <div id="assignment" hidden>
             <h2>タスクで使う観点表</h2>
             <p role="status" id="resolution"></p>
@@ -77,16 +77,16 @@
           </p>
           <div id="attachments"></div>
         </section>
-        <section>
+        <section data-panel="check">
           <h2>確認を開始</h2>
           <label>対象<select id="target"></select></label>
           <p>判定を保存するときは判定・該当箇所・理由がすべて必須です。</p>
           <p id="hint"></p>
           <button id="start" aria-describedby="hint" class="primary">保存済みの項目で開始</button>
         </section>
-        <h2>確認履歴</h2>
+        <div data-panel="history"><h2>確認履歴</h2>
         <p role="status" id="count"></p>
-        <div id="history"></div>
+        <div id="history"></div></div>
       </fieldset>
     </main>
   </body>

@@ -26,7 +26,7 @@
       <a id="projects" href="/projects" hidden>プロジェクト管理を開く</a>
       <button id="reload" hidden>再読込</button>
       <div id="workspace" hidden>
-        <section>
+        <section data-panel="rules">
           <h2>規約と指示テンプレート（雛形）</h2>
           <form id="editor" autocomplete="off">
             <div class="pair">
@@ -70,11 +70,11 @@
             <div id="attachments" data-module="/shared/attachments.js"></div>
           </div>
         </section>
-        <section>
+        <section data-panel="compose history">
           <h2>指示の作成</h2>
           <label>タスク（必須）<select id="task" autocomplete="off"></select></label>
           <p id="missing"></p>
-          <form id="compose" autocomplete="off">
+          <form data-panel="compose" id="compose" autocomplete="off">
             <div class="pair">
               <label
                 >利用するAI（必須）<select id="ai">
@@ -135,7 +135,7 @@
           </form>
           <p role="status" id="feedback"></p>
         </section>
-        <section>
+        <section data-panel="compose">
           <h2>プレビュー</h2>
           <p>全文を確認し、選んだAIに手動でそのまま渡した場合だけ記録してください。</p>
           <textarea
@@ -151,7 +151,7 @@
           </div>
           <p id="notice" role="status"></p>
         </section>
-        <section>
+        <section data-panel="compose">
           <h2>選択した AI に直接送信</h2>
           <p>
             Codex または Claude
@@ -174,7 +174,7 @@
           </div>
           <p role="status" id="delivery"></p>
         </section>
-        <section>
+        <section data-panel="history">
           <h2>タスクの指示履歴</h2>
           <p>生成結果は未検証です。実装支援で内容を検証し、個別に承認してください。</p>
           <a id="review" href="/">実装支援を開く</a>

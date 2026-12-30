@@ -27,7 +27,7 @@
         <button type="button" id="acknowledge" hidden>保存結果を確認しました</button>
       </aside>
       <div id="workspace" hidden>
-        <details id="create">
+        <details data-panel="create" id="create">
           <summary>事例を登録</summary>
           <form id="record" autocomplete="off">
             <label
@@ -48,7 +48,7 @@
             <p role="alert"></p>
           </form>
         </details>
-        <form id="search" autocomplete="off">
+        <div data-panel="search"><form id="search" autocomplete="off">
           <label
             >類似事例を検索<input
               type="search"
@@ -60,7 +60,7 @@
         </form>
         <p id="warning" role="alert"></p>
         <p id="count" role="status"></p>
-        <div id="results"></div>
+        <div id="results"></div></div>
       </div>
       <template>
         <section>

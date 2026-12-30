@@ -57,9 +57,7 @@
 }
 .review-dashboard .review-row {
   @apply dash:grid dash:grid-cols-1 dash:gap-4;
-  @media (min-width: 761px) {
-    @apply dash:grid-cols-2;
-  }
+  grid-template-columns: minmax(0, 1fr);
   margin: 16px 0;
 }
 .review-row > section {

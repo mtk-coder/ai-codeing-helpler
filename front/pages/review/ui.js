@@ -3,10 +3,6 @@ import { renderMarkdown } from '/static/components/markdown.js';
 import { el } from '/static/utils/dom.js';
 
 const $=id=>document.getElementById(id);
-// URL フラグメントは認証用なのでページ内移動では書き換えない。
-for(const button of document.querySelectorAll('main button[data-target]')){
-  button.onclick=()=>$(button.dataset.target).focus();
-}
 let proposed=null;
 let gitSelection;
 const gitWarning='Git の承認先が未確認または一致しません。プロジェクト管理で Git ルートを確認し、再読込してください。';
@@ -179,7 +175,8 @@ for(const kind of ['staged','unstaged']){
 $('projects').href='/projects'+location.hash;
 $('tasks-link').href='/tasks'+location.hash;
 $('rules-link').href='/ai-rules.html'+location.hash;
-const requestedTasks=new URLSearchParams(location.search).getAll('taskId');
+const query=new URLSearchParams(location.search);
+const requestedTasks=query.getAll('taskId');
 let manualChecklist=false;
 let project;
 let lastSelection;
@@ -331,7 +328,10 @@ async function runImplementation(action,focus){
     panel.inert=false;$('load-project').disabled=!activeProject();
     if(pendingSelection)readSelection();
     else if(version!==selectionVersion)message.textContent=switchMessage;
-    else if(focus)$(focus).focus();
+    else if(focus){
+      if(focus==='blocks-title')document.dispatchEvent(new document.defaultView.CustomEvent('ach:workflow',{detail:'blocks'}));
+      $(focus).focus();
+    }
   }
 }
 async function sendImplementation(action,data){
@@ -484,7 +484,11 @@ function showChecklist(){
 function selectChecklist(restore){
   const link=project.taskChecklists?.find(row=>row.taskId===taskId()&&row.purpose==='implementation');
   // API の URL をそのまま遷移先にせず、認証フラグメントは同一画面群にだけ渡す。
-  $('settings-link').href='/inspection?taskId='+encodeURIComponent(taskId())+'&purpose=implementation'+location.hash;
+  const planId=project.tasks.find(row=>row.id===taskId())?.planId;
+  const params=new URLSearchParams({taskId:taskId(),purpose:'implementation',projectId:project.projectId,view:'tables'});
+  if(planId)params.set('planId',planId);
+  $('settings-link').href='/inspection?'+params+location.hash;
+  $('tasks-link').href=planId?'/tasks?'+new URLSearchParams({projectId:project.projectId,planId,taskId:taskId()})+location.hash:'/tasks'+location.hash;
   options('checklist',[{id:'',title:'観点表を選択'},...project.checklists],c=>c.title);
   const linked=['auto','manual'].includes(link?.source)&&project.checklists.some(c=>c.id===link.checklistId);
   manualChecklist=restore&&draft.manualChecklist;
@@ -520,7 +524,7 @@ function proposalRequirements(){
   $('import-result').disabled=missing.length>0||!$('ai-result').value;
 }
 function clearInputs(){
-  $('targets').value='';$('reasons').value='';$('patch-file').value='';
+  $('targets').defaultValue=$('targets').value='';$('reasons').defaultValue=$('reasons').value='';$('patch-file').value='';
 }
 function showTask(restore=false){
   reviewState();
@@ -550,6 +554,7 @@ function clearProject(keepDraft=false){
   $('impl-work').hidden=true;
   $('project-name').textContent='';
   $('settings-link').removeAttribute('href');
+  $('tasks-link').href='/tasks'+location.hash;
   for(const id of ['task-note','git-target','policy','checklist-note'])$(id).textContent='';
   $('ai-review').replaceChildren();
   for(const id of ['task','instruction','checklist','item','impact','prompt','missing','ai-result'])$(id).replaceChildren();
@@ -586,6 +591,10 @@ async function loadProject(){
     throw new Error(gitWarning);
   checkSelection(version,latest.projectId);
   if(!latest.tasks.every(task=>Array.isArray(task.blockedBy)))throw new Error('先行タスクの状態を確認できません。');
+  if(['projectId','planId'].some(key=>query.getAll(key).length>1) ||
+     (query.has('projectId') && query.get('projectId')!==latest.projectId) ||
+     (query.has('planId') && !latest.tasks.some(t=>t.id===requestedTasks[0]&&t.planId===query.get('planId'))))
+    throw new Error('指定案件・計画と一致しません。タスク管理から開き直してください。');
   project=latest;
   if(draft && (draft.gitRoot!==project.gitRoot || draft.projectId!==project.projectId || !project.tasks.some(t=>t.id===draft.taskId))){
     draft=null;
@@ -608,7 +617,10 @@ function readSelection(){
   });
 }
 $('load-project').onclick=readSelection;
-$('task').onchange=()=>showTask();
+$('task').onchange=()=>{
+  showTask();
+  document.dispatchEvent(new document.defaultView.Event('ach:selection'));
+};
 $('instruction').onchange=()=>{showInstruction();proposalRequirements();};
 $('checklist').onchange=()=>{manualChecklist=true;showChecklist();};
 for(const id of ['targets','reasons','patch-file'])$(id).oninput=proposalRequirements;
@@ -620,6 +632,7 @@ $('analyze').onclick=()=>runImplementation(async()=>{
     return {file:newFile?file.slice(2):file,newFile,symbols:names.split(',').map(s=>s.trim()).filter(Boolean)};
   });
   const report=await sendImplementation('impact',{targets});
+  $('targets').defaultValue=$('targets').value;
   project.impacts[taskId()]={...report,root:project.gitRoot};$('impact').textContent=impactText(report);
   showResults();
   showChange(project.changes.findLast(r=>r.taskId===taskId()));
@@ -642,6 +655,8 @@ $('propose-ai').onclick=()=>runImplementation(async()=>{
   const patch=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
   const annotations=$('reasons').value.trim().split('\n').map(reason=>({reason,itemId:$('item').value}));
   const change=await sendImplementation('propose',{patch,instructionId:$('instruction').value,checklistId:$('checklist').value,annotations});
+  $('reasons').defaultValue=$('reasons').value;
+  $('patch-file').value='';
   project.changes.push(change);showChange(change);
   return '提案を保存しました。変更前（−）と変更後（＋）を確認してください。';
 },'blocks-title');

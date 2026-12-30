@@ -46,7 +46,7 @@ test('案件・工程・タスクの実装観点を解決し、不明時は明�
   page.on('request', (request) => {
     if (request.method() === 'POST') posts.push(new URL(request.url()).pathname);
   });
-  await page.goto(url.href);
+  await page.goto(url.origin+'/review?view=proposal'+url.hash);
   await $('task').waitFor();
   for (const [id, reason] of [
     [1, /案件/],
@@ -60,13 +60,14 @@ test('案件・工程・タスクの実装観点を解決し、不明時は明�
   }
   const target = new URL(await $('settings-link').getAttribute('href'), url);
   assert.ok(target.origin === url.origin && target.hash === url.hash);
-  assert.equal(target.pathname + target.search, '/inspection?taskId=TASK-4&purpose=implementation');
+  assert.equal(target.pathname + target.search, '/inspection?taskId=TASK-4&purpose=implementation&projectId=PROJECT-1&view=tables&planId=PLAN-1');
   const entry = url.origin + '/?taskId=' + linkedTask;
   assert.equal((await fetch(entry + '&other=1')).status, 403);
   await page.goto(entry + url.hash);
   await $('task').waitFor();
   assert.equal(await $('task').inputValue(), linkedTask);
   assert.equal(await $('checklist').inputValue(), 'CHECKLIST-3');
+  await page.locator('.screen-links a[href*=proposal]').click();
   await $('settings-link').click();
   await $('assignment').waitFor();
   assert.equal(await $('task').inputValue(), linkedTask);
@@ -79,7 +80,7 @@ test('案件・工程・タスクの実装観点を解決し、不明時は明�
   updateProjects(c, (db) => {
     db.projects[0].defaults = {};
   });
-  await page.goto(url.href);
+  await page.goto(url.origin+'/review?view=proposal'+url.hash);
   await $('checklist-note').filter({ hasText: '複数' }).waitFor();
   assert.equal(await $('checklist').inputValue(), '');
   updateProjects(c, (db) => {
@@ -145,6 +146,7 @@ test('タスク画面の実リンクから開いた手動指定の表と項目�
   );
   await $('assign').click();
   assert.ok((await saved).ok());
+  await $('message').filter({hasText:'保存しました。'}).waitFor();
   updateProjects(c, (db) => {
     db.projects[0].aiRules = {
       instructions: [
@@ -170,6 +172,7 @@ test('タスク画面の実リンクから開いた手動指定の表と項目�
   await $('targets').fill('note.txt');
   await $('analyze').click();
   await $('impact').filter({ hasText: '直接変更' }).waitFor();
+  await page.locator('.screen-links a[href*=proposal]').click();
   await $('patch-file').setInputFiles(diff);
   await $('reasons').fill('処理を更新');
   await $('propose-ai').click();

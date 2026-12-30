@@ -6,7 +6,7 @@ test('review page serves its styles and scripts without an API token', async (t)
   const { repo } = setup(t);
   const { url } = await launch(t, repo);
   const request = (path) => fetch(new URL(path, url));
-  const html = await (await request('/')).text();
+  const html = await (await request('/review')).text();
   assert.match(html, /承認してこの工程を適用/);
   for (const path of ['/shared/base.css', '/ui.css']) {
     assert.ok(html.includes('href="' + path + '"'));
@@ -185,7 +185,7 @@ test('登録画面だけクエリ付きで開き、専用JSは導入時だけ公
   const task = 'TASK-00000000-0000-4000-8000-000000000001';
   const top = await get('/?taskId=' + task);
   assert.equal(top.status, 200);
-  assert.equal(await top.text(), await (await get('/')).text());
+  assert.equal(await top.text(), await (await get('/review')).text());
   for (const query of [
     'taskId=',
     'taskId=TASK-A',
@@ -546,4 +546,24 @@ test('依頼自由文は4操作だけ1 MiBまで受け取り、上限超過や�
     await send(body, 413, 4097);
   }
   await send({ action: 'preview', request }, 413, undefined, '/api/ai-rules/instructions/more');
+});
+
+test('ダッシュボードを分離し、作業別のURLを固定表から配信する',async t=>{
+  const {repo}=setup(t);
+  const {request}=await launch(t,repo);
+  const {screens,route}=await import('../../../front/layouts/routes.js');
+  const home=await (await request('/')).text();
+  assert.match(home,/ダッシュボード/);
+  assert.doesNotMatch(home,/id="apply"|id="implementation"/);
+  for(const [path,entries] of screens){
+    const html=await (await request(path)).text();
+    for(const key of Object.keys(entries)){
+      const response=await request(route(path,key));
+      assert.equal(response.status,200);
+      assert.equal(await response.text(),html);
+    }
+  }
+  for(const path of ['/review/','/review%2Fgit','/unknown?view=cli','/static/layouts/routes.js?step=test']){
+    assert.equal((await request(path)).status,404);
+  }
 });

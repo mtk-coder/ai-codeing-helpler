@@ -9,7 +9,7 @@ test('現在地と導入済み画面のリンクだけを表示する', async (t
   assert.equal(document.querySelector('[aria-current=page]').pathname, '/tasks');
   assert.deepEqual(
     [...document.querySelectorAll('.track a')].map((a) => a.pathname + a.search + a.hash),
-    ['/projects#sample', '/tasks#sample'],
+    ['/projects?view=manage#sample', '/tasks?view=list#sample'],
   );
   assert.ok(document.querySelector('select').disabled);
   const button = document.querySelector('[aria-controls=app-guide]');

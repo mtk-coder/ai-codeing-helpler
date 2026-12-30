@@ -1,4 +1,5 @@
 import React from 'react';
+import { api } from '../../api/client.js';
 import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
 import { ArrowDown, FileCode2, GitBranch, ListChecks, Workflow, ShieldCheck } from 'lucide-react';
@@ -16,19 +17,40 @@ const taskLabels = {
   empty: '提案なし',
 };
 const nav = document.getElementById('app-nav');
+const home = Boolean(document.getElementById('destinations'));
+const views = {
+  'impl-title': 'impact',
+  'blocks-title': 'blocks',
+  'cli-title': 'cli',
+  'flow-label': 'cli',
+  'review-label': 'cli',
+  'summary-label': 'git',
+};
+function jump(target) {
+  if (nav.dataset.projectState === 'switching') return;
+  const view = views[target];
+  if (home) {
+    const query = new URLSearchParams({ view });
+    if (target === 'blocks-title' && current?.selection)
+      for (const [key, value] of Object.entries(current.selection)) query.set(key, value);
+    location.assign('/review?' + query + location.hash);
+    return;
+  }
+  if (document.body.dataset.view !== view)
+    document.dispatchEvent(new CustomEvent('ach:workflow', { detail: view }));
+  document.getElementById(target)?.focus();
+}
 const root = createRoot(document.querySelector('.review-dashboard > header'));
-const slots = destinations.map(([id]) => {
-  const slot = document.createElement('span');
-  document.getElementById(id).prepend(slot);
-  return slot;
-});
+const slots = home
+  ? []
+  : destinations.map(([id]) => {
+      const slot = document.createElement('span');
+      document.getElementById(id).prepend(slot);
+      return slot;
+    });
 function Jump({ target, children, className }) {
   return (
-    <button
-      data-target={target}
-      className={className}
-      onClick={() => document.getElementById(target)?.focus()}
-    >
+    <button data-target={target} className={className} onClick={() => jump(target)}>
       {children}
       <ArrowDown size={16} aria-hidden="true" />
     </button>
@@ -62,10 +84,10 @@ function Dashboard({ state, task }) {
   ];
   return (
     <>
-      {createPortal(<Steps steps={state?.steps ?? []} />, document.getElementById('flow'))}
+      {!home && createPortal(<Steps steps={state?.steps ?? []} />, document.getElementById('flow'))}
       <div className="dash:flex dash:flex-wrap dash:items-center dash:justify-between dash:gap-3">
         <div>
-          <h1>差分確認・承認</h1>
+          <h1>{home ? 'ダッシュボード' : '差分確認・承認'}</h1>
           <p className="dash:flex dash:items-start dash:gap-2 dash:text-sm dash:text-[#bbc9db]">
             <ShieldCheck size={17} aria-hidden="true" className="dash:mt-0.5 dash:shrink-0" />
             承認した範囲だけをステージします。コミットは手動です。
@@ -104,7 +126,7 @@ function Dashboard({ state, task }) {
                 </span>
               </span>
             </Jump>
-            {createPortal(<Icon size={21} aria-hidden="true" />, slots[i])}
+            {!home && createPortal(<Icon size={21} aria-hidden="true" />, slots[i])}
           </React.Fragment>
         ))}
       </nav>
@@ -125,7 +147,7 @@ function Dashboard({ state, task }) {
 // /ui.js で照合が完了した最新の状態のみ反映する。
 let current = null;
 function render() {
-  root.render(<Dashboard state={current} task={nav.dataset.review} />);
+  root.render(<Dashboard state={current} task={home ? current?.task : nav.dataset.review} />);
 }
 document.addEventListener('ach:dashboard', (event) => {
   event.preventDefault();
@@ -133,4 +155,52 @@ document.addEventListener('ach:dashboard', (event) => {
   render();
 });
 nav.addEventListener('ach:review', render);
-render();
+// 入口では概要だけを表示する。承認は遷移先で改めて案件・分析・差分を照合する。
+let revision = 0;
+async function overview() {
+  const version = ++revision;
+  current = null;
+  render();
+  if (nav.dataset.projectState !== 'ready') return;
+  const projectId = nav.dataset.activeProjectId;
+  try {
+    const [state, project] = await Promise.all([
+      api('/api/state', { cache: 'no-store' }),
+      projectId && api('/api/implementation', { cache: 'no-store' }).catch(() => null),
+    ]);
+    if (version !== revision || (state.activeProjectId ?? '') !== projectId || !state.gitRoot)
+      return;
+    const steps = state.plan?.steps ?? [];
+    current = {
+      plan: state.plan?.title,
+      steps,
+      applied: steps.filter((s) => s.status === 'applied').length,
+      pending: steps.find((s) => s.status === 'proposed')?.title,
+      changed: Boolean(state.summary.status),
+    };
+    if (project?.projectId === projectId && project.gitRoot === state.gitRoot) {
+      const pending = project.changes.findLast(
+        (c) =>
+          c.status === 'proposed' &&
+          !c.blockedReason &&
+          c.impact?.id &&
+          c.impact.id === project.impacts[c.taskId]?.id &&
+          c.impact.root === state.gitRoot &&
+          project.impacts[c.taskId].root === state.gitRoot,
+      );
+      const task = pending && project.tasks.find((t) => t.id === pending.taskId);
+      if (task) {
+        current.task = pending.approvals.length ? 'partial' : 'pending';
+        current.selection = { projectId, taskId: task.id };
+        if (task.planId) current.selection.planId = task.planId;
+      }
+    }
+    render();
+  } catch {
+    // 状態の取得に失敗した場合も、認証付きの作業リンクは利用できる。
+  }
+}
+if (home) {
+  document.addEventListener('ach:project-state', overview);
+  overview();
+} else render();

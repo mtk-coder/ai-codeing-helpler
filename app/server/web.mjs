@@ -35,7 +35,9 @@ const pages = new Map([
   ['/static/pages/ai-rules/ui.css', ['pages/ai-rules/ui.css', 'text/css']],
   ['/static/pages/settings/ui.js', ['pages/settings/ui.js','text/javascript']],
   ['/settings', ['pages/settings/settings.html', 'text/html']],
-  ['/', ['pages/review/review.html', 'text/html']],
+  ['/static/layouts/routes.js', ['layouts/routes.js', 'text/javascript']],
+  ['/', ['pages/review/dashboard.html', 'text/html']],
+  ['/review', ['pages/review/review.html', 'text/html']],
   ['/dashboard.js', ['assets/dashboard.js', 'text/javascript']],
   ['/dashboard.css', ['assets/dashboard.css', 'text/css']],
   ['/ui.js', ['pages/review/ui.js', 'text/javascript']],
@@ -85,11 +87,11 @@ export function server(c,port,routes=handlers,apply=applyStep) {
         ? req.url.startsWith('/?taskId=')&&taskUuid.test(req.url.slice('/?taskId='.length))
         : page?.[1]==='text/html';
       if(req.method==='GET' && page && (allowQuery||pathname===req.url)){
-        const [file,type]=page;
+        const [file,type]=pathname==='/' && allowQuery ? pages.get('/review') : page;
         if(!existsSync(new URL(file,front)))return json(404,{error:'見つかりません。'});
         const content=readFileSync(new URL(file,front));
         // ビルド前は従来の画面を利用できる。
-        if(pathname==='/' && ['dashboard.js','dashboard.css'].every(asset=>existsSync(new URL('assets/'+asset,front)))){
+        if((pathname==='/'||pathname==='/review') && ['dashboard.js','dashboard.css'].every(asset=>existsSync(new URL('assets/'+asset,front)))){
           return send(200,'text/html; charset=utf-8',content.toString().replace('<!-- dashboard -->',
             '<link rel="stylesheet" href="/dashboard.css"><script type="module" src="/dashboard.js"></script>'));
         }

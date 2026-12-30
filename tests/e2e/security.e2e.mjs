@@ -243,6 +243,7 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
     const received = page.waitForRequest(
       (req) => req.method() === 'POST' && req.url().endsWith('/api/projects'),
     );
+    page.once('dialog', dialog => dialog.accept());
     await field('app-project').selectOption({ index: 0 });
     await received;
     try {
@@ -379,6 +380,7 @@ async function verifyNavigation(page, url, marker) {
     },
     { times: 1 },
   );
+  page.once('dialog', dialog => dialog.accept());
   await nav.selectOption({ index: 1 });
   await waitForProject('検査用');
 
@@ -423,6 +425,7 @@ async function verifyNavigation(page, url, marker) {
   await page.route('**/api/projects', (route) =>
     route.fulfill({ status: 409, json: { error: marker } }),
   );
+  page.once('dialog', dialog => dialog.accept());
   await nav.selectOption({ index: 1 });
   await page.locator('#app-nav[data-project-state=error]').waitFor();
   assert.ok(await workspace.isHidden());

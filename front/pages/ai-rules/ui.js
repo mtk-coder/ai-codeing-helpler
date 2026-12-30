@@ -219,6 +219,7 @@ async function history() {
   const generation = revision;
   const taskId = $('task').value;
   historyPending = Boolean(taskId);
+  if (taskId) $('review').href = '/review?' + new globalThis.URLSearchParams({view:'proposal',projectId:data.projectId,taskId}) + location.hash;
   const list = $('history');
   list.textContent = taskId ? '履歴を読込中…' : '先にタスクを登録してください。';
   if (!taskId) return;
@@ -317,6 +318,7 @@ async function save(action) {
     const result = await post('', target);
     if (!result) return;
     saved = true;
+    $('editor').dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
     $('item').value = '';
     await load(data.projectId);
     if (stopped || version !== revision) return;
@@ -420,6 +422,7 @@ async function record() {
   try {
     if (!(await post(log, { ...draft, action: 'record' }))) return;
     invalidate();
+    $('compose').dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
     recordedTask = $('task').value;
     showRecorded();
   } catch (error) {
@@ -472,7 +475,7 @@ $('copy').onclick = async () => {
     if (version === revision && draft === current) $('copy').disabled = false;
   }
 };
-$('review').href = '/' + location.hash;
+$('review').href = '/review?view=proposal' + location.hash;
 $('targets').onchange = clearDelivery;
 $('prepare').onclick = async () => {
   if (!draft?.previewId || suspended || $('external').inert) return;
@@ -515,6 +518,7 @@ $('deliver').onclick = async () => {
   try {
     const result = await post(log, { ...input, action: 'send', approved: true });
     if (!result) return;
+    $('compose').dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
     message = statuses[result.status] + ' · ' + result.resultId + '。履歴を確認してください。';
   } catch (error) {
     message = error.status

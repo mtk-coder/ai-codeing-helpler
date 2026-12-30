@@ -18,7 +18,19 @@ test('Chromium renders the review and requires the approval checkbox', async t=>
  run(repo,'propose','one',diff);
  const {url}=await launch(repo);
  const page=await reviewPage(t);
+ let external=false;
+ page.on('request',req=>{if(new URL(req.url()).origin!==url.origin && !req.url().startsWith('blob:'))external=true;});
+ for(const [path,type] of [['/dashboard.js','text/javascript'],['/dashboard.css','text/css']]){
+   const asset=await fetch(url.origin+path);
+   assert.equal(asset.status,200);
+   assert.ok(asset.headers.get('content-type').startsWith(type));
+   assert.ok((await asset.text()).length>0);
+ }
  await page.goto(url.href);
+ await page.getByRole('button',{name:'工程の差分を見る'}).press('Enter');
+ await page.waitForURL(target=>target.pathname==='/review' && target.searchParams.get('view')==='cli');
+ const cliUrl=page.url();
+ assert.ok(new URL(cliUrl).hash===url.hash);
  await page.getByRole('heading',{name:'サンプル計画'}).waitFor();
  assert.equal(await page.getByRole('heading',{name:'操作ガイド'}).isVisible(),true);
  assert.equal(await page.locator('#description ol li').count(),2);
@@ -36,12 +48,18 @@ test('Chromium renders the review and requires the approval checkbox', async t=>
    const violations=await page.evaluate(async()=> (await globalThis.axe.run()).violations.map(v=>v.id));
    assert.deepEqual(violations,[]);
  }
+ await page.locator('header [data-target=summary-label]').press('Enter');
+ assert.equal(new URL(page.url()).searchParams.get('view'),'git');
+ assert.equal(await page.locator(':focus').getAttribute('id'),'summary-label');
+ await page.locator('header [data-target=flow-label]').press('Enter');
+ assert.equal(await page.locator(':focus').getAttribute('id'),'flow-label');
  await page.locator('#guide summary').click();
  assert.equal(await page.locator('#description').isVisible(),false);
  const jump=page.getByRole('button',{name:'工程の差分を見る'});
  await jump.press('Enter');
  assert.equal(await page.locator(':focus').getAttribute('id'),'review-label');
- assert.ok(page.url()===url.href);
+ assert.ok(page.url()===cliUrl);
+ assert.equal(external,false);
  assert.equal(await page.locator('#flow .chip').textContent(),'承認待ち');
  const button=page.getByRole('button',{name:'承認してこの工程を適用'});
  await button.waitFor();
@@ -77,11 +95,14 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   const {url}=await launch();
   const page=await reviewPage(t,{viewport:{width:320,height:720}});
   page.setDefaultTimeout(8000);
-  await page.goto(url.href);
+  await page.goto(url.origin+'/review?view=impact'+url.hash);
   const jump=async target=>{
-    await page.locator('main [data-target="'+target+'"]').first().press('Enter');
+    const view={'cli-title':'cli','impl-title':'impact','proposal-title':'proposal','blocks-title':'blocks','summary-label':'git'}[target];
+    await page.locator('.screen-links a[href*="view='+view+'"]').press('Enter');
+    await page.locator('#'+target).waitFor();
     assert.equal(await page.locator(':focus').getAttribute('id'),target);
-    assert.ok(page.url()===url.href);
+    assert.ok(new URL(page.url()).hash===url.hash);
+    assert.equal(new URL(page.url()).searchParams.get('view'),view);
   };
   await jump('cli-title');
   await jump('impl-title');
@@ -93,7 +114,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   await page.locator('#patch-file').setInputFiles(diff);
   await page.locator('#reasons').fill('先頭を追加\n末尾を更新');
   await page.evaluate(()=>globalThis.dispatchEvent(new globalThis.Event('focus')));
-  await page.locator('#targets').waitFor();
+  await page.locator('#reasons').waitFor();
   assert.equal(await page.locator('#patch-file').evaluate(el=>el.files.length),1);
   assert.equal(await page.locator('#reasons').inputValue(),'先頭を追加\n末尾を更新');
   await page.locator('#propose-ai').press('Enter');
@@ -107,7 +128,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
     for(const width of [1366,320]){
       await page.setViewportSize({width,height:780});
       assert.equal(await page.locator('main h1').textContent(),'差分確認・承認');
-      assert.match(await nav.locator('.hint strong').textContent(),/閲覧中.*実装.*差分確認・承認/);
+      assert.match(await nav.locator('.hint strong').textContent(),/閲覧中.*実装.*変更レビュー.*差分確認・承認/);
       assert.equal(await nav.locator('.directions .primary').textContent(),
         state==='approved'?'テスト設計へ進む':'差分を確認する');
       assert.equal(await nav.locator('.move[data-step=test]').textContent(),
@@ -121,7 +142,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
         assert.ok(await setup.isVisible());
         await toggle.press('Space');
         assert.ok(await setup.isHidden());
-        assert.ok(await nav.locator('.move[data-step=choose]').isVisible());
+        assert.ok(await nav.locator('.move[data-step=chat]').isVisible());
       }
       await nav.locator('.check-diff').press('Enter');
       if(['pending','partial','approved'].includes(state))
@@ -130,15 +151,19 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
     assert.deepEqual([git(repo,'write-tree'),git(repo,'rev-parse','HEAD'),readFileSync(file,'utf8')],beforeView);
   };
   await inspect('pending');
+  await jump('proposal-title');
+  await page.locator('#reasons').fill('保存後の追加下書き');
   await page.getByRole('button',{name:'タスクの差分を見る'}).press('Enter');
   assert.equal(await page.locator(':focus').getAttribute('id'),'blocks-title');
+  assert.equal(new URL(page.url()).searchParams.get('view'),'blocks');
   page.once('dialog',dialog=>dialog.dismiss());
   await nav.locator('.move[data-step=test]').press('Enter');
-  assert.equal(await page.locator('#reasons').inputValue(),'先頭を追加\n末尾を更新');
+  assert.equal(await page.locator('#reasons').inputValue(),'保存後の追加下書き');
   await jump('blocks-title');
   assert.equal(await page.locator('html').evaluate(el=>el.scrollWidth),320);
   {
     const picker=page.locator('#app-project');
+    page.on('dialog',dialog=>dialog.accept());
     const snapshot=()=>[git(repo,'write-tree'),git(repo,'rev-parse','HEAD'),readFileSync(file,'utf8'),
       readProjects(c).projects[0].records];
     const initial=snapshot();
@@ -148,6 +173,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
       await checks.first().check();
       const button=page.locator('#ai-review button');
       const previous=await button.elementHandle();
+      const beforeSwitch=page.url();
       const point=await button.boundingBox();
       const hold=Promise.withResolvers();
       const started=Promise.withResolvers();
@@ -164,6 +190,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
       await page.keyboard.press('Enter');
       await page.keyboard.press('Escape');
       await page.mouse.click(point.x+4,point.y+4);
+      assert.ok(page.url()===beforeSwitch);
       await previous.evaluate(el=>el.click());
       assert.equal(attempts,0);
       assert.deepEqual(snapshot(),initial);
@@ -227,6 +254,8 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   const saved=readProjects(c);
   await page.route('**/api/inspection?*',route=>route.fulfill({status:409,json:{error:'取得失敗'}}));
   await page.locator('#load-project').click();
+  await page.locator('#task').waitFor();
+  await jump('proposal-title');
   await page.locator('#checklist-note').filter({hasText:'紐付けを確認できません'}).waitFor();
   assert.deepEqual(await page.locator('#checklist option').evaluateAll(options=>options.map(o=>o.value)),['','CHECKLIST-1']);
   assert.equal(await page.locator('#checklist').inputValue(),'');
@@ -236,6 +265,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   await jump('summary-label');
   await page.locator('#show-staged').press('Enter');
   await page.locator('#current-diff').filter({hasText:'+first'}).waitFor();
+  await jump('blocks-title');
   assert.equal(await page.locator('html').evaluate(el=>el.scrollWidth),320);
   await checks.first().check();
   await page.locator('#ai-review button').press('Enter');

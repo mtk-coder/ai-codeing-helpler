@@ -21,11 +21,11 @@
       <a id="projects" hidden>プロジェクト管理を開く</a>
       <button id="reload" hidden>再読み込み</button>
       <div id="workspace" hidden>
-        <div class="actions">
+        <div class="actions" id="design-tabs">
           <button id="documents" aria-pressed="true">設計資料</button>
           <button id="plans" aria-pressed="false">実装計画</button>
         </div>
-        <details id="recovery">
+        <details data-panel="originals" id="recovery">
           <summary>削除済みの対象に残る原本を管理</summary>
           <label>原本の種類
             <select id="recovery-kind">
@@ -36,7 +36,7 @@
           </label>
           <div id="orphan-files"></div>
         </details>
-        <div class="columns">
+        <div data-panel="documents plans" class="columns">
           <section aria-label="一覧">
             <button id="add">＋ 資料を作成</button>
             <div id="list"></div>

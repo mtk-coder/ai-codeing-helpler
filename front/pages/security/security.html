@@ -35,7 +35,7 @@
           <section>
             <h2>専用観点表</h2>
             <label>使用する表<select id="table"></select></label>
-            <form id="editor" autocomplete="off">
+            <form data-panel="tables" id="editor" autocomplete="off">
               <label>観点表名<input id="name" required maxlength="100" /></label>
               <p class="hint">表名は保存されます。秘密値を含めないでください。</p>
               <fieldset>
@@ -48,7 +48,7 @@
               </div>
             </form>
           </section>
-          <section>
+          <section data-panel="scan">
             <h2>検査対象</h2>
             <form id="inspection" autocomplete="off">
               <label>変更案<select id="target" required></select></label>
@@ -66,7 +66,7 @@
             </form>
           </section>
         </div>
-        <section>
+        <section data-panel="history">
           <h2 id="history" tabindex="-1">検査履歴</h2>
           <p>
             候補がなくても安全性は保証されません。要再確認の記録は最新の表と変更案で再検査してください。

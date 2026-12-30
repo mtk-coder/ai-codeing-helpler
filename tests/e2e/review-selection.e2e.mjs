@@ -41,7 +41,7 @@ test('工程承認POSTの保留中に別案件へ往復したら拒否し、再�
     await page.locator('#apply').click();
   };
   const response = () => page.waitForResponse((r) => r.url().endsWith('/api/apply'));
-  await page.goto(url.href);
+  await page.goto(url.origin + '/review?view=cli' + url.hash);
   const refused = response();
   await approve();
   const route = await held.promise;
@@ -113,12 +113,12 @@ test('同一差分の工程でも表示した案件と Git ルートの組だけ
     assert.equal(res.status, 409);
     assert.deepEqual(state(), initial);
   };
-  await page.goto(url.href);
+  await page.goto(url.origin+'/review?view=cli'+url.hash);
   const confirm = page.locator('#confirmed');
   const apply = page.locator('#apply');
   const confirmAfterLoad = async (target) => {
     // 工程の表示後も実装支援の初期照合が続く。途中で案件を替えるとナビがページを再読込する。
-    await page.locator('#impl-message').filter({ hasText: 'タスクがありません' }).waitFor();
+    await page.locator('#impl-message').filter({ hasText: 'タスクがありません' }).waitFor({state:'attached'});
     assert.ok((await page.locator('#project-name').innerText()).includes(target.id));
     assert.ok((await page.locator('#cli-target').innerText()).includes(target.c.root));
     await confirm.check();

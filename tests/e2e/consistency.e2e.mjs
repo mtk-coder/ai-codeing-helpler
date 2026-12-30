@@ -84,6 +84,7 @@ test(
         ),
         true,
       );
+      page.once('dialog', dialog => dialog.accept());
       await page.locator('#app-project').selectOption('b');
       await page.getByText(/仕様書がありません/).waitFor();
       assert.equal(await page.locator('#results').textContent(), '');

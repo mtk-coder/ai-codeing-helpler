@@ -43,7 +43,7 @@
             <div class="row"><strong id="summary"></strong><span id="counts"></span></div>
             <progress max="100" aria-label="完了率"></progress>
           </section>
-          <section id="branches" aria-labelledby="branch-title">
+          <section data-panel="branches" id="branches" aria-labelledby="branch-title">
             <div class="row">
               <h2 id="branch-title">ブランチ計画</h2>
               <button id="branch-open">GitHub の履歴と予定を表示</button>
@@ -56,11 +56,11 @@
             <a id="branch-link" hidden>GitHub の接続を確認</a>
             <div id="branch-panel"></div>
           </section>
-          <div class="columns">
+          <div class="columns" data-panel="list pause">
             <section>
               <div class="row">
                 <h2>2. タスク一覧</h2>
-                <button id="add">＋ 新規作成</button>
+                <button data-panel="list" id="add">＋ 新規作成</button>
               </div>
               <div id="list"></div>
             </section>
@@ -68,7 +68,7 @@
               <h2 id="heading" tabindex="-1"></h2>
               <p id="identity" class="hint"></p>
               <p id="origin" class="hint"></p>
-              <form id="edit">
+              <form data-panel="list" id="edit">
                 <label
                   >タスク名（必須）<input
                     id="title"
@@ -89,13 +89,14 @@
                   <button type="button" id="remove">削除</button>
                 </div>
               </form>
-              <div id="guidance">
+              <div data-panel="list" id="guidance">
                 <p id="rules"></p>
                 <h3>3. 観点表を確認</h3>
                 <div id="checklists" aria-live="polite"></div>
                 <a id="implement" hidden>次へ：実装支援でこのタスクを開く</a>
               </div>
-              <form id="pause" hidden>
+              <p data-panel="pause">作業中のタスクを選ぶと中断を記録できます。中断中のタスクは記録から再開できます。</p>
+              <form data-panel="pause" id="pause" hidden>
                 <h3>作業を中断</h3>
                 <p class="hint">項目ごとに改行してください。</p>
                 <label
@@ -114,7 +115,7 @@
                 </label>
                 <button>記録して中断</button>
               </form>
-              <div id="record" hidden>
+              <div data-panel="pause" id="record" hidden>
                 <h3 id="checkpoint"></h3>
                 <div id="notes"></div>
                 <button id="resume" class="primary">作業を再開</button>

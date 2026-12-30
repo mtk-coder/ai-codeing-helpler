@@ -100,7 +100,7 @@ test('部分承認は表示時の選択世代を保持し、送信前と保留�
     await button.click();
   };
   const response = () => page.waitForResponse((r) => r.url().endsWith(path));
-  await page.goto(url.href);
+  await page.goto(url.origin + '/review?view=blocks' + url.hash);
   await check.waitFor();
   await roundTrip();
   const stale = response();

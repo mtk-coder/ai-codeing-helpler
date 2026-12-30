@@ -33,7 +33,7 @@ POST /api/projects/pick-folder は下記の認証・Origin・本文制限を適�
 
 ナビの「プロジェクト管理」から登録・編集・解除できる。同名の登録はディレクトリで区別する。上部の選択欄で切り替えると現在の画面を再読み込みする。入力中の内容は先に保存する。管理画面の「新規登録」を中止するときは「登録をやめる」で選択中の情報に戻る。
 
-各画面は head に `<link rel="stylesheet" href="/shared/nav.css">` と `<script type="module" src="/shared/nav.js"></script>`、body の先頭に `<div id="app-nav"></div>` を置く。現在地は pathname で判定し、画面間では起動 URL のフラグメントを保持する。認証情報はクエリ、ログ、ストレージへ記録しない。各画面は表示時に GET /api/projects で作業対象を取得し、未選択なら /projects を案内する。
+各画面は head に `<link rel="stylesheet" href="/shared/nav.css">` と `<script type="module" src="/shared/nav.js"></script>`、body の先頭に `<div id="app-nav"></div>` を置く。現在地は [画面ルート一覧](../routes.md) の pathname と view または step で判定し、画面間では起動 URL のフラグメントを保持する。認証情報はクエリ、ログ、ストレージへ記録しない。各画面は表示時に GET /api/projects で作業対象を取得し、未選択なら /projects を案内する。
 
 ### 作業対象の状態通知
 

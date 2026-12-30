@@ -342,18 +342,13 @@ test('共通メニューをキーボードで開閉し、本文と認証を保�
     await page
       .locator('#app-nav[data-project-state=ready] .track [data-step=test]')
       .waitFor({ state: 'attached' });
-    assert.equal(await page.locator('.review-row').count(), 2);
-    for (const row of await page.locator('.review-row').all()) {
-      const boxes = await row
-        .locator(':scope > section')
-        .evaluateAll((items) => items.map((el) => el.getBoundingClientRect()));
-      assert.equal(boxes.length, 2);
-      assert.equal(boxes[0].top === boxes[1].top, width > 760);
-    }
+    assert.equal(await page.locator('.review-row').count(), 0);
+    await page.locator('#destinations a[href*="view=cli"]').waitFor();
+    assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth));
     await menu.press('Enter');
     await drawer.waitFor();
     assert.ok(await focused(drawer.locator('.drawer-title button')));
-    assert.equal(await drawer.locator('[data-step]').count(), 9);
+    assert.equal(await drawer.locator('[data-step]').count(), 7);
     await page.keyboard.press('Tab');
     assert.ok(await focused(drawer.locator('[data-step=setup]')));
     await page.keyboard.press('Escape');

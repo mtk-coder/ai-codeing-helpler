@@ -24,7 +24,7 @@
       <a id="projects" href="/projects" hidden>プロジェクトを選択</a>
       <div id="workspace" hidden>
         <p>テストは手動で行い、結果を記録します。入力や実測値に秘密情報を含めないでください。</p>
-        <details id="builder">
+        <details data-panel="test" id="builder">
           <summary>ケースを生成</summary>
           <p id="missing"></p>
           <form id="generate" autocomplete="off">
@@ -74,9 +74,9 @@
             <p role="alert"></p>
           </form>
         </details>
-        <h2>テストケース</h2>
+        <h2 data-panel="record results">テストケース</h2>
         <div id="counts" class="actions"></div>
-        <div id="cases"></div>
+        <div data-panel="record results" id="cases"></div>
       </div>
       <template>
         <details class="case">
