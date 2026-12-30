@@ -23,10 +23,18 @@ for (const width of [1366, 320])
     const secret = url.hash.slice(1);
     page.on('request', (req) => {
       const target = new URL(req.url());
+      const headers = req.headers();
+      const localRead =
+        req.method() === 'POST' &&
+        target.href === url.origin + '/api/tasks/branches' &&
+        headers.origin === url.origin &&
+        headers.authorization === 'Bearer ' + secret &&
+        headers['content-type']?.startsWith('application/json') &&
+        ['localTarget', 'localOpen'].includes(req.postDataJSON()?.action);
       if (
         target.origin !== url.origin ||
-        req.method() !== 'GET' ||
-        [target.pathname, target.search, req.headers().referer].some((value) =>
+        (req.method() !== 'GET' && !localRead) ||
+        [target.pathname, target.search, headers.referer, req.postData()].some((value) =>
           value?.includes(secret),
         )
       )
@@ -69,7 +77,7 @@ for (const width of [1366, 320])
     await go('/');
     await page.locator('#destinations a[href*="view=branches"]').click();
     await verify('branches');
-    await page.locator('#branch-open').waitFor();
+    await page.locator('#branch-local:visible, #branch-open:visible').first().waitFor();
     assert.ok(await page.locator('#plan').isHidden());
     await page.locator('#app-footer a[href^="/#"]').click();
     await page.locator('#destinations a[href*="view=cli"]').click();
@@ -92,7 +100,7 @@ for (const width of [1366, 320])
     }
     await go('/tasks?view=branches&planId=missing');
     await page.locator('#message.error').waitFor();
-    assert.ok(await page.locator('#branch-open').isHidden());
+    assert.equal(await page.locator('#branch-local:visible, #branch-open:visible').count(), 0);
     await go('/testing?step=test&projectId=old');
     await page.locator('#status').filter({ hasText: 'リンク先' }).waitFor();
     assert.ok(await page.locator('#workspace').isHidden());

@@ -340,7 +340,7 @@ async function history() {
   const generation = revision;
   const taskId = $('task').value;
   historyPending = Boolean(taskId);
-  if (taskId) $('review').href = '/review?' + new URLSearchParams({view:'proposal',projectId:data.projectId,taskId}) + location.hash;
+  if (taskId) $('review').href = '/review?' + new globalThis.URLSearchParams({view:'proposal',projectId:data.projectId,taskId}) + location.hash;
   const list = $('history');
   list.textContent = taskId ? '履歴を読込中…' : '先にタスクを登録してください。';
   if (!taskId) return;
