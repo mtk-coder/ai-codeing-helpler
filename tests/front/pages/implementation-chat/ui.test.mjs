@@ -150,11 +150,10 @@ test('設定の再取得で入力を保持し、IME・送信中の連打と送�
 
 test('相談は未分析で確認でき、切替前の確認と回答を再利用しない', async (t) => {
   const late = Promise.withResolvers();
+  const preview = Promise.withResolvers();
   const { $, w, handlers, calls } = setup(t, (path, body) => {
     if (path.endsWith('?consult'))
-      return body.action === 'preview'
-        ? { references: ['対象', '仕様'], confirmation: 'single', payload: { model: 'mock' } }
-        : late.promise;
+      return body.action === 'preview' ? preview.promise : late.promise;
   });
   handlers['/api/ai-rules'].targets.a = [];
   handlers['/api/ai-rules'].templates = [];
@@ -165,17 +164,22 @@ test('相談は未分析で確認でき、切替前の確認と回答を再利�
   $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
   $('preview').click();
   await flush();
-  assert.equal($('confirmation').hidden, false);
+  assert.equal($('confirmation').hidden, true);
   assert.equal(calls[0].targetPaths.length, 0);
   $('implement').click();
-  $('send').click();
+  preview.resolve({ confirmation: 'single', materials: '' });
+  await flush();
   assert.equal(calls.length, 1);
   assert.ok($('preview').disabled);
   $('consult').click();
   $('preview').click();
   await flush();
-  $('send').click();
+  $('preview').click();
   await flush();
+  assert.deepEqual(
+    calls.map((c) => c.action),
+    ['preview', 'preview', 'send'],
+  );
   $('implement').click();
   $('consult').click();
   assert.ok($('preview').disabled);

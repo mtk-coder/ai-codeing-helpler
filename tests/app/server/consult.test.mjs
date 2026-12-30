@@ -33,6 +33,7 @@ function setup(t) {
     ai: 'Codex',
     request: 'いま設定されているタスク読めている？',
     action: 'preview',
+    sourceIds: ['TASK-a', 'SPEC-a'],
   };
   const run = async (body, query = 'consult') =>
     handle(
@@ -62,9 +63,14 @@ test('相談は確認したタスク・関連仕様だけを送信し、変更�
   await assert.rejects(run(send, 'chat'));
   await assert.rejects(run(send, 'consult&chat'));
   assert.equal(calls.length, 0);
-  assert.deepEqual(await run(send), { status: 'answered', answer: '提案 <img>' });
+  assert.deepEqual(await run(send), {
+    status: 'answered',
+    answer: '提案 <img>',
+    traceId: preview.traceId,
+    delivery: 'received',
+  });
   assert.deepEqual(calls, [preview.payload]);
-  await assert.rejects(run(send));
+  await assert.rejects(run(send), /使用済み/);
   assert.deepEqual(readProjects(c), before);
 });
 

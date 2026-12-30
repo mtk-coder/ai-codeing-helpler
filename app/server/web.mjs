@@ -162,7 +162,15 @@ export function server(c,port,routes=handlers,apply=applyStep) {
         if(result!==undefined)return json(200,result);
       }
       return json(404,{error:'見つかりません。'});
-    } catch(e){return json(409,{error:e.message});}
+    } catch(e){
+      if(req.url==='/api/ai-rules/instructions?consult'){
+        const { ConsultationError } = await import('./consult.mjs');
+        if(e instanceof ConsultationError)
+          return json(e.event.reason==='unexpected'?500:409,{error:e.message,consultation:e.event});
+        return json(500,{error:'相談の状態を確認できません。'});
+      }
+      return json(409,{error:e.message});
+    }
   });
   srv.on('error',e=>{
     const reason={EADDRINUSE:'使用中です',EACCES:'使用する権限がありません'}[e.code];

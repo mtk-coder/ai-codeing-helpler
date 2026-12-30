@@ -7,8 +7,10 @@ export async function api(path,options={}){
     path+='?chat';
   const response=await fetch(path,{...options,headers:{...options.headers,Authorization:'Bearer '+token}});
   if(!response.ok){
-    const error=new Error((await response.json()).error||'接続できませんでした。');
+    const data=await response.json();
+    const error=new Error(data.error||'接続できませんでした。');
     error.status=response.status;
+    if(data.consultation)error.consultation=data.consultation;
     throw error;
   }
   return path.endsWith('/report')?response.text():response.json();

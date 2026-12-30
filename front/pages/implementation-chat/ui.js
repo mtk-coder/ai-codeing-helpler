@@ -93,6 +93,71 @@ guide.onclick = () => {
 };
 $('missing').after(guide);
 
+const extras = node('details', '');
+extras.id = 'extras';
+const count = node('summary', '');
+const sources = node('div', '');
+sources.id = 'sources';
+const detail = node('pre', '');
+detail.id = 'materials';
+detail.setAttribute('aria-live', 'polite');
+const clear = node('button', '全て解除');
+extras.append(count, sources, clear, detail);
+$('request').parentElement.after(extras);
+let inspection = 0,
+  materials = '';
+function attachments() {
+  return {
+    ...scope(),
+    selectionRevision: active?.revision,
+    sourceIds: checked('sources'),
+    targetPaths: files.attachments(),
+  };
+}
+function resetExtras() {
+  inspection++;
+  materials = '';
+  detail.textContent = '質問だけを送信します。';
+  count.textContent = '一緒に送信する内容（0件）';
+  for (const box of sources.querySelectorAll('input')) box.checked = false;
+  files.clear();
+  extras.open = false;
+}
+clear.onclick = () => {
+  resetExtras();
+  extras.open = true;
+  requirements();
+};
+async function inspect() {
+  const id = ++inspection;
+  const version = generation;
+  const input = attachments();
+  const n = input.sourceIds.length + input.targetPaths.length;
+  count.textContent = '一緒に送信する内容（' + n + '件）';
+  materials = n ? undefined : '';
+  detail.textContent = n ? '本文を取得中…' : '質問だけを送信します。';
+  requirements();
+  if (!n) return;
+  try {
+    const result = await post(consultEndpoint, { ...input, action: 'inspect' });
+    if (
+      id !== inspection ||
+      !(await verify(version, input.projectId)) ||
+      id !== inspection ||
+      version !== generation
+    )
+      return;
+    if (!result.materials) throw new Error();
+    detail.textContent = materials = result.materials;
+  } catch {
+    if (id !== inspection || version !== generation) return;
+    detail.textContent =
+      '本文を取得できません。機密情報、容量、変更の有無を確認し、選び直してください。';
+  }
+  requirements();
+}
+sources.oninput = inspect;
+
 function picker() {
   const container = node('div', '');
   const label = node('label', '追跡ファイルを検索');
@@ -179,6 +244,7 @@ function picker() {
     summarize();
     clearComparison();
     invalidate();
+    if (selected() === attachments) inspect();
     if (selected() === targets) {
       for (const box of $('targets').querySelectorAll('input'))
         if (!targets.has(box.value)) box.checked = false;
@@ -190,6 +256,12 @@ function picker() {
     render();
   };
   return {
+    attachments: () => [...attachments],
+    clear() {
+      attachments.clear();
+      if (view !== 'impact') search.value = '';
+      render();
+    },
     reset() {
       paths = [];
       attachments.clear();
@@ -198,7 +270,7 @@ function picker() {
       search.value = '';
     },
     configure(data, same) {
-      unavailable = !data;
+      unavailable = !data?.paths;
       paths = data?.paths ?? [];
       attachments = new Set([...attachments].filter((path) => paths.includes(path)));
       targets = new Set([...(same ? targets : analyzed)].filter((path) => paths.includes(path)));
@@ -207,7 +279,7 @@ function picker() {
     show() {
       if (impactPanel) {
         if (view === 'impact') impactPanel.prepend(container);
-        else chatPanel.prepend(container);
+        else extras.insertBefore(container, clear);
         container.hidden = view !== 'impact' && !consulting;
       }
       label.firstChild.textContent =
@@ -223,6 +295,11 @@ function picker() {
 const files = picker();
 
 function showMode() {
+  extras.hidden = !consulting;
+  $('draft').querySelector('small').textContent = consulting
+    ? '送信先・権限・機密・利用料金を確認してください。Enter で改行します。'
+    : 'Enter で改行 · Ctrl / ⌘ + Enter で確認。シェル実行はしません。秘密情報を入力しないでください。';
+  $('scope').parentElement.hidden = consulting && view !== 'impact';
   ask.setAttribute('aria-pressed', String(consulting));
   implement.setAttribute('aria-pressed', String(!consulting));
   implementation.hidden = consulting;
@@ -233,14 +310,14 @@ function showMode() {
     : followId
       ? '追加指示　' + followId
       : '新しい依頼';
-  $('preview').textContent = consulting ? '質問の送信内容を確認' : '意味照合の送信内容を確認';
+  $('preview').textContent = consulting ? '質問を送信' : '意味照合の送信内容を確認';
   $('request').placeholder = consulting
     ? 'いま設定されているタスク読めている？'
     : '例　保存前に空欄を検査してください';
   $('scope').previousElementSibling.textContent =
     consulting && view !== 'impact' ? '参照範囲' : '対象と規約';
   progress.textContent = consulting
-    ? 'タスクと関連仕様書を参照します。回答から変更は行いません。'
+    ? '質問と選択した内容だけを送信します。回答から変更は行いません。'
     : '影響分析 → 仕様・観点表との照合 → 候補選択 → 差分と理由の確認 → 承認';
   if (!impactPanel) {
     $('analyze').hidden = consulting;
@@ -251,6 +328,8 @@ function showMode() {
 function switchMode(value) {
   if (consulting === value || !active || $('workspace').hidden) return;
   consulting = value;
+  resetExtras();
+  for (const box of $('targets').querySelectorAll('input')) box.checked = false;
   lastFailure = undefined;
   transcript = transcript.filter((turn) => turn.answer);
   generation++;
@@ -337,6 +416,8 @@ function resetDraft() {
   manual = false;
   clearFollow();
   files.reset();
+  sources.replaceChildren();
+  resetExtras();
   transcript = [];
   lastFailure = undefined;
   historyData = undefined;
@@ -364,6 +445,7 @@ function requirements() {
       ? 'AI接続設定で Codex にログインしてください'
       : 'サーバーで ANTHROPIC_API_KEY を設定してください';
   const missing = [];
+  if (consulting && materials === undefined) missing.push('添付内容の確認');
   if (!connected) missing.push('AI接続設定');
   if (!$('request').value.trim()) missing.push(consulting ? '質問を入力' : '依頼文を入力');
   guide.hidden = consulting || (active?.analysisId && files.matches() && analyzed.length);
@@ -395,7 +477,16 @@ function choices(id, items, values) {
     }),
   );
 }
-function configure(data, task, impact, same, tracked) {
+function configure(data, task, impact, same, tracked, revision) {
+  resetExtras();
+  choices(
+    'sources',
+    (tracked?.choices ?? []).map(({ id, kind, title }) => ({
+      id,
+      title: kind + '　' + title + ' · ' + id,
+    })),
+    [],
+  );
   const rules = same && manual ? checked('rules') : (task.ruleIds ?? []);
   choices('rules', data.rules, rules);
   $('source').textContent = manual
@@ -410,7 +501,7 @@ function configure(data, task, impact, same, tracked) {
   showMode();
   choices(
     'targets',
-    analyzed.filter((id) => tracked?.paths.includes(id)).map((id) => ({ id, title: id })),
+    analyzed.filter((id) => tracked?.paths?.includes(id)).map((id) => ({ id, title: id })),
     unchanged ? checked('targets') : [],
   );
   $('impact').textContent = impact
@@ -422,7 +513,7 @@ function configure(data, task, impact, same, tracked) {
         ...(impact.tests ?? []),
       ].join(' · ')
     : '未分析';
-  active = { ...scope(), analysisId: impact?.id };
+  active = { ...scope(), revision, analysisId: impact?.id };
 }
 
 async function approval(row) {
@@ -549,12 +640,13 @@ function renderHistory(history, wanted) {
   }
 }
 
-async function verify(version, projectId) {
+async function verify(version, projectId, revision = active?.revision) {
   if (version !== generation) return false;
   const data = await api('/api/projects');
   if (version !== generation) return false;
   if (
     data.activeProjectId !== projectId ||
+    data.selectionRevision !== revision ||
     nav.dataset.activeProjectId !== projectId ||
     nav.dataset.projectState !== 'ready'
   ) {
@@ -590,9 +682,12 @@ async function refresh(wanted = selectedId, message = '') {
     const tasks = data.tasks.filter((t) => impl.tasks.some((i) => i.id === t.id));
     const query = new URLSearchParams(location.search);
     const requested = query.getAll('taskId');
-    if (['projectId','planId','taskId'].some(key => query.getAll(key).length > 1) ||
-        (query.has('projectId') && query.get('projectId') !== projectId) ||
-        (query.has('planId') && !impl.tasks.some(t => t.id === requested[0] && t.planId === query.get('planId')))) {
+    if (
+      ['projectId', 'planId', 'taskId'].some((key) => query.getAll(key).length > 1) ||
+      (query.has('projectId') && query.get('projectId') !== projectId) ||
+      (query.has('planId') &&
+        !impl.tasks.some((t) => t.id === requested[0] && t.planId === query.get('planId')))
+    ) {
       resetDraft();
       $('task').replaceChildren();
       notice('リンク先の案件と一致しません。タスク管理で対象を確認してください。');
@@ -601,14 +696,19 @@ async function refresh(wanted = selectedId, message = '') {
     const wantedTask = taskId || (requested.length === 1 ? requested[0] : '');
     const task =
       tasks.find((t) => t.id === wantedTask) ?? (requested.length ? undefined : tasks[0]);
-    const same = active?.projectId === projectId && active.taskId === task?.id;
+    const same =
+      active?.projectId === projectId &&
+      active.taskId === task?.id &&
+      active.revision === impl.selectionRevision;
     if (!same) resetDraft();
-    $('task').replaceChildren(...tasks.map((t) => {
-      const option = new Option(t.title + ' · ' + t.id, t.id);
-      const plan = impl.tasks.find(item => item.id === t.id)?.planId;
-      if (plan) option.dataset.planId = plan;
-      return option;
-    }));
+    $('task').replaceChildren(
+      ...tasks.map((t) => {
+        const option = new Option(t.title + ' · ' + t.id, t.id);
+        const plan = impl.tasks.find((item) => item.id === t.id)?.planId;
+        if (plan) option.dataset.planId = plan;
+        return option;
+      }),
+    );
     $('project').textContent = data.name;
     if (!task) {
       if (tasks.length) {
@@ -625,16 +725,15 @@ async function refresh(wanted = selectedId, message = '') {
       api(endpoint + '?taskId=' + encodeURIComponent(task.id)),
       api(endpoint + '?tracked').catch(() => null),
     ]);
-    if (!(await verify(version, projectId)) || generation !== version) return;
+    if (!(await verify(version, projectId, impl.selectionRevision)) || generation !== version)
+      return;
     if (history.projectId !== projectId) throw new Error();
     settings = connection;
     const tracked =
-      listing?.projectId === projectId &&
-      listing.selectionRevision === impl.selectionRevision &&
-      Array.isArray(listing.paths)
+      listing?.projectId === projectId && listing.selectionRevision === impl.selectionRevision
         ? listing
         : null;
-    configure(data, task, impl.impacts[task.id], same, tracked);
+    configure(data, task, impl.impacts[task.id], same, tracked, impl.selectionRevision);
     $('workspace').hidden = false;
     renderHistory(history, same ? wanted : undefined);
     const pending = sending.has(deliveryKey());
@@ -719,11 +818,19 @@ async function run(kind, choice) {
   const ids = scope();
   const key = deliveryKey();
   const consultation = consulting;
-  const sendingNow = kind === 'send';
+  const asking = consultation && kind === 'preview';
+  if (consultation && kind === 'send') return;
+  const sendingNow = kind === 'send' || asking;
+  let dispatched = false,
+    evidence = '',
+    trace = '';
+  const question = asking
+    ? { ...attachments(), ai: $('ai').value, request: $('request').value }
+    : null;
   const body = outgoing;
   const analysisPaths = kind === 'impact' ? files.paths() : [];
   if (kind !== 'impact' && view === 'impact') return;
-  if (kind !== 'impact' && (!requirements() || (sendingNow && !body))) return;
+  if (kind !== 'impact' && (!requirements() || (kind === 'send' && !body))) return;
   busy(true);
   if (kind === 'preview' || kind === 'impact') clearComparison();
   invalidate();
@@ -739,35 +846,48 @@ async function run(kind, choice) {
         refresh(selectedId, '分析しました。対象ファイルを選択してください。');
       return;
     }
-    if (sendingNow) {
-      const result = await post(consultation ? consultEndpoint : chatEndpoint, {
-        ...body,
-        action: 'send',
-        approved: true,
-      });
-      if (version !== generation) return;
-      if (consultation) {
-        if (!(await verify(version, ids.projectId)) || version !== generation) return;
-        if (result.status !== 'answered') {
-          transcript.push({
-            request: body.request,
-            ai: body.ai,
-            status: result.status,
-            failure: result.failure,
-            unverified: result.unverified,
-          });
-          $('history').replaceChildren();
-          renderHistory(historyData);
-          notice(outcome(result) + ' 再送せず利用状況を確認してください。');
-          return;
-        }
-        transcript.push({ request: body.request, ai: body.ai, answer: result.answer });
-        $('history').replaceChildren();
-        renderHistory(historyData);
-        notice('回答を表示しました。変更・承認は行っていません。');
-        $('history').focus();
+    if (asking) {
+      const review = await post(consultEndpoint, { ...question, action: 'preview' });
+      if (!(await verify(version, ids.projectId)) || version !== generation || view === 'impact')
+        return;
+      trace = ' 追跡ID ' + review.traceId;
+      if (!review.confirmation || review.materials !== materials) {
+        notice('未送信です。資料が変わりました。選び直してください。' + trace);
+        resetExtras();
         return;
       }
+      dispatched = true;
+      const result = await post(consultEndpoint, {
+        ...question,
+        action: 'send',
+        approved: true,
+        confirmation: review.confirmation,
+      });
+      evidence =
+        result.delivery === 'received'
+          ? '送信済み・回答受信済み'
+          : result.delivery === 'sent'
+            ? '送信済み'
+            : '送信状態不明';
+      if (version !== generation) return;
+      if (!(await verify(version, ids.projectId)) || version !== generation) return;
+      transcript.push({ request: question.request, ai: question.ai, ...result });
+      $('history').replaceChildren();
+      renderHistory(historyData);
+      notice(
+        evidence +
+          '。' +
+          (result.status === 'answered'
+            ? '回答を表示しました。変更・承認は行っていません。'
+            : outcome(result) + ' 再送せず利用状況を確認してください。') +
+          trace,
+      );
+      $('history').focus();
+      return;
+    }
+    if (sendingNow) {
+      const result = await post(chatEndpoint, { ...body, action: 'send', approved: true });
+      if (version !== generation) return;
       if (result.status === 'success') {
         document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'approve' }));
         $('request').value = '';
@@ -784,32 +904,6 @@ async function run(kind, choice) {
         result.resultId,
         outcome(result) + ' · ' + result.resultId + '。履歴を確認してください。',
       );
-      return;
-    }
-    if (consultation) {
-      const input = {
-        ...ids,
-        ai: $('ai').value,
-        request: $('request').value,
-        targetPaths: files.paths(),
-      };
-      const review = await post(consultEndpoint, { ...input, action: 'preview' });
-      if (!(await verify(version, ids.projectId)) || version !== generation) return;
-      if (view === 'impact') return;
-      outgoing = { ...input, confirmation: review.confirmation };
-      $('destination').textContent = [review.endpoint, review.payload.model].join(' · ');
-      $('payload').textContent = JSON.stringify(review.payload, null, 2);
-      $('stage').textContent = '質問・相談（読み取り専用）　外部送信の確認';
-      const [task, ...locations] = review.references;
-      $('references').textContent = [
-        'タスク　' + task + ' · ' + ids.taskId,
-        '仕様書の抜粋　' + (locations.join('\n') || 'なし'),
-        '送信ファイル　' + (input.targetPaths.join('\n') || 'なし'),
-      ].join('\n');
-      $('send').textContent = '全文を確認して ' + input.ai + ' に質問する';
-      $('confirmation').hidden = false;
-      $('payload').focus();
-      notice('まだ送信していません。');
       return;
     }
     const targetPaths = checked('targets');
@@ -868,6 +962,16 @@ async function run(kind, choice) {
     notice('まだ送信していません。');
   } catch (error) {
     if (version !== generation) return;
+    if (asking) {
+      if (!evidence && error.consultation) notice(error.message);
+      else
+        notice(
+          (evidence || (dispatched ? '送信状態不明' : '未送信')) +
+            '。確認できません。再送せず利用状況を確認してください。' +
+            trace,
+        );
+      return;
+    }
     notice(
       sendingNow
         ? error.status === 409
@@ -913,7 +1017,7 @@ $('request').onkeydown = (event) => {
   )
     return;
   event.preventDefault();
-  run('preview');
+  if (!consulting) run('preview');
 };
 $('cancel').onclick = () => {
   clearFollow();
@@ -928,7 +1032,11 @@ $('preview').onclick = () => run('preview');
 $('send').onclick = () => run('send');
 $('analyze').onclick = () => run('impact');
 $('task').onchange = () => {
-  if (active && $('request').value && !window.confirm('依頼文の下書きを破棄してタスクを切り替えますか？')) {
+  if (
+    active &&
+    $('request').value &&
+    !window.confirm('依頼文の下書きを破棄してタスクを切り替えますか？')
+  ) {
     $('task').value = active.taskId;
     return;
   }
