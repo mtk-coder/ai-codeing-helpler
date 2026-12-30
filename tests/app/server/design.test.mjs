@@ -195,3 +195,33 @@ test('共通登録簿から計画を再読込し、仕様と工程を双方向�
   assert.ok(related(p, spec.id).records.some((r) => r.id === last.id));
   assert.ok(related(p, last.id).records.some((r) => r.id === spec.id));
 });
+
+test(
+  '直前の一括反映を発行済みIDで保持し、別案件からの読取と不正な上書きを拒否',
+  integration,
+  async (t) => {
+    const { aux, send, get, projectId, post, list } = await api(t);
+    const draftUndo = [{ start: 0, before: '原文', after: '修正版' }];
+    const doc = await post({
+      action: 'create',
+      type: 'DESIGN',
+      title: '下書き',
+      content: '修正版',
+      draftUndo,
+    });
+    const path = '/api/design?projectId=' + projectId + '&id=' + doc.id + '&undo=1';
+    const saved = await get(path);
+    assert.deepEqual(saved.record.changes, draftUndo);
+    assert.equal(saved.record.projectId, projectId);
+    assert.equal(saved.record.id, doc.id);
+    assert.deepEqual((await list()).documents, [doc]);
+    await post({ action: 'update', id: doc.id, draftUndo: [{ start: -1 }] }, 409);
+    assert.deepEqual(await get(path), saved);
+    await send('/api/projects', { action: 'create', name: '別案件', directory: aux });
+    assert.match((await get(path)).error, /取消対象/);
+    await send('/api/projects', { action: 'switch', id: projectId });
+    assert.notEqual((await get(path)).selectionRevision, saved.selectionRevision);
+    await post({ action: 'update', id: doc.id, content: '原文' });
+    assert.equal((await get(path)).record, undefined);
+  },
+);

@@ -172,7 +172,28 @@ function manageOrphans() {
 }
 $('recovery').ontoggle = manageOrphans;
 $('recovery-kind').onchange = manageOrphans;
+let checkDraft;
+import('/static/shared/draft-check.js')
+  .then(({ mountCheck }) => {
+    checkDraft = mountCheck(
+      $('body-label'),
+      () => target,
+      () => !planning && ['SPEC', 'DESIGN'].includes($('type').value),
+      () => ({
+        kind: $('type').value,
+        title: $('title').value,
+        content: $('content').value,
+        sourceIds: $('type').value === 'DESIGN' ? selected() : [],
+      }),
+      $('content'),
+    );
+    checkDraft.undo.open(planning ? null : editing);
+  })
+  .catch(() => {});
+
 function bindAttachments() {
+  checkDraft?.reset();
+  checkDraft?.undo.open(planning ? null : editing);
   dispose?.();
   $('preview').hidden = planning;
   $('preview').open = false;
@@ -185,6 +206,8 @@ function bindAttachments() {
     onImport: ({ text }) => {
       if (busy || !matchesNav() || $('workspace').hidden)
         throw new Error('作業対象を再確認してください。');
+      checkDraft?.reset();
+      checkDraft?.undo.clear();
       $('content').value = text;
       $('preview').open = false;
       $('content').focus();
@@ -338,9 +361,13 @@ async function save(remove = false) {
     $('error').focus();
     return;
   }
-  const body = JSON.stringify({ projectId: target, ...data });
+  const request = { projectId: target, ...data };
+  const undo = !planning && !remove ? checkDraft?.undo.fields() : undefined;
+  let body = JSON.stringify({ ...request, ...undo });
   const extra = data.action === 'update' ? JSON.stringify({ id: data.id }).length - 1 : 0;
   const limit = 16 * 1024 * 1024 + extra;
+  if (undo?.draftUndo && new TextEncoder().encode(body).length > limit)
+    body = JSON.stringify(request);
   if (new TextEncoder().encode(body).length > limit) {
     $('error').textContent = '送信内容が' + limit + 'バイトを超えます。入力を短くしてください。';
     $('error').focus();
@@ -443,6 +470,7 @@ async function load(version) {
       ({ documents, plans } = data);
       openItem(documents[0], false);
       loaded = true;
+      checkDraft?.refresh();
     }
     $('project').textContent = project.name;
     $('workspace').hidden = false;

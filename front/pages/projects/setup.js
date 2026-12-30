@@ -8,6 +8,7 @@ const purposes = {
   test: 'テスト',
 };
 const kinds = {
+  design: ['設計書', 'design', '入力の検証', '保存処理の前に未入力を検出する。'],
   spec: ['仕様書', 'design', '顧客情報の保存', '名前が空なら保存せずエラーを表示する。'],
   inspection: [
     '観点表',
@@ -39,6 +40,7 @@ function option(select, value, text) {
 }
 
 function payload(kind, title, text, purpose) {
+  if (kind === 'design') return { type: 'DESIGN', title, content: text };
   if (kind === 'spec') return { type: 'SPEC', title, content: text };
   if (kind === 'rule') return { kind: 'RULE', title, text };
   const items = text
@@ -52,11 +54,14 @@ function payload(kind, title, text, purpose) {
 async function catalog(projectId) {
   const query = '?' + new URLSearchParams({ projectId });
   const [design, inspection, rules] = await Promise.all(
-    Object.values(kinds).map(([, path]) => api('/api/' + path + query, { cache: 'no-store' })),
+    ['design', 'inspection', 'ai-rules'].map((path) =>
+      api('/api/' + path + query, { cache: 'no-store' }),
+    ),
   );
   if (inspection.projectId !== projectId || rules.projectId !== projectId)
     throw new Error('作業対象を再確認してください。');
   return {
+    design: design.documents.filter((d) => d.type === 'DESIGN'),
     spec: design.documents.filter((d) => d.type === 'SPEC'),
     inspection: inspection.checklists,
     rule: rules.rules,
@@ -161,6 +166,15 @@ export function mountSetup(root, project, run) {
   const attachments = import(attachmentsPath).catch(() => null);
   const expected = '?' + new URLSearchParams({ expectedProjectId: projectId });
   let pending = { ...defaults };
+  const enabled = field(root, '下書きのAIチェックを使う（送信ごとに確認）', element('input'));
+  enabled.type = 'checkbox';
+  enabled.checked = defaults.draftCheck === true;
+  const checks = new Set();
+  enabled.onchange = () => {
+    pending.draftCheck = enabled.checked;
+    for (const check of checks) check.reset();
+    message.textContent = '初期設定を保存すると切り替わります。';
+  };
   root.append(forms, message, retry, save);
 
   function panel(kind, rows) {
@@ -178,6 +192,10 @@ export function mountSetup(root, project, run) {
     let read;
     function refresh() {
       list.replaceChildren();
+      if (kind === 'design') {
+        list.textContent = '出典の関連付けは作成後に設計画面で行えます。';
+        return;
+      }
       read = choices(list, kind, rows, pending);
     }
     refresh();
@@ -223,6 +241,39 @@ export function mountSetup(root, project, run) {
     const status = element('p');
     status.setAttribute('role', 'status');
     form.append(files, preview, submit, status);
+    let check;
+    import('/static/shared/draft-check.js')
+      .then(({ mountCheck }) => {
+        if (closed || !form.isConnected) return;
+        check = mountCheck(
+          text.parentElement,
+          () => projectId,
+          () => enabled.checked && defaults.draftCheck === true,
+          () => {
+            const kindName = {
+              spec: 'SPEC',
+              design: 'DESIGN',
+              inspection: 'CHECKLIST',
+              rule: 'RULE',
+            }[kind];
+            const draft = { kind: kindName, title: title.value };
+            if (kind === 'inspection')
+              return {
+                ...draft,
+                purpose: purpose.value,
+                items: text.value.split(/\r?\n/).filter((line) => line.trim()),
+              };
+            return { ...draft, content: text.value };
+          },
+          path === 'design' ? text : null,
+        );
+        checks.add(check);
+        dispose.push(() => {
+          checks.delete(check);
+          check.dispose();
+        });
+      })
+      .catch(() => {});
     attachments.then((module) => {
       if (closed || !form.isConnected || !module) return;
       const render = () => {
@@ -230,12 +281,15 @@ export function mountSetup(root, project, run) {
       };
       preview.ontoggle = render;
       text.oninput = render;
+      if (kind === 'design') return;
       dispose.push(
         module.mountAttachments(files, {
           projectId,
           kind,
           onImport: ({ text: value }) => {
             if (closed || !form.isConnected) return;
+            check?.reset();
+            check?.undo?.clear();
             text.value = value;
             render();
             status.textContent = '下書きに取り込みました。内容を確認して作成してください。';
@@ -262,7 +316,8 @@ export function mountSetup(root, project, run) {
           (!pending.checklistIds ||
             typeof pending.checklistIds !== 'object' ||
             Array.isArray(pending.checklistIds))) ||
-        (kind !== 'inspection' &&
+        (kind !== 'design' &&
+          kind !== 'inspection' &&
           !Array.isArray(pending[kind === 'spec' ? 'specIds' : 'ruleIds'] ?? []))
       ) {
         status.textContent = '詳細設定で既存の形式を確認してください。';
@@ -273,17 +328,21 @@ export function mountSetup(root, project, run) {
         projectId,
         ...payload(kind, title.value.trim(), text.value, purpose?.value),
       };
+      const body = JSON.stringify({ ...data, ...check?.undo?.fields() });
       run(async (check) => {
         status.textContent = '作成中…';
         let accepted = false;
         try {
-          const item = await api('/api/' + path + (kind === 'spec' ? expected : ''), {
+          const item = await api('/api/' + path + (path === 'design' ? expected : ''), {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               'X-Registration-Id': globalThis.crypto.randomUUID(),
             },
-            body: JSON.stringify(data),
+            body:
+              path === 'design' && new TextEncoder().encode(body).length > 16 * 1024 * 1024
+                ? JSON.stringify(data)
+                : body,
           });
           accepted = true;
           if (!item?.id || typeof item.id !== 'string' || !(await check()) || closed) {
@@ -296,7 +355,7 @@ export function mountSetup(root, project, run) {
 
           if (kind === 'inspection')
             pending.checklistIds = { ...pending.checklistIds, [item.purpose]: item.id };
-          else {
+          else if (kind !== 'design') {
             const key = kind === 'spec' ? 'specIds' : 'ruleIds';
             pending[key] = [...new Set([...(pending[key] ?? []), item.id])];
           }
@@ -304,7 +363,9 @@ export function mountSetup(root, project, run) {
           summary.textContent = name + ' ・ 作成済み ' + rows.length + ' 件';
           form.reset();
           output.replaceChildren();
-          status.textContent = '作成済み。下の「初期設定を保存」で選択を反映してから移動してください。';
+          status.textContent =
+            '作成済み。下の「初期設定を保存」で選択を反映してから移動してください。';
+          if (kind === 'design') status.textContent = '設計書を作成しました。';
           showGeneration(status, item.taskGeneration, projectId);
         } catch (error) {
           // サーバーが保存後に応答を失った可能性がある。再送や同名資料への自動紐付けを避ける。
@@ -325,7 +386,7 @@ export function mountSetup(root, project, run) {
     try {
       const rows = await catalog(projectId);
       if (closed) return;
-      for (const kind of Object.keys(kinds)) panel(kind, rows[kind]);
+      for (const kind of ['spec', 'design', 'inspection', 'rule']) panel(kind, rows[kind]);
       message.textContent = '選択を変更したら初期設定を保存してください。';
       save.disabled = false;
     } catch {
@@ -340,6 +401,7 @@ export function mountSetup(root, project, run) {
     dispose.splice(0).forEach((fn) => fn());
     drafts.length = 0;
     pending = { ...defaults };
+    enabled.checked = defaults.draftCheck === true;
     forms.replaceChildren();
     load();
   };
@@ -372,6 +434,10 @@ export function mountSetup(root, project, run) {
         if (await check()) {
           message.textContent = '初期設定を保存しました。';
           defaults = structuredClone(out);
+          for (const check of checks) {
+            check.reset();
+            check.refresh();
+          }
           return defaults;
         }
       } catch (error) {
