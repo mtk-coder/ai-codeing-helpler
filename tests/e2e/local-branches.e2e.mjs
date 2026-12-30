@@ -188,3 +188,171 @@ browserTest('未接続で実履歴・選択タスク・紐付けと解除をPC�
   }
   assert.deepEqual(unexpected, []);
 });
+
+browserTest(
+  '実枝の進行・改名・旧名再利用と旧関連を再起動後も区別し、計画とタスクを同期',
+  async (t) => {
+    const { repo, aux } = setup(t);
+    const run = (...args) =>
+      git(repo, '-c', 'user.name=test', '-c', 'user.email=test@example.test', ...args);
+    run('branch', '-M', 'main');
+    run('switch', '-qc', 'topic');
+    for (const name of ['one', 'two']) run('update-ref', 'refs/remotes/' + name + '/topic', 'HEAD');
+    const c = openRegistry(null, aux);
+    const plans = ['A', 'B'].map((id) => ({ id, title: id, steps: [], specIds: [] }));
+    const tasks = ['A1', 'A2', 'B1'].map((id) => ({
+      id: 'TASK-' + id,
+      title: id,
+      planId: id[0],
+      dependsOn: [],
+      specIds: [],
+      status: 'pending',
+    }));
+    updateProjects(c, (db) => {
+      change(db, { action: 'create', name: '編集', directory: repo });
+      Object.assign(db.projects[0], {
+        plans,
+        tasks,
+        records: [...plans, ...tasks],
+        links: tasks.map((t) => ({ fromId: t.planId, toId: t.id, relation: 'hasTask' })),
+      });
+    });
+    const projectId = readProjects(c).activeProjectId;
+    const stored = () => readProjects(c).projects[0].localBranchLinks;
+    let base, srv;
+    t.mock.method(console, 'log', (line) => {
+      base = new URL(line.split('Dashboard: ')[1]);
+    });
+    const start = async () => {
+      srv = server(openRegistry(null, aux), 0);
+      await once(srv, 'listening');
+    };
+    await start();
+    t.after(() => srv.close());
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM_PATH || undefined,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(18000);
+    const unexpected = [];
+    await page.route('**/*', (route) => {
+      const u = new URL(route.request().url());
+      if (u.origin !== base.origin || u.pathname.startsWith('/api/github')) {
+        unexpected.push(u.pathname);
+        return route.abort();
+      }
+      return route.continue();
+    });
+    const area = page.locator('#branches');
+    const task = area.locator('.local-links select').first();
+    const branch = area.locator('.local-links select').last();
+    const submit = area.locator('.local-links button');
+    const show = async (view = 'branches') => {
+      await page.goto(
+        base.origin +
+          '/tasks?' +
+          new URLSearchParams({ view, projectId, planId: 'A', taskId: 'TASK-A2' }) +
+          base.hash,
+      );
+      if (view === 'branches') await submit.waitFor();
+      else await page.locator('#list button[aria-current=true]').waitFor();
+    };
+    const refresh = async () => {
+      await page.reload();
+      await submit.waitFor();
+    };
+    const pick = async (id) => {
+      await page.locator('#list button[value="' + id + '"]').click();
+      assert.equal(await task.inputValue(), id);
+    };
+    const linked = async () => area.getByText('紐付けを解除', { exact: true }).waitFor();
+    await show();
+    if (!existsSync(new URL('../../front/layouts/routes.js', import.meta.url))) {
+      await pick('TASK-A1');
+      await pick('TASK-A2');
+    }
+    await task.selectOption('TASK-A1');
+    assert.equal(await page.locator('#list [aria-current=true]').getAttribute('value'), 'TASK-A1');
+    for (const [plan, id] of [
+      ['B', 'TASK-B1'],
+      ['A', 'TASK-A1'],
+    ]) {
+      await page.locator('#plan').selectOption(plan);
+      await page
+        .locator('#list button[value="' + id + '"][aria-current=true]')
+        .waitFor({ state: 'attached' });
+      await submit.waitFor();
+      assert.equal(await task.inputValue(), id);
+    }
+    await task.selectOption('TASK-A2');
+    await submit.click();
+    await linked();
+    assert.equal(stored()[0].taskId, 'TASK-A2');
+    const original = stored()[0];
+    run('commit', '--allow-empty', '-qm', '通常の進行');
+    await refresh();
+    await linked();
+    assert.deepEqual(stored(), [original]);
+    run('branch', '-m', 'renamed');
+    await refresh();
+    await area.getByText(/現在見つからない枝/).waitFor();
+    await area.getByText('保存した関連を解除', { exact: true }).waitFor();
+    assert.deepEqual(stored(), [original]);
+    // 旧先端からの早送りでも、旧名で作り直した別の枝は関連付けない。
+    run('branch', 'topic', 'HEAD');
+    await page.goto('about:blank');
+    await new Promise((resolve) => srv.close(resolve));
+    await start();
+    await show();
+    await area.getByText(/継続性を要確認/).waitFor();
+    assert.equal(await area.locator('.log-entry').filter({ hasText: 'TASK-A2' }).count(), 0);
+    assert.deepEqual(stored(), [original]);
+    await branch.selectOption('refs/heads/topic');
+    page.once('dialog', (d) => d.dismiss());
+    await submit.click();
+    assert.deepEqual(stored(), [original]);
+    page.once('dialog', (d) => d.accept());
+    await submit.click();
+    await linked();
+    assert.notEqual(stored()[0].id, original.id);
+    run('branch', '-D', 'topic');
+    await show('list');
+    await page
+      .locator('#branch-saved')
+      .getByText(/現在見つからない枝/)
+      .waitFor();
+    await page.locator('#branch-saved button').click();
+    await page.locator('#branch-saved').getByText('紐付けを解除しました。').waitFor();
+    assert.deepEqual(stored(), []);
+    updateProjects(c, (db) => {
+      db.projects[0].localBranchLinks = [
+        {
+          gitRoot: original.gitRoot,
+          planId: 'A',
+          taskId: 'TASK-A2',
+          ref: 'refs/remotes/one/topic',
+        },
+      ];
+    });
+    const legacy = readProjects(c);
+    await show();
+    await area.getByText(/継続性を要確認/).waitFor();
+    assert.deepEqual(readProjects(c), legacy);
+    await branch.selectOption('refs/remotes/two/topic');
+    await submit.click();
+    await linked();
+    assert.deepEqual(
+      stored().map((l) => l.ref),
+      ['refs/remotes/one/topic', 'refs/remotes/two/topic'],
+    );
+    await area.getByText('保存した関連を解除', { exact: true }).click();
+    await area.getByText('紐付けを解除しました。').waitFor();
+    assert.deepEqual(
+      stored().map((l) => l.ref),
+      ['refs/remotes/two/topic'],
+    );
+    assert.deepEqual(readProjects(c).projects[0].tasks, tasks);
+    assert.deepEqual(unexpected, []);
+  },
+);

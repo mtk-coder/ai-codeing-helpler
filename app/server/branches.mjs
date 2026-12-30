@@ -1,5 +1,12 @@
-import { selectedContext, selection } from '../services/projects/git-selection.mjs';
-import { tips, history } from '../services/tasks/local-tree.mjs';
+import { selectedContext } from '../services/projects/git-selection.mjs';
+import { randomUUID } from 'node:crypto';
+import {
+  tips,
+  history,
+  localState,
+  describeLink,
+  describeLinks,
+} from '../services/tasks/local-tree.mjs';
 import { readProjects, updateProjects } from '../storage/projects.mjs';
 import { digest } from '../core/patch.mjs';
 import { schedule } from '../services/tasks/branches.mjs';
@@ -37,14 +44,10 @@ function localTree(c, body) {
   function target(db) {
     requireCurrent(db.activeProjectId === projectId);
     const project = db.projects.find((p) => p.id === projectId);
-    const plan = project.plans?.find((p) => p.id === planId);
-    requireCurrent(plan || planId === null);
-    const tasks = plan ? (project.tasks ?? []).filter((t) => t.planId === planId) : [];
-    const links = (project.localBranchLinks ?? []).filter(
-      (l) => l.gitRoot === gitRoot && l.planId === planId && tasks.some((t) => t.id === l.taskId),
-    );
-    const revision = digest(JSON.stringify([projectId, gitRoot, planId, plan, tasks, links]));
-    return { project, tasks, links, revision };
+    const repo = selectedContext(c, db, projectId, gitRoot);
+    const state = localState(project, planId, repo);
+    requireCurrent(state.plan || planId === null);
+    return state;
   }
   function validate(db) {
     const state = target(db);
@@ -53,16 +56,14 @@ function localTree(c, body) {
         db.selectionRevision === body.selectionRevision &&
         state.revision === body.revision,
     );
-    selectedContext(c, db, projectId, gitRoot);
     return state;
   }
   if (action === 'localTarget') {
     const db = readProjects(c);
     const { revision, tasks } = target(db);
-    const selected = selection(c, db);
-    requireCurrent(selected.gitRoot === gitRoot);
     return {
-      ...selected,
+      activeProjectId: db.activeProjectId,
+      gitRoot,
       selectionRevision: db.selectionRevision,
       revision,
       titles: tasks.map((t) => [t.id, t.title]),
@@ -72,31 +73,50 @@ function localTree(c, body) {
     validate(readProjects(c));
     const refs = tips(gitRoot);
     const log = history(gitRoot, refs);
+    const state = validate(readProjects(c));
+    const links = describeLinks(state, refs, body.selectionRevision);
     requireCurrent(JSON.stringify(refs) === JSON.stringify(tips(gitRoot)));
-    const { links } = validate(readProjects(c));
+    validate(readProjects(c));
     return { ...refs, ...log, links };
   }
   return updateProjects(c, (db) => {
-    const { project, tasks, links } = validate(db);
+    const state = validate(db);
+    const { project, tasks, links, worktree } = state;
     requireCurrent(tasks.some((t) => t.id === taskId));
     const previous = links.find((l) => l.taskId === taskId && l.ref === ref);
     const branch = tips(gitRoot).branches.find((b) => b.ref === ref);
-    requireCurrent(branch && branch.sha === body.sha);
+    requireCurrent((branch?.sha ?? null) === body.sha);
     if (action === 'localLink') {
-      requireCurrent(!previous);
-      (project.localBranchLinks ??= []).push({ taskId, planId, gitRoot, ref });
+      requireCurrent(!previous && branch && branch.generation === body.generation);
     } else {
       requireCurrent(previous);
+      const saved = describeLink(previous, branch, state, db.selectionRevision);
+      requireCurrent(body.token === saved.token);
+      if (action === 'localConfirm') requireCurrent(branch && saved.state === 'uncertain');
       project.localBranchLinks = project.localBranchLinks.filter((l) => l !== previous);
     }
-    return { revision: target(db).revision };
+    if (action !== 'localUnlink') {
+      (project.localBranchLinks ??= []).push({
+        id: randomUUID(),
+        worktree,
+        taskId,
+        planId,
+        gitRoot,
+        ref,
+        sha: branch.sha,
+        generation: branch.generation,
+      });
+    }
+    const next = target(db);
+    requireCurrent(next.worktree === worktree);
+    return { revision: next.revision };
   });
 }
 
 export async function handle({ c, method, url, body, session }, read = github) {
   if (method !== 'POST' || url.pathname !== '/api/tasks/branches' || url.search) return;
   const { action, projectId, planId, repositoryId, base, version } = body;
-  if (['localTarget', 'localOpen', 'localLink', 'localUnlink'].includes(action))
+  if (['localTarget', 'localOpen', 'localLink', 'localUnlink', 'localConfirm'].includes(action))
     return localTree(c, body);
   if (!['open', 'check', 'save', 'verify'].includes(action)) return;
   select(readProjects(c), body);

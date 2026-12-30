@@ -29,19 +29,28 @@ export function handle(args, services) {
     const result = progress(tasks);
     if (db.activeProjectId !== project.id || !project.localBranchLinks?.length) return result;
     const { selectedContext } = require('../services/projects/git-selection.mjs');
+    let repo;
     try {
-      selectedContext(c, db, project.id, project.directory);
+      repo = selectedContext(c, db, project.id, project.directory);
     } catch {
       return result;
     }
+    const { localState, describeLinks, tips } = require('../services/tasks/local-tree.mjs');
+    const state = localState(project, input.planId, repo);
+    if (!state.links.length) return result;
+    let details;
+    try {
+      details = describeLinks(state, tips(project.directory), db.selectionRevision);
+    } catch {
+      // Git の読み取り失敗でタスク本体の編集を止めない。
+      return result;
+    }
     for (const task of result.tasks) {
-      const refs = project.localBranchLinks
-        .filter(
-          (l) =>
-            l.planId === task.planId && l.taskId === task.id && l.gitRoot === project.directory,
-        )
-        .map((l) => l.ref);
-      if (refs.length) task.localBranches = refs;
+      const saved = details.filter((link) => link.taskId === task.id);
+      if (saved.length) {
+        task.localBranches = saved.map((l) => l.ref);
+        task.localBranchDetails = saved;
+      }
     }
     return result;
   }
