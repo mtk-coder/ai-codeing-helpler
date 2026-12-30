@@ -273,3 +273,41 @@ test(
     assert.ok(saved.record.changes[0].after === after);
   },
 );
+
+test(
+  'HTTPで未保存の反映取消後に元の記録をずらして保存し、再取得した版でのみ次の反映を保存する',
+  integration,
+  async (t) => {
+    const { post, get, projectId } = await api(t);
+    const { id } = await post({
+      action: 'create',
+      type: 'DESIGN',
+      title: '既存',
+      content: '甲節/乙節',
+      draftUndo: [{ start: 0, before: '原文', length: 2 }],
+    });
+    const read = () => get('/api/design?projectId=' + projectId + '&id=' + id + '&undo=1');
+    const first = await read();
+    const update = { action: 'update', id };
+    await post({
+      ...update,
+      content: '手入力甲節/乙節',
+      draftUndo: [{ start: 3, before: '原文', length: 2 }],
+      undoRevision: first.record.revision,
+    });
+    const saved = await read();
+    assert.deepEqual(saved.record.changes, [{ start: 3, before: '原文', after: '甲節' }]);
+    const next = {
+      ...update,
+      content: '手入力甲節/新案',
+      draftUndo: [{ start: 6, before: '乙節', length: 2 }],
+    };
+    await post(next, 409);
+    await post({ ...next, undoRevision: first.record.revision }, 409);
+    assert.deepEqual(await read(), saved);
+    await post({ ...next, undoRevision: (await read()).record.revision });
+    const current = await read();
+    assert.deepEqual(current.record.changes, [{ start: 6, before: '乙節', after: '新案' }]);
+    assert.equal(current.document.content, next.content);
+  },
+);

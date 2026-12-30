@@ -105,6 +105,16 @@ export function mountUndo(anchor, editor, projectId, ready) {
     button.disabled = false;
     message.replaceChildren();
     record.conflict ||= !followEdit(previous, editor.value, record.changes);
+    // 新しい反映を除いた本文で、保存済みの変更位置に手編集だけを追随させる。
+    const prior = record.prior;
+    if (prior?.record && !record.conflict) {
+      const value = restore(editor.value, record.changes);
+      if (value === null) record.conflict = true;
+      else {
+        prior.record.conflict ||= !followEdit(prior.value, value, prior.record.changes);
+        prior.value = value;
+      }
+    }
     previous = editor.value;
   }
   function show(changes, conflicted, selectionRevision, revision, initial) {
@@ -128,13 +138,9 @@ export function mountUndo(anchor, editor, projectId, ready) {
     const id = generation;
     try {
       const saved = await read();
-      if (
-        id !== generation ||
-        !panel.isConnected ||
-        !ready() ||
-        JSON.stringify(saved.document) !== JSON.stringify(doc)
-      )
-        return;
+      if (id !== generation || !panel.isConnected) return;
+      if (!ready() || JSON.stringify(saved.document) !== JSON.stringify(doc))
+        throw new Error('資料の版を再確認してください。');
       savedRevision = saved.record?.revision ?? null;
       if (!saved.record) return;
       const { changes, conflict, revision } = saved.record;
@@ -167,7 +173,7 @@ export function mountUndo(anchor, editor, projectId, ready) {
         return;
       const same = target
         ? JSON.stringify(saved.document) === JSON.stringify(target) &&
-          (record.revision === undefined || saved.record?.revision === record.revision) &&
+          (saved.record?.revision ?? null) === savedRevision &&
           saved.selectionRevision === record.selectionRevision
         : saved.projectId === record.projectId &&
           saved.version.split('/')[0] === String(record.selectionRevision);
@@ -175,9 +181,14 @@ export function mountUndo(anchor, editor, projectId, ready) {
       track();
       const value = record.conflict ? null : restore(editor.value, record.changes);
       if (value === null) return conflict('反映箇所が変更されたか、位置が曖昧です。');
-      const removed = Boolean(record.revision);
+      const { prior, revision } = record;
       clear();
-      cleared = removed;
+      cleared = Boolean(revision || prior?.cleared);
+      if (prior?.record) {
+        record = prior.record;
+        previous = value;
+        button.hidden = false;
+      }
       editor.value = value;
       editor.dispatchEvent(new Event('input', { bubbles: true }));
       editor.focus();
@@ -196,7 +207,16 @@ export function mountUndo(anchor, editor, projectId, ready) {
   return {
     open,
     clear,
-    remember(original, selected, version) {
+    remember(original, selected, version, content) {
+      if (target && savedRevision === undefined)
+        throw new Error('反映記録の取得完了を待ってください。取得に失敗した場合は下の再取得ボタンを押してください。');
+      track();
+      // 保持するのは保存済み記録と未保存の直前1回のみ。
+      const prior = record?.revision ? { record, value: original } : (record?.prior ?? { cleared });
+      if (prior.record) {
+        prior.record.conflict ||= !followEdit(prior.value, original, prior.record.changes);
+        prior.value = original;
+      }
       clear();
       const changes = selected
         .map(({ before, after }) => ({ before, after, start: original.indexOf(before) }))
@@ -206,7 +226,9 @@ export function mountUndo(anchor, editor, projectId, ready) {
         item.start += offset;
         offset += item.after.length - item.before.length;
       }
+      editor.value = content;
       show(changes, false, Number(version.split('/')[0]), undefined, editor.value);
+      record.prior = prior;
     },
     fields() {
       track();

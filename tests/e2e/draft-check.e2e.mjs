@@ -486,3 +486,104 @@ test('長文の提案を保存・再読込して取消でき、記録込み上�
   assert.ok(await body.evaluate((node) => node.value === '項目1/乙節/丙節' + 'あ'.repeat(2792350)));
   assert.equal(calls.length, 1);
 });
+
+test('保存済み反映の上で新案だけを取り消し、取得失敗後も選択と編集を保って再取得する', async (t) => {
+  const { c, page, go, calls } = await fixture(t);
+  updateProjects(c, (db) => {
+    db.projects[0].defaults.draftCheck = true;
+  });
+  await go('/design');
+  const projectId = readProjects(c).activeProjectId;
+  const { id } = await page.evaluate(async (projectId) => {
+    const { api } = await import('/static/api/client.js');
+    return api('/api/design', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId,
+        action: 'create',
+        type: 'DESIGN',
+        title: '既存',
+        content: '甲節/項目2/丙節',
+        draftUndo: [{ start: 0, before: '原文', after: '甲節' }],
+      }),
+    });
+  }, projectId);
+  const body = page.locator('#content');
+  const box = page.locator('.draft-check');
+  const undo = page.getByText('直前のAI反映を元に戻す');
+  const apply = box.getByText('選択した提案を反映');
+  const retry = page.getByText('反映記録を再取得');
+  const proposal = box.locator('textarea').nth(1);
+  const selected = box.getByRole('checkbox').nth(1);
+  const choose = async () => {
+    await box.locator('select').selectOption('Claude');
+    await box.getByText('AIチェックの送信内容を確認').click();
+    await box.getByText('内容を承認してAIに送信').click();
+    await selected.check();
+    await proposal.fill('新案');
+    await apply.click();
+  };
+  const save = async (status = 200) => {
+    const response = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().includes('/api/design?'),
+    );
+    await page.click('#save');
+    assert.equal((await response).status(), status);
+    if (status === 200) await page.locator('#status').filter({ hasText: '保存しました' }).waitFor();
+  };
+  const project = () => readProjects(c).projects[0];
+  const tasks = project().tasks;
+  await page.reload();
+  await undo.waitFor();
+  await choose();
+  await box.getByText(/下書きに反映しました/).waitFor();
+  await body.fill('手入力' + (await body.inputValue()));
+  await body.fill((await body.inputValue()) + '末尾');
+  await undo.click();
+  await page.getByText(/下書きで元に戻しました/).waitFor();
+  assert.equal(await body.inputValue(), '手入力甲節/項目2/丙節末尾');
+  await save();
+  assert.deepEqual(project().draftUndos[id].changes, [{ start: 3, before: '原文', after: '甲節' }]);
+  await page.reload();
+  await undo.click();
+  await page.getByText(/下書きで元に戻しました/).waitFor();
+  assert.equal(await body.inputValue(), '手入力原文/項目2/丙節末尾');
+  await page.route('**/api/design?*undo=1', (r) => r.abort(), { times: 1 });
+  await page.reload();
+  await retry.waitFor();
+  await body.fill('追記' + (await body.inputValue()));
+  await choose();
+  await box.getByText(/反映記録の取得完了/).waitFor();
+  assert.equal(await body.inputValue(), '追記手入力甲節/項目2/丙節末尾');
+  await retry.click();
+  await undo.waitFor();
+  assert.ok(await selected.isChecked());
+  assert.equal(await proposal.inputValue(), '新案');
+  await apply.click();
+  await box.getByText(/下書きに反映しました/).waitFor();
+  await save();
+  await page.reload();
+  await undo.waitFor();
+  assert.equal(await body.inputValue(), '追記手入力甲節/新案/丙節末尾');
+  await undo.click();
+  await page.getByText(/下書きで元に戻しました/).waitFor();
+  assert.equal(await body.inputValue(), '追記手入力甲節/項目2/丙節末尾');
+  await page.evaluate(
+    async ({ id, projectId }) => {
+      const { api } = await import('/static/api/client.js');
+      await api('/api/design', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId, id, action: 'update', title: '別画面の変更' }),
+      });
+    },
+    { id, projectId },
+  );
+  const latest = project();
+  await save(409);
+  assert.deepEqual(project(), latest);
+  assert.equal(await body.inputValue(), '追記手入力甲節/項目2/丙節末尾');
+  assert.deepEqual(project().tasks, tasks);
+  assert.equal(calls.length, 2);
+});

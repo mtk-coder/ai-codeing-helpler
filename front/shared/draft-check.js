@@ -266,9 +266,8 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
                 const latest = await refresh();
                 if (!valid() || latest !== input.version || editor.closest('[inert], [hidden]'))
                   return;
-                editor.value = content;
+                undo.remember(input.draft.content, selected, input.version, content);
                 editor.dispatchEvent(new Event('input', { bubbles: true }));
-                undo.remember(input.draft.content, selected, input.version);
                 editor.focus();
                 output.textContent = '選択した提案を下書きに反映しました。未保存です。';
               }),
