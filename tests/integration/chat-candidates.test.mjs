@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
-import { writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fixture, reply, answer as patch } from '../helpers/ai-provider.mjs';
 import { clear, problem, attachSpec, answer } from '../helpers/chat-candidates.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
@@ -10,7 +12,7 @@ import { getAiResult, assertChatCandidateCurrent } from '../../app/core/ai-resul
 import { mockCodex } from '../helpers/codex.mjs';
 import { setImmediate as settle } from 'node:timers/promises';
 
-function prepare(t) {
+function prepare(t, route = handle) {
   const { c, input, file } = fixture(t);
   const old = process.env.ANTHROPIC_API_KEY;
   process.env.ANTHROPIC_API_KEY = 'synthetic-chat-only';
@@ -33,7 +35,7 @@ function prepare(t) {
       throw new Error('unexpected send');
     },
   ) =>
-    handle(
+    route(
       { c, url: new URL('http://localhost/api/ai-rules/instructions?chat'), method: 'POST', body },
       undefined,
       undefined,
@@ -53,7 +55,7 @@ function prepare(t) {
     };
     body.previewId = post({ ...body, action: 'preview' }).previewId;
     const result = connection
-      ? handle(
+      ? route(
           {
             c,
             url: new URL('http://localhost/api/ai-rules/instructions?chat'),
@@ -82,16 +84,15 @@ function prepare(t) {
   return { post, preview, c, file, calls, switchBack };
 }
 
-test('根拠収集がない構成はプレビュー前に停止する', (t) => {
-  const hooks = registerHooks({
-    resolve(specifier, context, next) {
-      if (specifier === '../services/consistency/chat-evidence.mjs')
-        throw new Error('根拠収集モジュールの欠落を模擬');
-      return next(specifier, context);
-    },
-  });
-  t.after(() => hooks.deregister());
-  const { preview, calls } = prepare(t);
+test('根拠収集がない構成はプレビュー前に停止する', async (t) => {
+  // Node 22.13 でも現行のモジュールキャッシュを汚さず、根拠収集だけがない構成を作る。
+  const app = fileURLToPath(new URL('../../app', import.meta.url));
+  const copy = mkdtempSync(join(tmpdir(), 'chat-missing-'));
+  t.after(() => rmSync(copy, { recursive: true, force: true, maxRetries: 5 }));
+  const missing = join(app, 'services/consistency/chat-evidence.mjs');
+  cpSync(app, copy, { recursive: true, filter: (path) => path !== missing });
+  const { handle: withoutEvidence } = await import(pathToFileURL(join(copy, 'server/ai-rules.mjs')));
+  const { preview, calls } = prepare(t, withoutEvidence);
   assert.throws(() => preview('短くする'), /未導入/);
   assert.equal(calls.length, 0);
 });
