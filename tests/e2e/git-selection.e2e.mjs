@@ -1,37 +1,20 @@
 import { browserTest as test } from '../helpers/browser-test.mjs';
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createInterface } from 'node:readline';
+import { isolated, serve } from '../helpers/sqlite.mjs';
+import { reviewPage } from '../helpers/review-browser.mjs';
 import { git, setup } from '../helpers/review.mjs';
 
 test('引数なしで起動し、遅延・取消・登録・再利用・初期化をChromeで確認する', async (t) => {
-  let child, browser;
-  t.after(async () => {
-    child?.kill();
-    await browser?.close();
-  });
-  const { repo, aux } = setup(t);
+  const { repo, aux } = isolated(t, setup);
   const root = realpathSync(repo);
   const directory = join(root, 'nested');
   const fresh = join(realpathSync(aux), '未管理　');
   mkdirSync(directory);
   mkdirSync(fresh);
-  const cli = fileURLToPath(new URL('../../app/review.mjs', import.meta.url));
-  child = spawn(process.execPath, [cli, 'serve'], {
-    env: { ...process.env, HOME: aux, USERPROFILE: aux },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  const [line] = await once(createInterface({ input: child.stdout }), 'line', {
-    signal: AbortSignal.timeout(10000),
-  });
-  const url = new URL(line.split('Dashboard: ')[1]);
-  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
-  const page = await browser.newPage({ viewport: { width: 360, height: 760 } });
+  const { url } = await serve(t, aux);
+  const page = await reviewPage(t, { viewport: { width: 360, height: 760 } });
   page.setDefaultTimeout(10000);
   const shared = (await fetch(new URL('/static/pages/projects/git-selection.js', url))).ok;
   await page.goto(url.origin + '/projects' + url.hash);
