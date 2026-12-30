@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { handle } from '../../../app/server/github.mjs';
-import { readProjects } from '../../../app/storage/projects.mjs';
+import { readProjects, updateProjects } from '../../../app/storage/projects.mjs';
 import { git } from '../../helpers/review.mjs';
 import { fixture, mockGitHub } from '../../helpers/github.mjs';
 
@@ -35,7 +35,13 @@ function setup(t) {
     t.mock.timers.tick(1000);
     return run('poll');
   }
-  return { c, run, mock, login };
+  const history = (query = 'projectId=PROJECT-1') =>
+    handle(
+      { c, session, method: 'GET', url: new URL('/api/github/history?' + query, url) },
+      mock.fetch,
+      'fake',
+    );
+  return { c, run, mock, login, history };
 }
 
 test('GitHub Appの許可を毎回確認し、確認済みの一致案件だけ保存', async (t) => {
@@ -98,4 +104,124 @@ test('承認直後の取消は同じ認証試行に限る', async (t) => {
   assert.equal((await run('cancel', { version })).login, undefined);
   await login();
   assert.equal((await run('cancel', { version })).login, 'sample');
+});
+
+const link = { id: 5, projectId: 'PROJECT-1', confirmed: true };
+const sha = 'a'.repeat(40);
+
+async function linked(t) {
+  const ctx = setup(t);
+  const { mock, login, run } = ctx;
+  const fetch = mock.fetch;
+  mock.contents = 'read';
+  mock.fetch = async (url, options) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/branches')) return Response.json([{ name: 'main', commit: { sha } }]);
+    if (path.endsWith('/commits')) {
+      await mock.during?.();
+      return Response.json([{ sha, parents: [], message: 'hidden-text' }]);
+    }
+    const response = await fetch(url, options);
+    if (path === '/user/installations') {
+      const data = await response.json();
+      data.installations[0].permissions.contents = mock.contents;
+      return Response.json(data);
+    }
+    if (path.endsWith('/repositories')) {
+      const data = await response.json();
+      data.repositories.push({ id: 6, full_name: 'team/second', default_branch: 'main' });
+      return Response.json(data);
+    }
+    return response;
+  };
+  await login();
+  await run('link', link);
+  return ctx;
+}
+
+test('履歴は選択案件のみ。追加指定、未接続、未紐付けは外部要求しない', async (t) => {
+  const { history, login, mock } = setup(t);
+  assert.deepEqual(await history(), { status: 'disconnected' });
+  await login();
+  const count = mock.calls.length;
+  for (const query of [
+    'projectId=other',
+    'projectId=PROJECT-1&id=5',
+    'projectId=PROJECT-1&projectId=x',
+    '',
+  ])
+    assert.deepEqual(await history(query), { status: 'stale' });
+  assert.deepEqual(await history(), { status: 'unlinked' });
+  assert.equal(mock.calls.length, count);
+});
+
+test('確認済みの履歴には照合用の世代と必要な項目だけを返す', async (t) => {
+  const { c, history, run, mock } = await linked(t);
+  const { githubLinkVersion } = readProjects(c).projects[0];
+  assert.match(githubLinkVersion, /^[a-f0-9-]{36}$/);
+  assert.deepEqual(await history(), {
+    status: 'ok',
+    projectId: link.projectId,
+    selectionRevision: 1,
+    githubLinkVersion,
+    version: (await run()).version,
+    repositoryId: 5,
+    fullName: 'team/repo',
+    defaultBranch: 'main',
+    scope: { branchLimit: 30, commitsPerTip: 100 },
+    truncated: false,
+    branches: [{ name: 'main', sha }],
+    commits: [{ sha, parents: [] }],
+  });
+  updateProjects(c, (db) => {
+    delete db.projects[0].githubLinkVersion;
+  });
+  assert.equal((await history()).githubLinkVersion, null);
+  mock.contents = undefined;
+  assert.deepEqual(await history(), { status: 'forbidden' });
+  mock.contents = 'read';
+  git(c.root, 'remote', 'remove', 'origin');
+  assert.deepEqual(await history(), { status: 'unlinked' });
+});
+
+test('取得中の案件往復、再紐付け往復、別アカウント、期限切れで履歴を破棄', async (t) => {
+  const { c, mock, run, login, history } = await linked(t);
+  mock.during = () => {
+    for (const id of [null, link.projectId])
+      updateProjects(c, (db) => {
+        db.activeProjectId = id;
+      });
+  };
+  assert.deepEqual(await history(), { status: 'stale' });
+  git(c.root, 'remote', 'add', 'other', 'git@github.com:team/second.git');
+  mock.during = async () => {
+    await run('link', { ...link, id: 6 });
+    await run('link', link);
+  };
+  const before = readProjects(c).projects[0].githubLinkVersion;
+  assert.deepEqual(await history(), { status: 'stale' });
+  assert.notEqual(readProjects(c).projects[0].githubLinkVersion, before);
+  mock.during = async () => {
+    await run('logout');
+    mock.login = 'another';
+    await login();
+  };
+  assert.deepEqual(await history(), { status: 'stale' });
+  assert.equal((await run()).login, 'another');
+  mock.during = () => t.mock.timers.tick(28800000);
+  assert.deepEqual(await history(), { status: 'stale' });
+});
+
+test('最後に許可とリモートを再確認し、失効なら接続を破棄', async (t) => {
+  const { c, mock, history, run } = await linked(t);
+  mock.during = () => {
+    mock.contents = undefined;
+  };
+  assert.deepEqual(await history(), { status: 'forbidden' });
+  mock.contents = 'read';
+  mock.during = () => git(c.root, 'remote', 'remove', 'origin');
+  assert.deepEqual(await history(), { status: 'stale' });
+  mock.fetch = async () => new Response('hidden', { status: 401 });
+  assert.deepEqual(await history(), { status: 'disconnected' });
+  assert.equal((await run()).login, undefined);
 });

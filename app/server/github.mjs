@@ -6,6 +6,9 @@ import {
   reader,
   repositories,
   details,
+  history,
+  historyFailure,
+  historyRepository,
   expired,
   reason,
   GitHubError,
@@ -72,6 +75,7 @@ function projects(c, repo, body) {
       if (!project || !matches(project, repo.name))
         throw new GitHubError('一致候補を再確認してください。');
       project.githubRepositoryId = repo.id;
+      project.githubLinkVersion = randomUUID();
     });
   }
   return readProjects(c)
@@ -87,12 +91,79 @@ function projects(c, repo, body) {
     });
 }
 
+function selected(c, projectId) {
+  const db = readProjects(c);
+  if (!projectId || db.activeProjectId !== projectId) return;
+  const project = db.projects.find((p) => p.id === projectId);
+  return { project, selectionRevision: db.selectionRevision };
+}
+
+async function projectHistory(c, query, session, state, fetcher) {
+  const projectId = query.get('projectId');
+  if (!projectId || query.size !== 1) return { status: 'stale' };
+  if (!state.token) return { status: 'disconnected' };
+  try {
+    const initial = selected(c, projectId);
+    if (!initial) return { status: 'stale' };
+    const { project, selectionRevision } = initial;
+    const { githubRepositoryId: repositoryId, githubLinkVersion = null } = project;
+    if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0) return { status: 'unlinked' };
+    const check = () => {
+      const now = selected(c, projectId);
+      if (
+        current(session) !== state ||
+        now?.selectionRevision !== selectionRevision ||
+        now.project.directory !== project.directory ||
+        now.project.githubRepositoryId !== repositoryId ||
+        (now.project.githubLinkVersion ?? null) !== githubLinkVersion
+      )
+        throw new GitHubError(expired);
+    };
+    // 事前・事後の許可一覧も含め、同じリクエスト上限を共有する。
+    const get = reader(fetcher, state.token, check);
+    let result;
+    try {
+      const repo = await historyRepository(get, repositoryId);
+      check();
+      if (!matches(project, repo.name)) return { status: 'unlinked' };
+      const data = await history(get, repo);
+      const after = await historyRepository(get, repositoryId);
+      if (after.name !== repo.name || after.branch !== repo.branch || !matches(project, repo.name))
+        return { status: 'stale' };
+      result = {
+        ...data,
+        projectId,
+        selectionRevision,
+        githubLinkVersion,
+        version: state.version,
+        repositoryId,
+        fullName: repo.name,
+        defaultBranch: repo.branch,
+      };
+    } catch (error) {
+      check();
+      if (reason(error) === expired) {
+        reset(session);
+        return { status: 'disconnected' };
+      }
+      return { status: historyFailure(error) };
+    }
+    check();
+    return result;
+  } catch {
+    return { status: 'stale' };
+  }
+}
+
 export async function handle(
   { c, method, url, body, session },
   fetcher = fetch,
   clientId = process.env.ACH_GITHUB_CLIENT_ID,
 ) {
-  if (url.pathname !== '/api/github' || !session) return;
+  if (!session) return;
+  if (url.pathname === '/api/github/history' && method === 'GET')
+    return projectHistory(c, url.searchParams, session, current(session), fetcher);
+  if (url.pathname !== '/api/github') return;
   let state = current(session);
   const check = () => {
     if (current(session) !== state) throw new GitHubError(expired);
