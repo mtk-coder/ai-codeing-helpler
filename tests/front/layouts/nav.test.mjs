@@ -28,7 +28,7 @@ test('現在地と導入済み画面のリンクだけを表示する', async (t
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(document.querySelector('[aria-current=page]').pathname, '/tasks');
   assert.deepEqual(
-    [...document.links].map((a) => a.pathname + a.search + a.hash),
+    [...document.querySelectorAll('.track a')].map((a) => a.pathname + a.search + a.hash),
     ['/projects#sample', '/tasks#sample'],
   );
   assert.ok(document.querySelector('select').disabled);

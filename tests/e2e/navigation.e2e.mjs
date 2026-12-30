@@ -1,5 +1,7 @@
 ﻿import { browserTest as test } from '../helpers/browser-test.mjs';
 import assert from 'node:assert/strict';
+import { context } from '../../app/integrations/git.mjs';
+import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { chromium } from 'playwright';
 import { setup, launch } from '../helpers/review.mjs';
 
@@ -58,10 +60,10 @@ test('共通ナビで切替・再読込・画面遷移を行い、認証情報�
     ['ready', ''],
   ]);
   await nav.getByRole('link', { name: 'ナレッジ' }).waitFor();
-  assert.equal(await nav.locator('[aria-current=page]').textContent(), 'プロジェクト管理');
+  assert.equal(await nav.locator('[aria-current=page]').getAttribute('data-step'), 'setup');
   const paths = await (await request('/api/pages')).json();
   const links = await nav.locator('a').evaluateAll((items) => items.map((a) => a.pathname));
-  assert.deepEqual(links.sort(), paths.sort());
+  assert.deepEqual([...new Set(links)].sort(), paths.sort());
   for (const [name, path] of [
     ['青', repo],
     ['緑', aux],
@@ -301,16 +303,19 @@ for (const [path, name] of [
     await page.route('**/api/pages', (route) =>
       route.fulfill({ json: installed ? ['/projects', path] : ['/projects'] }),
     );
-    await page.route('**' + path, (route) =>
-      route.fulfill({
-        contentType: 'text/html',
-        body: '<meta charset="utf-8"><link rel="stylesheet" href="/shared/nav.css"><div id="app-nav"></div><script type="module" src="/shared/nav.js"></script>',
-      }),
+    await page.route(
+      (target) => target.pathname === path,
+      (route) =>
+        route.fulfill({
+          contentType: 'text/html',
+          body: '<meta charset="utf-8"><link rel="stylesheet" href="/shared/nav.css"><div id="app-nav"></div><script type="module" src="/shared/nav.js"></script>',
+        }),
     );
     await page.goto(url.origin + '/projects' + url.hash);
-    const link = nav.getByRole('link', { name, exact: true });
-    await nav.locator('nav a:only-child').waitFor();
+    const link = nav.getByRole('link', { name });
+    await nav.locator('nav:not(:has(.common)) .track a').first().waitFor();
     assert.equal(await link.count(), 0);
+    assert.equal(await nav.locator('a[href^="/implementation-chat"]').count(), 0);
     installed = true;
     await page.reload();
     await link.click();
@@ -321,3 +326,112 @@ for (const [path, name] of [
     assert.ok(!exposed);
   });
 }
+
+test('工程の直接移動と前後移動でタスク・入力・実進捗を維持する', async (t) => {
+  const { repo } = setup(t);
+  const c = context(repo);
+  const plan = { id: 'PLAN-a', title: '入力チェック', specIds: [], steps: [] };
+  const tasks = ['氏名の検証', 'メールの検証'].map((title, i) => ({
+    id: 'TASK-00000000-0000-4000-8000-00000000000' + i,
+    title,
+    planId: plan.id,
+    specIds: [],
+    dependsOn: [],
+    status: 'pending',
+    stepId: null,
+  }));
+  updateProjects(c, (db) => {
+    db.activeProjectId = 'PROJECT-a';
+    db.projects.push({
+      id: db.activeProjectId,
+      name: '顧客管理サンプル',
+      directory: repo,
+      plans: [plan],
+      tasks,
+      records: [plan, ...tasks],
+      links: [],
+    });
+  });
+  const { url } = await launch(t, repo);
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  const nav = page.locator('#app-nav');
+  const step = (key) => nav.locator('.track [data-step="' + key + '"]');
+  const current = async (key) => {
+    await nav.locator('[aria-current=page][data-step="' + key + '"]').waitFor();
+    assert.equal(await nav.locator('.here').count(), 1);
+    assert.equal(await nav.locator('.stage').count(), 3);
+    assert.equal(await nav.locator('.track a').count(), 9);
+    assert.ok(new URL(page.url()).hash === url.hash);
+    assert.ok(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  };
+  const writes = [];
+  page.on('request', (req) => {
+    if (req.method() !== 'GET') writes.push(req.method());
+  });
+  await page.goto(url.origin + '/tasks' + url.hash);
+  await current('tasks');
+  await page.locator('#list button').filter({ hasText: 'メールの検証' }).press('Enter');
+  await page.locator('#title').fill('変更途中');
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await step('impact').press('Enter');
+  assert.equal(await page.locator('#title').inputValue(), '変更途中');
+  page.once('dialog', (dialog) => dialog.accept());
+  await nav.locator('.move[data-step=impact]').press('Enter');
+  await current('impact');
+  await page.locator('#request').waitFor();
+  assert.equal(await page.locator('#task').inputValue(), tasks[1].id);
+  const impactUrl = page.url();
+  await nav.locator('.move[data-step=tasks]').press('Enter');
+  await current('tasks');
+  const query = new URL(page.url()).searchParams;
+  assert.equal(query.get('projectId'), 'PROJECT-a');
+  assert.equal(query.get('planId'), plan.id);
+  assert.equal(query.has('taskId'), false);
+  await page.goto(impactUrl);
+  await current('impact');
+  await page.locator('#request').waitFor();
+  await step('request').press('Enter');
+  await current('request');
+  assert.equal(await page.locator(':focus').getAttribute('id'), 'request');
+  await page.locator('#request').fill('下書きを保持');
+  await step('choose').press('Enter');
+  await current('choose');
+  await page.goBack();
+  await current('request');
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await step('test').click();
+  assert.equal(await page.locator('#request').inputValue(), '下書きを保持');
+  await page.setViewportSize({ width: 320, height: 780 });
+  page.once('dialog', (dialog) => dialog.accept());
+  await step('test').press('Enter');
+  await current('test');
+  await nav.locator('.move[data-step=record]').press('Enter');
+  await current('record');
+  await step('results').press('Enter');
+  await current('results');
+  await nav.locator('.move[data-step=record]').press('Enter');
+  await current('record');
+  await step('results').press('Enter');
+  await nav.locator('.move[data-step=request]').press('Enter');
+  await current('request');
+  await page.locator('#request').waitFor();
+  assert.equal(await page.locator('#task').inputValue(), tasks[1].id);
+  await nav.locator('.skip').press('Enter');
+  assert.equal(await page.locator(':focus').getAttribute('id'), 'request');
+  await page.goto(url.origin + '/testing?step=results' + url.hash);
+  await current('results');
+  await page.goto(url.origin + '/implementation-chat?step=choose&taskId=missing' + url.hash);
+  await current('choose');
+  await page.locator('#status').filter({ hasText: '見つかりません' }).waitFor();
+  assert.equal(await page.locator('#task').inputValue(), '');
+  await page.locator('#task').selectOption(tasks[1].id);
+  await page.locator('#request').waitFor();
+  await page.reload();
+  await page.locator('#request').waitFor();
+  assert.equal(await page.locator('#task').inputValue(), tasks[1].id);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(readProjects(c).projects[0].tasks, tasks);
+});

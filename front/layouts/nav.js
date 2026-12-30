@@ -35,47 +35,330 @@ if (root) {
   summary.onclick = () => showGuide(guide.hidden);
   showGuide(false);
   guide.append(
-    'プロジェクト管理で名前とフォルダを登録し、仕様書・観点表・規約を設定します。設計で実装計画を作り、タスクを選んで実装・レビューへ進みます。切替前に入力内容を保存してください。',
+    'まずプロジェクト管理で名前とフォルダを登録し、資料を設定します。共通操作の「設計資料・実装計画」で計画を作成してください。工程は自由に移動できます。実際の進捗は「タスク確認」に表示されます。切替前に入力を保存してください。',
   );
-  root.replaceChildren(label, status, summary, guide, nav);
+  const skip = document.createElement('button');
+  skip.type = 'button';
+  skip.textContent = '作業欄へ ↓';
+  skip.className = 'skip';
+  skip.onclick = () => focusStep(nav.querySelector('[aria-current=page]')?.dataset.step);
+  root.replaceChildren(label, status, summary, skip, guide, nav);
 
-  const links = [
-    ['/projects', 'プロジェクト管理'],
-    ['/design', '設計'],
-    ['/tasks', 'タスク'],
-    ['/implementation-chat', '実装チャット'],
-    ['/', '実装・変更レビュー'],
-    ['/inspection', '観点表'],
-    ['/security', 'セキュリティ'],
-    ['/testing', 'テスト'],
-    ['/consistency', '文書整合性'],
-    ['/ai-rules.html', 'AI指示・規約'],
-    ['/ai-settings', 'AI接続設定'],
+  const chat = '/implementation-chat';
+  const stages = ['設計', '実装', 'テスト'];
+  // 同じ画面内の工程は入力を残したまま移動する。閲覧で進捗は変更しない。
+  const steps = [
+    [
+      'setup',
+      '/projects',
+      '資料・規約の登録',
+      '案件を登録し、資料の初期設定で仕様書・観点表・規約を選びます。',
+      '#setup',
+      'プロジェクト管理',
+    ],
+    ['tasks', '/tasks', 'タスク確認', '計画を選び、対象のタスクと依存関係を確認します。', '#plan'],
+    [
+      'impact',
+      chat,
+      '影響分析',
+      'タスクと対象ファイルを確認し、影響を分析して保存します。',
+      '#files',
+    ],
+    [
+      'request',
+      chat,
+      '指示と仕様照合',
+      '依頼文を入力し、意味照合の送信内容を確認します。',
+      '#request',
+      '実装チャット',
+    ],
+    [
+      'choose',
+      chat,
+      '候補選択',
+      '照合結果から候補を選びます。候補がない場合は依頼文を見直します。',
+      '#comparison, #history',
+    ],
+    [
+      'approve',
+      chat,
+      '差分確認・承認',
+      '履歴で変更案を選び、差分と反映先を確認して承認します。',
+      '#approval:not(:empty), #history',
+    ],
+    [
+      'test',
+      '/testing',
+      'テスト設計',
+      '変更案・設計資料・観点を選び、ケースを生成します。',
+      '#builder summary',
+    ],
+    [
+      'record',
+      '/testing',
+      '手動実行・結果記録',
+      'ケースの手順に沿って手動で実行し、実測値を記録します。',
+      '#cases',
+    ],
+    [
+      'results',
+      '/testing',
+      '結果確認・修正',
+      '実行履歴の差分と修正案を確認し、修正が必要なら実装に戻ります。',
+      '#counts',
+    ],
+  ];
+  const tools = [
+    ['/design', '設計資料・実装計画', 0],
+    ['/inspection', '観点表', 0],
+    ['/ai-rules.html', 'AI指示・規約', 0],
+    ['/consistency', '文書整合性', 0],
+    ['/', '実装・変更レビュー', 5],
+    ['/security', 'セキュリティ', 5],
     ['/knowledge', 'ナレッジ'],
     ['/github', 'GitHub'],
+    ['/ai-settings', 'AI接続設定'],
   ];
+  const view = document.defaultView;
+  const node = (tag, className, text = '') =>
+    Object.assign(document.createElement(tag), { className, textContent: text });
+  let available = ['/projects', '/'];
+
   function renderLinks(paths) {
+    available = paths;
     const next = document.getElementById('next');
     next?.replaceChildren();
-    nav.replaceChildren();
-    for (const [path, text] of links) {
-      if (!paths.includes(path)) continue;
-      const link = document.createElement('a');
-      link.href = path + location.hash;
-      link.textContent = text;
-      if (path === location.pathname) link.setAttribute('aria-current', 'page');
-      nav.append(link);
-      if (['/design', '/tasks', '/inspection', '/ai-rules.html'].includes(path))
-        next?.append(link.cloneNode(true));
+    const track = node('ol', 'track');
+    const common = node('div', 'common');
+    common.append(node('strong', '', '共通操作'));
+    const path = location.pathname;
+    const query = new URLSearchParams(location.search);
+    const tool = tools.find(([url]) => url === path);
+    const direct = steps.findIndex(([key, url]) => url === path && key === query.get('step'));
+    const current = tool
+      ? tool[2]
+      : direct >= 0
+        ? direct
+        : path === chat
+          ? 3
+          : steps.findIndex(([, url]) => url === path);
+    const entries = new Map();
+    const anchor = (url, title) => {
+      const link = node('a', '', title);
+      link.href = url + location.hash;
+      return link;
+    };
+    for (const [index, stage] of stages.entries()) {
+      const row = node('li', 'stage');
+      const title = node('strong', 'stage-title');
+      title.append(node('span', 'number', String(index + 1)), stage);
+      row.append(title);
+      for (let i = index * 3; i < index * 3 + 3; i++) {
+        const [key, page, name, , , screen] = steps[i];
+        const url = key === 'approve' && !paths.includes(chat) ? '/' : page;
+        if (!paths.includes(url)) continue;
+        const link = anchor(url + (url === chat || url === '/testing' ? '?step=' + key : ''), name);
+        link.dataset.step = key;
+        if (screen) link.append(node('small', '', screen));
+        if (i === current) {
+          row.classList.add('here');
+          link.setAttribute('aria-current', tool ? 'step' : 'page');
+        }
+        entries.set(i, link);
+        row.append(link);
+        if (url === '/tasks') next?.append(anchor(url, 'タスク'));
+      }
+      if (row.childElementCount > 1) track.append(row);
     }
+    for (const [url, title] of tools) {
+      if (!paths.includes(url)) continue;
+      const link = anchor(url, title);
+      if (url === path) link.setAttribute('aria-current', 'page');
+      common.append(link);
+      if (['/design', '/inspection', '/ai-rules.html'].includes(url))
+        next?.append(anchor(url, title));
+    }
+    const controls = node('div', 'directions');
+    const hint = node('div', 'hint');
+    hint.setAttribute('role', 'status');
+    const step = steps[current];
+    const where = step ? stages[Math.floor(current / 3)] + ' / ' + step[2] : '共通操作';
+    hint.append(node('strong', '', '閲覧中　' + where + (tool ? ' ・ ' + tool[1] : '')));
+    if (!tool && step) hint.append(node('span', '', step[3]));
+    else if (tool)
+      hint.append(
+        node(
+          'span',
+          '',
+          path === '/'
+            ? '変更案の差分と反映先を確認します。承認後はテスト設計へ進めます。'
+            : '作業に戻るには、目的の工程を選んでください。',
+        ),
+      );
+    controls.append(hint);
+    const move = (i, prefix) => {
+      const target = entries.get(i);
+      if (!target) return;
+      const link = node('a', 'move', prefix + steps[i][2]);
+      link.href = target.href;
+      link.dataset.step = steps[i][0];
+      controls.append(link);
+    };
+    const indices = [...entries.keys()];
+    if (tool && current === 0 && entries.has(current)) move(current, '← 戻る　');
+    else if (current > 0)
+      move(
+        indices.findLast((i) => i < current),
+        '← 戻る　',
+      );
+    if (current == null && paths.includes('/')) {
+      controls.append(anchor('/', '← ダッシュボードに戻る'));
+    }
+    if (current === 8) move(entries.has(3) ? 3 : 5, '修正へ　');
+    else
+      move(
+        indices.find((i) => i > (current ?? -1)),
+        '次へ　',
+      );
+    nav.replaceChildren(track, controls);
+    if (common.childElementCount > 1) nav.append(common);
   }
-  renderLinks(['/projects', '/']);
+
+  function focusStep(key) {
+    const step = steps.find(([id]) => id === key);
+
+    if (key === 'test' && document.getElementById('builder'))
+      document.getElementById('builder').open = true;
+    const target =
+      step?.[4]
+        .split(', ')
+        .map((s) => document.querySelector(s))
+        .find((el) => el?.getClientRects().length) ?? document.querySelector('main h1');
+    if (!target) return;
+    if (target.tabIndex < 0) target.tabIndex = -1;
+    target.focus();
+    target.scrollIntoView({ block: 'center' });
+  }
+
+  let edited = false;
+  document.querySelector('main')?.addEventListener('input', ({ target }) => {
+    if (
+      target.matches('textarea, input:not([type=checkbox], [type=radio]), form select, form input')
+    )
+      edited = true;
+  });
+  function leavePage() {
+    return !edited || view.confirm('未保存の入力がある場合は失われます。移動しますか？');
+  }
+  root.addEventListener('click', (event) => {
+    const link = event.target.closest('a');
+    if (
+      !link ||
+      event.defaultPrevented ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    if (link.pathname !== location.pathname) {
+      const fromTasks = document.getElementById('implement');
+      // タスク画面では保存中・再照合中の停止と下書き確認を既存の遷移処理に合わせる。
+      if (location.pathname === '/tasks' && fromTasks?.href && fromTasks.onclick) {
+        fromTasks.onclick(event);
+        if (event.defaultPrevented) return;
+      } else if (!leavePage()) {
+        event.preventDefault();
+        return;
+      }
+      const query = new URLSearchParams(location.search);
+      const projectId = root.dataset.activeProjectId;
+      if (
+        link.pathname === '/tasks' &&
+        location.pathname === chat &&
+        projectId &&
+        query.get('projectId') === projectId &&
+        query.get('planId')
+      ) {
+        const url = new URL(link.href);
+        url.searchParams.set('projectId', projectId);
+        url.searchParams.set('planId', query.get('planId'));
+        event.preventDefault();
+        location.assign(url.href);
+        return;
+      }
+      if ([chat, '/', '/testing'].includes(link.pathname)) {
+        const task = document.getElementById('task');
+        let id = task?.value;
+        if (location.pathname === '/tasks' && fromTasks?.href)
+          id = new URL(fromTasks.href).searchParams.get('taskId');
+        if (
+          location.pathname === '/testing' &&
+          query.get('projectId') === root.dataset.activeProjectId
+        )
+          id = query.get('taskId');
+        if (
+          root.dataset.projectState === 'ready' &&
+          id &&
+          ((link.pathname === chat && location.pathname !== '/testing') ||
+            /^TASK-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id))
+        ) {
+          const url = new URL(link.href);
+          url.searchParams.set('taskId', id);
+          if (link.pathname === '/testing') url.searchParams.set('projectId', projectId);
+          if (location.pathname === '/tasks' && link.pathname === chat) {
+            const planId = document.getElementById('plan')?.value;
+            if (planId && projectId) {
+              url.searchParams.set('projectId', projectId);
+              url.searchParams.set('planId', planId);
+            }
+          }
+          event.preventDefault();
+          location.assign(url.href);
+        }
+      }
+      return;
+    }
+    event.preventDefault();
+    if (
+      link.dataset.step &&
+      new URL(link.href).searchParams.get('step') !==
+        new URLSearchParams(location.search).get('step') &&
+      [chat, '/testing'].includes(location.pathname)
+    ) {
+      const url = new URL(location.href);
+      url.searchParams.set('step', link.dataset.step);
+      view.history.pushState(null, '', url);
+      renderLinks(available);
+    }
+    focusStep(link.dataset.step);
+  });
+  view.addEventListener('popstate', () => renderLinks(available));
+  document.addEventListener('ach:workflow', ({ detail }) => {
+    if (!steps.some(([key, path]) => key === detail && path === location.pathname)) return;
+    const url = new URL(location.href);
+    url.searchParams.set('step', detail);
+    view.history.replaceState(null, '', url);
+    renderLinks(available);
+  });
+  renderLinks(available);
   api('/api/pages').then(renderLinks, () => {
     nav.append('機能一覧を取得できません。');
   });
   let revision = 0;
   let switching = false;
 
+  function reloadProject() {
+    // 別案件の同名タスクに引き継がない。認証用フラグメントと工程は維持する。
+    if ([chat, '/testing'].includes(location.pathname)) {
+      const url = new URL(location.href);
+      url.searchParams.delete('taskId');
+      url.searchParams.delete('projectId');
+      url.searchParams.delete('planId');
+      view.history.replaceState(null, '', url);
+    }
+    location.reload();
+  }
   function refresh() {
     if (!switching && !notifying) loadProjects();
   }
@@ -100,7 +383,7 @@ if (root) {
       // 表示中の対象と異なる場合、古い画面には ready を通知しない。
       if (snapshot && snapshot.activeProjectId !== data.activeProjectId) {
         switching = true;
-        location.reload();
+        reloadProject();
         return;
       }
 
@@ -124,6 +407,10 @@ if (root) {
   select.onchange = async () => {
     const id = select.value;
     if (!id || select.disabled) return;
+    if (location.pathname === chat && document.getElementById('request')?.value && !leavePage()) {
+      select.value = snapshot.activeProjectId;
+      return;
+    }
     switching = true;
     ++revision;
     select.disabled = true;
@@ -136,7 +423,7 @@ if (root) {
         body: JSON.stringify({ action: 'switch', id }),
       });
       changes?.postMessage('refresh');
-      location.reload();
+      reloadProject();
     } catch {
       publishProjectState('error');
       changes?.postMessage('refresh');
