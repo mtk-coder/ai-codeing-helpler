@@ -77,6 +77,8 @@ function units(content) {
     const unclear = text.length > 1200 || /未定|未確定|要確認|不明|TBD|[?？]|\[数式\]/i.test(text);
     rows.set(key, {
       line,
+      anonymous: !code,
+      excerpt: shorten(value, 1200),
       title: (unclear ? '要確認：' : '') + shorten(text.replace(/[\r\n]+/g, ' '), 72),
       description: shorten(text, 1200),
     });
@@ -155,16 +157,14 @@ export function generateSpec(project, doc, previous, trace) {
   const before = previous?.content ? units(previous.content) : new Map();
   const next = units(doc.content);
   const known = new Set(plan?.material.keys ?? before.keys());
-  // IDのない行が消えた数までは改訂とみなし、元の作業は上書きしない。
-  let replaced = [...before.keys()].filter((k) => !next.has(k) && /^[a-f0-9]{64}$/.test(k)).length;
+  // 消えた行との対応を推測しない。新旧の対応が不明な行はすべて未着手で残す。
+  const removed = [...before].some(([key, row]) => row.anonymous && !next.has(key));
   const added = [];
   for (const [key, row] of next) {
     if (known.has(key)) continue;
     known.add(key);
-    if (replaced && /^[a-f0-9]{64}$/.test(key)) {
-      replaced--;
-      continue;
-    }
+    if (removed && row.anonymous && !row.title.startsWith('要確認：'))
+      row.title = '要確認：' + row.title;
     added.push(row);
   }
   if (plan) {
@@ -191,7 +191,7 @@ export function generateSpec(project, doc, previous, trace) {
   const tasks = changeTasks({ ...plan, steps }, [], { action: 'generate' }, trace.createId);
   for (const [i, task] of tasks.entries()) {
     task.description = added[i].description;
-    task.origin = { line: added[i].line, excerpt: added[i].title };
+    task.origin = { line: added[i].line, excerpt: added[i].excerpt ?? added[i].title };
     indexTask(project, task, trace, true);
   }
   (project.tasks ??= []).push(...tasks);

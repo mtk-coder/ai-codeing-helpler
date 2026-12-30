@@ -112,7 +112,7 @@ test('初期設定のMarkdownと個別画面のExcelから登録。再送・導�
   await at('#content').fill('改訂した本文');
   await at('#save').click();
   await at('#status')
-    .getByText(/0件作成/)
+    .getByText(/1件作成/)
     .waitFor();
   await go('/inspection');
   await at('#title').fill('入力の観点');
@@ -134,8 +134,9 @@ test('初期設定のMarkdownと個別画面のExcelから登録。再送・導�
   assert.equal(await at('#title').inputValue(), '改名');
   assert.equal(await at('#description').inputValue(), '作業を修正');
   assert.match(await at('#origin').textContent(), /仕様が改訂/);
-  assert.equal(await at('#list button').count(), 1);
-  const taskId = await at('#list button').getAttribute('value');
+  assert.equal(await at('#list button').count(), 2);
+  assert.match(await at('#list button').last().textContent(), /要確認：改訂した本文/);
+  const taskId = await at('#list button').first().getAttribute('value');
   assert.ok(taskIds.has(taskId));
   await post('ai-rules', {
     projectId,
@@ -172,4 +173,69 @@ test('初期設定のMarkdownと個別画面のExcelから登録。再送・導�
     .getByText(/一致しません/)
     .waitFor();
   assert.ok(await at('#workspace').isHidden());
+});
+
+test('完了済み要件の差替・再保存後も新しい未着手と旧タスクの完了履歴を表示する', async (t) => {
+  const { repo } = setup(t);
+  const { url, request } = await launch(t, repo);
+  const response = await request('/api/projects', {
+    method: 'POST',
+    headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'create', name: '差替の検証', directory: repo }),
+  });
+  assert.equal(response.status, 200);
+  const { activeProjectId: projectId } = await response.json();
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15000);
+  const at = (selector) => page.locator(selector);
+  const design = () => page.goto(url.origin + '/design' + url.hash);
+  const save = async (count) => {
+    await at('#save').click();
+    await at('#status')
+      .filter({ hasText: '未着手タスクを' + count + '件作成' })
+      .waitFor();
+    await at('#status a').click();
+    await at('#list button').first().waitFor();
+  };
+  await design();
+  await at('#title').fill('受付');
+  await at('#content').fill('請求書を印刷する');
+  await save(1);
+  const planId = await at('#plan').inputValue();
+  const list = async () =>
+    (await request('/api/tasks?' + new URLSearchParams({ projectId, planId }))).json();
+  await at('#title').fill('請求書の出力');
+  await at('#description').fill('担当者が確認済み');
+  await at('#status').selectOption('done');
+  await at('#save').click();
+  await at('#summary').filter({ hasText: '完了 1 / 1 件（100%）' }).waitFor();
+  const [old] = (await list()).tasks;
+  let invitation;
+  for (const count of [1, 0]) {
+    await design();
+    await at('#content').fill('ユーザーを招待する');
+    await save(count);
+    await page.reload();
+    await at('#summary').filter({ hasText: '完了 1 / 2 件（50%）' }).waitFor();
+    assert.equal(await at('#plan').inputValue(), planId);
+    const buttons = at('#list button');
+    assert.equal(await buttons.count(), 2);
+    assert.equal(await buttons.first().getAttribute('value'), old.id);
+    assert.equal(await at('#title').inputValue(), '請求書の出力');
+    assert.equal(await at('#description').inputValue(), '担当者が確認済み');
+    assert.equal(await at('#status').inputValue(), 'done');
+    assert.match(await at('#origin').textContent(), /請求書を印刷する/);
+    await buttons.last().click();
+    assert.equal(await at('#status').inputValue(), 'pending');
+    assert.equal(await at('#title').inputValue(), '要確認：ユーザーを招待する');
+    assert.equal(await at('#description').inputValue(), 'ユーザーを招待する');
+    const source = await at('#origin').textContent();
+    assert.ok(source.includes(old.specIds[0]));
+    assert.match(source, /1行目：ユーザーを招待する/);
+    const { tasks } = await list();
+    invitation ??= tasks[1];
+    assert.deepEqual(tasks, [old, invitation]);
+  }
 });

@@ -242,3 +242,70 @@ test('Markdown表・箇条書きの重複と不確定な行、見出しだけの
   assert.equal(huge.taskGeneration.count, 257);
   assert.match(read().tasks.at(-1).title, /要確認/);
 });
+
+test('完了済みの無記名要件を別件に差し替えたら再読込時も未着手と旧履歴を残す', async (t) => {
+  const { design, read, send, get, projectId } = await fixture(t);
+  const doc = await design({ ...spec, content: '請求書を印刷する' });
+  const [planId] = doc.taskGeneration.planIds;
+  const list = () => get('tasks?' + new URLSearchParams({ projectId, planId }));
+  const taskId = read().tasks[0].id;
+  const {
+    tasks: [old],
+  } = await send('tasks', {
+    action: 'update',
+    planId,
+    taskId,
+    title: '請求書の出力',
+    description: '手動で変更済み',
+    status: 'done',
+  });
+  assert.equal((await list()).percent, 100);
+  const update = { action: 'update', id: doc.id, content: 'ユーザーを招待する' };
+  const saved = await design(update);
+  const current = await list();
+  assert.deepEqual([saved.taskGeneration.count, current.total, current.percent], [1, 2, 50]);
+  const [completed, added] = current.tasks;
+  assert.deepEqual(completed, old);
+  assert.notEqual(added.id, taskId);
+  assert.equal(added.status, 'pending');
+  assert.equal(added.title, '要確認：ユーザーを招待する');
+  assert.equal(added.description, update.content);
+  assert.equal(added.origin.excerpt, update.content);
+  assert.equal(added.origin.line, 1);
+  assert.deepEqual(added.specIds, [doc.id]);
+  assert.equal((await design(update)).taskGeneration.count, 0);
+  assert.deepEqual(await list(), current);
+  await send('tasks', { action: 'delete', taskId: added.id, planId });
+  await design({ ...update, content: '請求書を印刷する' });
+  await design(update);
+  await send('tasks', { action: 'generate', planId });
+  assert.deepEqual((await list()).tasks, [old]);
+});
+
+test('並べ替えと明示IDの改訂を区別し、部分差替では不明な全行を確認対象にする', async (t) => {
+  const { design, read } = await fixture(t);
+  const doc = await design({ ...spec, content: '保存\n印刷\nREQ-1 検索' });
+  const update = async (content) =>
+    (await design({ action: 'update', id: doc.id, content })).taskGeneration.count;
+  const original = read().tasks;
+  assert.equal(await update('REQ-1 検索\n印刷\n保存'), 0);
+  assert.ok(!read().plans[0].material.review);
+  assert.equal(await update('REQ-1 再検索\n印刷\n保存'), 0);
+  assert.ok(read().plans[0].material.review);
+  assert.deepEqual(read().tasks, original);
+  const revision = 'REQ-1 再検索\n招待\n保存\n申請\nREQ-2 検証';
+  assert.equal(await update(revision), 3);
+  const tasks = read().tasks;
+  assert.deepEqual(tasks.slice(0, 3), original);
+  assert.deepEqual(
+    tasks.slice(3).map((task) => [task.title, task.origin.line, task.status]),
+    [
+      ['要確認：招待', 2, 'pending'],
+      ['要確認：申請', 4, 'pending'],
+      ['REQ-2 検証', 5, 'pending'],
+    ],
+  );
+  assert.equal(await update(revision), 0);
+  assert.equal(await update(revision.split('\n').reverse().join('\n')), 0);
+  assert.deepEqual(read().tasks, tasks);
+});
