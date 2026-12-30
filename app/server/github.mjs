@@ -14,6 +14,18 @@ import {
   GitHubError,
 } from '../integrations/github.mjs';
 
+// 配布元が同一 GitHub App の公開情報だけを設定する。秘密情報は禁止。
+const distribution = {
+  clientId: 'Iv23liRiW992CWPXvuCm',
+  slug: 'ai-coding-helper-by-mtk-coder',
+};
+
+function githubApp(override, { clientId, slug } = distribution) {
+  if (override?.trim()) return { clientId: override.trim() };
+  if (!clientId.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return {};
+  return { clientId: clientId.trim(), slug };
+}
+
 const sessions = new WeakMap();
 function reset(session) {
   clearTimeout(sessions.get(session)?.timer);
@@ -158,20 +170,26 @@ async function projectHistory(c, query, session, state, fetcher) {
 export async function handle(
   { c, method, url, body, session },
   fetcher = fetch,
-  clientId = process.env.ACH_GITHUB_CLIENT_ID,
+  override = process.env.ACH_GITHUB_CLIENT_ID,
+  app = distribution,
 ) {
   if (!session) return;
   if (url.pathname === '/api/github/history' && method === 'GET')
     return projectHistory(c, url.searchParams, session, current(session), fetcher);
   if (url.pathname !== '/api/github') return;
+  const { clientId, slug } = githubApp(override, app);
   let state = current(session);
+  let selection;
   const check = () => {
+    if (selection !== undefined && readProjects(c).selectionRevision !== selection)
+      throw new GitHubError('案件が変わりました。再取得してください。');
     if (current(session) !== state) throw new GitHubError(expired);
   };
   const status = () => {
     const s = current(session);
     return {
       configured: !!clientId,
+      slug,
       version: s.version,
       login: s.login,
       code: s.code,
@@ -210,7 +228,8 @@ export async function handle(
       deadline(session, state, Math.min(900, data.expires_in));
       return status();
     }
-    if (action === 'poll' && state.device) {
+    if (action === 'poll') {
+      if (!state.device) return status();
       if (state.polling || Date.now() < state.next) return status();
       state.polling = true;
       const data = await device(fetcher, clientId, state.device);
@@ -241,6 +260,7 @@ export async function handle(
       return { ...status(), list };
     }
     if (['detail', 'link'].includes(action) && Number.isSafeInteger(body.id)) {
+      selection = readProjects(c).selectionRevision;
       const repo = await repositories(get, { id: body.id });
       check();
       const detail = await details(get, repo);

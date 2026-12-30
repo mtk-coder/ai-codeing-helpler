@@ -60,7 +60,14 @@ function account(data) {
       : data.configured
         ? '未接続'
         : 'GitHub App 未設定';
-  el('setup').open = !data.configured;
+  el('missing').hidden = data.configured;
+  el('setup').hidden = !data.configured;
+  if (changed) el('setup').open = !data.login;
+  el('install').replaceChildren(
+    data.slug
+      ? link('apps/' + data.slug + '/installations/new', 'GitHub App をインストール')
+      : '独自 App の管理者から案内されたインストール先を開きます。',
+  );
   el('login').hidden = !data.configured || !!data.login || !!data.code;
   el('logout').hidden = el('workspace').hidden = !data.login;
   el('device').hidden = !data.code;
@@ -77,7 +84,9 @@ function results(list) {
   const target = el('results');
   target.replaceChildren();
   if (!list.rows.length)
-    target.append('0 件。検索条件と GitHub App のインストール先を確認してください。');
+    target.append(
+      '0 件。検索条件・App の対象リポジトリ・組織の承認待ちを確認し、承認後に再検索してください。',
+    );
   for (const repo of list.rows) {
     const b = button(repo.name, () => select(repo.id));
     b.dataset.repo = repo.id;
@@ -119,6 +128,7 @@ function items(name, group, pulls) {
     );
     if (r.draft) li.append(' ドラフト');
     if (r.review) li.append(' レビュー待ち');
+    if (pulls) li.append(' ・ 最新レビュー ' + r.latestReview);
     ul.append(li);
   }
   section.append(ul);
@@ -190,7 +200,11 @@ async function request(action, fields = {}) {
     if (account(data) && (auth || (action && data.error))) channel.postMessage('changed');
     el('notice').textContent =
       data.error ||
-      (data.login && !data.detail && !data.list ? '検索で許可済みリポジトリを取得できます。' : '');
+      (data.login && document.body.dataset.view === 'connect'
+        ? '「リポジトリ検索」を開き、検索で許可済みリポジトリを取得してください。'
+        : data.login && !data.detail && !data.list
+          ? '検索で許可済みリポジトリを取得できます。'
+          : '');
     if (data.error) {
       selected = null;
       el('results').replaceChildren();

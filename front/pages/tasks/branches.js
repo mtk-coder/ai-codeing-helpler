@@ -4,7 +4,7 @@ import { el } from '/static/utils/dom.js';
 const messages = {
   disconnected: 'GitHub にログインしてください。',
   unlinked: 'この案件にリポジトリを紐付けてください。',
-  forbidden: 'GitHub の Metadata と Contents の読み取り権限を確認してください。',
+  forbidden: '配布版では「ローカルの履歴を表示」を選んでください。独自 App は Metadata と Contents の読取権限が必要です。',
   limited: 'GitHub の取得制限に達しました。時間をおいて再取得してください。',
   unavailable: '履歴を取得できません。接続を確認してください。',
   stale: '接続または案件が変わりました。再読込してください。',
@@ -748,7 +748,7 @@ export function branchPanel() {
     const hint = document.querySelector('#branches > .hint');
     if (hint)
       hint.textContent =
-        'ローカルは取得済みの履歴だけを読みます。GitHub の仮計画は破線で表示し、実枝への紐付けと分けて保存します。';
+        '配布版では「ローカルの履歴を表示」で取得済みの履歴を読みます。GitHub の履歴は Contents 読取権限のある独自 App 用です。GitHub の仮計画は破線で表示し、実枝への紐付けと分けて保存します。';
     const bound = epoch;
     let syncPicker;
     let saved = tasks.flatMap((t) => t.localBranchDetails ?? []);

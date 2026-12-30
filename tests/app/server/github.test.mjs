@@ -225,3 +225,54 @@ test('最後に許可とリモートを再確認し、失効なら接続を破�
   assert.deepEqual(await history(), { status: 'disconnected' });
   assert.equal((await run()).login, undefined);
 });
+
+test('配布設定と上書き。未設定や未認証の操作では外部要求なし', async () => {
+  const app = { clientId: 'public-test', slug: 'test-app' };
+  for (const [override, config, expected, slug] of [
+    ['', app, 'public-test', 'test-app'],
+    ['custom', app, 'custom'],
+    ['', { ...app, slug: '../other' }],
+    ['', { ...app, clientId: '' }],
+  ]) {
+    const session = {};
+    const url = new URL('http://localhost/api/github');
+    const ids = [];
+    const run = (body) =>
+      handle(
+        { session, url, method: body ? 'POST' : 'GET', body },
+        (url, options) => {
+          ids.push(options.body.get('client_id'));
+          return Response.json({ device_code: 'hidden', user_code: 'ABC-DEF', expires_in: 30 });
+        },
+        override,
+        config,
+      );
+    const status = await run();
+    assert.equal(status.configured, !!expected);
+    assert.equal(status.slug, slug);
+    for (const action of ['list', 'detail', 'poll'])
+      await run({ version: status.version, action, id: 5 });
+    assert.deepEqual(ids, []);
+    await run({ version: status.version, action: 'login' });
+    assert.deepEqual(ids, expected ? [expected] : []);
+  }
+});
+
+test('案件の切替中に返った詳細は表示も紐付けもしない', async (t) => {
+  const { c, mock, login, run } = setup(t);
+  await login();
+  let release;
+  mock.delay = new Promise((resolve) => {
+    release = resolve;
+  });
+  const pending = run('link', link);
+  await setImmediate();
+  assert.equal(mock.calls.at(-1)[1], '/repos/team/repo/issues');
+  for (const id of [null, link.projectId])
+    updateProjects(c, (db) => {
+      db.activeProjectId = id;
+    });
+  release(Response.json([]));
+  assert.match((await pending).error, /案件/);
+  assert.equal(readProjects(c).projects[0].githubRepositoryId, undefined);
+});
