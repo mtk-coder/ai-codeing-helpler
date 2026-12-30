@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, writeFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { writeFileSync } from 'node:fs';
 import { fixture, reply, answer as patch } from '../helpers/ai-provider.mjs';
 import { clear, problem, attachSpec, answer } from '../helpers/chat-candidates.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
@@ -81,10 +82,15 @@ function prepare(t) {
   return { post, preview, c, file, calls, switchBack };
 }
 
-const available = existsSync(
-  new URL('../../app/services/consistency/chat-evidence.mjs', import.meta.url),
-);
-test('根拠収集がない構成はプレビュー前に停止する', { skip: available }, (t) => {
+test('根拠収集がない構成はプレビュー前に停止する', (t) => {
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier === '../services/consistency/chat-evidence.mjs')
+        throw new Error('根拠収集モジュールの欠落を模擬');
+      return next(specifier, context);
+    },
+  });
+  t.after(() => hooks.deregister());
   const { preview, calls } = prepare(t);
   assert.throws(() => preview('短くする'), /未導入/);
   assert.equal(calls.length, 0);
@@ -92,7 +98,6 @@ test('根拠収集がない構成はプレビュー前に停止する', { skip: 
 
 test(
   '矛盾・曖昧・不足・旧世代・遅延応答は差分化できず、再照合後だけ生成できる',
-  { skip: !available },
   async (t) => {
     const { post, preview, c, calls, switchBack } = prepare(t);
     for (const status of ['conflict', 'ambiguous', 'insufficient']) {
@@ -175,7 +180,7 @@ test(
   },
 );
 
-test('模擬Codexの会話で2回の明示確認と選択案の応答を検証する', { skip: !available }, async (t) => {
+test('模擬Codexの会話で2回の明示確認と選択案の応答を検証する', async (t) => {
   const { preview, c } = prepare(t);
   const options = { answer: clear };
   const { client, calls } = mockCodex(options);
@@ -207,7 +212,6 @@ test('模擬Codexの会話で2回の明示確認と選択案の応答を検証�
 
 test(
   'Codexでも明示照合の範囲を確認し、根拠・対象ファイルの改訂で生成を拒否する',
-  { skip: !available },
   async (t) => {
     const { post, preview, c, file, calls } = prepare(t);
     const fake = { ticket: () => 'mock', ready: true };

@@ -135,15 +135,10 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
       .waitFor();
   } else await page.goto(url.origin + path + url.hash);
   const input = $('request');
-  const supportsLong =
-    existsSync(new URL('../../app/server/request-size.mjs', import.meta.url)) &&
-    readFileSync(new URL('../../app/server/ai-rules.mjs', import.meta.url), 'utf8').includes(
-      'instructionLimit',
-    );
   const long = '編集依頼です'.repeat(300);
   assert.equal(Buffer.byteLength(long), 5400);
-  const initial = supportsLong ? long : '対象を修正\n実行しない';
-  const extra = supportsLong ? '再検討します'.repeat(300) : '別の表現に変更';
+  const initial = long;
+  const extra = '再検討します'.repeat(300);
   await input.fill(initial);
   assert.ok(await $('preview').isDisabled());
   await $('ai').selectOption('Claude');
@@ -448,14 +443,12 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
     .getByText(/送信失敗/)
     .waitFor();
   assert.equal(await input.inputValue(), extra);
-  if (supportsLong) {
-    await input.fill('変更'.repeat(23000));
-    await $('preview').click();
-    await $('status')
-      .getByText(/128 KiB/)
-      .waitFor();
-    assert.ok(await $('confirmation').isHidden());
-  }
+  await input.fill('変更'.repeat(23000));
+  await $('preview').click();
+  await $('status')
+    .getByText(/128 KiB/)
+    .waitFor();
+  assert.ok(await $('confirmation').isHidden());
   await $('task').selectOption('TASK-b');
   await $('history')
     .getByText(/履歴はありません/)
