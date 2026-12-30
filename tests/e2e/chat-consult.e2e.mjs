@@ -67,7 +67,7 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   assert.match(payload.messages[0].content, /見出しを短くする/);
   assert.ok(payload.messages[0].content.includes(question));
   assert.doesNotMatch(payload.messages[0].content, /name.js|原本|synthetic-only/);
-  assert.match(await $('references').innerText(), /送信ファイル　なし/);
+  assert.match(await $('references').innerText(), /送信ファイル\s+なし/);
   assert.match(await $('destination').innerText(), /anthropic/);
   assert.equal(calls.length, 0);
   await $('send').click();

@@ -16,7 +16,8 @@ const checked = (id) => [...$(id).querySelectorAll('input:checked')].map((i) => 
 const notice = (text) => ($('status').textContent = text);
 const node = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
 const scope = () => ({ projectId: nav.dataset.activeProjectId, taskId: $('task').value });
-const sending = new Set();
+const sending = new Map();
+const deliveryKey = () => JSON.stringify([scope(), consulting]);
 let generation = 0,
   selection = 0,
   dispose,
@@ -225,7 +226,7 @@ function switchMode(value) {
   showMode();
   $('history').replaceChildren();
   renderHistory(historyData, selectedId);
-  busy(false);
+  busy(sending.has(deliveryKey()));
   notice(
     consulting
       ? '相談の回答は読み取り専用です。'
@@ -502,7 +503,11 @@ function renderHistory(history, wanted) {
   if (followId && !rows.has(followId)) clearFollow();
   list.scrollTop = list.scrollHeight;
   const row = rows.get(wanted) ?? [...rows.values()].at(-1);
-  if (row && !consulting) approval(row);
+  if (row && !consulting) {
+    if (row.resultId === wanted)
+      progress.textContent = '差分と理由を確認してください。承認した変更だけが反映されます。';
+    approval(row);
+  }
 }
 
 async function verify(version, projectId) {
@@ -587,7 +592,7 @@ async function refresh(wanted = selectedId, message = '') {
     configure(data, task, impl.impacts[task.id], same, tracked);
     $('workspace').hidden = false;
     renderHistory(history, same ? wanted : undefined);
-    const pending = sending.has(JSON.stringify(scope()));
+    const pending = sending.has(deliveryKey());
     busy(pending);
     notice(pending ? '送信中です。再送しないでください。' : message || '履歴を確認しました。');
   } catch {
@@ -654,6 +659,10 @@ function showComparison({ comparisonId, comparison, references }, panel = $('com
     });
   panel.hidden = false;
   if (live) {
+    progress.textContent =
+      comparison.status === 'clear'
+        ? '照合済み → 候補を選んで差分生成の内容を確認してください。'
+        : '照合結果を確認し、依頼や根拠を修正してください。';
     document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'choose' }));
     panel.focus();
   }
@@ -663,21 +672,22 @@ async function run(kind, choice) {
   if ($('workspace').hidden || $('draft').disabled) return;
   const version = generation;
   const ids = scope();
-  const key = JSON.stringify(ids);
+  const key = deliveryKey();
   const consultation = consulting;
   const sendingNow = kind === 'send';
   const body = outgoing;
+  const analysisPaths = kind === 'impact' ? files.paths() : [];
   if (kind !== 'impact' && view === 'impact') return;
   if (kind !== 'impact' && (!requirements() || (sendingNow && !body))) return;
   busy(true);
   if (kind === 'preview' || kind === 'impact') clearComparison();
   invalidate();
-  if (sendingNow) sending.add(key);
+  if (sendingNow) sending.set(key, version);
   notice(sendingNow ? '送信中です。再送しないでください。' : '確認中…');
   try {
     if (!(await verify(version, ids.projectId)) || version !== generation) return;
     if (kind === 'impact') {
-      const targets = files.paths().map((file) => ({ file }));
+      const targets = analysisPaths.map((file) => ({ file }));
       if (!targets.length || (consulting && view !== 'impact')) return;
       await post('/api/implementation/impact', { ...ids, targets });
       if (version === generation)
@@ -690,18 +700,7 @@ async function run(kind, choice) {
         action: 'send',
         approved: true,
       });
-      sending.delete(key);
-      if (version !== generation) {
-        if (
-          !consultation &&
-          consulting === consultation &&
-          JSON.stringify(scope()) === key &&
-          active &&
-          nav.dataset.projectState === 'ready'
-        )
-          refresh();
-        return;
-      }
+      if (version !== generation) return;
       if (consultation) {
         if (!(await verify(version, ids.projectId)) || version !== generation) return;
         if (result.status !== 'answered') {
@@ -743,13 +742,14 @@ async function run(kind, choice) {
       };
       const review = await post(consultEndpoint, { ...input, action: 'preview' });
       if (!(await verify(version, ids.projectId)) || version !== generation) return;
+      if (view === 'impact') return;
       outgoing = { ...input, confirmation: review.confirmation };
       $('destination').textContent = [review.endpoint, review.payload.model].join(' · ');
       $('payload').textContent = JSON.stringify(review.payload, null, 2);
       $('stage').textContent = '質問・相談（読み取り専用）　外部送信の確認';
       const [task, ...locations] = review.references;
       $('references').textContent = [
-        'タスク　' + task,
+        'タスク　' + task + ' · ' + ids.taskId,
         '仕様書の抜粋　' + (locations.join('\n') || 'なし'),
         '送信ファイル　' + (input.targetPaths.join('\n') || 'なし'),
       ].join('\n');
@@ -782,10 +782,11 @@ async function run(kind, choice) {
       ...choice,
     };
     const { previewId } = await post(chatEndpoint, { ...input, action: 'preview' });
-    if (version !== generation) return;
+    if (version !== generation || view === 'impact') return;
     input.previewId = previewId;
     const review = await post(chatEndpoint, { ...input, action: 'providerPreview' });
     if (!(await verify(version, ids.projectId)) || version !== generation) return;
+    if (view === 'impact') return;
     if (review.reused) {
       showComparison(review);
       notice('照合済みの同じ依頼を表示しています。再送していません。');
@@ -813,19 +814,7 @@ async function run(kind, choice) {
     $('payload').focus();
     notice('まだ送信していません。');
   } catch (error) {
-    if (sendingNow) sending.delete(key);
-    if (version !== generation) {
-      if (
-        sendingNow &&
-        !consultation &&
-        consulting === consultation &&
-        JSON.stringify(scope()) === key &&
-        active &&
-        nav.dataset.projectState === 'ready'
-      )
-        refresh();
-      return;
-    }
+    if (version !== generation) return;
     notice(
       sendingNow
         ? '送信を確認できません。再送せず履歴・利用状況を確認してください。'
@@ -834,7 +823,18 @@ async function run(kind, choice) {
           : '確認できません。入力と設定を見直し、履歴・設定を更新してください。',
     );
   } finally {
-    if (sendingNow) sending.delete(key);
+    if (sendingNow && sending.get(key) === version) {
+      sending.delete(key);
+      if (
+        version !== generation &&
+        deliveryKey() === key &&
+        !$('workspace').hidden &&
+        $('draft').disabled
+      ) {
+        busy(false);
+        notice('以前の送信が終了しました。履歴・設定を更新してください。');
+      }
+    }
     if (version === generation) busy(false);
   }
 }
