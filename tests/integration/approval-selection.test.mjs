@@ -1,31 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
-import { git, launch, patch, planFile, run, setup } from '../helpers/review.mjs';
+import { readFileSync } from 'node:fs';
+import { git, patch, planFile, run, setup } from '../helpers/review.mjs';
+import { isolated, serve } from '../helpers/sqlite.mjs';
 import { context } from '../../app/integrations/git.mjs';
 
 test('工程承認は表示時の選択世代を使用し、案件を往復した後の旧要求を拒否する', async (t) => {
-  const a = setup(t),
+  const a = isolated(t, setup),
     b = setup(t);
   for (const { repo, aux } of [a, b]) {
     run(repo, 'start', planFile(aux));
     run(repo, 'propose', 'prepare', patch(aux, repo, 'initial\n', 'edit\n'));
   }
-  const { url, request } = await launch(t, a.repo);
-  const post = (path, body) =>
-    request('/api/' + path, {
-      method: 'POST',
-      headers: { Origin: url.origin, 'Content-Type': 'application/json', Connection: 'close' },
-      body: JSON.stringify(body),
-    });
+  const { request } = await serve(t, a.aux, a.repo);
+  const post = (path, body) => request('/api/' + path, body);
   const state = async () => (await request('/api/state')).json();
   const initial = await state();
   const approve = { id: 'prepare', hash: initial.plan.steps[0].digest, approved: true };
-  if (!existsSync(new URL('../../app/services/projects/git-selection.mjs', import.meta.url))) {
-    assert.equal((await post('apply', approve)).status, 200);
-    assert.equal(git(a.repo, 'show', ':note.txt'), 'edit\n');
-    return;
-  }
   assert.equal(initial.selectionRevision, 0);
   assert.equal((await post('apply', approve)).status, 409);
   const open = async (directory) =>

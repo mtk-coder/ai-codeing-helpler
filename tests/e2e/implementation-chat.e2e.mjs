@@ -2,7 +2,7 @@ import test from 'node:test';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { setup, git } from '../helpers/review.mjs';
 import { reply } from '../helpers/ai-provider.mjs';
@@ -108,42 +108,17 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
     new URL(route.request().url()).origin === url.origin ? route.continue() : route.abort(),
   );
   const path = '/implementation-chat';
-  const asset = (name) => new URL('../../front/pages/implementation-chat/' + name, import.meta.url);
-  const deployed = readFileSync(
-    new URL('../../app/server/web.mjs', import.meta.url),
-    'utf8',
-  ).includes('implementation-chat');
-  if (!deployed) {
-    for (const [route, name, contentType] of [
-      [path, 'implementation-chat.html', 'text/html'],
-      ['/static/pages/implementation-chat/ui.js', 'ui.js', 'text/javascript'],
-      ['/static/pages/implementation-chat/ui.css', 'ui.css', 'text/css'],
-    ])
-      await page.route(url.origin + route, (r) =>
-        r.fulfill({ body: readFileSync(asset(name)), contentType }),
-      );
-  }
-  const nav =
-    deployed &&
-    readFileSync(new URL('../../front/layouts/nav.js', import.meta.url), 'utf8').includes(path);
-  if (nav) {
-    await page.goto(url.origin + '/ai-settings' + url.hash);
-    await page.getByRole('link', { name: '実装チャット' }).click();
-    await page
-      .locator('#app-nav [aria-current="page"]')
-      .filter({ hasText: '実装チャット' })
-      .waitFor();
-  } else await page.goto(url.origin + path + url.hash);
+  await page.goto(url.origin + '/ai-settings' + url.hash);
+  await page.getByRole('link', { name: '実装チャット' }).click();
+  await page
+    .locator('#app-nav [aria-current="page"]')
+    .filter({ hasText: '実装チャット' })
+    .waitFor();
   const input = $('request');
-  const supportsLong =
-    existsSync(new URL('../../app/server/request-size.mjs', import.meta.url)) &&
-    readFileSync(new URL('../../app/server/ai-rules.mjs', import.meta.url), 'utf8').includes(
-      'instructionLimit',
-    );
   const long = '編集依頼です'.repeat(300);
   assert.equal(Buffer.byteLength(long), 5400);
-  const initial = supportsLong ? long : '対象を修正\n実行しない';
-  const extra = supportsLong ? '再検討します'.repeat(300) : '別の表現に変更';
+  const initial = long;
+  const extra = '再検討します'.repeat(300);
   await input.fill(initial);
   assert.ok(await $('preview').isDisabled());
   await $('ai').selectOption('Claude');
@@ -153,11 +128,11 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   await $('rules').locator('input').check();
   assert.equal(await input.inputValue(), initial);
   // 履歴のある検証環境では旧画面の2ファイルだけを差し替える。共通JSは現行版。
-  const previous = 'f7a23ffa0eeb9b7a43e71c083c54227fefacc7d6';
+  const previousCommit = 'f7a23ffa0eeb9b7a43e71c083c54227fefacc7d6';
   let assets;
   try {
     assets = ['implementation-chat.html', 'ui.js'].map((file) =>
-      execFileSync('git', ['show', previous + ':front/pages/implementation-chat/' + file], {
+      execFileSync('git', ['show', previousCommit + ':front/pages/implementation-chat/' + file], {
         stdio: 'pipe',
       }),
     );
@@ -194,17 +169,7 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   await input.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
   assert.ok(await $('confirmation').isHidden());
   await input.press('Control+Enter');
-  if (
-    !existsSync(new URL('../../app/services/consistency/chat-evidence.mjs', import.meta.url)) ||
-    !Number.isSafeInteger(readProjects(c).selectionRevision)
-  ) {
-    await $('status')
-      .getByText(/未導入|検査不能/)
-      .waitFor();
-    assert.equal(calls.length, 0);
-    assert.ok(await $('confirmation').isHidden());
-    return;
-  }
+  assert.ok(Number.isSafeInteger(readProjects(c).selectionRevision));
   await $('payload').waitFor();
   const expected = JSON.parse(await $('payload').textContent());
   assert.equal(calls.length, 0);
@@ -305,136 +270,118 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   assert.ok(JSON.stringify(calls[0]).includes('99'));
   assert.deepEqual(state(), before);
   assert.equal(await $('history').locator('img').count(), 0);
-  const component =
-    deployed && existsSync(new URL('../../front/shared/chat-approval.js', import.meta.url));
-  const evidenceApproval = existsSync(
-    new URL('../../app/services/review/chat-evidence.mjs', import.meta.url),
+  const approval = $('approval');
+  await approval.getByText('AI 結果 ' + result.resultId).waitFor();
+  await approval.getByRole('button', { name: /取り込む/ }).click();
+  await approval.getByText(/保留 2 ブロック/).waitFor();
+  for (const details of await approval.locator('details').all()) {
+    await details.locator('summary').click();
+    assert.match(await details.innerText(), /仕様 SPEC-a/);
+    assert.match(await details.innerText(), /観点 CHECKLIST-a/);
+    assert.match(await details.innerText(), /規約 RULE-a/);
+    assert.equal(await details.locator('table').count(), 2);
+  }
+  assert.equal(await approval.locator('details[open]').count(), 2);
+  assert.deepEqual(state(), before);
+  const boxes = approval.locator('input[type=checkbox]');
+  const change = () =>
+    project().records.find((r) => r.resultId === result.resultId && r.id.startsWith('CHANGE-'));
+  assert.equal(change().instructionId, result.instructionId);
+  await page.route('**/api/state', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), gitRoot: second.repo },
+    });
+  });
+  await $('reload').click();
+  await approval.getByText(/照合できない/).waitFor();
+  assert.ok(await boxes.first().isDisabled());
+  assert.deepEqual(state(), before);
+  await page.unroute('**/api/state');
+  await $('reload').click();
+  await approval.getByText(/保留 2 ブロック/).waitFor();
+  const accepted = page.waitForRequest((request) =>
+    request.url().endsWith('/api/implementation/apply'),
   );
-  if (component) {
-    const approval = $('approval');
-    await approval.getByText('AI 結果 ' + result.resultId).waitFor();
-    await approval.getByRole('button', { name: /取り込む/ }).click();
-    await approval.getByText(/保留 2 ブロック/).waitFor();
-    if (evidenceApproval) {
-      for (const details of await approval.locator('details').all()) {
-        await details.locator('summary').click();
-        assert.match(await details.innerText(), /仕様 SPEC-a/);
-        assert.match(await details.innerText(), /観点 CHECKLIST-a/);
-        assert.match(await details.innerText(), /規約 RULE-a/);
-        assert.equal(await details.locator('table').count(), 2);
-      }
-      assert.equal(await approval.locator('details[open]').count(), 2);
-    }
-    assert.deepEqual(state(), before);
-    const boxes = approval.locator('input[type=checkbox]');
-    const change = () =>
-      project().records.find((r) => r.resultId === result.resultId && r.id.startsWith('CHANGE-'));
-    assert.equal(change().instructionId, result.instructionId);
-    if (existsSync(new URL('../../app/services/projects/git-selection.mjs', import.meta.url))) {
-      await page.route('**/api/state', async (route) => {
-        const response = await route.fetch();
-        await route.fulfill({
-          response,
-          json: { ...(await response.json()), gitRoot: second.repo },
-        });
-      });
-      await $('reload').click();
-      await approval.getByText(/照合できない/).waitFor();
-      assert.ok(await boxes.first().isDisabled());
-      assert.deepEqual(state(), before);
-      await page.unroute('**/api/state');
-      await $('reload').click();
-      await approval.getByText(/保留 2 ブロック/).waitFor();
-      const accepted = page.waitForRequest((request) =>
-        request.url().endsWith('/api/implementation/apply'),
-      );
-      await boxes.first().check();
-      await approval.getByRole('button', { name: /選択分を承認/ }).click();
-      const displayed = (await accepted).postDataJSON();
-      await approval.getByText(/保留 1 ブロック/).waitFor();
-      const partial = original.replace('one', 'first');
-      assert.deepEqual(state(), [before[0], partial, partial]);
-      assert.equal(change().blocks.length, 1);
-      assert.equal(change().approvals.length, 1);
-      if (evidenceApproval) {
-        const saved = change();
-        const applyRemaining = () =>
-          page.request.post(url.origin + '/api/implementation/apply', {
-            headers: { Authorization: 'Bearer ' + url.hash.slice(1), Origin: url.origin },
-            data: {
-              projectId: 'PROJECT-a',
-              taskId: 'TASK-a',
-              changeId: saved.id,
-              digest: saved.digest,
-              approved: true,
-              blockIds: [saved.blocks[0].id],
-              gitRoot: displayed.gitRoot,
-              selectionRevision: displayed.selectionRevision,
-            },
-          });
-        assert.ok(await boxes.first().isEnabled());
-        const previous = project();
-        for (const edit of [
-          (p) => {
-            p.documents[0].content += '\n末尾の変更を禁止';
-          },
-          (p) => {
-            delete p.aiResults.at(-1).evidenceRequired;
-          },
-          (p) => {
-            delete p.aiResults[0].snapshot;
-          },
-          (p) => {
-            p.aiResults[0].candidateId = 'C2';
-          },
-        ]) {
-          updateProjects(c, (db) => edit(db.projects[0]));
-          assert.equal((await applyRemaining()).status(), 409);
-          assert.deepEqual(state(), [before[0], partial, partial]);
-          assert.deepEqual(change(), saved);
-          updateProjects(c, (db) => {
-            db.projects[0] = structuredClone(previous);
-          });
-        }
-        const other = await page.context().newPage();
-        await other.goto(url.origin + '/ai-settings' + url.hash);
-        for (const [id, name] of [
-          ['PROJECT-b', '別件'],
-          ['PROJECT-a', 'テスト'],
-        ]) {
-          await Promise.all([
-            other.waitForEvent('load'),
-            other.locator('#app-project').selectOption(id),
-          ]);
-          await $('project').getByText(name).waitFor();
-        }
-        await other.close();
-        await approval.getByText(/承認保留中/).waitFor();
-        assert.ok(await boxes.first().isDisabled());
-        const denied = await applyRemaining();
-        assert.equal(denied.status(), 409);
-        assert.deepEqual(state(), [before[0], partial, partial]);
-        assert.equal(change().approvals.length, 1);
-        await $('ai').selectOption('Claude');
-        await $('rules').locator('input').check();
-      }
-    } else assert.ok(await boxes.first().isDisabled());
-  } else
-    await $('approval')
-      .getByText(/承認できません/)
-      .waitFor();
+  await boxes.first().check();
+  await approval.getByRole('button', { name: /選択分を承認/ }).click();
+  const displayed = (await accepted).postDataJSON();
+  await approval.getByText(/保留 1 ブロック/).waitFor();
+  const partial = original.replace('one', 'first');
+  assert.deepEqual(state(), [before[0], partial, partial]);
+  assert.equal(change().blocks.length, 1);
+  assert.equal(change().approvals.length, 1);
+  const saved = change();
+  const applyRemaining = () =>
+    page.request.post(url.origin + '/api/implementation/apply', {
+      headers: { Authorization: 'Bearer ' + url.hash.slice(1), Origin: url.origin },
+      data: {
+        projectId: 'PROJECT-a',
+        taskId: 'TASK-a',
+        changeId: saved.id,
+        digest: saved.digest,
+        approved: true,
+        blockIds: [saved.blocks[0].id],
+        gitRoot: displayed.gitRoot,
+        selectionRevision: displayed.selectionRevision,
+      },
+    });
+  assert.ok(await boxes.first().isEnabled());
+  const previous = project();
+  for (const edit of [
+    (p) => {
+      p.documents[0].content += '\n末尾の変更を禁止';
+    },
+    (p) => {
+      delete p.aiResults.at(-1).evidenceRequired;
+    },
+    (p) => {
+      delete p.aiResults[0].snapshot;
+    },
+    (p) => {
+      p.aiResults[0].candidateId = 'C2';
+    },
+  ]) {
+    updateProjects(c, (db) => edit(db.projects[0]));
+    assert.equal((await applyRemaining()).status(), 409);
+    assert.deepEqual(state(), [before[0], partial, partial]);
+    assert.deepEqual(change(), saved);
+    updateProjects(c, (db) => {
+      db.projects[0] = structuredClone(previous);
+    });
+  }
+  const other = await page.context().newPage();
+  await other.goto(url.origin + '/ai-settings' + url.hash);
+  for (const [id, name] of [
+    ['PROJECT-b', '別件'],
+    ['PROJECT-a', 'テスト'],
+  ]) {
+    await Promise.all([
+      other.waitForEvent('load'),
+      other.locator('#app-project').selectOption(id),
+    ]);
+    await $('project').getByText(name).waitFor();
+  }
+  await other.close();
+  await approval.getByText(/承認保留中/).waitFor();
+  assert.ok(await boxes.first().isDisabled());
+  const denied = await applyRemaining();
+  assert.equal(denied.status(), 409);
+  assert.deepEqual(state(), [before[0], partial, partial]);
+  assert.equal(change().approvals.length, 1);
+  await $('ai').selectOption('Claude');
+  await $('rules').locator('input').check();
   await $('history')
     .getByRole('button', { name: /追加指示/ })
     .click();
   await input.fill(extra);
   assert.match(await $('context').inputValue(), /冒頭/);
-  if (state()[1] !== before[1]) {
-    await $('analyze').click();
-    await $('status')
-      .getByText(/分析しました/)
-      .waitFor();
-    await $('targets').locator('input').check();
-  }
+  await $('analyze').click();
+  await $('status')
+    .getByText(/分析しました/)
+    .waitFor();
+  await $('targets').locator('input').check();
   await $('preview').click();
   await $('payload').waitFor();
   const payload = await $('payload').textContent();
@@ -448,14 +395,12 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
     .getByText(/送信失敗/)
     .waitFor();
   assert.equal(await input.inputValue(), extra);
-  if (supportsLong) {
-    await input.fill('変更'.repeat(23000));
-    await $('preview').click();
-    await $('status')
-      .getByText(/128 KiB/)
-      .waitFor();
-    assert.ok(await $('confirmation').isHidden());
-  }
+  await input.fill('変更'.repeat(23000));
+  await $('preview').click();
+  await $('status')
+    .getByText(/128 KiB/)
+    .waitFor();
+  assert.ok(await $('confirmation').isHidden());
   await $('task').selectOption('TASK-b');
   await $('history')
     .getByText(/履歴はありません/)

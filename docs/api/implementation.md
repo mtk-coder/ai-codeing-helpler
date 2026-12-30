@@ -81,7 +81,7 @@ GET /api/implementation はアクティブプロジェクトのタスク、指�
 
 GET の aiResults は成功結果の resultId、taskId、instructionId、ai、analysisId のみ。CHANGE の resultId と instructionId から提案 ID を逆引きできる。同じ結果は再登録できない。変更の全実パスを送信選択、直接分析対象、指示の規約と照合し、部分承認のたびに適用済み・選択分・保留分の合計も再検査する。初回を含む各承認時にロック内で送信時の指示版を照合する。規約・雛形・タスク・指示の変更や削除、検証機能の欠落などで照合できなければ HTTP 409 で停止し、提案や承認履歴を変更しない。取込時と初回適用直前には AI 指示側の対象版照合を必須とする。元の targetVersion を保持したまま、承認前の各ファイルに選択した差分だけを加えた内容のハッシュを次回の照合に使う。
 
-ローカルの検証には `node --test tests/app/server/implementation.test.mjs tests/app/services/review/ai-result.test.mjs` と `node --test tests/e2e/review.e2e.mjs` を使う。後者は Playwright の Chromium または CHROMIUM_PATH で指定した Chrome を使用する。合成データとローカル模擬結果だけで実施できる。AI 指示の結果参照機能を導入した構成では `node --test tests/integration/ai-dependencies.test.mjs` で依存先変更と旧形式の挙動も確認できる。
+ローカルの検証には `node --test "tests/app/server/implementation*.test.mjs" tests/app/services/review/ai-result.test.mjs` と `node --test "tests/e2e/review*.e2e.mjs" tests/e2e/partial-selection.e2e.mjs` を使う。後者は Playwright の Chromium または CHROMIUM_PATH で指定した Chrome を使用する。合成データとローカル模擬結果だけで実施できる。AI 指示の結果参照機能を導入した構成では `node --test tests/integration/ai-dependencies.test.mjs` で依存先変更と旧形式の挙動も確認できる。
 
 GET の各タスクの `blockedBy` に未完了の先行タスク ID を返す。分析・提案後も、部分承認を含む適用のたびに同一計画の最新の `dependsOn` を照合する。先行タスクが見つからない場合や状態が `done` 以外の場合は HTTP 409 で拒否し、作業ファイルとインデックスを変更しない。画面は適用エラー時に承認操作を止め、選択を破棄して最新の依存状態を取得する。取得に失敗した場合は再読込が成功するまで承認できない。先行作業の完了後に「選択中のプロジェクトを読み込む」を押し、差分を確認してブロックを選び直す。
 
