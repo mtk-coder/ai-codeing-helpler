@@ -448,6 +448,19 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
   assert.equal(await page.locator(':focus').getAttribute('id'), 'request');
   await page.goto(url.origin + '/testing?step=results' + url.hash);
   await current('results');
+  for (const legacy of ['request', 'choose', 'approve']) {
+    const target = new URL(impactUrl);
+    target.searchParams.set('step', legacy);
+    await page.goto(target.href);
+    await current('chat');
+    await page.locator('#history').waitFor();
+    assert.equal(await page.locator('#task').inputValue(), tasks[1].id);
+    assert.ok(await page.locator('#request').isVisible());
+    assert.ok(await page.locator('#analyze').isHidden());
+    assert.equal(await nav.locator('.track .here a').count(), 1);
+    assert.ok(await nav.locator('.move[data-step=impact]').isVisible());
+    assert.ok(await nav.locator('.move[data-step=test]').isVisible());
+  }
   await page.goto(url.origin + '/implementation-chat?step=choose&taskId=missing' + url.hash);
   await current('chat');
   await page.locator('#status').filter({ hasText: '見つかりません' }).waitFor();

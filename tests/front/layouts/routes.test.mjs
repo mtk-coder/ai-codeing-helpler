@@ -20,6 +20,15 @@ test('公開ページと作業リンクがルート一覧にあり、往復で�
     }
   }
 });
+test('実装の入口は一つで、従来の段階も同じ会話に解決する', () => {
+  const path = '/implementation-chat';
+  assert.equal(route(path), path);
+  for (const step of ['request', 'choose', 'approve']) {
+    assert.equal(resolveScreen(path, new URLSearchParams({ step })), 'chat');
+  }
+  assert.equal(resolveScreen(path, new URLSearchParams('step=request&step=approve')), null);
+});
+
 test('別画面用の工程やプロトタイプ名は無効', () => {
   for (const value of [
     'view=constructor',
