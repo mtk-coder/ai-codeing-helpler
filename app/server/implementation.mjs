@@ -568,6 +568,7 @@ export async function handle({ c, method, url, body }, injected) {
       ? proposal(repo, project, task, body, tools)
       : approve(repo, project, task, body, tools);
   });
-  if (result.blockedReason) throw new Error(result.blockedReason);
+  // 提案では参照専用の理由も返して画面に表示する。反映時の保留はエラー。
+  if (url.pathname.endsWith('/apply') && result.blockedReason) throw new Error(result.blockedReason);
   return result;
 }
