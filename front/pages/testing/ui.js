@@ -216,7 +216,11 @@ export async function start(doc, request) {
     reload.disabled = false;
     status.textContent = message;
   }
-  async function load(saved, preserve = false) {
+  function load(saved, preserve = false) {
+    workspace.selectionReady = loadWorkspace(saved, preserve);
+    return workspace.selectionReady;
+  }
+  async function loadWorkspace(saved, preserve) {
     clear('読み込み中…', preserve);
     if (nav.projectState !== 'ready') {
       status.textContent =
@@ -330,6 +334,7 @@ export async function start(doc, request) {
             pendingWrite = undefined;
             if (version !== revision) return;
             if (result.error) throw result.error;
+            form.dispatchEvent(new doc.defaultView.Event('ach:saved', { bubbles: true }));
             if (result.cases && doc.body.dataset.view === 'test')
               doc.dispatchEvent(new doc.defaultView.CustomEvent('ach:workflow', {detail:'record'}));
             await load({

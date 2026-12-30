@@ -519,7 +519,8 @@ if (root) {
     renderLinks(available);
   }
 
-  function navigate(event) {
+  let navigation = 0;
+  async function navigate(event) {
     const link = event.target.closest('a[href]');
     if (
       !link ||
@@ -533,7 +534,18 @@ if (root) {
       event.altKey
     )
       return;
+    const attempt = ++navigation;
     if (link.pathname !== path || path === '/design' || main?.inert) {
+      // テスト読込直後に前の工程へ戻る場合も、照合済みの ID だけで移動する。
+      const workspace = path === '/testing' && document.getElementById('workspace');
+      if (workspace?.selectionReady && workspace.hidden && [chat, '/tasks', '/review'].includes(link.pathname)) {
+        event.preventDefault();
+        const pending = workspace.selectionReady;
+        await pending;
+        if (navigation !== attempt || pending !== workspace.selectionReady) return;
+        if (leavePage()) location.assign(destination(link)?.href ?? link.href);
+        return;
+      }
       if (!leavePage()) {
         event.preventDefault();
         return;

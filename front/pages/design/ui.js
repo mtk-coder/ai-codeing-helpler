@@ -410,6 +410,7 @@ async function save(remove = false) {
       false,
     );
     $('status').textContent = remove ? '資料を削除しました。' : '保存しました。';
+    $('editor').dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
     showGeneration($('status'), result.taskGeneration, target);
     $('status').focus();
   } catch (error) {

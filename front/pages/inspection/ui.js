@@ -283,6 +283,7 @@ function resultForm(run, item, progress) {
         },
         () => {
           pending.delete(form);
+          form.dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
           progress.textContent = counts(run);
           output.textContent = '保存しました。';
           button.focus();
@@ -563,6 +564,8 @@ async function submit(input, afterSave, growingItems) {
     });
     if (stopped) return;
     saved = true;
+    if (['create', 'update'].includes(input.action))
+      byId('editor').dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
     // 他の項目に入力途中の内容があるため、判定の保存ではフォームを作り直さない。
     if (input.action === 'record') {
       if (!(await verifyProject(data.projectId)) || stopped) return;
