@@ -1,6 +1,6 @@
 import { lstatSync, opendirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { parse as parseYaml } from 'yaml';
+import { createRequire } from 'node:module';
 import { digest } from '../../core/patch.mjs';
 import { checkPublic } from '../../integrations/claude.mjs';
 
@@ -64,6 +64,8 @@ function nodeProject(cwd, entries) {
   if (entries.has('pnpm-workspace.yaml')) {
     let patterns;
     try {
+      // 部分導入時は所属不明にする。案件側の依存物は読み込まない。
+      const { parse: parseYaml } = createRequire(import.meta.url)('../../../node_modules/yaml');
       patterns = parseYaml(entries.get('pnpm-workspace.yaml'), {
         maxAliasCount: 0,
         logLevel: 'error',
