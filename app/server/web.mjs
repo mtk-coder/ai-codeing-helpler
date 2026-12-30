@@ -31,6 +31,7 @@ const pages = new Map([
   ['/static/components/project-selector.js', ['components/project-selector.js', 'text/javascript']],
   ['/ai-rules.html', ['pages/ai-rules/ai-rules.html', 'text/html']],
   ['/ai-rules.js', ['pages/ai-rules/ui.js', 'text/javascript']],
+  ['/static/pages/ai-rules/view.js', ['pages/ai-rules/view.js', 'text/javascript']],
   ['/static/pages/ai-rules/ui.css', ['pages/ai-rules/ui.css', 'text/css']],
   ['/static/pages/settings/ui.js', ['pages/settings/ui.js','text/javascript']],
   ['/settings', ['pages/settings/settings.html', 'text/html']],

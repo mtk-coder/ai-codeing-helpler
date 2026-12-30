@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import { JSDOM } from 'jsdom';
+import * as viewModule from '../../../../front/pages/ai-rules/view.js';
 
 async function setup(t, state = 'ready', overrides = {}) {
   const read = (file) =>
@@ -47,7 +48,13 @@ async function setup(t, state = 'ready', overrides = {}) {
   };
   const client = readFileSync(new URL('../../../../front/api/client.js', import.meta.url), 'utf8');
   window.clientModule = window.eval(client.replace('export ', '') + '\n;({api})');
-  window.eval(read('ui.js').replace("import($('client').href)", 'window.clientModule'));
+  window.viewModule = viewModule;
+  window.eval(
+    read('ui.js')
+      .replace("import { createView, statuses } from '/static/pages/ai-rules/view.js';",
+        'const { createView, statuses } = window.viewModule;')
+      .replace("import($('client').href)", 'window.clientModule'),
+  );
   await setImmediate();
   return { window, $, posts, flags, copies, nav };
 }

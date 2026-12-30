@@ -29,6 +29,7 @@ test('導入済み画面と許可した資産だけを配信する', async (t) =
   for (const [path, type] of [
     ['/ai-rules.html', 'text/html'],
     ['/ai-rules.js', 'text/javascript'],
+    ['/static/pages/ai-rules/view.js', 'text/javascript'],
     ['/static/pages/ai-rules/ui.css', 'text/css'],
   ]) {
     const response = await get(path);
