@@ -7,11 +7,43 @@ const chatEndpoint = endpoint + '?chat';
 const statuses = {
   compared: '意味照合済み',
   success: '成功',
-  failed: '送信失敗',
+  failed: '送信失敗（接続先がリクエストを拒否しました）',
   invalid: '応答を検証できません',
   pending: '送信中または結果不明',
-  unknown: '結果不明',
+  unknown: '通信中断またはタイムアウトで結果不明',
 };
+const failures = {
+  empty: '回答本文が空です。',
+  format: '必要な応答形式と一致しません。',
+  fields: '必須項目が不足しているか、形式が異なります。',
+  evidence: '仕様・観点表との照合結果や根拠の参照が不正です。',
+  patch: '選択案と差分、変更理由、根拠の対応を検証できません。',
+  stale: '対象または仕様の版が変わり、回答を使用できません。',
+  hidden: '安全性を確認できないため本文を非表示にしました。',
+};
+function outcome(result) {
+  const status = statuses[result.status] ?? '結果不明';
+  if (result.status !== 'invalid') return status;
+  return (
+    status +
+    '。' +
+    (failures[result.failure] ?? '応答形式または受信内容を確認できません。本文は取得できません。')
+  );
+}
+function unverified(entry, text) {
+  if (!text) return;
+  const details = node('details', '');
+  details.append(
+    node('summary', '未検証の回答を見る'),
+    node('small', '閲覧専用。再送や変更は行いません。'),
+  );
+  details.ontoggle = () => {
+    details.querySelector('pre')?.remove();
+    if (details.open && entry.isConnected) details.append(node('pre', text));
+  };
+  entry.append(details);
+}
+let lastFailure;
 const checked = (id) => [...$(id).querySelectorAll('input:checked')].map((i) => i.value);
 const notice = (text) => ($('status').textContent = text);
 const node = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
@@ -219,6 +251,8 @@ function showMode() {
 function switchMode(value) {
   if (consulting === value || !active || $('workspace').hidden) return;
   consulting = value;
+  lastFailure = undefined;
+  transcript = transcript.filter((turn) => turn.answer);
   generation++;
   invalidate();
   clearComparison();
@@ -304,6 +338,7 @@ function resetDraft() {
   clearFollow();
   files.reset();
   transcript = [];
+  lastFailure = undefined;
   historyData = undefined;
   for (const id of ['files', 'request']) $(id).value = '';
   $('limit').value = '100';
@@ -429,8 +464,10 @@ function renderHistory(history, wanted) {
       node('p', item.instruction),
       node('small', item.id),
     );
-    entry.append(node('p', item.ai + ' > ' + (row ? statuses[row.status] : '手渡し')));
+    entry.append(node('p', item.ai + ' > ' + (row ? outcome(row) : '手渡し')));
     if (row) {
+      if (row.status === 'invalid' && row.resultId === lastFailure?.resultId && !consulting)
+        unverified(entry, lastFailure.unverified);
       entry.append(
         node(
           'small',
@@ -493,8 +530,9 @@ function renderHistory(history, wanted) {
       node('strong', '質問・相談 · 読み取り専用'),
       node('p', turn.request),
       node('small', turn.ai),
-      node('p', turn.answer),
+      node('p', turn.answer ?? outcome(turn)),
     );
+    unverified(entry, turn.unverified);
     list.append(entry);
   }
   if (!list.children.length) list.append('> このタスクの履歴はありません。');
@@ -704,9 +742,16 @@ async function run(kind, choice) {
       if (consultation) {
         if (!(await verify(version, ids.projectId)) || version !== generation) return;
         if (result.status !== 'answered') {
-          notice(
-            (statuses[result.status] ?? '結果不明') + '。再送せず利用状況を確認してください。',
-          );
+          transcript.push({
+            request: body.request,
+            ai: body.ai,
+            status: result.status,
+            failure: result.failure,
+            unverified: result.unverified,
+          });
+          $('history').replaceChildren();
+          renderHistory(historyData);
+          notice(outcome(result) + ' 再送せず利用状況を確認してください。');
           return;
         }
         transcript.push({ request: body.request, ai: body.ai, answer: result.answer });
@@ -727,9 +772,10 @@ async function run(kind, choice) {
         notice('意味照合が完了しました。差分はまだ生成していません。');
         return;
       }
+      lastFailure = result.status === 'invalid' ? result : undefined;
       refresh(
         result.resultId,
-        statuses[result.status] + ' · ' + result.resultId + '。履歴を確認してください。',
+        outcome(result) + ' · ' + result.resultId + '。履歴を確認してください。',
       );
       return;
     }
@@ -817,7 +863,9 @@ async function run(kind, choice) {
     if (version !== generation) return;
     notice(
       sendingNow
-        ? '送信を確認できません。再送せず履歴・利用状況を確認してください。'
+        ? error.status === 409
+          ? '対象・接続・確認内容を再照合できません。再送せず履歴を確認してください。'
+          : '通信が完了せず送信を確認できません。再送せず履歴・利用状況を確認してください。'
         : error.status === 409
           ? error.message
           : '確認できません。入力と設定を見直し、履歴・設定を更新してください。',

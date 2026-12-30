@@ -308,7 +308,13 @@ function history(project, taskId, visibleIds) {
         targetPaths,
         endpoint,
         model,
-        text,
+        text: status === 'success' ? text : undefined,
+        ...(status === 'invalid' &&
+        ['format', 'fields', 'empty', 'hidden', 'evidence', 'patch', 'stale'].includes(
+          internal.failure,
+        )
+          ? { failure: internal.failure }
+          : {}),
         ...(status === 'compared' ? publicComparison(internal) : {}),
         ...(comparisonId && candidateId ? { comparisonId, candidateId } : {}),
         changeIds: project.records
@@ -518,6 +524,8 @@ function finishChat(db, project, row, result) {
   row.finishedAt = new Date().toISOString();
   row.status = ['unknown', 'failed'].includes(result.status) ? result.status : 'invalid';
   const compare = row.chatStage === 'compare';
+  if (row.status === 'invalid' && result.failure === 'empty') row.failure = 'empty';
+  let verifiedScope = false;
   if (result.status === 'success') {
     try {
       const review = compare ? row : chosen(project, row.comparisonId, row.candidateId).row;
@@ -527,6 +535,7 @@ function finishChat(db, project, row, result) {
       ensure(instructionVersion(project, record) === row.instructionVersion);
       const current = snapshotTargets(project, row.taskId, record.policy, row.targetPaths);
       ensure(current.targetVersion === row.targetVersion);
+      verifiedScope = true;
       if (compare) {
         row.comparison = comparison(result.text, row.snapshot, row.targetPaths);
         row.comparisonHash = fingerprint([row.binding, row.snapshot, row.comparison]);
@@ -547,9 +556,19 @@ function finishChat(db, project, row, result) {
       row.status = 'success';
     } catch {
       row.status = 'invalid';
+      const { inspectReply } = require('../core/chat-response.mjs');
+      const detail = verifiedScope
+        ? inspectReply(result.text, row.chatStage)
+        : { failure: 'stale' };
+      row.failure = detail.failure;
+      return { status: row.status, resultId: row.resultId, ...detail };
     }
   }
-  return { status: row.status, resultId: row.resultId };
+  return {
+    status: row.status,
+    resultId: row.resultId,
+    ...(row.failure ? { failure: row.failure } : {}),
+  };
 }
 
 export function handle(
@@ -562,7 +581,12 @@ export function handle(
   const instructions = url.pathname === base + '/instructions';
   if (instructions && (url.searchParams.has('consult') || url.searchParams.has('tracked'))) {
     const { consult } = require('./consult.mjs');
-    return consult({ c, method, url, body }, storage ?? require('../storage/projects.mjs'), request, connection);
+    return consult(
+      { c, method, url, body },
+      storage ?? require('../storage/projects.mjs'),
+      request,
+      connection,
+    );
   }
   if ((!instructions && url.pathname !== base) || !['GET', 'POST'].includes(method)) return;
   storage ??= require('../storage/projects.mjs');

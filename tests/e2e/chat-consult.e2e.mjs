@@ -8,6 +8,11 @@ import { fixture, reply } from '../helpers/ai-provider.mjs';
 import { git } from '../helpers/review.mjs';
 import { attachSpec } from '../helpers/chat-candidates.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
+import { setImmediate as settle } from 'node:timers/promises';
+import { mockCodex } from '../helpers/codex.mjs';
+import { handle as rules } from '../../app/server/ai-rules.mjs';
+import { handle as projects } from '../../app/server/projects.mjs';
+import { handle as implementation } from '../../app/server/implementation.mjs';
 import { server } from '../../app/server/web.mjs';
 
 test('相談の確認と実装切替、追跡ファイル検索・選択・分析往復を実HTTPで確認する', async (t) => {
@@ -177,4 +182,87 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   assert.doesNotMatch(await $('selected-files').innerText(), /client\/name.js/);
   assert.equal(calls.length, 1);
   assert.deepEqual(errors, []);
+});
+
+test('模擬Codexの自由回答と検証失敗を一回ずつ受信し、閲覧で再送しない', async (t) => {
+  const { c } = fixture(t);
+  updateProjects(c, (db) => {
+    const p = db.projects[0];
+    attachSpec(p);
+    p.aiRules.templates[0].text = 'PDF比較';
+    p.impacts['TASK-a'].direct = [{ file: 'note.txt' }];
+    p.checklists = [
+      { id: 'CHECKLIST-a', purpose: 'implementation', items: [{ id: 'ITEM-a', text: '確認' }] },
+    ];
+  });
+  const options = { raw: 'タスクを読み取れました。' };
+  const { client, calls } = mockCodex(options);
+  await client.settings('login');
+  await settle();
+  assert.equal((await client.settings()).state, 'ready');
+  const routes = new Map([
+    ['projects', projects],
+    ['implementation', implementation],
+    ['ai-settings', () => ({ state: 'ready' })],
+    ['ai-rules', (args) => rules(args, undefined, undefined, undefined, client)],
+  ]);
+  let url;
+  t.mock.method(console, 'log', (line) => {
+    if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
+  });
+  const srv = server(c, 0, routes);
+  t.after(() => srv.close());
+  await once(srv, 'listening');
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route('**/*', (r) =>
+    new URL(r.request().url()).origin === url.origin ? r.continue() : r.abort(),
+  );
+  const $ = (id) => page.locator('#' + id);
+  const count = () => calls.filter((call) => call.method === 'turn/start').length;
+  await page.goto(url.origin + '/implementation-chat' + url.hash);
+  await $('request').fill('いま設定されているタスク読めている？');
+  await $('preview').click();
+  await $('payload').waitFor();
+  assert.doesNotMatch(await $('payload').textContent(), /PDF比較|JSON object/);
+  assert.equal(count(), 0);
+  await $('send').click();
+  await $('history').getByText(options.raw).waitFor();
+  assert.equal(count(), 1);
+  const check = async (expected) => {
+    await $('preview').click();
+    await $('payload').waitFor();
+    const start = count();
+    await $('send').click();
+    const disclosure = $('history').getByText('未検証の回答を見る');
+    await disclosure.waitFor();
+    assert.equal(count(), start + 1);
+    await disclosure.click();
+    await $('history').locator('pre').filter({ hasText: expected }).waitFor();
+    assert.equal(await $('history').locator('img').count(), 0);
+    await disclosure.click();
+    assert.equal(count(), start + 1);
+    assert.equal(await $('approval').textContent(), '');
+  };
+  options.raw = '{"message":"相談の回答 <img>"}';
+  await $('request').fill('別の質問');
+  await check('相談の回答');
+  await $('implement').click();
+  assert.equal(await $('history').getByText('未検証の回答を見る').count(), 0);
+  await $('rules').locator('input').check();
+  await $('targets').locator('input[value="note.txt"]').check();
+  options.raw = '実装の回答だけです。<img>';
+  await check('実装の回答');
+  assert.equal(count(), 3);
+  const saved = readProjects(c).projects[0].aiResults[0];
+  assert.equal(saved.status, 'invalid');
+  assert.equal(saved.failure, 'format');
+  assert.doesNotMatch(JSON.stringify(saved), /実装の回答だけ/);
+  await $('consult').click();
+  assert.equal(await $('history').getByText('未検証の回答を見る').count(), 0);
+  await $('preview').click();
+  await $('payload').waitFor();
+  assert.doesNotMatch(await $('payload').textContent(), /PDF比較|相談の回答|実装の回答だけ/);
+  assert.equal(count(), 3);
 });

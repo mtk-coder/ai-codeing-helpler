@@ -316,9 +316,12 @@ export function createCodex(start = launch, checkPort = freePort) {
         }
       }
       if (method === 'turn/completed') {
-        guard(
-          p.turn.id === turn.expected && p.turn.status === 'completed' && turn.id === turn.expected,
-        );
+        guard(turn.expected && p.turn.id === turn.expected && p.turn.status === 'completed');
+        if (!turn.id) {
+          turn.finish({ status: 'invalid', failure: 'empty' });
+          return;
+        }
+        guard(turn.id === turn.expected);
         try {
           turn.finish({ status: 'success', text: turn.validate(turn.text) });
         } catch {
@@ -376,7 +379,7 @@ export function createCodex(start = launch, checkPort = freePort) {
     guard(state === 'ready' && session);
     return session;
   }
-  async function send(reserve) {
+  async function send(reserve, consultation = false) {
     ticket();
     guard(!busy);
     busy = true;
@@ -397,7 +400,7 @@ export function createCodex(start = launch, checkPort = freePort) {
           environments: [],
           dynamicTools: [],
           baseInstructions: base,
-          developerInstructions: developer,
+          developerInstructions: consultation ? plain : developer,
         });
         guard(
           response.isolatedDynamicTools === true &&
@@ -455,11 +458,12 @@ export function createCodex(start = launch, checkPort = freePort) {
 }
 const base = 'Use only the supplied text. Never call tools.';
 const developer = 'Return one JSON object only.';
-export function codexMessage({ system, messages }) {
+const plain = 'Answer the question in plain text. Do not make changes.';
+export function codexMessage({ system, messages }, consultation = false) {
   return {
     model,
     baseInstructions: base,
-    developerInstructions: developer,
+    developerInstructions: consultation ? plain : developer,
     text: system + '\n\n' + messages[0].content,
   };
 }
