@@ -18,8 +18,8 @@ export function reply(value = answer) {
   });
 }
 
-export function fixture(t) {
-  const { repo, file } = setup(t);
+export function fixture(t, initial) {
+  const { repo, file } = setup(t, 'note.txt', initial);
   for (const [path, text] of Object.entries({
     'blocked.txt': 'excluded',
     '.env': 'hidden',

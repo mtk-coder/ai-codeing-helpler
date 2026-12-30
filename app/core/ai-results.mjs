@@ -113,6 +113,8 @@ function source(root, tree, path) {
   const row = git(root, ['--literal-pathspecs', 'ls-tree', '-z', tree, '--', path]);
   const match = /^100(?:644|755) blob ([a-f0-9]+)\t(.+)\0$/u.exec(row);
   if (!match || match[2] !== path) stale();
+  const index = git(root, ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', path]);
+  if (index !== row.slice(0, 6) + ' ' + match[1] + ' 0\t' + path + '\0') stale();
   return readSource(root, full, path, match[1]);
 }
 function readSource(root, full, path, blob) {

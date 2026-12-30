@@ -99,7 +99,8 @@ browserTest('模擬Codexでブラウザー認証、確認送信、履歴参照�
   const change = await response.json();
   assert.equal(change.resultId, resultId);
   assert.equal(change.instructionId, instructionId);
-  await page.locator('#ai-review input').waitFor();
+  await page.locator('#ai-review').getByText(/直接送信の結果は参照専用/).waitFor();
+  assert.equal(await page.locator('#ai-review input, #ai-review button').count(), 0);
   assert.equal(readFileSync(file, 'utf8'), 'initial\n');
   assert.equal(calls.filter((c) => c.method === 'turn/start').length, 1);
   await page.locator('#app-footer a[href^="/settings"]').click();

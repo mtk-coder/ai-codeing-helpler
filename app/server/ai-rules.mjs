@@ -7,6 +7,7 @@ import { ensure } from '../core/chat-plan.mjs';
 import {
   assertStoredInstructionSafe,
   assertChatCandidateCurrent,
+  checkedFiles,
   safeStoredInstructionForDisplay,
 } from '../core/ai-results.mjs';
 import { callClaude, checkPolicyPath } from '../integrations/claude.mjs';
@@ -45,6 +46,8 @@ function edit(project, data, input, trace) {
 function currentChecks(db, project, resultId) {
   try {
     assertChatCandidateCurrent(db, { projectId: project.id, resultId });
+    if (!project.records.some((r) => r.resultId === resultId && r.approvals?.length))
+      checkedFiles(project, project.aiResults.find((r) => r.resultId === resultId));
     return { checksPassed: true };
   } catch {
     return {

@@ -184,6 +184,8 @@ export function instruct(project, data, task, input, trace, client) {
     if (!client && !process.env.ANTHROPIC_API_KEY?.trim())
       throw new Error('サーバーの Claude API キーが未設定です。');
     const record = saveInstruction(project, data, task, resolved, trace, policy, actual);
+    // 直接送信は参照用。結果の削除後も手動差分への転用を許さない。
+    record.directOnly = true;
     const row = {
       resultId: trace.createId('RESULT'),
       projectId: project.id,

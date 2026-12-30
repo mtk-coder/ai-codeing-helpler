@@ -37,7 +37,7 @@ export function answer(patch, reasons) {
       evidenceIds: candidate.evidenceIds,
       checks: candidate.evidenceIds.map(() => ({
         ok: true,
-        difference: '見出しを短縮した',
+        difference: '一致',
         fix: '不要',
       })),
       reason,

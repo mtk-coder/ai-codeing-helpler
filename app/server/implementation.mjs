@@ -181,15 +181,25 @@ function checkScope(tools, policy, files, paths) {
   tools.checkChanges(policy, files);
 }
 
+function requiresReport(project, instructionId) {
+  if (project.aiRules?.instructions.some((i) => i.id === instructionId && i.directOnly))
+    return true;
+  return project.aiResults?.some(
+    (r) =>
+      r.instructionId === instructionId &&
+      ['chatStage', 'deliveryId', 'confirmation', 'endpoint', 'model', 'toolRevision'].some((key) =>
+        Object.hasOwn(r, key),
+      ),
+  );
+}
+const missingReport = '直接送信の結果は参照専用です。実装チャットで必須検査を行ってください。';
+
 function proposal(c, project, task, body, tools) {
   const { instructionId, checklistId } = body;
   let { annotations, patch: input } = body;
   let source;
   const { instruction, checklist } = references(project, task.id, body);
-  if (
-    !('resultId' in body) &&
-    project.aiResults?.some((r) => r.instructionId === instructionId && r.chatStage)
-  )
+  if (!('resultId' in body) && requiresReport(project, instructionId))
     throw new Error('実装チャットは検査済みの結果 ID を指定してください。');
   const refs = {
     instruction: checkedInstruction(tools, instruction),
@@ -275,6 +285,8 @@ function proposal(c, project, task, body, tools) {
     });
     requireAvailable(project, task);
     checkChatEvidence(tools.db, project, record, tools, true);
+    if (!record.chatCandidate && requiresReport(project, instructionId))
+      record.blockedReason = missingReport;
   }
   for (const previous of project.records) {
     if (
@@ -335,6 +347,8 @@ function approve(c, project, task, body, tools) {
     (record.responseDigest || record.sourceVersion || record.chatCandidate)
   )
     throw new Error('保存結果との対応を確認できません。再提案してください。');
+  if (!record.chatCandidate && requiresReport(project, record.instructionId))
+    throw new Error(missingReport);
   if ('resultId' in record) {
     if (typeof tools.assertAiInstructionCurrent !== 'function')
       throw new Error('AI 指示の版を確認できません。');
@@ -388,6 +402,7 @@ function approve(c, project, task, body, tools) {
       files,
       record.expectedTargets,
       candidate,
+      record.chatCandidate ? selected : undefined,
     );
     if (candidate) {
       requireTool(project, 'run_tests');
@@ -487,6 +502,13 @@ export async function handle({ c, method, url, body }, injected) {
       changes: project.records.flatMap((r) => {
         if (!r.id.startsWith('CHANGE-')) return [];
         const instruction = displayInstruction(tools, r.instruction);
+        if (
+          instruction &&
+          r.status === 'proposed' &&
+          !r.chatCandidate &&
+          requiresReport(project, r.instructionId)
+        )
+          return [{ ...r, instruction, blockedReason: missingReport }];
         if (instruction && r.resultId && r.status === 'proposed') {
           try {
             checkChatEvidence(db, project, r, tools);

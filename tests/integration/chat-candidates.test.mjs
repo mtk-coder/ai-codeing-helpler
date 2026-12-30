@@ -12,8 +12,8 @@ import { getAiResult, assertChatCandidateCurrent } from '../../app/core/ai-resul
 import { mockCodex } from '../helpers/codex.mjs';
 import { setImmediate as settle } from 'node:timers/promises';
 
-function prepare(t, route = handle) {
-  const { c, input, file } = fixture(t);
+function prepare(t, route = handle, initial) {
+  const { c, input, file } = fixture(t, initial);
   const old = process.env.ANTHROPIC_API_KEY;
   process.env.ANTHROPIC_API_KEY = 'synthetic-chat-only';
   t.after(() => {
@@ -284,4 +284,28 @@ test('必須オフ・送信中の変更・意味不一致とテスト失敗は�
   assert.throws(() =>
     assertChatCandidateCurrent(db, { projectId: 'PROJECT-a', resultId: result.resultId }),
   );
+});
+
+test('関数の自己申告に依存せず、宣言外の実差分を検出する', async (t) => {
+  const allowed = 'function allowed(){return 1;}';
+  const forbidden = 'function forbidden(){return 2;}';
+  const initial = allowed + '\n' + forbidden + '\n';
+  const { post, preview, c } = prepare(t, handle, initial);
+  const choice = structuredClone(clear);
+  choice.candidates[0].targets[0].functionName = 'allowed';
+  for (const valid of [false, true]) {
+    const request = '関数の変更 ' + valid;
+    const { comparisonId } = await post(preview(request), () => choice);
+    const diff = 'diff --git a/note.txt b/note.txt\n--- a/note.txt\n+++ b/note.txt\n@@ -1,2 +1,2 @@\n' +
+      (valid ? '-' + allowed + '\n+' + allowed.replace('1','3') + '\n ' + forbidden :
+        ' ' + allowed + '\n-' + forbidden + '\n+' + forbidden.replace('2','99')) + '\n';
+    const result = answer(diff, ['変更']);
+    result.blocks[0].functionName = 'allowed';
+    const response = await post(preview(request, { comparisonId, candidateId: 'C1' }), () => result);
+    assert.equal(response.checksPassed, valid);
+    const db = readProjects(c);
+    const report = db.projects[0].aiResults.at(-1).toolReport;
+    assert.equal(report.results.find((r) => r.name === 'check_scope').status, valid ? 'passed' : 'failed');
+    if (!valid) assert.throws(() => assertChatCandidateCurrent(db, {projectId:'PROJECT-a',resultId:response.resultId}));
+  }
 });

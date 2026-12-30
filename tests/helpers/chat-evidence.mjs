@@ -137,7 +137,7 @@ export async function chatFixture(t, consistency, sample) {
       reason,
       hunkIndex,
       path: 'note.txt',
-      functionName: 'format',
+      functionName: 'ファイル全体',
       tests: ['境界値'],
       impact: '表示',
       evidenceIds: snapshot.evidence.map((row) => row.id),

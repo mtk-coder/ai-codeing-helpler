@@ -89,3 +89,22 @@ test('観点表と項目は同じ根拠に限定し、旧世代・未記録・�
     assert.throws(() => validateSnapshot({ activeProjectId: 'p', selectionRevision }, snapshot));
   }
 });
+
+test('各案・各ブロックに全規約を要求し、合格と不一致の併記を拒否する', () => {
+  const extra = structuredClone(snapshot);
+  extra.evidence.push({ ...extra.evidence[2], id: 'rule2' });
+  assert.throws(() => comparison(JSON.stringify(clear), extra, paths));
+  const candidate = structuredClone(clear.candidates[0]);
+  const result = answer(patch.patch, ['理由']);
+  candidate.evidenceIds.push('E4');
+  const check = () => generated(JSON.stringify(result), extra, candidate, 'C1');
+  assert.throws(check);
+  result.blocks[0].evidenceIds = candidate.evidenceIds;
+  const verdict = { ok: true, difference: '不一致', fix: '要修正' };
+  result.blocks[0].checks.push(verdict);
+  assert.throws(check);
+  verdict.fix = '不要';
+  assert.throws(check);
+  verdict.difference = '一致';
+  assert.doesNotThrow(check);
+});

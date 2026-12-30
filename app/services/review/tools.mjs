@@ -1,7 +1,7 @@
 import { fingerprint, ensure } from '../../core/chat-plan.mjs';
 import { checkChanges } from '../../core/ai-rules.mjs';
 import { runCandidateTests, validateTest } from '../testing/candidate.mjs';
-import { edited } from './ai-result.mjs';
+import { checkFunction, edited } from './ai-result.mjs';
 
 const definitions = [
   [
@@ -44,7 +44,7 @@ const definitions = [
   [
     'compare_design',
     '差分と設計を照合',
-    '生成時に各変更箇所と設計の条件・処理順を比較し、根拠の欠落や不一致で停止',
+    '生成時に各変更箇所と設計の全根拠の条件・処理順を比較し、根拠の欠落や不一致で停止',
     '保存順が逆。検証後に移動',
     '設計あり',
     true,
@@ -52,7 +52,7 @@ const definitions = [
   [
     'compare_spec',
     '差分と仕様・観点を照合',
-    '生成時に変更箇所ごとに仕様・観点と動作を比較し、不一致や不明点で停止',
+    '生成時に変更箇所ごとに仕様の全根拠・選択した観点と動作を比較し、不一致や不明点で停止',
     '空欄でも保存。必須判定を追加',
     null,
     true,
@@ -60,13 +60,13 @@ const definitions = [
   [
     'check_scope',
     '許可外の変更を検出',
-    '生成時に差分ヘッダーと元の行を照合し、送信対象外・禁止パス・重複を拒否',
+    'Gitのステージ・作業ファイルと元の行を照合。対象外・禁止・重複を拒否。関数指定時は最上位のJavaScript関数1個の本文外を固定し、入れ子や解析不能は停止',
     '未許可パスで停止',
   ],
   [
     'check_rules',
     '規約違反を検出',
-    '生成時に追加と削除の合計・ファイル数を上限と比較し、文章規約との不一致も拒否',
+    '生成時に追加と削除の合計・ファイル数を上限と比較し、全規約の根拠の欠落や不一致も拒否',
     '上限10行に対し12行',
     null,
     true,
@@ -241,6 +241,11 @@ function isolate(row, files, policy) {
     ensure(file && !after.has(file.path) && row.targetPaths.includes(file.path));
     const text = edited(file.text, section, file.path);
     ensure(text !== file.text);
+    checkFunction(
+      file.text,
+      text,
+      row.chatBlocks.filter((b) => b.path === file.path).map((b) => b.functionName),
+    );
     after.set(file.path, text);
     const lines = section.slice(section.indexOf('\n@@ ')).split('\n');
     changes.push({
@@ -322,7 +327,7 @@ export function report(project, review, row, files, requested) {
         isolated.changes.map((c) => c.path + ' +' + c.added + ' -' + c.removed),
       );
     } catch {
-      add('check_scope', ['許可範囲・元の行・差分形式を確認してください。'], false);
+      add('check_scope', ['許可範囲・関数本文・元の行・差分形式を確認してください。'], false);
     }
     for (const [name, kinds] of [
       ['compare_spec', ['spec', 'viewpoint']],
@@ -351,7 +356,7 @@ export function report(project, review, row, files, requested) {
                 ' / ' +
                 e.location +
                 '　' +
-                check.difference +
+                (check.ok ? '一致　' + b.reason : check.difference) +
                 '　修正案 ' +
                 check.fix,
             );
@@ -381,7 +386,7 @@ export function report(project, review, row, files, requested) {
 }
 function reportVersion(project, review, row, results) {
   return fingerprint([
-    2,
+    3,
     review.snapshot.version,
     review.comparisonHash,
     row.projectId,

@@ -4,12 +4,12 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fixture, reply, answer as patch } from '../helpers/ai-provider.mjs';
 import { attachSpec, answer, clear } from '../helpers/chat-candidates.mjs';
 import { openRegistry, readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { server } from '../../app/server/web.mjs';
-import { setup } from '../helpers/review.mjs';
+import { git, setup } from '../helpers/review.mjs';
 
 test('SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限分離まで確認する', async (t) => {
   const { aux: home } = setup(t);
@@ -61,6 +61,10 @@ test('SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限�
   const http = fetch;
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async (_, options) => {
+    if (calls === 2) {
+      calls++;
+      return reply(patch);
+    }
     assert.match(options.body, /先頭行を更新/);
     assert.doesNotMatch(options.body, /updated/);
     return reply(++calls === 1 ? compare : generation);
@@ -161,6 +165,18 @@ test('SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限�
     approved: true,
   };
   await api('implementation/apply', { ...apply, approved: false }, 409);
+  const scope = { name: 'check_scope', arguments: args };
+  writeFileSync(file, 'index only\n');
+  git(project.directory, 'add', '--', 'note.txt');
+  writeFileSync(file, 'initial\n');
+  assert.equal((await invoke('tools/call', scope)).isError, true);
+  await api(settings + '/call', scope, 409);
+  await api('implementation/apply', apply, 409);
+  assert.equal(git(project.directory, 'show', ':note.txt'), 'index only\n');
+  assert.equal(readFileSync(file, 'utf8'), 'initial\n');
+  const saved = (id) => readProjects(c).projects[0].records.find((r) => r.id === id);
+  assert.deepEqual(saved(change.id).approvals, []);
+  git(project.directory, 'add', '--', 'note.txt');
   const disabled = await api(settings, { ...ready, disabled: ['check_rules'] });
   delete disabled.tools;
   delete disabled.sourceSwitches;
@@ -172,4 +188,51 @@ test('SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限�
   await api('implementation/apply', apply, 409);
   assert.equal(readFileSync(file, 'utf8'), 'initial\n');
   assert.equal(calls, 2);
+
+  // 旧 HTTP で得た直接応答は、本人承認があっても必須の照合・試験を代替できない。
+  const legacy = 'ai-rules/instructions';
+  const draft = { ...input, targetPaths: ['note.txt'] };
+  const { previewId } = await api(legacy, { ...draft, action: 'preview' });
+  const { confirmation } = await api(legacy, { ...draft, action: 'providerPreview', previewId });
+  const direct = await api(legacy, {
+    ...draft,
+    action: 'send',
+    previewId,
+    confirmation,
+    approved: true,
+  });
+  const stored = readProjects(c).projects[0].aiResults.at(-1);
+  assert.equal(stored.toolReport, undefined);
+  const legacyChange = await api('implementation/propose', {
+    ...proposal,
+    resultId: direct.resultId,
+    instructionId: stored.instructionId,
+  });
+  assert.match(legacyChange.blockedReason, /必須検査/);
+  await api(
+    'implementation/propose',
+    {
+      projectId,
+      taskId,
+      checklistId: 'CL-a',
+      instructionId: stored.instructionId,
+      patch: patch.patch,
+      annotations: [{ itemId: 'IT-a', reason: '変更' }],
+    },
+    409,
+  );
+  const refusal = await api(
+    'implementation/apply',
+    {
+      ...apply,
+      changeId: legacyChange.id,
+      digest: legacyChange.digest,
+      blockIds: [legacyChange.blocks[0].id],
+    },
+    409,
+  );
+  assert.match(refusal.error, /必須検査/);
+  assert.deepEqual(saved(legacyChange.id).approvals, []);
+  assert.equal(git(project.directory, 'show', ':note.txt'), 'initial\n');
+  assert.equal(readFileSync(file, 'utf8'), 'initial\n');
 });
