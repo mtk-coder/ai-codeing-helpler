@@ -1,18 +1,13 @@
 import { browserTest as test } from '../helpers/browser-test.mjs';
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { setup, launch } from '../helpers/review.mjs';
+import { reviewWorkspace, reviewPage } from '../helpers/review-browser.mjs';
 import { excel } from '../helpers/workbook.mjs';
 
 test('初期設定のMarkdownと個別画面のExcelから登録。再送・導線・編集・旧指示・案件切替', async (t) => {
-  const { repo, aux } = setup(t);
-  const { url, request } = await launch(t, repo);
+  const { repo, aux, launch } = reviewWorkspace(t);
+  const { url, request } = await launch();
   const post = async (path, data) => {
-    const r = await request('/api/' + path, {
-      method: 'POST',
-      headers: { Origin: url.origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    });
+    const r = await request('/api/' + path, data);
     assert.equal(r.status, 200);
     return r.json();
   };
@@ -22,9 +17,7 @@ test('初期設定のMarkdownと個別画面のExcelから登録。再送・導�
     directory: repo,
   });
   const catalog = async () => (await request('/api/design?projectId=' + projectId)).json();
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+  const page = await reviewPage(t, { viewport: { width: 390, height: 800 } });
   page.setDefaultTimeout(8000);
   const go = (path) => page.goto(url.origin + path + url.hash);
   const at = (selector) => page.locator(selector);
@@ -176,18 +169,12 @@ test('初期設定のMarkdownと個別画面のExcelから登録。再送・導�
 });
 
 test('完了済み要件の差替・再保存後も新しい未着手と旧タスクの完了履歴を表示する', async (t) => {
-  const { repo } = setup(t);
-  const { url, request } = await launch(t, repo);
-  const response = await request('/api/projects', {
-    method: 'POST',
-    headers: { Origin: url.origin, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'create', name: '差替の検証', directory: repo }),
-  });
+  const { repo, launch } = reviewWorkspace(t);
+  const { url, request } = await launch();
+  const response = await request('/api/projects', { action: 'create', name: '差替の検証', directory: repo });
   assert.equal(response.status, 200);
   const { activeProjectId: projectId } = await response.json();
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
-  t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await reviewPage(t);
   page.setDefaultTimeout(15000);
   const at = (selector) => page.locator(selector);
   const design = () => page.goto(url.origin + '/design' + url.hash);

@@ -1,28 +1,27 @@
 import { browserTest as test } from '../helpers/browser-test.mjs';
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
+import { reviewWorkspace, reviewPage, taskRecords } from '../helpers/review-browser.mjs';
 import { readFileSync } from 'node:fs';
-import { git, launch, setup, patch } from '../helpers/review.mjs';
+import { git, setup, patch } from '../helpers/review.mjs';
 import { context, snapshot } from '../../app/integrations/git.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 
 test('部分承認は表示時の選択世代を保持し、送信前と保留中の往復を拒否する', async (t) => {
   const before = Array.from({ length: 24 }, (_, i) => i + '\n').join('');
-  const a = setup(t, 'note.txt', before),
+  const a = reviewWorkspace(t, 'note.txt', before),
     b = setup(t, 'note.txt', before);
-  const c = context(a.repo);
+  const c = a.registry;
+  const root = context(a.repo).root;
   const diff = patch(a.aux, a.repo, before, 'first\n' + before.replace('23\n', 'last\n'));
-  const task = { id: 'TASK-a', title: '部分承認', stepId: null, planId: null };
+  const task = { id: 'TASK-a', title: '部分承認', stepId: null, planId: 'PLAN-1' };
   updateProjects(c, (db) => {
     db.activeProjectId = 'a';
     db.projects.push(
       {
         id: 'a',
         name: '同名',
-        directory: c.root,
-        tasks: [task],
-        records: [task],
-        links: [],
+        directory: root,
+        ...taskRecords([task]),
         aiRules: {
           instructions: [
             {
@@ -46,14 +45,10 @@ test('部分承認は表示時の選択世代を保持し、送信前と保留�
       { id: 'b', name: '同名', directory: b.repo, records: [], links: [] },
     );
   });
-  const { url, request } = await launch(t, a.repo);
+  const { url, request } = await a.launch();
   const path = '/api/implementation/apply';
   const post = async (endpoint, data, status = 200) => {
-    const res = await request(endpoint, {
-      method: 'POST',
-      headers: { Origin: url.origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    });
+    const res = await request(endpoint, data);
     assert.equal(res.status, status);
     return res.json();
   };
@@ -74,7 +69,7 @@ test('部分承認は表示時の選択世代を保持し、送信前と保留�
   const initial = history();
   const body = {
     ...source,
-    gitRoot: c.root,
+    gitRoot: root,
     selectionRevision: 1,
     changeId: change.id,
     digest: change.digest,
@@ -96,9 +91,7 @@ test('部分承認は表示時の選択世代を保持し、送信前と保留�
   for (const fields of [{ gitRoot: undefined }, { gitRoot: b.repo }, { projectId: 'b' }])
     await post(path, { ...body, ...fields }, 409);
   assert.deepEqual(history(), initial);
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
-  t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await reviewPage(t);
   page.setDefaultTimeout(15000);
   const check = page.locator('#ai-review input').first();
   const button = page.locator('#ai-review button');

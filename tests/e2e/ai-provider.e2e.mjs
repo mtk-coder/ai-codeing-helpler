@@ -10,7 +10,6 @@ import { setup, git } from '../helpers/review.mjs';
 import { context } from '../../app/integrations/git.mjs';
 import { createId } from '../../app/core/trace.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
-import { setupAiNavigation } from '../helpers/ai-navigation.mjs';
 import { server } from '../../app/server/web.mjs';
 
 test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信して実装支援に取り込む', async (t) => {
@@ -202,7 +201,6 @@ test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信し
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
-  await setupAiNavigation(page);
   page.setDefaultTimeout(10000);
   const $ = (id) => page.locator('#' + id);
   const leaks = [];

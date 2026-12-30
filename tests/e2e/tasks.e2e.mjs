@@ -1,15 +1,9 @@
-import { test } from 'node:test';
+import { browserTest } from '../helpers/browser-test.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { existsSync } from 'node:fs';
 import { setup, launch } from '../helpers/review.mjs';
 import { context } from '../../app/integrations/git.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
-
-// #41 の配信とブラウザ失敗ログの保護が導入された環境で実行する。
-const browserTest = existsSync(new URL('../../front/layouts/nav.js', import.meta.url))
-  ? (await import('../helpers/browser-test.mjs')).browserTest
-  : test.skip;
 
 browserTest('生成したタスクと保存済みタスクから観点表設定と実装支援へ移動する', async (t) => {
   const { repo, aux } = setup(t);
@@ -53,7 +47,7 @@ browserTest('生成したタスクと保存済みタスクから観点表設定�
       checklists: [{ id: 'CHECK-d', title: '別案件の表', purpose: 'implementation', items: [] }],
     });
   });
-  const { url, request } = await launch(t, repo);
+  const { url } = await launch(t, repo);
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
@@ -61,81 +55,51 @@ browserTest('生成したタスクと保存済みタスクから観点表設定�
   const target = url.origin + '/tasks' + url.hash;
   const task = () => readProjects(c).projects[0].tasks[0].id;
   const endpoint = '**/api/inspection?projectId=PROJECT-a';
-  const overview = await (await request('/api/inspection?projectId=PROJECT-a')).json();
-  // 旧サーバーでは生成直後だけ判定を補い、再訪時は未対応の表示を検証する。
-  if (!overview.taskChecklists)
-    await page.route(endpoint, (route) =>
-      route.fulfill({
-        json: {
-          projectId: 'PROJECT-a',
-          taskChecklists: ['implementation', 'review', 'security', 'test'].map((purpose) => ({
-            taskId: task(),
-            purpose,
-            source: 'missing',
-            title: null,
-            checklistId: null,
-            reason: '利用できる表がありません',
-          })),
-        },
-      }),
-    );
   await page.goto(target);
   await page.locator('#generate').click();
   const settings = page.getByRole('link', { name: '実装観点表を設定する' });
   await settings.waitFor();
   const list = page.locator('#checklists');
   assert.match(await list.textContent(), /実装：未設定/);
-  if (overview.taskChecklists) {
-    assert.match(await list.textContent(), /レビュー：自動選択 ・ 入力の確認.*用途が一致/);
-    assert.match(await list.textContent(), /権限の確認.*工程「入力検証」の既定/);
-    assert.match(await list.textContent(), /保存の確認.*案件の既定/);
-  }
+  assert.match(await list.textContent(), /レビュー：自動選択 ・ 入力の確認.*用途が一致/);
+  assert.match(await list.textContent(), /権限の確認.*工程「入力検証」の既定/);
+  assert.match(await list.textContent(), /保存の確認.*案件の既定/);
   assert.ok(
     await page.evaluate(
       () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
     ),
   );
-  await page.unroute(endpoint);
   await settings.click();
   await page.waitForURL(
     url.origin + '/inspection?taskId=' + task() + '&purpose=implementation&projectId=PROJECT-a&view=tables' + url.hash,
   );
   await page.goto(target);
-  if (overview.taskChecklists) {
-    await list.filter({ hasText: 'レビュー：自動選択 ・ 入力の確認' }).waitFor();
-    await settings.waitFor();
-    const delayed = Promise.withResolvers();
-    await page.route(
-      endpoint,
-      async (route) => {
-        delayed.resolve({ route, response: await route.fetch() });
-      },
-      { times: 1 },
-    );
-    await page.locator('#list button').first().click();
-    const { route, response } = await delayed.promise;
-    const picker = page.locator('#app-project');
-    await picker.selectOption('PROJECT-b');
-    await list.filter({ hasText: '実装：手動指定 ・ 別案件の表' }).waitFor();
-    await route.fulfill({ response });
-    await page.waitForLoadState('networkidle');
-    assert.match(await list.textContent(), /別案件の表.*タスクの手動指定/);
-    assert.doesNotMatch(await list.textContent(), /入力の確認|権限の確認|保存の確認/);
-    await picker.selectOption('PROJECT-a');
-    await settings.waitFor();
-  } else {
-    await list.filter({ hasText: '対応状況' }).waitFor();
-  }
+  await list.filter({ hasText: 'レビュー：自動選択 ・ 入力の確認' }).waitFor();
+  await settings.waitFor();
+  const delayed = Promise.withResolvers();
+  await page.route(
+    endpoint,
+    async (route) => {
+      delayed.resolve({ route, response: await route.fetch() });
+    },
+    { times: 1 },
+  );
+  await page.locator('#list button').first().click();
+  const { route, response } = await delayed.promise;
+  const picker = page.locator('#app-project');
+  await picker.selectOption('PROJECT-b');
+  await list.filter({ hasText: '実装：手動指定 ・ 別案件の表' }).waitFor();
+  await route.fulfill({ response });
+  await page.waitForLoadState('networkidle');
+  assert.match(await list.textContent(), /別案件の表.*タスクの手動指定/);
+  assert.doesNotMatch(await list.textContent(), /入力の確認|権限の確認|保存の確認/);
+  await picker.selectOption('PROJECT-a');
+  await settings.waitFor();
   await page.locator('#implement').click();
   await page.waitForURL(url.origin + '/review?view=impact&projectId=PROJECT-a&planId=PLAN-a&taskId=' + task() + url.hash);
 });
 
 browserTest('2件目のタスクと手動指定の実装観点表を設定画面と実装支援へ引き継ぐ', async (t) => {
-  // クエリ付き画面の共通配信と同時に導入される静的ファイルで判別する。
-  // 配信後は HTTP エラーや判定結果の欠落もテスト失敗にする。
-  if (!existsSync(new URL('../../front/shared/attachments.js', import.meta.url)))
-    return t.skip('クエリ付き画面の共通配信を導入する前の構成');
-
   const { repo } = setup(t);
   const c = context(repo);
   const projectId = 'PROJECT-a';

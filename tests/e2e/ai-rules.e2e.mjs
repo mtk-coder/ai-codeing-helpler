@@ -1,5 +1,3 @@
-﻿import { setupAiNavigation } from '../helpers/ai-navigation.mjs';
-import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -14,7 +12,6 @@ test('AI指示を狭幅で編集・確認・記録し、タスクやプロジェ
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
-  const standalone = await setupAiNavigation(page);
   page.setDefaultTimeout(7000);
   const $ = (id) => page.locator('#' + id);
   const leaks = [];
@@ -114,15 +111,8 @@ test('AI指示を狭幅で編集・確認・記録し、タスクやプロジェ
   await $('title').fill('別の対象には保存しない');
   await $('text').fill('本文');
   await $('save').click();
-  if (standalone) {
-    await $('state')
-      .getByText(/作業対象が変わりました/)
-      .waitFor();
-    assert.equal(await $('workspace').isVisible(), false);
-    await page.reload();
-  }
   await $('project').getByText('別の作業先').waitFor();
-  if (!standalone) assert.equal(await $('app-project').inputValue(), 'PROJECT-B');
+  assert.equal(await $('app-project').inputValue(), 'PROJECT-B');
   const active = await (await request('/api/ai-rules')).json();
   assert.equal(active.projectId, 'PROJECT-B');
   assert.deepEqual(active.templates, []);
@@ -165,7 +155,6 @@ test('別タブのプロジェクト切替とコピー直前の通信失敗で�
   await other.goto(url.origin + '/projects' + url.hash);
   const page = await ctx.newPage();
 
-  const standalone = await setupAiNavigation(page);
   const $ = (id) => page.locator('#' + id);
   async function prepare() {
     await page.goto(url.origin + '/ai-rules.html' + url.hash);
@@ -281,27 +270,17 @@ test('別タブのプロジェクト切替とコピー直前の通信失敗で�
     .locator('#message')
     .getByText(/切り替えました/)
     .waitFor();
-  if (standalone) {
-    await page.bringToFront();
-    await resume();
-    await $('state')
-      .getByText(/作業対象が変わりました/)
-      .waitFor();
-  } else {
-    // 実ナビは別タブの通知だけで作業対象を再取得する。
-    await $('project').getByText('対象B').waitFor();
-    await other.locator('#list').getByRole('button', { name: '対象A' }).click();
-    await $('project').getByText('対象A').waitFor();
-    await page.bringToFront();
-  }
+  // 実ナビは別タブの通知だけで作業対象を再取得する。
+  await $('project').getByText('対象B').waitFor();
+  await other.locator('#list').getByRole('button', { name: '対象A' }).click();
+  await $('project').getByText('対象A').waitFor();
+  await page.bringToFront();
   gate.resolve();
   await page.waitForLoadState('networkidle');
   assert.ok(await $('copy').isDisabled());
   assert.equal(await $('preview').inputValue(), '');
   assert.equal(await page.evaluate(() => globalThis.navigator.clipboard.readText()), '変更前');
 });
-
-const shared = existsSync(new URL('../../front/shared/attachments.js', import.meta.url));
 
 test('案件既定から明示解除を保存し、案件継承へ戻す。添付の取込は下書きに限定', async (t) => {
   const { repo } = setup(t);
@@ -383,7 +362,7 @@ test('案件既定から明示解除を保存し、案件継承へ戻す。添�
     .waitFor();
   assert.equal(await $('preview').inputValue(), '');
   await first.check();
-  await $('request').fill('あ'.repeat(shared ? 1800 : 10));
+  await $('request').fill('あ'.repeat(1800));
   await $('generate').click();
   await $('feedback')
     .getByText(/作成しました/)
@@ -398,14 +377,6 @@ test('案件既定から明示解除を保存し、案件継承へ戻す。添�
   const md = '# 範囲\n<img src=x onerror=alert(1)>';
   await $('render').locator('summary').click();
   const panel = $('attachments');
-  if (!shared) {
-    await panel.getByText(/共通添付を利用できません/).waitFor();
-    await $('text').fill(md);
-    assert.match(await $('markdown').textContent(), /<img/);
-    assert.equal(await $('markdown').locator('img').count(), 0);
-    assert.deepEqual(posts, []);
-    return;
-  }
   const button = (name) => panel.getByRole('button', { name, exact: true });
   async function upload(name, buffer) {
     await panel
@@ -506,7 +477,6 @@ test('案件既定から明示解除を保存し、案件継承へ戻す。添�
 
 test(
   '規約と雛形の上限ちょうどの作成、同長更新、1バイト超過で本文維持',
-  { skip: !shared },
   async (t) => {
     const { repo } = setup(t);
     const { url, request } = await launch(t, repo);

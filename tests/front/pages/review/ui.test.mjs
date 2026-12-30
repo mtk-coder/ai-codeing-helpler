@@ -1,28 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {registerHooks} from 'node:module';
-import {JSDOM} from 'jsdom';
+import { frontPage, root } from '../../../helpers/front.mjs';
+
+const reviewPage = (t) => frontPage(t, readFileSync(new URL('pages/review/review.html', root), 'utf8'));
 
 test('review page keeps approval disabled when there is no proposal', async t=>{
-  const root=new URL('../../../../front/',import.meta.url);
-  const html=readFileSync(new URL('pages/review/review.html',root),'utf8');
-  const dom=new JSDOM(html,{url:'http://localhost/#sample'});
-  const {document}=dom.window;
-  globalThis.document=dom.window.document;
-  globalThis.location=dom.window.location;
-  const hooks=registerHooks({
-    resolve(spec,context,next){
-      if(spec.startsWith('/static/'))return next(new URL(spec.slice(8),root).href,context);
-      return next(spec,context);
-    }
-  });
-  t.after(()=>{
-    hooks.deregister();
-    dom.window.close();
-    delete globalThis.location;
-    delete globalThis.document;
-  });
+  const {document}=reviewPage(t).window;
   t.mock.method(globalThis,'fetch',async()=>Response.json({plan:null,summary:{}}));
   await import(new URL('pages/review/ui.js',root));
   await new Promise(resolve=>setImmediate(resolve));
@@ -33,14 +17,7 @@ test('review page keeps approval disabled when there is no proposal', async t=>{
 });
 
 function implementationPage(t){
-  const root=new URL('../../../../front/',import.meta.url);
-  const dom=new JSDOM(readFileSync(new URL('pages/review/review.html',root),'utf8'),{url:'http://localhost/#sample'});
-  globalThis.document=dom.window.document;
-  globalThis.location=dom.window.location;
-  const hooks=registerHooks({resolve(spec,context,next){
-    return next(spec.startsWith('/static/')?new URL(spec.slice(8),root).href:spec,context);
-  }});
-  t.after(()=>{hooks.deregister();dom.window.close();delete globalThis.location;delete globalThis.document;});
+  const dom=reviewPage(t);
   const report=file=>({id:file,root:'/repo',direct:[{file,symbols:[]}],features:[],documents:[],tests:[],edges:[],reasons:[]});
   const impact=report('a.js');
   const change={taskId:'task',status:'proposed',impact,patch:'diff',instruction:{},checklist:{},approvals:[],blocks:[]};
@@ -383,23 +360,7 @@ test('承認前の照合中に切替が始まった場合と、別タブで切�
 });
 
 test('proposed diff treats file headers and code lines differently', async t=>{
-  const root=new URL('../../../../front/',import.meta.url);
-  const html=readFileSync(new URL('pages/review/review.html',root),'utf8');
-  const dom=new JSDOM(html,{url:'http://localhost/#sample'});
-  globalThis.document=dom.window.document;
-  globalThis.location=dom.window.location;
-  const hooks=registerHooks({
-    resolve(spec,context,next){
-      if(spec.startsWith('/static/'))return next(new URL(spec.slice(8),root).href,context);
-      return next(spec,context);
-    }
-  });
-  t.after(()=>{
-    hooks.deregister();
-    dom.window.close();
-    delete globalThis.location;
-    delete globalThis.document;
-  });
+  const dom=reviewPage(t);
   const name=String.raw`\350\250\255\345\256\232.txt`;
   const patch=[`diff --git "a/${name}" "b/${name}"`,`--- "a/${name}"`,`+++ "b/${name}"`,
     '@@ -1,2 +1,2 @@','-old',`+${name}`,'--- SQL comment','+++ counter',''].join('\n');

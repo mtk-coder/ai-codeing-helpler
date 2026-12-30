@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fixture, reply, answer as patch } from '../helpers/ai-provider.mjs';
 import { clear, problem, attachSpec, answer } from '../helpers/chat-candidates.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
@@ -9,7 +12,7 @@ import { getAiResult, assertChatCandidateCurrent } from '../../app/core/ai-resul
 import { mockCodex } from '../helpers/codex.mjs';
 import { setImmediate as settle } from 'node:timers/promises';
 
-function prepare(t) {
+function prepare(t, route = handle) {
   const { c, input, file } = fixture(t);
   const old = process.env.ANTHROPIC_API_KEY;
   process.env.ANTHROPIC_API_KEY = 'synthetic-chat-only';
@@ -32,7 +35,7 @@ function prepare(t) {
       throw new Error('unexpected send');
     },
   ) =>
-    handle(
+    route(
       { c, url: new URL('http://localhost/api/ai-rules/instructions?chat'), method: 'POST', body },
       undefined,
       undefined,
@@ -52,7 +55,7 @@ function prepare(t) {
     };
     body.previewId = post({ ...body, action: 'preview' }).previewId;
     const result = connection
-      ? handle(
+      ? route(
           {
             c,
             url: new URL('http://localhost/api/ai-rules/instructions?chat'),
@@ -81,18 +84,21 @@ function prepare(t) {
   return { post, preview, c, file, calls, switchBack };
 }
 
-const available = existsSync(
-  new URL('../../app/services/consistency/chat-evidence.mjs', import.meta.url),
-);
-test('根拠収集がない構成はプレビュー前に停止する', { skip: available }, (t) => {
-  const { preview, calls } = prepare(t);
+test('根拠収集がない構成はプレビュー前に停止する', async (t) => {
+  // Node 22.13 でも現行のモジュールキャッシュを汚さず、根拠収集だけがない構成を作る。
+  const app = fileURLToPath(new URL('../../app', import.meta.url));
+  const copy = mkdtempSync(join(tmpdir(), 'chat-missing-'));
+  t.after(() => rmSync(copy, { recursive: true, force: true, maxRetries: 5 }));
+  const missing = join(app, 'services/consistency/chat-evidence.mjs');
+  cpSync(app, copy, { recursive: true, filter: (path) => path !== missing });
+  const { handle: withoutEvidence } = await import(pathToFileURL(join(copy, 'server/ai-rules.mjs')));
+  const { preview, calls } = prepare(t, withoutEvidence);
   assert.throws(() => preview('短くする'), /未導入/);
   assert.equal(calls.length, 0);
 });
 
 test(
   '矛盾・曖昧・不足・旧世代・遅延応答は差分化できず、再照合後だけ生成できる',
-  { skip: !available },
   async (t) => {
     const { post, preview, c, calls, switchBack } = prepare(t);
     for (const status of ['conflict', 'ambiguous', 'insufficient']) {
@@ -175,7 +181,7 @@ test(
   },
 );
 
-test('模擬Codexの会話で2回の明示確認と選択案の応答を検証する', { skip: !available }, async (t) => {
+test('模擬Codexの会話で2回の明示確認と選択案の応答を検証する', async (t) => {
   const { preview, c } = prepare(t);
   const options = { answer: clear };
   const { client, calls } = mockCodex(options);
@@ -207,7 +213,6 @@ test('模擬Codexの会話で2回の明示確認と選択案の応答を検証�
 
 test(
   'Codexでも明示照合の範囲を確認し、根拠・対象ファイルの改訂で生成を拒否する',
-  { skip: !available },
   async (t) => {
     const { post, preview, c, file, calls } = prepare(t);
     const fake = { ticket: () => 'mock', ready: true };
