@@ -1,4 +1,4 @@
-const { document, location, confirm, navigator, CSSStyleSheet } = globalThis;
+const { document, location, confirm, navigator } = globalThis;
 const $ = (id) => document.getElementById(id);
 const base = '/api/ai-rules';
 const log = '/instructions';
@@ -183,40 +183,6 @@ function showResult(details, row) {
     result.value = row.text;
     details.append(result);
   }
-}
-
-// 既存の配信パスと CSP を維持し、この画面だけにスタイルを適用する。
-if (CSSStyleSheet?.prototype.replaceSync) {
-  const sheet = new CSSStyleSheet();
-  sheet.replaceSync(`
-    #instructions {overflow-wrap:anywhere}
-    #instructions .pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
-    #instructions label {display:block;margin:10px 0;min-width:0}
-    #instructions :is(input:not([type=checkbox]),textarea,select) {
-      display:block;width:100%;margin:4px 0 10px;padding:9px 12px;
-      font:inherit;color:var(--text);background:var(--surface);
-      border:1px solid var(--border);border-radius:8px;resize:vertical
-    }
-    #instructions fieldset {min-width:0;border:1px solid var(--border);border-radius:8px}
-    #instructions input[type=checkbox] {width:18px;height:18px;vertical-align:middle;margin-right:10px;accent-color:var(--accent)}
-    #instructions summary {padding:10px 0;cursor:pointer;border-top:1px solid var(--border)}
-    #instructions :focus-visible {outline:2px solid var(--accent);outline-offset:3px}
-    #instructions :is(a,[role=status],#missing) {color:var(--accent)}
-    #instructions #remove {color:#ffb8ad}
-    #instructions :is(#markdown,pre) {white-space:pre-wrap;max-height:28rem;overflow:auto}
-    #instructions .actions {flex-wrap:wrap}
-    #instructions #attachments {overflow:auto}
-    #instructions #attachments table {border-collapse:collapse}
-    #instructions #attachments td {padding:4px;border:1px solid var(--border)}
-    #instructions h3 {margin-top:20px}
-    #instructions p {color:var(--muted)}
-    @media(max-width:600px){
-      #instructions {padding:20px 12px}
-      #instructions section {padding:14px}
-      #instructions .pair {grid-template-columns:minmax(0,1fr)}
-    }
-  `);
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 }
 
 function invalidate() {

@@ -22,7 +22,20 @@ test('導入済み画面と許可した資産だけを配信する', async (t) =
     fetch(new URL(path, base), { headers: { Authorization: 'Bearer ' + base.hash.slice(1) } });
   assert.equal((await fetch(new URL('/api/pages', base))).status, 403);
   assert.equal((await get('/static/pages/inspection/ui.css')).status, 404);
+  assert.deepEqual(await (await get('/api/pages')).json(), []);
+  const rules = 'front/pages/ai-rules';
+  cpSync(new URL('../../' + rules, import.meta.url), join(dir, rules), { recursive: true });
   assert.deepEqual(await (await get('/api/pages')).json(), ['/ai-rules.html']);
+  for (const [path, type] of [
+    ['/ai-rules.html', 'text/html'],
+    ['/ai-rules.js', 'text/javascript'],
+    ['/static/pages/ai-rules/ui.css', 'text/css'],
+  ]) {
+    const response = await get(path);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), type + '; charset=utf-8');
+  }
+  assert.equal((await get('/static/pages/ai-rules/ui.js')).status, 404);
   for (const name of [
     'projects',
     'inspection',

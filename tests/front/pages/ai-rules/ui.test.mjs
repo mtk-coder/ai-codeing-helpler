@@ -5,9 +5,9 @@ import { setImmediate } from 'node:timers/promises';
 import { JSDOM } from 'jsdom';
 
 async function setup(t, state = 'ready', overrides = {}) {
-  const read = (ext) =>
-    readFileSync(new URL('../../../app/public/ai-rules.' + ext, import.meta.url), 'utf8');
-  const { window } = new JSDOM(read('html'), {
+  const read = (file) =>
+    readFileSync(new URL('../../../../front/pages/ai-rules/' + file, import.meta.url), 'utf8');
+  const { window } = new JSDOM(read('ai-rules.html'), {
     url: 'http://localhost/ai-rules.html#token',
     runScripts: 'outside-only',
   });
@@ -45,9 +45,9 @@ async function setup(t, state = 'ready', overrides = {}) {
       }),
     };
   };
-  const client = readFileSync(new URL('../../../front/api/client.js', import.meta.url), 'utf8');
+  const client = readFileSync(new URL('../../../../front/api/client.js', import.meta.url), 'utf8');
   window.clientModule = window.eval(client.replace('export ', '') + '\n;({api})');
-  window.eval(read('js').replace("import($('client').href)", 'window.clientModule'));
+  window.eval(read('ui.js').replace("import($('client').href)", 'window.clientModule'));
   await setImmediate();
   return { window, $, posts, flags, copies, nav };
 }
