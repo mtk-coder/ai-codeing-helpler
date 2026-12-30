@@ -1,12 +1,16 @@
 import test from 'node:test';
+import { once } from 'node:events';
+import { setImmediate as settle } from 'node:timers/promises';
+import { server } from '../../../app/server/web.mjs';
+import { mockCodex } from '../../helpers/codex.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, symlinkSync, writeFileSync, linkSync } from 'node:fs';
 import { join } from 'node:path';
 import { handle } from '../../../app/server/ai-rules.mjs';
-import { readProjects, updateProjects } from '../../../app/storage/projects.mjs';
+import { openRegistry, readProjects, updateProjects } from '../../../app/storage/projects.mjs';
 import { fixture } from '../../helpers/ai-provider.mjs';
 import { attachSpec } from '../../helpers/chat-candidates.mjs';
-import { git } from '../../helpers/review.mjs';
+import { git, setup as temporary } from '../../helpers/review.mjs';
 
 function setup(t) {
   const { c } = fixture(t);
@@ -142,4 +146,155 @@ test('一覧と確認は選択案件の通常の追跡ファイルに限定し�
     run({ ...draft, action: 'send', approved: true, confirmation: preview.confirmation }),
   );
   assert.equal(calls.length, 0);
+});
+
+test('合成SQLiteと実HTTPで送信の証跡を確認し、応答後の不一致・例外で本文や内部情報を返さない', async (t) => {
+  const { project: p } = fixture(t);
+  const c = openRegistry(null, temporary(t).aux);
+  updateProjects(c, (db) => {
+    const plan = { id: 'PLAN-a', title: '計画', steps: [] };
+    p.plans = [plan];
+    p.tasks[0].planId = plan.id;
+    p.links.push({ fromId: plan.id, toId: 'TASK-a', relation: 'hasTask' });
+    p.records.push(plan);
+    attachSpec(p);
+    db.projects.push(p, {
+      id: 'PROJECT-b',
+      directory: c.dir,
+      name: '別件',
+      records: [],
+      links: [],
+    });
+    db.activeProjectId = p.id;
+  });
+  const events = [];
+  t.mock.method(console, 'info', (prefix, line) => {
+    assert.equal(prefix, 'consult');
+    events.push(JSON.parse(line));
+  });
+  const options = { raw: '非表示の回答' };
+  const { client, calls } = mockCodex(options);
+  await client.settings('login');
+  await settle();
+  assert.equal((await client.settings()).state, 'ready');
+  let after,
+    interrupted = false;
+  const connection = {
+    get ready() {
+      return client.ready;
+    },
+    ticket: client.ticket,
+    async send(...args) {
+      if (interrupted) {
+        args[0]();
+        throw new Error('internal-only');
+      }
+      const result = await client.send(...args);
+      after?.();
+      return result;
+    },
+  };
+  let url;
+  t.mock.method(console, 'log', (line) => {
+    url = new URL(line.slice(11));
+  });
+  const srv = server(
+    c,
+    0,
+    new Map([['ai-rules', (args) => handle(args, undefined, undefined, undefined, connection)]]),
+  );
+  t.after(() => srv.close());
+  await once(srv, 'listening');
+  const count = () => calls.filter((c) => c.method === 'turn/start').length;
+  const post = async (body, status) => {
+    const response = await fetch(url.origin + '/api/ai-rules/instructions?consult', {
+      method: 'POST',
+      headers: {
+        Origin: url.origin,
+        Authorization: 'Bearer ' + url.hash.slice(1),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, status);
+    return response.json();
+  };
+  const input = {
+    projectId: p.id,
+    taskId: 'TASK-a',
+    ai: 'Codex',
+    request: '非表示の質問',
+    sourceIds: ['RULE-a'],
+  };
+  const confirmations = [];
+  async function preview() {
+    const { confirmation } = await post({ ...input, action: 'preview' }, 200);
+    confirmations.push(confirmation);
+    return { ...input, action: 'send', confirmation, approved: true };
+  }
+  const failed = async (body, reason, delivery = 'none', status = 409) => {
+    const response = await post(body, status);
+    assert.equal(response.consultation.reason, reason);
+    assert.equal(response.consultation.delivery, delivery);
+    assert.deepEqual(response.consultation, events.at(-1));
+    assert.doesNotMatch(
+      JSON.stringify(response),
+      /非表示の質問|非表示の回答|internal-only|短くする|private-login/,
+    );
+    assert.ok(!JSON.stringify(response).includes(body.confirmation));
+  };
+  const mismatch = await preview();
+  await failed({ ...mismatch, sourceIds: [] }, 'mismatch');
+  await failed(mismatch, 'used');
+  const expired = await preview();
+  const future = Date.now() + 610000;
+  const clock = t.mock.method(Date, 'now', () => future);
+  await failed(expired, 'expired');
+  clock.mock.restore();
+  assert.equal(count(), 0);
+  options.before = () =>
+    updateProjects(c, (db) => {
+      db.projects[0].aiRules.rules[0].text = '改訂';
+    });
+  await failed(await preview(), 'mismatch');
+  assert.equal(count(), 0);
+  delete options.before;
+  interrupted = true;
+  await failed(await preview(), 'unexpected', 'unknown', 500);
+  interrupted = false;
+  assert.equal(count(), 0);
+  after = () =>
+    updateProjects(c, (db) => {
+      db.activeProjectId = 'PROJECT-b';
+    });
+  await failed(await preview(), 'changed', 'received');
+  assert.equal(count(), 1);
+  const text = calls.find((c) => c.method === 'turn/start').params.input[0].text;
+  assert.match(text, /規約\u3000規約\n改訂/);
+  assert.doesNotMatch(text, /編集|仕様|見出し|note.txt|PROJECT|TASK/);
+  updateProjects(c, (db) => {
+    db.activeProjectId = p.id;
+  });
+  after = () => {
+    throw new Error('internal-only');
+  };
+  await failed(await preview(), 'unexpected', 'sent', 500);
+  assert.equal(count(), 2);
+  after = undefined;
+  options.raw = '';
+  const empty = await post(await preview(), 200);
+  assert.equal(empty.delivery, 'sent');
+  assert.equal(empty.failure, 'empty');
+  assert.equal(count(), 3);
+  options.disconnect = true;
+  await failed(await preview(), 'changed', 'sent');
+  assert.equal(count(), 4);
+  for (const event of events) {
+    assert.deepEqual(Object.keys(event).sort(), ['delivery', 'reason', 'stage', 'time', 'traceId']);
+    assert.ok(Number.isFinite(Date.parse(event.time)));
+    assert.match(event.traceId, /^[0-9a-f-]{36}$/);
+  }
+  const log = JSON.stringify(events);
+  assert.doesNotMatch(log, /非表示|internal-only|短くする|改訂|private-login/);
+  assert.ok(confirmations.every((id) => !log.includes(id)));
 });

@@ -640,19 +640,19 @@ function renderHistory(history, wanted) {
   }
 }
 
-async function verify(version, projectId, revision = active?.revision) {
+async function verify(version, projectId, revision = active?.revision, status = '') {
   if (version !== generation) return false;
-  const data = await api('/api/projects');
+  const data = await api('/api/implementation');
   if (version !== generation) return false;
   if (
-    data.activeProjectId !== projectId ||
+    data.projectId !== projectId ||
     data.selectionRevision !== revision ||
     nav.dataset.activeProjectId !== projectId ||
     nav.dataset.projectState !== 'ready'
   ) {
     stop();
     resetDraft();
-    notice('案件が変わりました。ページを再読込してください。');
+    notice(status + '案件が変わりました。ページを再読込してください。');
     return false;
   }
   return true;
@@ -870,7 +870,11 @@ async function run(kind, choice) {
             ? '送信済み'
             : '送信状態不明';
       if (version !== generation) return;
-      if (!(await verify(version, ids.projectId)) || version !== generation) return;
+      if (
+        !(await verify(version, ids.projectId, active.revision, evidence + trace + '。')) ||
+        version !== generation
+      )
+        return;
       transcript.push({ request: question.request, ai: question.ai, ...result });
       $('history').replaceChildren();
       renderHistory(historyData);
@@ -963,8 +967,18 @@ async function run(kind, choice) {
   } catch (error) {
     if (version !== generation) return;
     if (asking) {
-      if (!evidence && error.consultation) notice(error.message);
-      else
+      if (!evidence && error.consultation) {
+        if (error.consultation.stage === 'recheck') {
+          try {
+            if (!(await verify(version, ids.projectId, active.revision, error.message + ' ')))
+              return;
+          } catch {
+            if (version !== generation) return;
+            stop();
+          }
+          notice(error.message + ' 案件と接続を確認し、履歴・設定を更新してください。');
+        } else notice(error.message);
+      } else
         notice(
           (evidence || (dispatched ? '送信状態不明' : '未送信')) +
             '。確認できません。再送せず利用状況を確認してください。' +

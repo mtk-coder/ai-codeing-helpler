@@ -184,6 +184,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
       };
       const payload = client ? codexMessage(prompt, true) : prompt;
       validate(JSON.stringify(payload));
+      if (client?.ready === false) throw new Rejected('mismatch');
       const credential = client ? client.ticket() : process.env.ANTHROPIC_API_KEY?.trim();
       requireValid(credential);
       const binding = fingerprint([
@@ -218,7 +219,14 @@ export async function consult({ c, method, url, body }, storage, request, connec
       stage = 'dispatch';
       state = 'unknown';
       record('attempt');
-      return { payload, validate };
+      return {
+        payload,
+        validate,
+        accepted() {
+          state = 'sent';
+          record('accepted');
+        },
+      };
     }
     const result = client
       ? (await client.send(reserve, true)).result

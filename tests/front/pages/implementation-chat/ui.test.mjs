@@ -210,3 +210,27 @@ test('タスク変更後の一覧に旧応答・添付選択を混ぜない', as
   assert.doesNotMatch($('tracked').textContent, /stale/);
   assert.equal($('tracked').querySelectorAll('input:checked').length, 0);
 });
+
+test('応答後に案件が往復していれば本文を捨て、受信した事実だけを表示する', async (t) => {
+  const { $, w, handlers, calls } = setup(t, (_, body) => {
+    if (body?.action === 'preview')
+      return { materials: '', confirmation: 'once', traceId: 'local-id' };
+    if (body?.action === 'send') {
+      handlers['/api/implementation'].selectionRevision = 3;
+      return { status: 'answered', delivery: 'received', answer: '古い案件の回答' };
+    }
+  });
+  handlers['/api/implementation'].selectionRevision = 1;
+  await flush();
+  $('request').value = 'テスト';
+  $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
+  $('preview').click();
+  await flush();
+  assert.ok($('workspace').hidden);
+  assert.match($('status').textContent, /回答受信済み.*local-id/);
+  assert.doesNotMatch(w.document.body.textContent, /古い案件の回答/);
+  assert.deepEqual(
+    calls.map((c) => c.action),
+    ['preview', 'send'],
+  );
+});

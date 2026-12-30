@@ -91,7 +91,7 @@ export function handle({ c, method, url, body }, pick = pickFolder) {
   if (url.pathname === '/api/projects') {
     if (method === 'GET') {
       const db = readProjects(c);
-      return { ...overview(db), ...selection(c, db), selectionRevision: db.selectionRevision };
+      return { ...overview(db), ...selection(c, db) };
     }
     if (method === 'POST') {
       const expected = url.searchParams.get('expectedProjectId');

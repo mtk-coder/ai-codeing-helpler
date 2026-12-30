@@ -438,7 +438,10 @@ export function createCodex(start = launch, checkPort = freePort) {
             input: [{ type: 'text', text: reserved.payload.text, text_elements: [] }],
           })
           .then(({ turn: started }) => {
-            if (turn) turn.expected = started.id;
+            if (turn && started.id) {
+              turn.expected = started.id;
+              if (consultation) reserved.accepted?.();
+            }
           })
           .catch(() => reset('failed'));
       });

@@ -290,4 +290,28 @@ test('模擬Codexの自由回答と検証失敗を一回ずつ受信し、閲覧
   assert.equal(await $('history').getByText('未検証の回答を見る').count(), 0);
   assert.equal(await $('payload').textContent(), '');
   assert.equal(count(), 3);
+  // 応答受信直後、相談の再照合に入る前に別案件へ切り替える。
+  options.raw = '旧案件だけの回答';
+  const send = client.send;
+  client.send = async (...args) => {
+    const result = await send(...args);
+    updateProjects(c, (db) => {
+      db.projects.push({
+        id: 'PROJECT-b',
+        name: '別案件',
+        directory: c.dir,
+        links: [],
+        records: [],
+      });
+      db.activeProjectId = 'PROJECT-b';
+    });
+    return result;
+  };
+  await $('request').fill('案件切替の質問');
+  await $('preview').click();
+  await $('status').filter({ hasText: '回答受信済み' }).waitFor();
+  assert.match(await $('status').textContent(), /応答後の再照合.*追跡ID/);
+  await $('workspace').waitFor({ state: 'hidden' });
+  assert.doesNotMatch(await page.locator('body').textContent(), /旧案件だけの回答/);
+  assert.equal(count(), 4);
 });
