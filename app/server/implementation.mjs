@@ -465,6 +465,7 @@ export async function handle({ c, method, url, body }, injected) {
       !plan?.steps.some((step) => step.id === task.stepId && step.id.startsWith('STEP-'))
     )
       throw new Error('計画の工程が見つかりません。');
+    if (c?.sqlite && c.root && project.directory !== c.root) throw new Error('起動時の Git 対象と異なります。');
     const repo = context(project.directory);
     // Windows の短縮名・大文字小文字の違いを許し、サブディレクトリは拒否する。
     const directory = statSync(project.directory, { bigint: true });

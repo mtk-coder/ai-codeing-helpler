@@ -12,6 +12,7 @@ import {
 } from '../storage/attachments.mjs';
 import { locked } from '../storage/state.mjs';
 import { readProjects } from '../storage/projects.mjs';
+import { transaction, originals, original, storeOriginal } from '../storage/sqlite.mjs';
 let parsing = false;
 
 async function preview(name, bytes) {
@@ -79,15 +80,20 @@ export async function attachments(c, url, bytes) {
   directory(c.dir);
   verify();
   if (upload) await preview(name, bytes);
-  const result = locked(c, () => {
-    const keys = verify();
-    const { dir, items } = attachmentIndex(c, projectId);
+  function run(keys, sql) {
+    const { dir, items } = sql
+      ? { items: originals(sql, projectId) }
+      : attachmentIndex(c, projectId);
     if (upload) {
       requireValid(
         items.length < 100 && items.reduce((n, i) => n + i.size, bytes.length) <= 256 * 1024 * 1024,
         '案件ごとに100件、合計256 MiBまでです。',
       );
       const item = { id: randomUUID(), projectId, kind, ownerId, name, size: bytes.length };
+      if (sql) {
+        storeOriginal(sql, item, bytes);
+        return item;
+      }
       const path = join(dir, item.id);
       writeFileSync(path, bytes, { flag: 'wx', mode: 0o600 });
       try {
@@ -106,6 +112,12 @@ export async function attachments(c, url, bytes) {
     if (action === 'list') return selected;
     const item = selected.find((i) => i.id === id);
     requireValid(item, '添付が見つかりません。');
+    if (sql) {
+      const data = original(sql, item);
+      if (action !== 'delete') return { item, data };
+      sql.prepare('DELETE FROM originals WHERE project=? AND id=?').run(projectId, id);
+      return { id };
+    }
     const path = join(dir, id);
     requireValid(regular(path, max).size === item.size);
     if (action === 'delete') {
@@ -114,6 +126,10 @@ export async function attachments(c, url, bytes) {
       return { id };
     }
     return { item, data: readFileSync(path) };
+  }
+  const result = locked(c, () => {
+    const keys = verify();
+    return c.sqlite ? transaction(c, (sql) => run(keys, sql), !!bytes) : run(keys);
   });
   if (action === 'download') return result.data;
   if (action === 'preview') {

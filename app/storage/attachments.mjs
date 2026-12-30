@@ -58,13 +58,13 @@ export function ownerKeys(project) {
 }
 
 // 更新前に存在した対象だけ保護し、旧版で孤立した原本が他の保存を妨げないようにする。
-export function protectOriginals(c, db, before) {
+export function protectOriginals(c, db, before, list = id => attachmentIndex(c,id).items) {
   const projects = new Map(db.projects.map((project) => [project.id, project]));
   for (const [projectId, previous] of before) {
     const project = projects.get(projectId);
     const current = project ? ownerKeys(project) : new Set();
     if (project && [...previous].every((key) => current.has(key))) continue;
-    const { items } = attachmentIndex(c, projectId);
+    const items = list(projectId);
     if (!project && items.length)
       throw new Error(
         '添付原本があるため案件を解除できません。案件を選択し、各添付欄と設計画面の「削除済みの対象に残る原本を管理」で必要な原本を取得してから原本を削除してください。',

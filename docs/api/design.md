@@ -59,7 +59,7 @@ Markdown は UTF-8。見出し・箇条書き・強調・コードなどの基�
 
 GET /api/attachments は一覧。クエリに projectId、kind（spec、inspection、rule）、任意の ownerId（同一案件の保存済み仕様書・観点表・規約の ID）を指定する。省略時は案件・種別単位。個別取得は id と action（preview または download）を追加する。プレビューは {text} または {sheets: [{name, rows}]}。全操作に Bearer 認証、POST には同一 Origin と application/octet-stream が必要。追加は action=upload と name にファイル名を指定し本文に原本を送る。削除は action=delete と id を指定し空の本文を送る。
 
-作業中の案件と添付対象をロック内で確認する。登録簿と同じ保存先の attachments 以下に案件 ID のハッシュでディレクトリを分け、ランダム ID で原本と {id, projectId, kind, ownerId, name, size} の JSON を別置きする。元のファイル名は保存先に使わない。添付は 1件16 MiB、案件ごとに100件・合計256 MiB まで。Excel は同時に1件、展開64 MiB、1024部品、64シート、行番号50000・列番号1024まで、空白を含む行とセルの合計20万件、出力文字列は合計16 Mi文字まで。上限を超える場合は原本登録を拒否する。
+作業中の案件と添付対象をロック内で確認する。[SQLite 登録簿](../database/README.md) の originals に案件 ID とランダム ID をキーとして原本、SHA-256 と {id, projectId, kind, ownerId, name, size} の JSON を保存する。元のファイル名は保存先に使わない。添付は 1件16 MiB、案件ごとに100件・合計256 MiB まで。Excel は同時に1件、展開64 MiB、1024部品、64シート、行番号50000・列番号1024まで、空白を含む行とセルの合計20万件、出力文字列は合計16 Mi文字まで。上限を超える場合は原本登録を拒否する。
 
 ### 対象や案件を削除するとき
 

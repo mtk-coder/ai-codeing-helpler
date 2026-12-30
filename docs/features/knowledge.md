@@ -20,5 +20,5 @@
 
 - `GET /api/projects` の選択中のプロジェクトと関連検索用レコードを照合します。出典候補には `/api/inspection`、`/api/security`、`/api/testing` の判定を使います。取得に失敗した種類は候補から除外し、画面に警告を表示します。共通ナビが `ready` になった時の ID を固定し、初期表示、タブ復帰、保存前後、検索結果の反映前にキャッシュを使わず `/api/projects` と照合します。ナビが未確定の間は操作できません。ID が異なる場合は旧入力と結果を破棄し、共通ナビへ一度だけ `ach:project-resync` を通知します。
 - `GET /api/knowledge?projectId=…&q=…` は `{projectId,name,entries}` を返します。初回は projectId を省略できます。
-- `POST /api/knowledge` は `{projectId,category,title,cause,solution,sourceId}` を受け、登録した事例を返します。category は review、security、test、bug、ai のいずれかです。出典がある場合は仕様 ID 群（TEST と RUN は関連検索で絞り込んだ仕様のみ）を継承し、出典から新しい KNOWLEDGE レコードへ derivedKnowledge の関連を保存します。保存先は projects.json の project.records と project.links です。
+- `POST /api/knowledge` は `{projectId,category,title,cause,solution,sourceId}` を受け、登録した事例を返します。category は review、security、test、bug、ai のいずれかです。出典がある場合は仕様 ID 群（TEST と RUN は関連検索で絞り込んだ仕様のみ）を継承し、出典から新しい KNOWLEDGE レコードへ derivedKnowledge の関連を保存します。保存先は SQLite 登録簿 の project.records と project.links です。
 - 観点表は `GET /api/inspection?projectId=…` で取得します。確認時だけ `POST /api/inspection` へ `{action:"addItem",projectId,checklistId,text,sourceKnowledgeId}` を送信します。取得できない場合も事例登録・検索を利用できます。

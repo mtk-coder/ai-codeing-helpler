@@ -39,6 +39,20 @@
           >
         </section>
       </nav>
+      <div id="storage">
+        <h2>データ保存先</h2>
+        <p>現在の保存先　<strong id="current-store"></strong></p>
+        <p>全案件と添付を空の専用フォルダにコピーします。元のデータは残ります。変更後は起動中のすべてのサーバーを再起動してください。</p>
+        <label>変更先フォルダの絶対パス <input id="store-folder" placeholder="空欄ならフォルダを選択" /></label>
+        <button id="choose-store" disabled>フォルダを選択・確認</button>
+        <div id="store-check" hidden>
+          <p>変更先　<strong id="next-store"></strong></p>
+          <button id="move-store">コピーして保存先を変更</button>
+          <button id="cancel-store">キャンセル</button>
+        </div>
+        <p role="status" id="store-status"></p>
+      </div>
+      <script type="module" src="/static/pages/settings/ui.js"></script>
     </main>
   </body>
 </html>

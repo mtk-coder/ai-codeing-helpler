@@ -13,7 +13,7 @@ export function state(c) {
 // 書き込み途中の JSON を画面側が読まないよう、一時ファイルを完成させてから置き換える。
 export function save(c,s) {
   const tmp=join(c.dir,'.state-'+randomBytes(12).toString('hex'));
-  writeFileSync(tmp,JSON.stringify(s,null,2)+'\n',{mode:0o600,flag:'wx'});
+  writeFileSync(tmp,JSON.stringify(s,null,2)+'\n',{mode:0o600,flag:'wx',flush:true});
   try {renameSync(tmp,c.file);} catch(e) {unlinkSync(tmp); throw e;}
 }
 // ロックに記録したプロセスが終了済みか調べる。書きかけなどで番号を読めなければ、使用中として扱う。

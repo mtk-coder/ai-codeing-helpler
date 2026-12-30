@@ -1,7 +1,9 @@
 import { pickFolder } from '../integrations/folder-picker.mjs';
 import { gitRoot } from '../integrations/git.mjs';
 import { candidate, selectGit, selection } from '../services/projects/git-selection.mjs';
-import { readProjects, updateProjects } from '../storage/projects.mjs';
+import { randomUUID } from 'node:crypto';
+import { destination } from '../storage/sqlite.mjs';
+import { moveRegistry, readProjects, updateProjects } from '../storage/projects.mjs';
 import { digest } from '../core/patch.mjs';
 import { related } from '../core/trace.mjs';
 import { safeStoredInstructionForDisplay } from '../core/ai-results.mjs';
@@ -42,13 +44,48 @@ async function choose(c, body, pick) {
   }
 }
 
+const pending = new WeakMap();
+async function storage(c, method, body, pick) {
+  if (!c.sqlite) throw new Error('通常起動でのみ変更できます。');
+  readProjects(c);
+  if (method === 'GET') return { path: c.sqlite };
+  const choice = pending.get(c);
+  pending.delete(c);
+  if (body?.action === 'cancel') return { cancelled: true };
+  if (body?.action === 'preview') {
+    const folder = body.folder || (await pick());
+    if (folder === null) return { cancelled: true };
+    const next = { path: destination(folder), confirmation: randomUUID() };
+    pending.set(c, next);
+    return next;
+  }
+  if (
+    body?.action === 'move' &&
+    choice &&
+    body.confirmation === choice.confirmation &&
+    body.path === choice.path &&
+    body.current === c.sqlite
+  )
+    return moveRegistry(c, choice.path);
+  throw new Error('保存先を再確認してください。');
+}
+
 export function handle({ c, method, url, body }, pick = pickFolder) {
+  if (url.pathname === '/api/projects/storage') return storage(c, method, body, pick);
   if (method === 'POST' && url.pathname === '/api/projects/git-preview')
     return candidate(readProjects(c), body);
   if (method === 'POST' && url.pathname === '/api/projects/git-select')
-    return updateProjects(c, (db) => selectGit(db, body), {
-      initializingGit: body?.confirmInit === true,
-    });
+    return updateProjects(
+      c,
+      (db) => {
+        if (c.sqlite && c.root && body?.gitRoot !== c.root)
+          throw new Error('起動時の Git 対象と異なります。');
+        return selectGit(db, body);
+      },
+      {
+        initializingGit: body?.confirmInit === true,
+      },
+    );
   if (method === 'POST' && url.pathname === '/api/projects/pick-folder')
     return choose(c, body, pick);
   if (url.pathname === '/api/projects') {

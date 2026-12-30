@@ -27,7 +27,7 @@ test('CLI explains invalid input without a stack trace', async t => {
   t.after(() => used.close());
   await once(used,'listening');
   const check=(args,expected) => {
-    const result=spawnSync(process.execPath,[script,...args],{encoding:'utf8',timeout:10000});
+    const result=spawnSync(process.execPath,[script,...args],{encoding:'utf8',env:{...process.env,HOME:aux,USERPROFILE:aux},timeout:10000});
     assert.equal(result.status,1);
     assert.match(result.stderr,expected);
     assert.doesNotMatch(result.stderr,/^\s+at /m);

@@ -88,6 +88,7 @@ test('不正なJSONの内容をHTTP応答やサーバー出力に含めない', 
   const { repo } = setup(t);
   const cli = fileURLToPath(new URL('../../../app/review.mjs', import.meta.url));
   const child = spawn(process.execPath, [cli, 'serve', repo], {
+    env:{...process.env,HOME:repo,USERPROFILE:repo},
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   t.after(() => child.kill());
@@ -97,8 +98,8 @@ test('不正なJSONの内容をHTTP応答やサーバー出力に含めない', 
       output += chunk;
     });
   const signal = AbortSignal.timeout(10000);
-  while (!output.includes('\n')) await once(child.stdout, 'data', { signal });
-  const url = new URL(output.split('Dashboard: ')[1].trim());
+  while (!output.includes('Dashboard: ')) await once(child.stdout, 'data', { signal });
+  const url = new URL(output.split('Dashboard: ')[1].split('\n')[0].trim());
   const marker = 'DUMMY_X';
   for (const path of ['/api/projects', '/api/apply']) {
     const response = await fetch(new URL(path, url), {

@@ -29,8 +29,12 @@
  */
 import { context } from './integrations/git.mjs';
 import { repositorySummary } from './services/review/summary.mjs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { openRegistry } from './storage/projects.mjs';
+function serve(repo,port){
+  const c=openRegistry(repo);
+  console.error('データ保存先 '+c.sqlite);
+  server(c,port);
+}
 import { start } from './services/review/start.mjs';
 import { propose } from './services/review/propose.mjs';
 import { archive } from './services/review/archive.mjs';
@@ -40,7 +44,7 @@ import { server } from './server/web.mjs';
 try {
   const [command, repo, ...args]=process.argv.slice(2);
   if(command==='serve' && repo===undefined){
-    server({root:null,dir:join(homedir(),'.coding-change-review')},0);
+    serve(null,0);
   }else if(!repo||!['start','propose','summary','serve','archive'].includes(command)){
     console.log('Usage: node review.mjs <start|propose|summary|serve|archive> <repo> [plan.json | step-id patch.diff | port | --unfinished]');
     if(command&&command!=='--help')process.exitCode=1;
@@ -50,7 +54,7 @@ try {
       case 'start':console.log('計画: '+start(c,args[0]));break;
       case 'propose':console.log('レビュー待ち SHA-256: '+propose(c,args[0],args[1]));break;
       case 'summary':console.log(repositorySummary(c));break;
-      case 'serve':server(c,args[0]===undefined?0:Number(args[0]));break;
+      case 'serve':serve(c,args[0]===undefined?0:Number(args[0]));break;
       case 'archive':console.log('履歴: '+archive(c,args[0]==='--unfinished'));break;
     }
   }

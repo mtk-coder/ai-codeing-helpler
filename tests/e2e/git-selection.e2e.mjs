@@ -90,5 +90,5 @@ test('引数なしで起動し、遅延・取消・登録・再利用・初期�
   assert.equal(result.projects.length, 2);
   assert.equal(result.activeProjectId, first.activeProjectId);
   assert.equal(result.gitRoot, root);
-  assert.ok(existsSync(join(aux, '.coding-change-review', 'projects.json')));
+  assert.ok(existsSync(join(aux, '.coding-change-review', 'projects.sqlite')));
 });

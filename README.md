@@ -1,8 +1,10 @@
 # AIコード修正レビュー
 
-ローカルのGitリポジトリの差分をブラウザで確認し、提案された変更を1工程ずつ承認・適用できます。Node.js 22以上とGitが必要です。通常のレビューに npm install は不要です。Excel 原本の添付・表示にはツールのルートで `npm ci --omit=dev`（開発時は `npm ci`）を実行してください。[添付と長文の取り扱い](docs/api/design.md)を参照してください。
+ローカルのGitリポジトリの差分をブラウザで確認し、提案された変更を1工程ずつ承認・適用できます。Node.js 22.13.0 以上の 22 系または 24 系とGitが必要です。通常のレビューに npm install は不要です。Excel 原本の添付・表示にはツールのルートで `npm ci --omit=dev`（開発時は `npm ci`）を実行してください。[添付と長文の取り扱い](docs/api/design.md)を参照してください。
 
 開発資料は [ディレクトリ構成](./docs/ディレクトリ構成.md) と [基本機能](./docs/requirements/基本機能.md) にまとめています。
+
+通常起動の `npm start` と `npm start -- <repo>` は同じ `~/.coding-change-review/projects.sqlite` を使います。歯車の「データ保存先」で確認・変更できます。旧版を停止して [初回移行と復旧の手順](docs/database/README.md) を確認してください。
 
 ## デモで試す
 

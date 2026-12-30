@@ -14,6 +14,7 @@ if (!statSync(plan,{throwIfNoEntry:false})?.isFile()) {
   process.exit(1);
 }
 const folder = mkdtempSync(join(tmpdir(), 'review-demo-'));
+process.env.HOME=process.env.USERPROFILE=folder;
 const repo = join(folder, 'sample');
 const script = fileURLToPath(new URL('../app/review.mjs', import.meta.url));
 const git = (...args) => execFileSync('git', ['-C', repo, ...args]);
