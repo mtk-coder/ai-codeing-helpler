@@ -440,6 +440,8 @@ browserTest('タスク画面の実リンクから開いた手動指定の表と�
   const saved=page.waitForResponse(r=>r.url().endsWith('/api/inspection')&&r.request().method()==='POST');
   await $('assign').click();
   assert.ok((await saved).ok());
+  // POST 後の再照合と、合成データの書き込みを競合させない。
+  await $('message').filter({hasText:'保存しました。'}).waitFor();
   updateProjects(c,db=>{
     db.projects[0].aiRules={instructions:[{id:'INSTRUCTION-1',taskId,ai:'Codex',instruction:'更新',
       policy:{allowedPaths:['note.txt'],deniedPaths:[],maxFiles:1,maxLines:4}}]};
