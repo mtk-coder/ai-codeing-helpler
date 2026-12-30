@@ -127,6 +127,15 @@ function follow(event) {
     event.preventDefault();
 }
 $('implement').onclick = follow;
+document.addEventListener('ach:before-leave', (event) => {
+  if (pending) {
+    event.preventDefault();
+    notify('保存結果を確認してから移動してください。', true);
+    return;
+  }
+  if (event.detail === 'navigate' && $('implement').hasAttribute('href')) follow(event);
+  else if (!discard()) event.preventDefault();
+});
 
 function showChecklists(taskId, rows) {
   const list = $('checklists');
@@ -338,6 +347,31 @@ function readTasks() {
   return api('/api/tasks?' + query, { cache: 'no-store' });
 }
 async function loadTasks(version) {
+  // 保存結果の再確認と既に表示中の計画を優先し、初回だけリンクの対象を復元する。
+  const initial = !displayed && !pending;
+  const query = new URLSearchParams(location.search);
+  const requestedTask = initial && query.has('taskId') ? query.get('taskId') : null;
+  if (initial) {
+    const requestedPlan = query.get('planId');
+    if (
+      (query.has('projectId') && query.get('projectId') !== projectId) ||
+      (requestedTask !== null && (!requestedTask || !requestedPlan || !query.has('projectId'))) ||
+      ['projectId', 'planId', 'taskId'].some((key) => query.getAll(key).length > 1)
+    ) {
+      stop('リンク先の案件・計画・タスクを確認してください。');
+      return;
+    }
+    if (requestedPlan !== null) {
+      if (
+        !requestedPlan ||
+        !Array.from($('plan').options).some((item) => item.value === requestedPlan)
+      ) {
+        stop('リンク先の計画が見つかりません。');
+        return;
+      }
+      $('plan').value = requestedPlan;
+    }
+  }
   clearGuidance();
   verified = false;
   $('content').hidden = true;
@@ -350,7 +384,15 @@ async function loadTasks(version) {
     displayed?.projectId === projectId &&
     displayed.planId === planId &&
     JSON.stringify(tasks) === JSON.stringify(result.tasks);
-  if (!unchanged) render(result);
+  if (
+    requestedTask !== null &&
+    !result.tasks.some((task) => task.id === requestedTask && task.planId === planId)
+  ) {
+    stop('指定タスクがこの計画にありません。リンク先を確認してください。');
+    return;
+  }
+  if (!unchanged)
+    render(result, requestedTask ?? (displayed?.planId === planId ? selected?.id : undefined));
   else guidance(selected);
   $('content').hidden = false;
   verified = true;

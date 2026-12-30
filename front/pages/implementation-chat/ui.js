@@ -237,6 +237,7 @@ function renderHistory(history, wanted) {
         select.onclick = () => {
           if (!entry.isConnected) return;
           approval(row);
+          document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'approve' }));
           $('approval').scrollIntoView();
         };
         const follow = node('button', 'この案に追加指示');
@@ -304,16 +305,32 @@ async function refresh(wanted = selectedId, message = '') {
     if (version !== generation) return;
     if (data.projectId !== projectId || impl.projectId !== projectId) throw new Error();
     const tasks = data.tasks.filter((t) => impl.tasks.some((i) => i.id === t.id));
-    const task = tasks.find((t) => t.id === taskId) ?? tasks[0];
+    const query = new URLSearchParams(location.search);
+    const requested = query.getAll('taskId');
+    if (query.has('projectId') && query.get('projectId') !== projectId) {
+      resetDraft();
+      $('task').replaceChildren();
+      notice('リンク先の案件と一致しません。タスク管理で対象を確認してください。');
+      return;
+    }
+    const wantedTask = taskId || (requested.length === 1 ? requested[0] : '');
+    const task =
+      tasks.find((t) => t.id === wantedTask) ?? (requested.length ? undefined : tasks[0]);
     const same = active?.projectId === projectId && active.taskId === task?.id;
     if (!same) resetDraft();
     $('task').replaceChildren(...tasks.map((t) => new Option(t.title + ' · ' + t.id, t.id)));
     $('project').textContent = data.name;
     if (!task) {
-      notice('タスク管理でタスクを作成してください。');
+      if (tasks.length) {
+        $('task').selectedIndex = -1;
+        $('task').disabled = false;
+        notice('指定したタスクが見つかりません。対象を選び直してください。');
+      } else notice('タスク管理でタスクを作成してください。');
       return;
     }
     $('task').value = task.id;
+    const planId = impl.tasks.find((item) => item.id === task.id)?.planId;
+    if (planId) $('task').selectedOptions[0].dataset.planId = planId;
     $('task').disabled = false;
     const history = await api(endpoint + '?taskId=' + encodeURIComponent(task.id));
     if (!(await verify(version, projectId)) || generation !== version) return;
@@ -388,7 +405,10 @@ function showComparison({ comparisonId, comparison, references }, panel = $('com
       cards.append(card);
     });
   panel.hidden = false;
-  if (live) panel.focus();
+  if (live) {
+    document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'choose' }));
+    panel.focus();
+  }
 }
 
 async function run(kind, choice) {
@@ -426,6 +446,7 @@ async function run(kind, choice) {
         return;
       }
       if (result.status === 'success') {
+        document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'approve' }));
         $('request').value = '';
         clearFollow();
       }
@@ -552,6 +573,13 @@ $('preview').onclick = () => run('preview');
 $('send').onclick = () => run('send');
 $('analyze').onclick = () => run('impact');
 $('task').onchange = () => {
+  const url = new URL(location.href);
+  if (url.searchParams.has('taskId')) {
+    url.searchParams.set('taskId', $('task').value);
+    url.searchParams.delete('projectId');
+    url.searchParams.delete('planId');
+    window.history.replaceState(null, '', url);
+  }
   resetDraft();
   refresh();
 };

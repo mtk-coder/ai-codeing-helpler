@@ -53,7 +53,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   updateProjects(context(repo),db=>{
     db.activeProjectId='PROJECT-1';
     db.projects.push({
-      id:db.activeProjectId,name:'試験用',directory:repo,tasks:[task],records:[task],links:[],
+      id:db.activeProjectId,name:'試験用',directory:repo,tasks:[task,{...task,id:'TASK-2',title:'別のタスク'}],records:[task],links:[],
       aiRules:{instructions:[{id:'INSTRUCTION-1',taskId:task.id,ai:'Codex',instruction:'先頭と末尾',
         policy:{allowedPaths:['note.txt'],deniedPaths:[],maxFiles:1,maxLines:4}}]},
       checklists:[{id:'CHECKLIST-1',purpose:'implementation',title:'確認',items:[{id:'ITEM-1',text:'範囲'}]}]
@@ -96,6 +96,39 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   const checks=page.locator('#ai-review input');
   await checks.nth(1).waitFor();
   assert.equal(readFileSync(file,'utf8'),before);
+  const nav=page.locator('#app-nav');
+  const inspect=async state=>{
+    await page.locator('#app-nav[data-review='+state+']').waitFor();
+    const beforeView=[git(repo,'write-tree'),git(repo,'rev-parse','HEAD'),readFileSync(file,'utf8')];
+    for(const width of [1366,320]){
+      await page.setViewportSize({width,height:780});
+      assert.equal(await page.locator('main h1').textContent(),'差分確認・承認');
+      assert.match(await nav.locator('.hint strong').textContent(),/閲覧中.*実装.*差分確認・承認/);
+      assert.equal(await nav.locator('.directions .primary').textContent(),
+        state==='approved'?'テスト設計へ進む':'差分を確認する');
+      assert.equal(await nav.locator('.move[data-step=test]').textContent(),
+        state==='approved'?'テスト設計へ進む':'テスト設計を見る');
+      assert.ok(await nav.evaluate(el=>el.scrollWidth<=el.clientWidth));
+      if(width===320){
+        const toggle=nav.getByRole('button',{name:'設計',exact:true});
+        const setup=nav.locator('.track a[data-step=setup]');
+        assert.ok(await setup.isHidden());
+        await toggle.press('Enter');
+        assert.ok(await setup.isVisible());
+        await toggle.press('Space');
+        assert.ok(await setup.isHidden());
+        assert.ok(await nav.locator('.move[data-step=choose]').isVisible());
+      }
+      await nav.locator('.check-diff').press('Enter');
+      if(['pending','partial','approved'].includes(state))
+        assert.equal(await page.locator(':focus').getAttribute('id'),'blocks-title');
+    }
+    assert.deepEqual([git(repo,'write-tree'),git(repo,'rev-parse','HEAD'),readFileSync(file,'utf8')],beforeView);
+  };
+  await inspect('pending');
+  page.once('dialog',dialog=>dialog.dismiss());
+  await nav.locator('.move[data-step=test]').press('Enter');
+  assert.equal(await page.locator('#reasons').inputValue(),'先頭を追加\n末尾を更新');
   await jump('blocks-title');
   assert.equal(await page.locator('html').evaluate(el=>el.scrollWidth),320);
   if(withNav){
@@ -120,6 +153,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
       },{times:1});
       await picker.selectOption('PROJECT-2');
       await started.promise;
+      assert.equal(await nav.getAttribute('data-review'),'unknown');
       assert.equal(await checks.count(),0);
       await page.keyboard.press('Enter');
       await page.keyboard.press('Escape');
@@ -163,6 +197,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   await checks.first().press('Space');
   await page.locator('#ai-review button').press('Enter');
   await page.locator('#impl-message').filter({hasText:'残りは承認待ち'}).waitFor();
+  await inspect('partial');
   assert.equal(await checks.count(),1);
   assert.equal(await checks.isChecked(),false);
   assert.equal(await page.locator('#ai-review button').isDisabled(),true);
@@ -196,6 +231,23 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   await page.locator('#show-staged').press('Enter');
   await page.locator('#current-diff').filter({hasText:'+first'}).waitFor();
   assert.equal(await page.locator('html').evaluate(el=>el.scrollWidth),320);
+  await checks.first().check();
+  await page.locator('#ai-review button').press('Enter');
+  await inspect('approved');
+  assert.equal(git(repo,'show',':note.txt'),'first\n'+before.replace('23\n','last\n'));
+  await page.locator('#task').selectOption('TASK-2');
+  await inspect('empty');
+  await page.locator('#task').selectOption('TASK-1');
+  await page.locator('#app-nav[data-review=approved]').waitFor();
+  await page.route('**/api/implementation',route=>route.abort(),{times:1});
+  await page.locator('#load-project').press('Enter');
+  await page.locator('#impl-message.danger').waitFor();
+  await inspect('unknown');
+  await page.locator('#load-project').click();
+  await page.locator('#app-nav[data-review=approved]').waitFor();
+  await page.locator('#app-project').selectOption('PROJECT-2');
+  await page.locator('#project-name').filter({hasText:'別の作業'}).waitFor();
+  await inspect('unknown');
 });
 
 test('履歴から Codex 成功結果を明示選択し、理由と差分を確認して部分承認する',async t=>{
