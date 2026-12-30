@@ -69,6 +69,25 @@ test('GitHub Appの許可を毎回確認し、確認済みの一致案件だけ�
   assert.equal((await run()).login, undefined);
 });
 
+test('Issue は担当者の有無だけを返し、欠損・未割り当て・複数担当を区別する', async (t) => {
+  const { run, mock, login } = setup(t);
+  await login();
+  mock.delay = Promise.resolve(
+    Response.json([
+      { number: 1, title: '不明' },
+      { number: 2, title: '未割当', assignees: [] },
+      { number: 3, title: '担当あり', assignees: [{ login: 'hidden-user' }, {}] },
+      { number: 4, title: 'PR', pull_request: {}, assignees: [] },
+    ]),
+  );
+  const { detail } = await run('detail', { id: 5 });
+  assert.deepEqual(detail.issues.rows, [
+    { number: 1, title: '不明', assigned: null },
+    { number: 2, title: '未割当', assigned: false },
+    { number: 3, title: '担当あり', assigned: true },
+  ]);
+});
+
 test('取消・slow_down・別ユーザー認証後に旧応答を破棄', async (t) => {
   const { run, mock, login } = setup(t);
   mock.poll = { error: 'slow_down' };

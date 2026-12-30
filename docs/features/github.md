@@ -10,6 +10,14 @@
 2. インストールと本人認可は別の操作です。「GitHubと連携」を押すと Device Flow が始まります。自分で開始した場合だけ「GitHub で承認」から一時コードを入力し、App と本人のアカウントを確認して承認します。中止は「取消」、期限切れならやり直します。
 3. 「リポジトリ検索」で検索して対象を選びます。対象が出ない場合はアカウントと対象設定を確認します。組織の承認待ちなら管理者に依頼し、承認後に再検索します。選択済みの詳細は「更新」で再取得します。
 
+## 未解決 Issue の一覧とボード
+
+設定 → GitHub → リポジトリ検索で対象を選ぶと、未解決 Issue は更新順の「一覧」で開きます。「ボード」は同じ Issue を担当者なし・ありに分け、割り当て情報がない行は「割り当て不明」にまとめます。複数担当でも1件です。担当者の有無から着手や完了を推測しません。タスク管理のローカル進捗とは別です。
+
+Tab でボタンに移動し Enter またはスペースで切り替えます。検索条件とリポジトリ選択は維持され、再取得はありません。どちらも番号と件名から GitHub の詳細を開けます。更新・再選択時は一覧に戻り、案件切替時は選択が解除されます。表示形式は保存しません。
+
+合成データの画面例　[一覧](../screens/github/board-list.png) ・ [ボード](../screens/github/board-pc.png) ・ [狭幅](../screens/github/board-mobile.png)
+
 ## 配布元の初回登録
 
 GitHub の Settings → Developer settings → GitHub Apps → New GitHub App で名前と Homepage URL を登録します。Any account を選び、Enable Device Flow を有効、Webhook の Active を無効にします。Repository permissions は Metadata、Issues、Pull requests を Read-only とし、配布版では最新 CI 表示のため Actions も Read-only にします。Contents、書込、組織・アカウント権限、イベント購読は不要です。

@@ -109,7 +109,7 @@ function items(name, group, pulls) {
   }
   const rows = group.rows;
   section.append(node('h2', title + '　' + rows.length + ' 件'));
-  if (pulls)
+  if (pulls) {
     section.append(
       node(
         'p',
@@ -120,6 +120,13 @@ function items(name, group, pulls) {
           ' 件',
       ),
     );
+    section.append(itemList(name, rows, true));
+  } else issueViews(section, name, rows);
+  return section;
+}
+
+function itemList(name, rows, pulls = false) {
+  if (!rows.length && !pulls) return node('p', '該当する Issue はありません。');
   const ul = node('ul');
   for (const r of rows) {
     const li = node('li');
@@ -131,8 +138,42 @@ function items(name, group, pulls) {
     if (pulls) li.append(' ・ 最新レビュー ' + r.latestReview);
     ul.append(li);
   }
-  section.append(ul);
-  return section;
+  return ul;
+}
+
+function issueViews(section, name, issues) {
+  const content = node('div');
+  const list = button('一覧', () => render(false));
+  const board = button('ボード', () => render(true));
+  const controls = row(list, board);
+  controls.setAttribute('role', 'group');
+  controls.setAttribute('aria-label', 'Issue の表示形式');
+  section.append(controls, content);
+
+  function render(isBoard) {
+    list.setAttribute('aria-pressed', String(!isBoard));
+    board.setAttribute('aria-pressed', String(isBoard));
+    section.classList.toggle('board-view', isBoard);
+    if (!isBoard) {
+      content.replaceChildren(itemList(name, issues));
+      return;
+    }
+    const columns = node('div');
+    columns.className = 'issue-board';
+    for (const [status, label] of [
+      [false, '担当者なし'],
+      [true, '担当者あり'],
+      [null, '割り当て不明'],
+    ]) {
+      const matches = issues.filter((issue) => (issue.assigned ?? null) === status);
+      if (status === null && !matches.length) continue;
+      const column = node('div');
+      column.append(node('h3', label + '　' + matches.length + ' 件'), itemList(name, matches));
+      columns.append(column);
+    }
+    content.replaceChildren(node('p', '担当者の割り当て別（作業の進捗は含みません）'), columns);
+  }
+  render(false);
 }
 
 function show(d) {

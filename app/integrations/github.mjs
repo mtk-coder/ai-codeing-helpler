@@ -114,7 +114,9 @@ async function collect(get, path, pulls) {
     if (!Number.isSafeInteger(row.number) || typeof row.title !== 'string')
       throw new GitHubError(unavailable);
     const item = { number: row.number, title: row.title };
-    if (pulls) {
+    if (!pulls) {
+      item.assigned = Array.isArray(row.assignees) ? row.assignees.length > 0 : null;
+    } else {
       item.draft = row.draft;
       item.review = !!(row.requested_reviewers?.length || row.requested_teams?.length);
     }
