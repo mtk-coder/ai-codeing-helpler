@@ -15,7 +15,8 @@ test('公開ページと作業リンクがルート一覧にあり、往復で�
       assert.ok(doc.includes('`' + href + '`'), href);
       const query = new URL(href, 'http://localhost').searchParams;
       assert.equal(resolveScreen(path, query), key);
-      assert.equal(resolveScreen(path, new URLSearchParams(query + '&' + query)), null);
+      if (query.size)
+        assert.equal(resolveScreen(path, new URLSearchParams(query + '&' + query)), null);
     }
   }
 });

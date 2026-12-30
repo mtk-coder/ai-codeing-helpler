@@ -64,6 +64,7 @@ body[data-view]:not([data-view=""]) main :is(.layout,.columns):has(> .outside-ro
   padding: 0.3rem 0;
   margin: 0;
 }
+#app-nav .stage > a:only-of-type { grid-column: 2 / -1; }
 #app-nav .stage:not(:last-child)::before {
   content: '';
   position: absolute;

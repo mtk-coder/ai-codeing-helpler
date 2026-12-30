@@ -594,7 +594,10 @@ function readSelection(){
   });
 }
 $('load-project').onclick=readSelection;
-$('task').onchange=()=>showTask();
+$('task').onchange=()=>{
+  showTask();
+  document.dispatchEvent(new document.defaultView.Event('ach:selection'));
+};
 $('instruction').onchange=()=>{showInstruction();proposalRequirements();};
 $('checklist').onchange=()=>{manualChecklist=true;showChecklist();};
 for(const id of ['targets','reasons','patch-file'])$(id).oninput=proposalRequirements;

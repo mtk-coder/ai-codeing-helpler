@@ -378,7 +378,7 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
     await nav.locator('[aria-current=page][data-step="' + key + '"]').waitFor();
     assert.equal(await nav.locator('.here').count(), 1);
     assert.equal(await nav.locator('.stage').count(), 3);
-    assert.equal(await nav.locator('.track a').count(), 9);
+    assert.equal(await nav.locator('.track a').count(), 7);
     assert.ok(new URL(page.url()).hash === url.hash);
     assert.ok(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth));
   };
@@ -396,7 +396,7 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
   page.once('dialog', (dialog) => dialog.accept());
   await nav.locator('.move[data-step=impact]').press('Enter');
   await current('impact');
-  await page.locator('#files').waitFor();
+  await page.locator('#scope').waitFor();
   assert.equal(await page.locator('#task').inputValue(), tasks[1].id);
   const impactUrl = page.url();
   await nav.locator('.move[data-step=tasks]').press('Enter');
@@ -407,15 +407,16 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
   assert.equal(query.get('taskId'), tasks[1].id);
   await page.goto(impactUrl);
   await current('impact');
-  await page.locator('#files').waitFor();
-  await step('request').press('Enter');
-  await current('request');
+  await page.locator('#scope').waitFor();
+  await step('chat').press('Enter');
+  assert.equal(new URL(page.url()).searchParams.has('step'), false);
+  await current('chat');
   assert.equal(await page.locator(':focus').getAttribute('id'), 'request');
   await page.locator('#request').fill('下書きを保持');
-  await step('choose').press('Enter');
-  await current('choose');
+  await step('impact').press('Enter');
+  await current('impact');
   await page.goBack();
-  await current('request');
+  await current('chat');
   page.once('dialog', (dialog) => dialog.dismiss());
   await step('test').click();
   assert.equal(await page.locator('#request').inputValue(), '下書きを保持');
@@ -439,8 +440,8 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
   await nav.locator('.move[data-step=record]').press('Enter');
   await current('record');
   await step('results').press('Enter');
-  await nav.locator('.move[data-step=request]').press('Enter');
-  await current('request');
+  await nav.locator('.move[data-step=chat]').press('Enter');
+  await current('chat');
   await page.locator('#request').waitFor();
   assert.equal(await page.locator('#task').inputValue(), tasks[1].id);
   await nav.locator('.skip').press('Enter');
@@ -448,7 +449,7 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
   await page.goto(url.origin + '/testing?step=results' + url.hash);
   await current('results');
   await page.goto(url.origin + '/implementation-chat?step=choose&taskId=missing' + url.hash);
-  await current('choose');
+  await current('chat');
   await page.locator('#status').filter({ hasText: '見つかりません' }).waitFor();
   assert.equal(await page.locator('#task').inputValue(), '');
   await page.locator('#task').selectOption(tasks[1].id);
@@ -543,7 +544,7 @@ for (const width of [1366, 320])
     await go(plan);
     await page.locator('#list button').filter({ hasText: 'B作業中' }).press('Enter');
     await nav.locator('.move[data-step=impact]').press('Enter');
-    await page.locator('#files').waitFor();
+    await page.locator('#scope').waitFor();
     assert.equal(await page.locator('#task').inputValue(), tasks[2].id);
     await nav.locator('.move[data-step=tasks]').press('Enter');
     await restored();
@@ -552,7 +553,7 @@ for (const width of [1366, 320])
       .locator('#app-nav[data-project-state=ready] .track [aria-current=page][data-step=test]')
       .waitFor();
     await step('results');
-    await nav.locator('.move[data-step=request]').press('Enter');
+    await nav.locator('.move[data-step=chat]').press('Enter');
     await page.locator('#request').waitFor();
     assert.equal(await page.locator('#task').inputValue(), tasks[2].id);
     await step('tasks');
@@ -646,7 +647,7 @@ test('共通メニューをキーボードで開閉し、本文と認証を保�
     await menu.press('Enter');
     await drawer.waitFor();
     assert.ok(await focused(drawer.locator('.drawer-title button')));
-    assert.equal(await drawer.locator('[data-step]').count(), 9);
+    assert.equal(await drawer.locator('[data-step]').count(), 7);
     await page.keyboard.press('Tab');
     assert.ok(await focused(drawer.locator('[data-step=setup]')));
     await page.keyboard.press('Escape');

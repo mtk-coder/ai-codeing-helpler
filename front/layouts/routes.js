@@ -5,15 +5,7 @@ export const screens = new Map([
   ['/design', { documents: '設計資料', plans: '実装計画', originals: '原本管理' }],
   ['/inspection', { tables: '観点表・割当', check: '確認開始', history: '確認履歴' }],
   ['/ai-rules.html', { rules: '規約・雛形', compose: '指示作成・送信', history: '指示履歴' }],
-  [
-    '/implementation-chat',
-    {
-      request: '指示と仕様照合',
-      impact: '影響分析',
-      choose: '候補選択',
-      approve: '差分確認・承認',
-    },
-  ],
+  ['/implementation-chat', { chat: '実装チャット', impact: '影響分析' }],
   [
     '/review',
     {
@@ -35,6 +27,7 @@ export const screens = new Map([
 export const parameter = (path) =>
   ['/implementation-chat', '/testing'].includes(path) ? 'step' : 'view';
 export function route(path, key = Object.keys(screens.get(path) ?? {})[0]) {
+  if (path === '/implementation-chat' && key === 'chat') return path;
   return key ? path + '?' + parameter(path) + '=' + key : path;
 }
 
@@ -43,6 +36,12 @@ export function resolveScreen(path, query) {
   const key = parameter(path);
   const requested = query.getAll(key);
   if (query.has(key === 'step' ? 'view' : 'step')) return null;
+  if (path === '/implementation-chat') {
+    if (!requested.length) return 'chat';
+    if (requested.length !== 1) return null;
+    if (['request', 'choose', 'approve'].includes(requested[0])) return 'chat';
+    return requested[0] === 'impact' ? 'impact' : null;
+  }
   if (!requested.length) return path === '/review' ? 'impact' : '';
   return requested.length === 1 && Object.hasOwn(screensForPage ?? {}, requested[0])
     ? requested[0]
@@ -70,4 +69,5 @@ export function showScreen(path, key) {
   const open = document.getElementById(details[key]);
   if (open) open.open = true;
   if (key) document.title = screens.get(path)[key] + ' | 変更レビュー';
+  document.dispatchEvent(new document.defaultView.CustomEvent('ach:screen', { detail: key }));
 }

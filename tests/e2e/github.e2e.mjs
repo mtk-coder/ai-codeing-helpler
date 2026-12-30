@@ -51,6 +51,7 @@ browserTest('GitHub 配信・サーバー分離・模擬ログインと失効', 
   await page.waitForSelector('#code:text("TEST-CODE")');
   await page.click('#cancel');
   await page.click('#login');
+  await page.locator('.screen-links a[href*=repositories]').click();
   await page.click('[data-repo="5"]');
   await page.waitForSelector('#detail:has-text("レビュー待ち")');
   assert.equal(await page.locator('#detail img').count(), 0);

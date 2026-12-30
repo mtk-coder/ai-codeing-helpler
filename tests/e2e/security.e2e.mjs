@@ -380,6 +380,7 @@ async function verifyNavigation(page, url, marker) {
     },
     { times: 1 },
   );
+  page.once('dialog', dialog => dialog.accept());
   await nav.selectOption({ index: 1 });
   await waitForProject('検査用');
 
@@ -424,6 +425,7 @@ async function verifyNavigation(page, url, marker) {
   await page.route('**/api/projects', (route) =>
     route.fulfill({ status: 409, json: { error: marker } }),
   );
+  page.once('dialog', dialog => dialog.accept());
   await nav.selectOption({ index: 1 });
   await page.locator('#app-nav[data-project-state=error]').waitFor();
   assert.ok(await workspace.isHidden());

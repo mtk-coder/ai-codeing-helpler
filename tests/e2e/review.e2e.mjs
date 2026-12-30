@@ -75,7 +75,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   const jump=async target=>{
     const view={'cli-title':'cli','impl-title':'impact','proposal-title':'proposal','blocks-title':'blocks','summary-label':'git'}[target];
     await page.locator('.screen-links a[href*="view='+view+'"]').press('Enter');
-    assert.ok(await page.locator('#'+target).isVisible());
+    await page.locator('#'+target).waitFor();
     assert.ok(new URL(page.url()).hash===url.hash);
     assert.equal(new URL(page.url()).searchParams.get('view'),view);
   };
@@ -105,7 +105,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
     for(const width of [1366,320]){
       await page.setViewportSize({width,height:780});
       assert.equal(await page.locator('main h1').textContent(),'差分確認・承認');
-      assert.match(await nav.locator('.hint strong').textContent(),/閲覧中.*実装.*差分確認・承認/);
+      assert.match(await nav.locator('.hint strong').textContent(),/閲覧中.*実装.*変更レビュー.*差分確認・承認/);
       assert.equal(await nav.locator('.directions .primary').textContent(),
         state==='approved'?'テスト設計へ進む':'差分を確認する');
       assert.equal(await nav.locator('.move[data-step=test]').textContent(),
@@ -119,7 +119,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
         assert.ok(await setup.isVisible());
         await toggle.press('Space');
         assert.ok(await setup.isHidden());
-        assert.ok(await nav.locator('.move[data-step=choose]').isVisible());
+        assert.ok(await nav.locator('.move[data-step=chat]').isVisible());
       }
       await nav.locator('.check-diff').press('Enter');
       if(['pending','partial','approved'].includes(state))

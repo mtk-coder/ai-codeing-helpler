@@ -574,12 +574,17 @@ $('cancel').onclick = () => {
 };
 $('back').onclick = () => {
   invalidate();
+  document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'request' }));
   $('request').focus();
 };
 $('preview').onclick = () => run('preview');
 $('send').onclick = () => run('send');
 $('analyze').onclick = () => run('impact');
 $('task').onchange = () => {
+  if (active && $('request').value && !window.confirm('依頼文の下書きを破棄してタスクを切り替えますか？')) {
+    $('task').value = active.taskId;
+    return;
+  }
   const url = new URL(location.href);
   if (nav.dataset.activeProjectId) {
     url.searchParams.set('taskId', $('task').value);

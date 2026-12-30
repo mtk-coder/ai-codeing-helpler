@@ -147,11 +147,11 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   await input.fill(initial);
   assert.ok(await $('preview').isDisabled());
   await $('ai').selectOption('Claude');
-  const step = key => page.locator('.screen-links a[href*="step=' + key + '"]').click();
+  const step = key => page.locator('.screen-links a[data-screen="' + key + '"]').click();
   await step('impact');
   await $('files').fill('note.txt');
   await $('analyze').click();
-  await step('request');
+  await step('chat');
   await $('targets').locator('input').check();
   await $('rules').locator('input').check();
   assert.equal(await input.inputValue(), initial);
@@ -419,7 +419,7 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
         assert.deepEqual(state(), [before[0], partial, partial]);
         assert.equal(change().approvals.length, 1);
         await $('ai').selectOption('Claude');
-        await step('request');
+        await step('chat');
         await $('rules').locator('input').check();
       }
     } else assert.ok(await boxes.first().isDisabled());
@@ -435,7 +435,7 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   if (state()[1] !== before[1]) {
     await step('impact');
     await $('analyze').click();
-    await step('request');
+    await step('chat');
     await $('status')
       .getByText(/分析しました/)
       .waitFor();
@@ -462,6 +462,11 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
       .waitFor();
     assert.ok(await $('confirmation').isHidden());
   }
+  page.once('dialog', dialog => dialog.dismiss());
+  await $('task').selectOption('TASK-b');
+  assert.equal(await $('task').inputValue(), 'TASK-a');
+  assert.ok(await input.inputValue());
+  page.once('dialog', dialog => dialog.accept());
   await $('task').selectOption('TASK-b');
   await $('history')
     .getByText(/履歴はありません/)

@@ -21,7 +21,7 @@
 | 段階 | 操作 | 移動先 |
 | --- | --- | --- |
 | 1 設計 | 資料・規約の登録 → タスク確認 → 影響分析 | /projects?view=manage → /tasks?view=list → /implementation-chat?step=impact |
-| 2 実装 | 指示と仕様照合 → 候補選択 → 差分確認・承認 | /implementation-chat の step=request、choose、approve |
+| 2 実装 | 実装チャットで指示と仕様照合・候補選択・差分確認と承認 | /implementation-chat |
 | 3 テスト | テスト設計 → 手動実行・結果記録 → 結果確認・修正 | /testing の step=test、record、results |
 
 - 四角い番号と三角印、「閲覧中」は現在地です。工程の移動でタスクの進捗やテスト結果は変わりません。実際の進捗はタスク確認、検証結果は各ケースの実行履歴で確認できます。

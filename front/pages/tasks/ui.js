@@ -286,6 +286,7 @@ function choose(task) {
   if (busy || !verified || !matches() || !$('recovery').hidden || !discard()) return;
   notify('');
   edit(task);
+  document.dispatchEvent(new document.defaultView.Event('ach:selection'));
   $(task ? 'heading' : 'title').focus();
 }
 function bindBranches(reopen) {
@@ -593,7 +594,11 @@ $('plan').onchange = () => {
     $('plan').value = planId;
     return;
   }
-  run(loadTasks);
+  run(async version => {
+    await loadTasks(version);
+    if (version === revision && verified)
+      document.dispatchEvent(new document.defaultView.Event('ach:selection'));
+  });
 };
 $('edit').oninput = () => {
   dirty = edited = true;
