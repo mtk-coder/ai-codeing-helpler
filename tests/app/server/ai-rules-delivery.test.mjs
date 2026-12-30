@@ -49,6 +49,26 @@ test('送信予約と応答は元の作業先に固定し、多重送信・古�
   assert.throws(() => api({ ...send, projectId: 'PROJECT-b' }));
   assert.throws(() => api({ ...send, ai: 'Codex' }));
   const mutate = (fn) => updateProjects(c, (db) => fn(db.projects[0]));
+  for (const name of [
+    'get_template',
+    'get_files',
+    'get_task',
+    'get_rules',
+    'get_viewpoints',
+    'search_spec',
+  ]) {
+    mutate((p) => {
+      p.toolSettings = { disabled: [name], revision: 1, tests: [] };
+    });
+    assert.throws(() => api(send), /Tool設定/);
+  }
+  mutate((p) => {
+    p.toolSettings = { disabled: [], revision: 2, tests: [] };
+  });
+  assert.throws(() => api(send), /再確認/);
+  mutate((p) => {
+    delete p.toolSettings;
+  });
   mutate((p) => (p.aiRules.rules[0].text = '改訂'));
   assert.throws(() => api(send), /再確認/);
   mutate((p) => (p.aiRules.rules[0].text = '短くする'));

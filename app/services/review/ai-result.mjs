@@ -1,4 +1,5 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { languageFor } from '../testing/candidate.mjs';
 import { join } from 'node:path';
 import { digest, normalizePatch } from '../../core/patch.mjs';
 
@@ -34,7 +35,7 @@ export function parseResponse(text) {
 
 // Git が読み飛ばす前置きや余分なパッチを許さず、各 hunk を指定位置で照合する。
 // 適用前の内容から次の期待値を計算し、適用後の実ファイルを基準に採用しない。
-function edited(source, section, path) {
+export function edited(source, section, path) {
   const [header, ...hunks] = section.split(/(?=^@@ -)/m);
   const lines = header.split('\n');
   requireValid(lines.shift() === 'diff --git a/' + path + ' b/' + path);
@@ -77,7 +78,21 @@ function edited(source, section, path) {
   return crlf ? result.replace(/\n/g, '\r\n') : result;
 }
 
-export function expectedTargets(root, paths, patch, files, expected) {
+export function checkFunction(before, after, names, path = '', tests = []) {
+  requireValid(names.length && names.every((name) => name === names[0]));
+  if (names[0] === 'ファイル全体') return;
+  try {
+    const relevant = tests.filter((test) => test.path === path);
+    requireValid(relevant.every((test) => test.exportName === names[0]));
+    const { outside: outsideBody } = languageFor({ path, language: relevant[0]?.language });
+    const original = outsideBody(before, names[0]);
+    requireValid(outsideBody(after, names[0]).every((s, i) => s === original[i]));
+  } catch {
+    throw new Error('指定した関数の本文だけの変更と確認できません。範囲を見直してください。');
+  }
+}
+
+export function expectedTargets(root, paths, patch, files, expected, candidate, selected, tests) {
   const sections = patch.split(/(?=^diff --git )/m);
   requireValid(sections.length === files.length && files.every((f) => paths.includes(f.path)));
   return paths.map((path, i) => {
@@ -93,8 +108,20 @@ export function expectedTargets(root, paths, patch, files, expected) {
     const raw = readFileSync(file);
     if (expected) requireValid(expected[i] === digest(raw));
     const index = files.findIndex((f) => f.path === path);
-    if (index < 0) return digest(raw);
+    if (index < 0 && !candidate) return digest(raw);
     const source = new TextDecoder('utf8', { fatal: true, ignoreBOM: true }).decode(raw);
-    return digest(edited(source, sections[index], path));
+    const next = index < 0 ? source : edited(source, sections[index], path);
+    if (selected && index >= 0)
+      checkFunction(
+        source,
+        next,
+        selected
+          .filter((b) => b.file === 'diff --git a/' + path + ' b/' + path)
+          .map((b) => b.chat.functionName),
+        path,
+        tests,
+      );
+    candidate?.set(path, next);
+    return digest(next);
   });
 }

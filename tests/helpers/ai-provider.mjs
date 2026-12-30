@@ -18,8 +18,8 @@ export function reply(value = answer) {
   });
 }
 
-export function fixture(t) {
-  const { repo, file } = setup(t);
+export function fixture(t, initial, target = 'note.txt') {
+  const { repo, file } = setup(t, target, initial);
   for (const [path, text] of Object.entries({
     'blocked.txt': 'excluded',
     '.env': 'hidden',
@@ -39,7 +39,7 @@ export function fixture(t) {
     stepId: null,
     root: c.root,
     base: snapshot(c),
-    direct: ['note.txt', 'blocked.txt', '.env', 'config.txt', 'binary.txt'].map((file) => ({
+    direct: [target, 'blocked.txt', '.env', 'config.txt', 'binary.txt'].map((file) => ({
       file,
     })),
   };
@@ -64,7 +64,7 @@ export function fixture(t) {
     });
   });
   const policy = {
-    allowedPaths: ['note.txt', 'local.txt', 'blocked.txt', '.env', 'config.txt', 'binary.txt'],
+    allowedPaths: [target, 'local.txt', 'blocked.txt', '.env', 'config.txt', 'binary.txt'],
     deniedPaths: ['BLOCKED.txt'],
     maxFiles: 2,
     maxLines: 12,

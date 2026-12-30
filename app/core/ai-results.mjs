@@ -6,6 +6,7 @@ import { assertBase, context, git, gitHead } from '../integrations/git.mjs';
 import { checkPublic, checkPolicyPath } from '../integrations/claude.mjs';
 import { chosen, ensure, fingerprint, validateSnapshot, generated } from './chat-plan.mjs';
 
+import { verifyReport } from '../services/review/tools.mjs';
 export function assertStoredPolicySafe(policy) {
   try {
     validatePolicy(policy);
@@ -112,6 +113,8 @@ function source(root, tree, path) {
   const row = git(root, ['--literal-pathspecs', 'ls-tree', '-z', tree, '--', path]);
   const match = /^100(?:644|755) blob ([a-f0-9]+)\t(.+)\0$/u.exec(row);
   if (!match || match[2] !== path) stale();
+  const index = git(root, ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', path]);
+  if (index !== row.slice(0, 6) + ' ' + match[1] + ' 0\t' + path + '\0') stale();
   return readSource(root, full, path, match[1]);
 }
 function readSource(root, full, path, blob) {
@@ -120,6 +123,28 @@ function readSource(root, full, path, blob) {
   if (truncated || (disk !== text && disk.replaceAll('\r\n', '\n') !== text)) stale();
   checkPublic(text);
   return { path, text };
+}
+
+// MCP の読取時は作業ツリーに書き込む可能性のある status / write-tree を呼ばない。
+export function checkedFiles(project, row) {
+  const analysis = project.impacts[row.taskId];
+  const { root, base } = analysis;
+  ensure(
+    root === project.directory &&
+      realpathSync(root) === root &&
+      /^[0-9a-f]{40,64}$/.test(base.tree),
+  );
+  ensure(
+    row.analysisId === analysis.id && row.targetPaths.length > 0 && row.targetPaths.length <= 25,
+  );
+  const files = row.targetPaths.map((path) => {
+    ensure(analysis.direct.some((d) => !d.newFile && d.file === path));
+    return source(root, base.tree, path);
+  });
+  ensure(
+    row.targetVersion === fingerprint([project.id, row.taskId, analysis.id, base, root, files]),
+  );
+  return files;
 }
 
 export function snapshotTargets(project, taskId, policy, paths) {
@@ -213,6 +238,8 @@ export function assertChatCandidateCurrent(db, { projectId, resultId }) {
       snapshot.projectId === projectId,
   );
   validateSnapshot(db, snapshot);
+  verifyReport(project, review, review);
+  verifyReport(project, review, row);
   const { patch } = JSON.parse(row.text);
   const blocks = row.chatBlocks.map((b) => ({
     ...b,
@@ -238,9 +265,11 @@ export function candidateSeal(row, review) {
     row.binding,
     row.comparisonId,
     review.comparisonHash,
+    review.toolReport,
     row.candidateId,
     row.text,
     row.chatBlocks,
+    row.toolReport,
   ]);
 }
 
@@ -277,6 +306,7 @@ export function instructionVersion(project, record) {
     JSON.stringify(
       [
         'instruction-v2',
+        ...(project.toolSettings?[project.toolSettings.revision]:[]),
         record,
         record.ruleIds.map((id) => rules.find((r) => r.id === id)),
         templates.find((t) => t.id === record.templateId),

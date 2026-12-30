@@ -5,10 +5,11 @@ import { digest } from '../../app/core/patch.mjs';
 import { handle } from '../../app/server/implementation.mjs';
 
 // 本番の Git・取込・承認を通し、チャット候補と永続化だけを合成する。
-export async function chatFixture(t, consistency) {
-  const from = Array.from({ length: 24 }, (_, i) => i + '\n').join('');
-  const to = 'first\n' + from.replace('23\n', 'last\n');
-  const { repo, aux, file } = setup(t, 'note.txt', from);
+export async function chatFixture(t, consistency, sample) {
+  const from = sample?.from ?? Array.from({ length: 24 }, (_, i) => i + '\n').join('');
+  const to = sample?.to ?? 'first\n' + from.replace('23\n', 'last\n');
+  const target = sample?.path ?? 'note.txt';
+  const { repo, aux, file } = setup(t, target, from);
   const root = context(repo).root;
   const task = { id: 'TASK-1', title: '変更', stepId: null, planId: null, specIds: ['SPEC-1'] };
   const rule = { id: 'RULE-1', text: '既存の形式を維持' };
@@ -18,7 +19,7 @@ export async function chatFixture(t, consistency) {
     instruction: '両端を変更',
     ai: 'Codex',
     ruleIds: [rule.id],
-    policy: { allowedPaths: ['note.txt'], deniedPaths: [], maxFiles: 1, maxLines: 3 },
+    policy: { allowedPaths: [target], deniedPaths: [], maxFiles: 1, maxLines: sample ? 8 : 3 },
   };
   const project = {
     id: 'PROJECT-1',
@@ -96,7 +97,7 @@ export async function chatFixture(t, consistency) {
   }
   const call = (action, body) =>
     api('/api/implementation/' + action, { body: { projectId, taskId, ...body } });
-  const impact = await call('impact', { targets: [{ file: 'note.txt' }] });
+  const impact = await call('impact', { targets: [{ file: target }] });
   const ids = {
     projectId,
     taskId,
@@ -114,8 +115,11 @@ export async function chatFixture(t, consistency) {
       comparisonId: 'comparison',
       candidateId: 'candidate',
       targetVersion: 'one',
-      targetPaths: ['note.txt'],
-      text: JSON.stringify({ patch: readFileSync(patch(aux, repo, from, to), 'utf8'), blocks }),
+      targetPaths: [target],
+      text: JSON.stringify({
+        patch: readFileSync(patch(aux, repo, from, to, undefined, target), 'utf8'),
+        blocks,
+      }),
     },
   ];
   const flow = {
@@ -136,8 +140,8 @@ export async function chatFixture(t, consistency) {
     blocks: blocks.map(({ reason }, hunkIndex) => ({
       reason,
       hunkIndex,
-      path: 'note.txt',
-      functionName: 'format',
+      path: target,
+      functionName: 'ファイル全体',
       tests: ['境界値'],
       impact: '表示',
       evidenceIds: snapshot.evidence.map((row) => row.id),
@@ -165,7 +169,7 @@ export async function chatFixture(t, consistency) {
     });
   const state = () => [
     git(repo, 'rev-parse', 'HEAD'),
-    git(repo, 'show', ':note.txt'),
+    git(repo, 'show', ':' + target),
     readFileSync(file, 'utf8'),
     structuredClone(project.records),
   ];

@@ -113,6 +113,18 @@ export function collectChatEvidence(db, { projectId, taskId, ruleIds } = {}) {
       }
     }
     readSources('spec', task.specIds, project.documents, 'content');
+    const designs = list(project.documents).filter(
+      (d) =>
+        d.type === 'DESIGN' &&
+        list(d.specIds ?? d.sourceIds).some((id) => list(task.specIds).includes(id)),
+    );
+    if (designs.length)
+      readSources(
+        'design',
+        designs.map((d) => d.id),
+        project.documents,
+        'content',
+      );
     const selection = selectTable(project, task, step);
     choice = selection.choice;
     if (selection.problem) issues.push(selection.problem);
@@ -159,6 +171,7 @@ export function collectChatEvidence(db, { projectId, taskId, ruleIds } = {}) {
     projectId,
     taskId,
     project?.directory,
+    project?.toolSettings,
     task?.title,
     ...(task?.description ? [task.description] : []),
     task?.planId,

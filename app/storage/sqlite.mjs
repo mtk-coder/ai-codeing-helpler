@@ -97,6 +97,12 @@ export function put(sql, id, db) {
   const body = JSON.stringify(db, secret);
   sql.prepare('INSERT OR REPLACE INTO registry VALUES (?,?,?)').run(id, body, hash(body));
 }
+// MCP は既存の登録簿だけを参照し、初期化・旧データ移行を行わない。
+export function existingRegistry(home = homedir()) {
+  const dir = join(realpathSync(home), '.coding-change-review');
+  const { path: sqlite, id: storeId } = setting(dir);
+  return { dir, sqlite, storeId, root: null };
+}
 export function transaction(c, fn, write = false) {
   const current = setting(c.dir);
   if (current?.path !== c.sqlite || current.id !== c.storeId)

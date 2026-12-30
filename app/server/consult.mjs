@@ -1,3 +1,4 @@
+import { enabled } from '../services/review/tools.mjs';
 import { inspectReply } from '../core/chat-response.mjs';
 import { randomUUID } from 'node:crypto';
 import { trackedFiles } from '../core/ai-results.mjs';
@@ -18,6 +19,7 @@ function requireValid(ok, reason = 'mismatch') {
   if (!ok) throw new Rejected(reason);
 }
 const labels = {
+  disabled: '指定した添付がオフです。Tool設定を確認し、履歴・設定を更新してください。',
   used: '確認値は使用済みです。',
   expired: '確認期限が切れました。',
   missing: '確認値が無効です。',
@@ -40,6 +42,12 @@ export class ConsultationError extends Error {
 }
 
 // 候補と本文を分離し、索引外・別案件・重複した行を除く。
+const permission = {
+  タスク: 'get_task',
+  仕様書: 'search_spec',
+  設計書: 'search_design',
+  規約: 'get_rules',
+};
 function sources(project) {
   const rows = new Map();
   const indexed = new Set(project.records.map((r) => r.id));
@@ -85,16 +93,17 @@ export async function consult({ c, method, url, body }, storage, request, connec
       const { project, revision, rows } = current();
       let paths = null;
       try {
-        paths = trackedFiles(project);
+        paths = enabled(project, 'get_files') ? trackedFiles(project) : [];
       } catch {
         /* Git 未登録でも質問できる */
       }
       return {
         projectId: project.id,
         selectionRevision: revision,
+        toolRevision: project.toolSettings?.revision ?? 0,
         paths,
         choices: [...rows.values()]
-          .filter(Boolean)
+          .filter((item) => item && enabled(project, permission[item.kind]))
           .map(({ id, kind, title }) => ({ id, kind, title })),
       };
     }
@@ -117,6 +126,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
       'taskId',
       'selectionRevision',
       'action',
+      'toolRevision',
       'sourceIds',
       'targetPaths',
     ];
@@ -157,9 +167,13 @@ export async function consult({ c, method, url, body }, storage, request, connec
           taskId.startsWith('TASK-') &&
           rows.get(taskId)?.kind === 'タスク',
       );
+      if ((targetPaths.length || sourceIds.length) && body.toolRevision !== undefined)
+        requireValid(body.toolRevision === (project.toolSettings?.revision ?? 0), 'disabled');
+      requireValid(!targetPaths.length || enabled(project, 'get_files'), 'disabled');
       const texts = sourceIds.map((id) => {
         const item = rows.get(id);
         requireValid(item && typeof item.title === 'string' && typeof item.content === 'string');
+        requireValid(enabled(project, permission[item.kind]), 'disabled');
         return item.kind + '　' + item.title + '\n' + item.content;
       });
       try {
@@ -193,6 +207,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
         taskId,
         revision,
         project.directory,
+        project.toolSettings?.revision,
         sourceIds,
         targetPaths,
         endpoint,

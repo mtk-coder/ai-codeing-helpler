@@ -272,7 +272,8 @@ test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信し
     assert.equal(change.resultId, resultId);
     assert.equal(change.instructionId, instructionId);
     assert.equal(change.taskId, taskId);
-    await page.locator('#ai-review input').waitFor();
+    await page.locator('#ai-review').getByText(/直接送信の結果は参照専用/).waitFor();
+    assert.equal(await page.locator('#ai-review input, #ai-review button').count(), 0);
     assert.equal(readFileSync(file, 'utf8'), 'initial\n');
   }
   assert.equal(calls.length, 1);

@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseResponse, expectedTargets } from '../../../../app/services/review/ai-result.mjs';
+import {
+  checkFunction,
+  parseResponse,
+  expectedTargets,
+} from '../../../../app/services/review/ai-result.mjs';
 import { setup } from '../../../helpers/review.mjs';
 import { digest } from '../../../../app/core/patch.mjs';
 
@@ -29,4 +33,17 @@ test('AI 応答は厳密な JSON と実パス・指定行の一致が必要', (t
     patch + patch,
   ])
     assert.throws(() => check(bad));
+});
+
+test('関数範囲は同一行の別関数・宣言・入れ子・不明な構文も拒否する', () => {
+  const original = 'export function a(){return 1;} function b(){return 2;}';
+  const check = (next) => checkFunction(original, next, ['a']);
+  assert.doesNotThrow(() => check(original.replace('1', '3')));
+  for (const next of [
+    original.replace('2', '3'),
+    original.replace('a()', 'a(x)'),
+    original.replace('return 1;', 'function f(){}'),
+    original.replace('return 1;', 'return ('),
+  ])
+    assert.throws(() => check(next));
 });

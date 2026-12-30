@@ -6,6 +6,7 @@ import { mockCodex } from '../../helpers/codex.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, symlinkSync, writeFileSync, linkSync } from 'node:fs';
 import { join } from 'node:path';
+import { catalog, sourceSwitches, settings } from '../../../app/services/review/tools.mjs';
 import { handle } from '../../../app/server/ai-rules.mjs';
 import { openRegistry, readProjects, updateProjects } from '../../../app/storage/projects.mjs';
 import { fixture } from '../../helpers/ai-provider.mjs';
@@ -297,4 +298,59 @@ test('合成SQLiteと実HTTPで送信の証跡を確認し、応答後の不一�
   const log = JSON.stringify(events);
   assert.doesNotMatch(log, /非表示|internal-only|短くする|改訂|private-login/);
   assert.ok(confirmations.every((id) => !log.includes(id)));
+});
+
+test('全オフなら入力だけ、個別オンでも選択した本文だけ。旧確認と別案件を拒否', async (t) => {
+  const { run, input, c, calls } = setup(t);
+  const all = [...catalog, ...sourceSwitches].map((s) => s.name);
+  updateProjects(c, (db) => {
+    const p = db.projects[0];
+    const design = { id: 'DESIGN-a', title: '設計', type: 'DESIGN', content: '設計だけ' };
+    p.documents.push(design);
+    p.records.push(design);
+    p.aiRules = { rules: [{ id: 'RULE-a', title: '規約', text: '規約だけ' }] };
+    p.tasks[0].description = 'タスクだけ';
+  });
+  const set = (allowed) =>
+    updateProjects(c, (db) =>
+      settings(db, { ...settings(db), disabled: all.filter((n) => n !== allowed) }),
+    );
+  const draft = { ...input, request: '入力だけ', sourceIds: [] };
+  const send = async (body, preview) =>
+    run({ ...body, action: 'send', approved: true, confirmation: preview.confirmation });
+  const sources = [
+    ['get_task', 'TASK-a', 'タスクだけ'],
+    ['search_spec', 'SPEC-a', '見出しを短くする'],
+    ['search_design', 'DESIGN-a', '設計だけ'],
+    ['get_rules', 'RULE-a', '規約だけ'],
+    ['get_files', null, 'initial'],
+  ];
+  set(null);
+  const listing = await run(undefined, 'tracked');
+  assert.deepEqual(listing.choices, []);
+  assert.deepEqual(listing.paths, []);
+  await send(draft, await run(draft));
+  assert.ok(calls[0].text.endsWith(draft.request));
+  const fixed = calls[0].text;
+  for (const [key, id, content] of sources) {
+    const selected = id ? { ...draft, sourceIds: [id] } : { ...draft, targetPaths: ['note.txt'] };
+    await assert.rejects(run(selected), /Tool設定/);
+    set(key);
+    const preview = await run(selected);
+    assert.ok(preview.materials.includes(content));
+    await send(selected, preview);
+    assert.equal(calls.at(-1).text, fixed + '\n\n' + preview.materials);
+    await send(draft, await run(draft));
+    assert.equal(calls.at(-1).text, fixed);
+    const pending = await run(selected);
+    set(null);
+    await assert.rejects(send(selected, pending));
+  }
+  set('get_task');
+  const stale = await run(draft);
+  updateProjects(c, (db) => {
+    db.activeProjectId = 'PROJECT-b';
+  });
+  await assert.rejects(send(draft, stale));
+  assert.equal(calls.length, 11);
 });

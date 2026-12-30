@@ -62,6 +62,7 @@ let generation = 0,
 
 const consultEndpoint = endpoint + '?consult';
 let consulting = true;
+let disabledTools = [];
 let view = document.body.dataset.view;
 let transcript = [];
 let analyzed = [];
@@ -102,7 +103,8 @@ const detail = node('pre', '');
 detail.id = 'materials';
 detail.setAttribute('aria-live', 'polite');
 const clear = node('button', '全て解除');
-extras.append(count, sources, clear, detail);
+const sourceNotice = node('small', '');
+extras.append(count, sourceNotice, sources, clear, detail);
 $('request').parentElement.after(extras);
 let inspection = 0,
   materials = '';
@@ -110,6 +112,7 @@ function attachments() {
   return {
     ...scope(),
     selectionRevision: active?.revision,
+    toolRevision: active?.toolRevision,
     sourceIds: checked('sources'),
     targetPaths: files.attachments(),
   };
@@ -450,6 +453,10 @@ function requirements() {
   if (!$('request').value.trim()) missing.push(consulting ? '質問を入力' : '依頼文を入力');
   guide.hidden = consulting || (active?.analysisId && files.matches() && analyzed.length);
   if (!consulting) {
+    const off = disabledTools.filter(
+      (n) => !['get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
+    );
+    if (off.length) missing.push('Tool設定で有効にしてください　' + off.join('、'));
     if (!guide.hidden) missing.push('影響分析で追跡ファイルを選んで分析を保存');
     else if (!checked('targets').length) missing.push('送信ファイルの選択');
     if (!$('template').value) missing.push('規約・雛形で雛形を登録して選択');
@@ -478,6 +485,14 @@ function choices(id, items, values) {
   );
 }
 function configure(data, task, impact, same, tracked, revision) {
+  disabledTools = data.disabledTools ?? [];
+  const unavailable = disabledTools.filter((n) =>
+    ['get_task', 'search_spec', 'search_design', 'get_rules', 'get_files'].includes(n),
+  );
+  sourceNotice.textContent = unavailable.length
+    ? 'Tool設定でオフ　' + unavailable.join('、') + '。質問だけでも送信できます。'
+    : '';
+  if (disabledTools.includes('get_history')) clearFollow();
   resetExtras();
   choices(
     'sources',
@@ -513,7 +528,7 @@ function configure(data, task, impact, same, tracked, revision) {
         ...(impact.tests ?? []),
       ].join(' · ')
     : '未分析';
-  active = { ...scope(), revision, analysisId: impact?.id };
+  active = { ...scope(), revision, analysisId: impact?.id, toolRevision: tracked?.toolRevision };
 }
 
 async function approval(row) {
@@ -567,6 +582,49 @@ function renderHistory(history, wanted) {
           ),
         ),
       );
+      if (row.checks) {
+        const log = node('details', '');
+        const failed = row.checks.some((r) => r.status !== 'passed') || row.stale;
+        log.open = Boolean(failed);
+        log.append(
+          node(
+            'summary',
+            '実装チェック · ' +
+              (row.stale
+                ? '再照合が必要です'
+                : failed
+                  ? '停止'
+                  : row.decision
+                    ? '生成前の確認済み'
+                    : '必須項目に合格'),
+          ),
+        );
+        for (const result of row.checks) {
+          const info = node('details', '');
+          info.open = result.status !== 'passed';
+          info.append(
+            node(
+              'summary',
+              result.name +
+                ' · ' +
+                (result.status === 'passed'
+                  ? '合格'
+                  : result.status === 'skipped'
+                    ? '未実施'
+                    : '要修正'),
+            ),
+          );
+          for (const line of result.details) info.append(node('p', line));
+          log.append(info);
+        }
+        if (row.comparisonId && !row.checks.some((r) => r.name === 'run_tests'))
+          log.append(node('p', 'run_tests · 未実施（許可定義なし）'));
+        if (row.comparisonId && !row.checks.some((r) => r.name === 'compare_design'))
+          log.append(node('p', '設計照合 · 関連設計なし'));
+        if (failed)
+          log.append(node('p', 'Tool設定・根拠と依頼文を確認し、修正後に再照合してください。'));
+        entry.append(log);
+      }
       if (row.decision) {
         const log = node('details', '');
         const report = node('div', '');
@@ -580,7 +638,7 @@ function renderHistory(history, wanted) {
       if (row.status === 'success') {
         if (row.comparisonId)
           entry.append(node('p', '採用案　' + row.candidateId + ' · ' + row.comparisonId));
-        rows.set(row.resultId, row);
+        if (row.checksPassed !== false || row.changeIds.length) rows.set(row.resultId, row);
         const details = node('details', '');
         const answer = JSON.parse(row.text);
         details.append(
@@ -611,7 +669,11 @@ function renderHistory(history, wanted) {
         };
         details.open = row.resultId === wanted;
         entry.append(details);
-        if (!consulting) entry.append(select, ' ', follow);
+        if (!consulting) {
+          select.disabled = row.checksPassed === false;
+          follow.disabled = disabledTools.includes('get_history');
+          entry.append(select, ' ', follow);
+        }
       }
     }
     list.append(entry);
@@ -630,9 +692,14 @@ function renderHistory(history, wanted) {
   if (!list.children.length) list.append('> このタスクの履歴はありません。');
   if (history.hiddenCount)
     list.append(node('p', history.hiddenCount + ' 件の指示を安全のため非表示にしました。'));
-  if (followId && !rows.has(followId)) clearFollow();
+  if (followId && !history.results.some((r) => r.resultId === followId && r.status === 'success'))
+    clearFollow();
   list.scrollTop = list.scrollHeight;
-  const row = rows.get(wanted) ?? [...rows.values()].at(-1);
+  const row =
+    rows.get(wanted) ??
+    (history.results.some((r) => r.resultId === wanted && r.checksPassed === false)
+      ? null
+      : [...rows.values()].at(-1));
   if (row && !consulting) {
     if (row.resultId === wanted)
       progress.textContent = '差分と理由を確認してください。承認した変更だけが反映されます。';
@@ -856,6 +923,9 @@ async function run(kind, choice) {
         resetExtras();
         return;
       }
+      const opened = extras.open;
+      resetExtras();
+      extras.open = opened;
       dispatched = true;
       const result = await post(consultEndpoint, {
         ...question,
@@ -892,7 +962,7 @@ async function run(kind, choice) {
     if (sendingNow) {
       const result = await post(chatEndpoint, { ...body, action: 'send', approved: true });
       if (version !== generation) return;
-      if (result.status === 'success') {
+      if (result.status === 'success' && result.checksPassed !== false) {
         document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'approve' }));
         $('request').value = '';
         clearFollow();
@@ -916,6 +986,7 @@ async function run(kind, choice) {
       ai: $('ai').value,
       templateId: $('template').value,
       ruleIds: checked('rules'),
+      ...(followId ? { historyId: followId } : {}),
       request:
         (followId ? '前案の文脈\n' + $('context').value + '\n\n追加指示\n' : '') +
         $('request').value,
@@ -968,6 +1039,7 @@ async function run(kind, choice) {
     if (version !== generation) return;
     if (asking) {
       if (!evidence && error.consultation) {
+        if (error.consultation.reason === 'disabled') resetExtras();
         if (error.consultation.stage === 'recheck') {
           try {
             if (!(await verify(version, ids.projectId, active.revision, error.message + ' ')))

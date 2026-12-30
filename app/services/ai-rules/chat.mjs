@@ -1,3 +1,11 @@
+import {
+  catalog,
+  report,
+  requiredTools,
+  requireAvailable,
+  requireTool,
+  verifyReport,
+} from '../review/tools.mjs';
 import { inspectReply } from '../../core/chat-response.mjs';
 import {
   collect,
@@ -13,12 +21,14 @@ import {
 } from '../../core/chat-plan.mjs';
 import {
   candidateSeal,
+  checkedFiles,
+  assertAiInstructionCurrent,
   snapshotTargets,
   instructionVersion,
   manualPolicyText,
 } from '../../core/ai-results.mjs';
 import { codexMessage, endpoint as codexEndpoint } from '../../integrations/codex.mjs';
-import { endpoint as claudeEndpoint, message } from '../../integrations/claude.mjs';
+import { endpoint as claudeEndpoint, message, checkPublic } from '../../integrations/claude.mjs';
 import { find, instruct, instructionLimit, proof, saveInstruction } from './instructions.mjs';
 
 // 過去の判断は表示専用。登録簿の内部スナップショットや切替世代は公開しない。
@@ -65,8 +75,21 @@ export function chat(db, project, data, task, input, trace, client) {
       : chatStage === 'generate' && comparisonId && candidateId,
   );
   ensure(ai !== 'Codex' || client);
+  requireAvailable(project, task);
+  if (input.historyId !== undefined) {
+    requireTool(project, 'get_history');
+    const previous = project.aiResults?.find((r) => r.resultId === input.historyId);
+    ensure(
+      previous?.projectId === project.id &&
+        previous.taskId === task.id &&
+        previous.chatStage === 'generate' &&
+        previous.status === 'success' &&
+        previous.toolRevision === (project.toolSettings?.revision ?? 0),
+    );
+  }
   const draft = instruct(project, data, task, { ...input, action: 'preview' }, trace, client);
   const snapshot = collect(db, input);
+  requiredTools(project, snapshot);
   const full = snapshotTargets(project, task.id, policy, input.targetPaths);
   const version = instructionVersion(project, { taskId: task.id, ruleIds, templateId });
   const binding = fingerprint([
@@ -80,6 +103,7 @@ export function chat(db, project, data, task, input, trace, client) {
   if (!compare) {
     ({ row: review, candidate } = chosen(project, comparisonId, candidateId));
     checkReview(project, review, binding);
+    verifyReport(project, review, review);
     ensure(review.taskId === task.id && !review.selectedResultId);
     validateSnapshot(db, review.snapshot);
   }
@@ -175,6 +199,7 @@ export function chat(db, project, data, task, input, trace, client) {
     deliveryId,
     confirmation,
     instructionVersion: instructionVersion(project, record),
+    toolRevision: project.toolSettings?.revision ?? 0,
     status: 'pending',
     createdAt: record.createdAt,
     chatStage,
@@ -207,17 +232,20 @@ export function finishChat(db, project, row, result) {
     try {
       const review = compare ? row : chosen(project, row.comparisonId, row.candidateId).row;
       checkReview(project, review, row.binding);
+      requiredTools(project, review.snapshot);
       validateSnapshot(db, review.snapshot);
       const record = find(project.aiRules.instructions, row.instructionId);
       ensure(instructionVersion(project, record) === row.instructionVersion);
       const current = snapshotTargets(project, row.taskId, record.policy, row.targetPaths);
       ensure(current.targetVersion === row.targetVersion);
+      if (!compare) verifyReport(project, review, review);
       if (!compare)
         ensure(review.selectedResultId === row.resultId && review.candidateId === row.candidateId);
       verifiedScope = true;
       if (compare) {
         row.comparison = comparison(result.text, row.snapshot, row.targetPaths);
         row.comparisonHash = fingerprint([row.binding, row.snapshot, row.comparison]);
+        row.toolReport = report(project, row, row, current.files);
         row.status = 'compared';
         return {
           status: row.status,
@@ -230,6 +258,7 @@ export function finishChat(db, project, row, result) {
       const answer = generated(result.text, review.snapshot, candidate, row.candidateId);
       row.chatBlocks = answer.blocks;
       row.text = answer.text;
+      row.toolReport = report(project, review, row, current.files);
       row.seal = candidateSeal(row, review);
       row.status = 'success';
     } catch {
@@ -244,6 +273,64 @@ export function finishChat(db, project, row, result) {
   return {
     status: row.status,
     resultId: row.resultId,
+    ...(row.toolReport ? { checksPassed: row.toolReport.passed } : {}),
     ...(row.failure ? { failure: row.failure } : {}),
   };
+}
+
+// 外部クライアントには確認済みのスナップショットから、指定した検査の結果だけを渡す。
+export function callTool(db, name, args, scope) {
+  ensure(catalog.some((t) => t.name === name) && Object.keys(args).length === 3);
+  const { projectId, taskId, resultId } = args;
+  ensure([projectId, taskId, resultId].every((s) => typeof s === 'string' && s.length > 0));
+  if (scope)
+    ensure(
+      scope.projectId === projectId &&
+        scope.taskId === taskId &&
+        scope.resultId === resultId &&
+        scope.selectionRevision === db.selectionRevision,
+    );
+  const project = db.projects.find((p) => p.id === projectId && p.id === db.activeProjectId);
+  ensure(project);
+  requireTool(project, name);
+  const row = project.aiResults?.find((r) => r.resultId === resultId);
+  ensure(
+    row?.projectId === projectId &&
+      row.taskId === taskId &&
+      ['compared', 'success'].includes(row.status),
+  );
+  const review =
+    row.chatStage === 'compare' ? row : chosen(project, row.comparisonId, row.candidateId).row;
+  ensure(
+    review.projectId === projectId &&
+      review.taskId === taskId &&
+      review.snapshot.taskId === taskId &&
+      review.snapshot.projectId === projectId,
+  );
+  checkReview(project, review, row.binding);
+  validateSnapshot(db, review.snapshot);
+  ensure(publicComparison(review).decision);
+  if (row !== review) {
+    verifyReport(project, review, review);
+    assertAiInstructionCurrent(project, resultId);
+    ensure(row.seal === candidateSeal(row, review) && review.selectedResultId === resultId);
+  }
+  verifyReport(project, review, row, false);
+  const files = checkedFiles(project, row);
+  const result = report(project, review, row, files, name).results.find((r) => r.name === name);
+  if (name === 'run_tests' && result?.status === 'skipped') return result;
+  ensure(
+    fingerprint([result]) === fingerprint([row.toolReport.results.find((r) => r.name === name)]),
+  );
+  const output = result ?? {
+    name,
+    status: 'skipped',
+    details: [
+      name === 'run_tests'
+        ? '未実施　生成前または許可された動作試験がありません。'
+        : '未実施または対象なし',
+    ],
+  };
+  for (const line of output.details) checkPublic(line);
+  return { name, status: output.status, details: output.details };
 }

@@ -1,3 +1,4 @@
+import { report } from '../../app/services/review/tools.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -10,13 +11,26 @@ import * as ai from '../../app/core/ai-results.mjs';
 const evidence = new URL('../../app/services/consistency/chat-evidence.mjs', import.meta.url);
 const candidates = new URL('../helpers/chat-candidates.mjs', import.meta.url);
 
-async function fixture(t, chat) {
-  const { project, ids, state, from, to } = await chatFixture(t);
+async function fixture(t, chat, sample) {
+  const { project, ids, state, from, to } = await chatFixture(t, undefined, sample);
   const c = context(project.directory);
   const { projectId, taskId, instructionId } = ids;
   const [task] = project.tasks;
   const [instruction] = project.aiRules.instructions;
   task.dependsOn = [];
+  if (sample)
+    project.toolSettings = {
+      revision: 1,
+      disabled: [],
+      tests: [
+        {
+          taskId,
+          path: 'note.txt',
+          exportName: 'double',
+          ...(sample.test ?? { input: 3, expected: 6 }),
+        },
+      ],
+    };
   project.records.push({ id: 'SPEC-1', title: '仕様' });
   project.aiRules.templates = [{ id: 'TEMPLATE-1', text: '雛形' }];
   instruction.templateId = 'TEMPLATE-1';
@@ -60,6 +74,8 @@ async function fixture(t, chat) {
       const binding = 'test',
         candidateId = 'C1',
         comparisonId = 'COMPARISON-1';
+      const comparison = structuredClone(clear);
+      if (sample?.test) comparison.candidates[0].targets[0].functionName = 'double';
       const review = {
         ...row,
         chatStage: 'compare',
@@ -67,23 +83,23 @@ async function fixture(t, chat) {
         resultId: comparisonId,
         snapshot,
         binding,
-        comparison: clear,
+        comparison,
         candidateId,
         selectedResultId: row.resultId,
-        comparisonHash: fingerprint([binding, snapshot, clear]),
+        comparisonHash: fingerprint([binding, snapshot, comparison]),
       };
       delete review.text;
       delete review.evidenceRequired;
       delete review.comparisonId;
+      const response = answer(
+        patch,
+        blocks.map((b) => b.reason),
+      );
+      if (sample?.test) for (const block of response.blocks) block.functionName = 'double';
       const checked = generated(
-        JSON.stringify(
-          answer(
-            patch,
-            blocks.map((b) => b.reason),
-          ),
-        ),
+        JSON.stringify(response),
         snapshot,
-        clear.candidates[0],
+        comparison.candidates[0],
         candidateId,
       );
       Object.assign(row, {
@@ -94,6 +110,8 @@ async function fixture(t, chat) {
         chatBlocks: checked.blocks,
         text: checked.text,
       });
+      review.toolReport = report(p, review, review, row.files);
+      row.toolReport = report(p, review, row, row.files);
       row.seal = ai.candidateSeal(row, review);
       p.aiResults.unshift(review);
     });
@@ -144,7 +162,7 @@ async function fixture(t, chat) {
       },
       200,
     );
-  const apply = (change, status = 200, view = initialView) =>
+  const apply = (change, status = 200, view = initialView, indexes = [0]) =>
     post(
       'implementation/apply',
       {
@@ -155,7 +173,7 @@ async function fixture(t, chat) {
         changeId: change.id,
         digest: change.digest,
         approved: true,
-        blockIds: [change.blocks[0].id],
+        blockIds: indexes.map((i) => change.blocks[i].id),
       },
       status,
     );
@@ -325,3 +343,67 @@ test('表示時の選択世代を初回と残承認で要求し、往復後は�
     }
   }
 });
+
+test('候補全体の動作試験が合格でも、選択したブロックだけで期待値が異なれば反映しない', async (t) => {
+  const middle = '\n'.repeat(15);
+  const from =
+    'export function double(x) {\n if (x === 3) return 6;' + middle + 'return x + 2;\n}\n';
+  const to = from.replace('=== 3', '=== 0').replace('x + 2', 'x * 2');
+  const { apply, propose, snapshot, initialView, edit } = await fixture(t, true, { from, to });
+  const change = await propose();
+  const before = snapshot();
+  const rejected = await apply(change, 409);
+  assert.match(rejected.error, /選択範囲の動作試験/);
+  assert.deepEqual(snapshot(), before);
+  const partial = await apply(change, 200, initialView, [1]);
+  assert.equal(partial.approvals[0].testReceipt.status, 'passed');
+  assert.equal(snapshot()[2], from.replace('x + 2', 'x * 2'));
+  const held = snapshot();
+  edit((p) => {
+    p.toolSettings.tests[0].expected = 7;
+  });
+  await apply(partial, 409);
+  assert.deepEqual(snapshot(), held);
+  edit((p) => {
+    p.toolSettings.tests[0].expected = 6;
+    p.toolSettings.disabled = ['run_tests'];
+  });
+  await apply(partial, 409);
+  assert.deepEqual(snapshot(), held);
+  edit((p) => {
+    p.toolSettings.disabled = [];
+  });
+  const applied = await apply(partial);
+  assert.equal(applied.status, 'applied');
+  assert.equal(snapshot()[2], to);
+  assert.notDeepEqual(
+    applied.approvals[0].testReceipt.targets,
+    applied.approvals[1].testReceipt.targets,
+  );
+});
+
+for (const [language, header, footer] of [
+  ['javascript', 'export function double(x, y) {\n  return (', ');\n}\n'],
+  ['typescript', 'export function double(x: number, y: number): number {\n  return (', ');\n}\n'],
+  ['python', 'def double(x, y):\n    return (', ')\n'],
+])
+  test(language + ' の複数引数関数で承認済みの版と選択したブロックだけを再試験する', async (t) => {
+    const from = header + 'x +' + '\n'.repeat(15) + '      y' + footer;
+    const to = from.replace('x +', 'x *').replace('      y', '      2');
+    const { apply, propose, snapshot, initialView } = await fixture(t, true, {
+      from,
+      to,
+      test: { language, args: [2, 3], expected: 4 },
+    });
+    const change = await propose();
+    const before = snapshot();
+    const refused = await apply(change, 409);
+    assert.match(refused.error, /選択範囲の動作試験/);
+    assert.deepEqual(snapshot(), before);
+    const partial = await apply(change, 200, initialView, [1]);
+    assert.equal(partial.approvals[0].testReceipt.status, 'passed');
+    assert.equal(snapshot()[2], from.replace('      y', '      2'));
+    const complete = await apply(partial);
+    assert.equal(complete.approvals[1].testReceipt.status, 'passed');
+    assert.equal(snapshot()[2], to);
+  });
