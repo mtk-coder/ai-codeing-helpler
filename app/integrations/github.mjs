@@ -4,6 +4,7 @@ export const expired = '認証が失効しました。再ログインしてく�
 const limited = '取得制限中。時間をおいて更新してください。';
 const forbidden = '権限不足または対象なし';
 const unavailable = '未取得';
+const budgetLimit = '取得制限（1操作100リクエストまで）';
 export const reason = (error) => (error instanceof GitHubError ? error.message : unavailable);
 
 export async function device(fetcher, clientId, code) {
@@ -35,7 +36,7 @@ export function reader(fetcher, token, check) {
   let budget = 100;
   return async (path) => {
     check();
-    if (--budget < 0) throw new GitHubError('取得制限（1操作100リクエストまで）');
+    if (--budget < 0) throw new GitHubError(budgetLimit);
     const res = await fetcher('https://api.github.com' + path, {
       headers: {
         Authorization: 'Bearer ' + token,
@@ -148,4 +149,65 @@ export async function details(get, repo) {
     return { id: run.id, name: run.name, result: run.conclusion || run.status };
   });
   return { id, name, branch, updated, issues, pulls, ci, fetched: new Date().toISOString() };
+}
+
+export function historyFailure(error) {
+  const message = reason(error);
+  if (message === forbidden) return 'forbidden';
+  if (message === limited || message === budgetLimit) return 'limited';
+  return 'unavailable';
+}
+
+export async function historyRepository(get, id) {
+  const repo = await repositories(get, { id });
+  if (!['read', 'write'].includes(repo.permissions?.contents)) throw new GitHubError(forbidden);
+  if (typeof repo.branch !== 'string' || !repo.branch) throw new GitHubError(unavailable);
+  return repo;
+}
+
+const scope = { branchLimit: 30, commitsPerTip: 100 };
+
+function shaOf(row) {
+  if (typeof row?.sha !== 'string' || !/^[0-9a-f]{40}$/.test(row.sha))
+    throw new GitHubError(unavailable);
+  return row.sha;
+}
+
+export async function history(get, repo) {
+  const path = '/repos/' + repo.name;
+  const rows = await get(path + '/branches?per_page=' + (scope.branchLimit + 1));
+  if (!Array.isArray(rows)) throw new GitHubError(unavailable);
+  const branches = rows.slice(0, scope.branchLimit).map(({ name, commit }) => {
+    if (typeof name !== 'string' || !name) throw new GitHubError(unavailable);
+    return { name, sha: shaOf(commit) };
+  });
+  const bySha = new Map();
+  let failure;
+  // 同じ先端だけをまとめる。先に見た履歴の途中にある先端も独立した起点にする。
+  for (const tip of new Set(branches.map((b) => b.sha))) {
+    try {
+      const list = await get(path + '/commits?sha=' + tip + '&per_page=' + scope.commitsPerTip);
+      if (!Array.isArray(list) || list.length > scope.commitsPerTip || shaOf(list[0]) !== tip)
+        throw new GitHubError(unavailable);
+      const page = list.map((row) => ({ sha: shaOf(row), parents: row.parents.map(shaOf) }));
+      for (const commit of page) bySha.set(commit.sha, commit);
+    } catch (error) {
+      if (reason(error) === expired) throw error;
+      failure = historyFailure(error);
+      if (failure === 'limited') break;
+    }
+  }
+  const commits = [...bySha.values()];
+  const incomplete =
+    rows.length > scope.branchLimit ||
+    commits.some((commit) => commit.parents.some((parent) => !bySha.has(parent)));
+  if (!failure && incomplete) failure = 'truncated';
+  return {
+    status: failure ? 'partial' : branches.length ? 'ok' : 'empty',
+    ...(failure && { reason: failure }),
+    scope,
+    truncated: !!failure,
+    branches,
+    commits,
+  };
 }

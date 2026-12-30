@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { repositories, details, reader, device } from '../../../app/integrations/github.mjs';
+import {
+  repositories,
+  details,
+  reader,
+  device,
+  history,
+  historyFailure,
+  expired,
+} from '../../../app/integrations/github.mjs';
 test('複数インストール・APIページをまたいで検索', async () => {
   const get = async (path) => {
     if (path.startsWith('/user/installations?')) return { installations: [{ id: 1 }, { id: 2 }] };
@@ -62,4 +70,109 @@ test('デバイスコードは固定ホストのPOST本文に限定', async () =
     'fake',
     'fake-device',
   );
+});
+
+const repo = { name: 'team/repo' };
+const root = 'a'.repeat(40);
+const topic = 'b'.repeat(40);
+const merge = 'c'.repeat(40);
+const branch = (name, sha) => ({ name, commit: { sha } });
+const commit = (sha, ...parents) => ({
+  sha,
+  parents: parents.map((sha) => ({ sha })),
+  author: 'hidden',
+});
+
+test('各先端SHAを起点にマージの全親を保持し、同一先端と共通祖先を重複させない', async () => {
+  const calls = [];
+  const result = await history(async (path) => {
+    calls.push(path);
+    if (path.includes('/branches'))
+      return [branch('main', merge), branch('topic/a', topic), branch('alias', topic)];
+    if (path.includes(merge))
+      return [commit(merge, root, topic), commit(topic, root), commit(root)];
+    return [commit(topic, root), commit(root)];
+  }, repo);
+  assert.deepEqual(calls, [
+    '/repos/team/repo/branches?per_page=31',
+    ...[merge, topic].map((sha) => '/repos/team/repo/commits?sha=' + sha + '&per_page=100'),
+  ]);
+  assert.equal(result.status, 'ok');
+  assert.deepEqual(result.commits, [
+    { sha: merge, parents: [root, topic] },
+    { sha: topic, parents: [root] },
+    { sha: root, parents: [] },
+  ]);
+});
+
+test('空、範囲外の親、ブランチ上限と不正な応答を区別する', async () => {
+  assert.equal((await history(async () => [], repo)).status, 'empty');
+  const get = (rows) => async (path) => (path.includes('/branches') ? rows : [commit(topic, root)]);
+  const data = await history(get([branch('a', topic)]), repo);
+  assert.equal(data.status, 'partial');
+  assert.equal(data.reason, 'truncated');
+  assert.deepEqual(data.commits, [{ sha: topic, parents: [root] }]);
+  const many = await history(
+    async (path) =>
+      path.includes('/branches')
+        ? Array.from({ length: 31 }, (_, i) => branch('a' + i, root))
+        : [commit(root)],
+    repo,
+  );
+  assert.equal(many.branches.length, 30);
+  assert.equal(many.truncated, true);
+  await assert.rejects(history(get([branch('bad', '../other')]), repo), /未取得/);
+  const malformed = await history(
+    async (path) => (path.includes('/branches') ? [branch('main', root)] : [{ sha: root }]),
+    repo,
+  );
+  assert.equal(malformed.reason, 'unavailable');
+  assert.deepEqual(malformed.commits, []);
+});
+
+test('一部取得のエラーを秘匿し、401は履歴ごと破棄する', async () => {
+  for (const [code, reason] of [
+    [403, 'forbidden'],
+    [429, 'limited'],
+    [500, 'unavailable'],
+    [401, 'disconnected'],
+  ]) {
+    const get = reader(
+      async (url) => {
+        if (url.includes('/branches'))
+          return Response.json([branch('main', root), branch('other', topic)]);
+        if (url.includes(root)) return Response.json([commit(root)]);
+        return new Response('hidden', { status: code });
+      },
+      'fake',
+      () => {},
+    );
+    if (code === 401) {
+      await assert.rejects(history(get, repo), { message: expired });
+      continue;
+    }
+    const data = await history(get, repo);
+    assert.equal(data.reason, reason);
+    assert.equal(data.status, 'partial');
+    assert.deepEqual(data.commits, [{ sha: root, parents: [] }]);
+    assert.ok(!JSON.stringify(data).includes('hidden'));
+  }
+});
+
+test('許可の再照合も含めて100回で停止する', async () => {
+  let calls = 0;
+  const get = reader(
+    async () => {
+      calls++;
+      return Response.json([]);
+    },
+    'fake',
+    () => {},
+  );
+  for (let i = 0; i < 100; i++) await get('/user');
+  await assert.rejects(
+    repositories(get, { id: 5 }),
+    (error) => historyFailure(error) === 'limited',
+  );
+  assert.equal(calls, 100);
 });
