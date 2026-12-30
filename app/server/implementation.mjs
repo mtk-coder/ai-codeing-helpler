@@ -272,7 +272,7 @@ function proposal(c, project, task, body, tools) {
       targetPaths: [...targetPaths],
       responseDigest: digest(source.text),
     });
-    if (source.evidenceRequired) requireAvailable(project, task);
+    requireAvailable(project, task);
     checkChatEvidence(tools.db, project, record, tools, true);
   }
   for (const previous of project.records) {
@@ -338,7 +338,7 @@ function approve(c, project, task, body, tools) {
     if (typeof tools.assertAiInstructionCurrent !== 'function')
       throw new Error('AI 指示の版を確認できません。');
     tools.assertAiInstructionCurrent(project, record.resultId);
-    if (record.chatCandidate) requireAvailable(project, task);
+    requireAvailable(project, task);
     checkChatEvidence(tools.db, project, record, tools);
   }
   const { accepted, pending, reasons } = partition(record.patch, record.blocks, body.blockIds);
@@ -510,6 +510,7 @@ export async function handle({ c, method, url, body }, injected) {
     if (directory.dev !== root.dev || directory.ino !== root.ino)
       throw new Error('プロジェクトには Git ルートを指定してください。');
     if (url.pathname.endsWith('/impact')) {
+      requireTool(project,'get_files');
       requireTool(project, 'analyze_impact');
       const report = { ...impact(repo, body.targets), id: tools.createId('IMPACT') };
       (project.impacts ??= {})[task.id] = {

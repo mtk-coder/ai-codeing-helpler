@@ -46,6 +46,10 @@
         <fieldset id="tool-fields" disabled>
           <legend>実装チェック</legend>
           <div id="tool-list"></div>
+          <h3>追加情報の利用</h3>
+          <p>相談のタスク・仕様書・設計書・規約は上の get_task・search_spec・search_design・get_rules で制御します。オンでも相談には選択した項目だけを添付します。</p>
+          <p>実装では analyze_impact と get_scope で分析済みの許可範囲を、check_consistency で採用案を確認します。分析レポート・過去の差分・ナレッジ・相談履歴は自動送信しません。</p>
+          <div id="tool-sources"></div>
           <details>
             <summary>候補のテスト実行許可</summary>
             <label>許可する定義だけを JSON 配列で指定してください。空の配列で解除します。

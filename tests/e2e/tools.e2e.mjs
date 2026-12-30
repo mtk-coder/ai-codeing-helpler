@@ -26,16 +26,16 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
     await page.locator('#tool-list input').first().waitFor();
   };
   await open();
-  const boxes = page.locator('#tool-list input');
-  assert.equal(await boxes.count(), 12);
+  const boxes = page.locator('#tool-fields input');
+  assert.equal(await boxes.count(), 16);
   for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 800 });
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 16; i++) {
       const box = boxes.nth(i);
-      const detail = page.locator('#tool-list details').nth(i);
+      const detail = page.locator('#tool-fields div > div > details').nth(i);
       const summary = detail.locator('summary');
       await summary.press('Enter');
-      assert.match(await detail.innerText(), /例.*変更なし.*オフ時/s);
+      assert.match(await detail.innerText(), /例.*オフ時/s);
       assert.equal(await box.isChecked(), true);
       await box.press('Space');
       assert.equal(await box.isChecked(), false);

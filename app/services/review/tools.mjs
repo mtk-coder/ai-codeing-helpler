@@ -122,6 +122,38 @@ export const catalog = definitions.map(([name, description, steps, example, cond
     details: { type: 'array', items: string },
   }),
 }));
+// 情報源の許可を検査 Tool の実行権限と分ける。MCP の呼出対象は catalog の12件だけ。
+export const sourceSwitches = [
+  [
+    'get_files',
+    'ファイルのパスと本文',
+    '相談で個別に選択した追跡ファイル、実装では分析後に選んだ許可ファイルだけを対象に、通常ファイル・サイズ・秘密・版を検査します。例　note.txt の本文。',
+  ],
+  [
+    'get_template',
+    '指示の雛形',
+    '実装依頼の作成時に選択した雛形の本文を指示に加えます。例　日本語で説明する。',
+  ],
+  [
+    'get_viewpoints',
+    '実装観点表',
+    '実装依頼でタスク・工程・既定の順に解決した実装観点を仕様と併せて照合します。例　空欄を検証する。',
+  ],
+  [
+    'get_history',
+    '前案から送る文脈',
+    '追加指示を選んだ場合だけ、画面で編集した前案の理由を新しい指示に加えます。例　表示を短縮した。会話全体や過去の差分は送りません。',
+  ],
+].map(([name, description, detail]) => ({
+  name,
+  description,
+  requirement: name === 'get_history' ? '追加指示のみ' : '実装必須',
+  detail:
+    detail +
+    'プログラムが対象を確認し、送信操作後だけ AI に渡します。ファイル変更・テスト実行なし。オフ時は' +
+    (name === 'get_history' ? '前案を使う追加指示を停止します。' : '実装依頼を停止します。') +
+    (name === 'get_files' ? '相談でファイルを添付できません。' : ''),
+}));
 export const enabled = (project, name) => !project.toolSettings?.disabled.includes(name);
 export function requireTool(project, name) {
   if (!enabled(project, name))
@@ -138,6 +170,7 @@ export function requireAvailable(project, task) {
   return requiredTools(project, { taskId: task.id, evidence: design ? [{ kind: 'design' }] : [] });
 }
 export function requiredTools(project, snapshot) {
+  for (const key of ['get_files', 'get_template', 'get_viewpoints']) requireTool(project, key);
   return catalog
     .filter(({ name }) => {
       if (name === 'run_tests') return testsFor(project, snapshot.taskId).length;
@@ -165,7 +198,7 @@ export function settings(db, body) {
     if (
       !Array.isArray(disabled) ||
       new Set(disabled).size !== disabled.length ||
-      !disabled.every((n) => catalog.some((t) => t.name === n)) ||
+      !disabled.every((n) => [...catalog, ...sourceSwitches].some((t) => t.name === n)) ||
       !Array.isArray(tests) ||
       tests.length > 25 ||
       tests.some(
@@ -196,6 +229,7 @@ export function settings(db, body) {
     name: project.name,
     selectionRevision: db.selectionRevision,
     tools: catalog,
+    sourceSwitches,
     ...(project.toolSettings ?? current),
   };
 }

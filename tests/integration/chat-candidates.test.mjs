@@ -252,6 +252,12 @@ test('必須オフ・送信中の変更・意味不一致とテスト失敗は�
     updateProjects(c, (db) => {
       db.projects[0].toolSettings = { revision, disabled, tests };
     });
+  for(const name of ['get_files','get_viewpoints','get_template','get_task','search_spec','get_rules']){
+    change(1,[name]);
+    assert.throws(()=>preview('実装'),/Tool設定/);
+  }
+  change(1,['get_history']);
+  assert.throws(()=>preview('前案の文脈\n旧理由\n\n追加指示\n変更'),/Tool設定/);
   change(1, ['check_consistency']);
   assert.throws(() => preview('停止'), /Tool設定/);
   assert.equal(calls.length, 0);

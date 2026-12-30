@@ -80,9 +80,11 @@ test('SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限�
     chat = 'ai-rules/instructions?chat';
   const config = await api(settings);
   delete config.tools;
+  delete config.sourceSwitches;
   const tests = [{ taskId, path: 'note.txt', contains: 'updated' }];
   const ready = await api(settings, { ...config, tests });
   delete ready.tools;
+  delete ready.sourceSwitches;
   await api(settings, { ...config, disabled: ['get_task'] }, 409);
   const send = async (choice) => {
     const draft = {
@@ -158,6 +160,7 @@ test('SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限�
   await api('implementation/apply', { ...apply, approved: false }, 409);
   const disabled = await api(settings, { ...ready, disabled: ['check_rules'] });
   delete disabled.tools;
+  delete disabled.sourceSwitches;
   const params = { name: 'check_rules', arguments: args };
   assert.equal((await invoke('tools/call', params)).isError, true);
   await api(settings + '/call', params, 409);

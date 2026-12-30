@@ -304,6 +304,7 @@ export function instructionVersion(project, record) {
     JSON.stringify(
       [
         'instruction-v2',
+        ...(project.toolSettings?[project.toolSettings.revision]:[]),
         record,
         record.ruleIds.map((id) => rules.find((r) => r.id === id)),
         templates.find((t) => t.id === record.templateId),

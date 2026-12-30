@@ -76,6 +76,17 @@ export function chat(db, project, data, task, input, trace, client) {
   );
   ensure(ai !== 'Codex' || client);
   requireAvailable(project, task);
+  if (input.historyId !== undefined) {
+    requireTool(project, 'get_history');
+    const previous = project.aiResults?.find((r) => r.resultId === input.historyId);
+    ensure(
+      previous?.projectId === project.id &&
+        previous.taskId === task.id &&
+        previous.chatStage === 'generate' &&
+        previous.status === 'success' &&
+        previous.toolRevision === (project.toolSettings?.revision ?? 0),
+    );
+  }
   const draft = instruct(project, data, task, { ...input, action: 'preview' }, trace, client);
   const snapshot = collect(db, input);
   requiredTools(project, snapshot);
@@ -188,6 +199,7 @@ export function chat(db, project, data, task, input, trace, client) {
     deliveryId,
     confirmation,
     instructionVersion: instructionVersion(project, record),
+    toolRevision: project.toolSettings?.revision ?? 0,
     status: 'pending',
     createdAt: record.createdAt,
     chatStage,

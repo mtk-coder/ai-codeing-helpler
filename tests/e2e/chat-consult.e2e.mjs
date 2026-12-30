@@ -75,6 +75,7 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   await source('SPEC-a').check();
   await $('materials').filter({ hasText: '見出しを短くする' }).waitFor();
   assert.match(await $('materials').textContent(), /保存画面を調べる/);
+  const sentMaterials = await $('materials').textContent();
   assert.equal(calls.length, 0);
   await $('preview').click();
   await $('history')
@@ -82,10 +83,8 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
     .waitFor();
   assert.equal(await $('history').locator('img,button').count(), 0);
   assert.equal(calls.length, 1);
-  assert.equal(
-    calls[0].messages[0].content,
-    question + '\n\n' + (await $('materials').textContent()),
-  );
+  assert.equal(calls[0].messages[0].content, question + '\n\n' + sentMaterials);
+  assert.equal(await $('extras').locator('input:checked').count(), 0);
   assert.doesNotMatch(JSON.stringify(calls), /name.js|原本|synthetic-only/);
   assert.deepEqual(readProjects(c), before);
   const post = (path, data, authorized = true) =>
@@ -185,6 +184,31 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   assert.match(await $('selected-files').textContent(), /選択 0/);
   assert.doesNotMatch(await $('selected-files').innerText(), /client\/name.js/);
   assert.equal(calls.length, 1);
+  const config = await (
+    await page.request.get(url.origin + '/api/implementation/tools', {
+      headers: { Authorization: 'Bearer ' + url.hash.slice(1) },
+    })
+  ).json();
+  const disabled = [...config.tools, ...config.sourceSwitches].map((t) => t.name);
+  const saved = await post('/api/implementation/tools', {
+    disabled,
+    projectId: config.projectId,
+    selectionRevision: config.selectionRevision,
+    revision: config.revision,
+    tests: [],
+  });
+  assert.equal(saved.status(), 200);
+  await page.reload();
+  await $('ai').selectOption('Claude');
+  await $('request').fill('全オフの質問');
+  await $('preview').click();
+  await $('history')
+    .getByText(/変更案 <img>/)
+    .waitFor();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].messages[0].content, '全オフの質問');
+  assert.deepEqual(calls[1].system, calls[0].system);
+  assert.equal(await $('extras').locator('input[type=checkbox]').count(), 0);
   assert.deepEqual(errors, []);
 });
 

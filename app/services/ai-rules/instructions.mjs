@@ -1,3 +1,4 @@
+import { requireTool, requireAvailable } from '../review/tools.mjs';
 import { createHmac, randomBytes } from 'node:crypto';
 import { validatePolicy } from '../../core/ai-rules.mjs';
 import { digest } from '../../core/patch.mjs';
@@ -78,6 +79,11 @@ export function resolveRules(data, ruleIds) {
 
 export function instruct(project, data, task, input, trace, client) {
   const { ai, templateId, action } = input;
+  for (const name of ['get_task', 'get_rules', 'get_template', 'get_scope'])
+    requireTool(project, name);
+  if (['providerPreview', 'send'].includes(action)) requireAvailable(project, task);
+  if (input.historyId !== undefined || /^前案の文脈[\r\n]/.test(input.request))
+    requireTool(project, 'get_history');
   if (!['Codex', 'Claude'].includes(ai)) throw new Error('AIを選択してください。');
   const { ruleIds, ruleSource } = selection(project, task.id, input);
   const rules = resolveRules(data, ruleIds);
@@ -102,6 +108,7 @@ export function instruct(project, data, task, input, trace, client) {
   const previewId = instructionPreview(
     JSON.stringify([
       project.id,
+      project.toolSettings?.revision,
       task.id,
       task.specIds,
       ai,
@@ -189,6 +196,7 @@ export function instruct(project, data, task, input, trace, client) {
       deliveryId,
       confirmation,
       instructionVersion: instructionVersion(project, record),
+      toolRevision: project.toolSettings?.revision ?? 0,
       status: 'pending',
       createdAt: record.createdAt,
     };

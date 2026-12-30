@@ -61,7 +61,7 @@ async function tools(save = false) {
     let options = {};
     if (save) {
       const { projectId, selectionRevision, revision } = config;
-      const disabled = Array.from(list.querySelectorAll('input:not(:checked)'), (e) => e.value);
+      const disabled = Array.from(fields.querySelectorAll('input:not(:checked)'), (e) => e.value);
       const tests = JSON.parse(byId('tool-tests').value);
       options = {
         method: 'POST',
@@ -74,7 +74,9 @@ async function tools(save = false) {
     config = data;
     byId('tool-project').textContent = '作業案件　' + data.name + ' · ' + data.projectId;
     list.replaceChildren();
-    for (const tool of data.tools) {
+    const sources = byId('tool-sources');
+    sources.replaceChildren();
+    for (const tool of [...data.tools, ...data.sourceSwitches]) {
       const row = document.createElement('div'),
         label = document.createElement('label'),
         toggle = document.createElement('input');
@@ -88,7 +90,7 @@ async function tools(save = false) {
       summary.setAttribute('aria-label', tool.name + ' の処理内容');
       details.append(summary, tool.detail);
       row.append(label, details);
-      list.append(row);
+      (data.tools.includes(tool) ? list : sources).append(row);
     }
     byId('tool-tests').value = JSON.stringify(data.tests, null, 2);
     fields.disabled = false;

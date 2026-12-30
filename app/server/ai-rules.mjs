@@ -113,6 +113,8 @@ function finish(c, storage, { row, result }) {
     );
     if (!current) throw new Error('送信記録を確認できません。再送せず履歴を確認してください。');
     if (row.chatStage) return finishChat(db, project, current, result);
+    if ((current.toolRevision ?? 0) !== (project.toolSettings?.revision ?? 0))
+      result = { status: 'invalid', failure: 'stale' };
     Object.assign(current, result, { finishedAt: new Date().toISOString() });
     return { resultId: current.resultId, status: current.status };
   });
@@ -153,6 +155,7 @@ export function handle(
         return {
           projectId: project.id,
           name: project.name,
+          disabledTools: project.toolSettings?.disabled ?? [],
           tasks: tasks.map((task) => ({
             ...task,
             ...selection(project, task.id),
