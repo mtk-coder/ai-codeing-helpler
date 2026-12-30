@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { fixture } from '../../helpers/github.mjs';
 import { readProjects, updateProjects } from '../../../app/storage/projects.mjs';
 import { handle } from '../../../app/server/branches.mjs';
+import { git } from '../../helpers/review.mjs';
 
 function setup(t) {
   const c = fixture(t);
@@ -97,4 +98,113 @@ test('紐付け世代欠落、取得後の実名衝突、先端変更、案件�
     });
   await assert.rejects(call('save', { ...saved, githubLinkVersion: 'version-5' }), /変わり/);
   assert.deepEqual(readProjects(c).projects[0].branchPlans, before);
+});
+
+test('ローカルの取得と保存で対象・選択世代・タスク・枝先の変化を拒否', async (t) => {
+  const { c } = setup(t);
+  const request = (action, fields = {}) =>
+    handle(
+      {
+        c,
+        url: new URL('http://localhost/api/tasks/branches'),
+        method: 'POST',
+        body: { projectId: 'PROJECT-1', planId: 'p', gitRoot: c.root, action, ...fields },
+      },
+      () => assert.fail(),
+    );
+  const target = await request('localTarget');
+  const data = await request('localOpen', target);
+  const item = { ...target, ...data.branches[0], taskId: 'a' };
+  for (const fields of [
+    { taskId: 'other' },
+    { planId: 'q' },
+    { gitRoot: c.dir },
+    { activeProjectId: null },
+    { selectionRevision: null },
+    { sha: 'bad' },
+    { ref: 'refs/heads/no' },
+    { repositoryId: 5 },
+  ])
+    await assert.rejects(request('localLink', { ...item, ...fields }));
+  git(c.root, 'branch', 'gone');
+  const gone = (await request('localOpen', target)).branches.find((b) => b.ref.endsWith('/gone'));
+  git(c.root, 'branch', '-D', 'gone');
+  await assert.rejects(request('localLink', { ...item, ...gone }));
+  for (const id of [null, 'PROJECT-1']) {
+    updateProjects(c, (db) => {
+      db.activeProjectId = id;
+    });
+    await assert.rejects(request('localOpen', target));
+    await assert.rejects(request('localLink', item));
+  }
+  const fresh = await request('localTarget');
+  updateProjects(c, (db) => {
+    db.projects[0].tasks[0].title = '変更';
+  });
+  await assert.rejects(request('localLink', { ...item, ...fresh }));
+  assert.equal(readProjects(c).projects[0].localBranchLinks, undefined);
+});
+
+test('消失した関連の解除は表示時の対象と一致した場合だけ許可し、同名の再作成と旧解除を拒否', async (t) => {
+  const { c } = setup(t);
+  const request = (action, fields = {}) =>
+    handle(
+      {
+        c,
+        url: new URL('http://localhost/api/tasks/branches'),
+        method: 'POST',
+        body: { projectId: 'PROJECT-1', planId: 'p', gitRoot: c.root, action, ...fields },
+      },
+      () => assert.fail(),
+    );
+  const snapshot = async () => {
+    const target = await request('localTarget');
+    const { branches, links } = await request('localOpen', target);
+    return {
+      target,
+      item: { ...target, ...branches.find((b) => b.ref === 'refs/heads/temp'), taskId: 'a' },
+      saved: { ...target, ...links[0] },
+    };
+  };
+  git(c.root, 'branch', 'temp');
+  const first = await snapshot();
+  await request('localLink', first.item);
+  const active = await snapshot();
+  assert.equal(active.saved.state, 'active');
+  git(c.root, 'branch', '-m', 'temp', 'other');
+  const gone = await snapshot();
+  assert.equal(gone.saved.state, 'missing');
+  for (const invalid of [
+    { token: null },
+    { taskId: 'b' },
+    { planId: 'q' },
+    { ref: 'refs/heads/other' },
+    { gitRoot: c.dir },
+    { selectionRevision: 0 },
+    { sha: first.item.sha },
+  ]) {
+    await assert.rejects(request('localUnlink', { ...gone.saved, ...invalid }));
+  }
+  await assert.rejects(request('localConfirm', gone.saved));
+  git(c.root, 'branch', 'temp');
+  await assert.rejects(request('localUnlink', gone.saved));
+  const recreated = await snapshot();
+  assert.equal(recreated.saved.state, 'uncertain');
+  await assert.rejects(request('localUnlink', active.saved));
+  await assert.rejects(request('localLink', recreated.item));
+  await request('localConfirm', recreated.saved);
+  const renewed = await snapshot();
+  assert.equal(renewed.saved.state, 'active');
+  await assert.rejects(
+    request('localUnlink', { ...active.saved, revision: renewed.target.revision }),
+  );
+  git(c.root, 'branch', '-D', 'temp');
+  const missing = await snapshot();
+  updateProjects(c, (db) => {
+    db.projects[0].tasks[0].title = 'changed';
+  });
+  await assert.rejects(request('localUnlink', missing.saved));
+  const current = await snapshot();
+  await request('localUnlink', current.saved);
+  assert.deepEqual(readProjects(c).projects[0].localBranchLinks, []);
 });

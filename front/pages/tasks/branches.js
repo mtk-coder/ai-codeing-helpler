@@ -129,6 +129,238 @@ function connect(graph, points, rows) {
   return () => observer.disconnect();
 }
 
+const refLabel = (ref) =>
+  ref.startsWith('refs/heads/') ? 'ローカル • ' + ref.slice(11) : 'リモート追跡 • ' + ref.slice(13);
+
+// 子が先に並ぶ履歴で、各親が現れるまでその列を確保する。合流先は同じ列を共有する。
+function commitGraph(panel, data, labels) {
+  const graph = el('div', undefined, 'local-log');
+  const known = new Set(data.commits.map((c) => c.sha));
+  const lanes = [];
+  const colors = ['#67e2c4', '#f9bc68', '#bdaaff', '#74c6ff', '#ff98aa'];
+  const ns = 'http://www.w3.org/2000/svg';
+  function lane(sha) {
+    let i = lanes.indexOf(sha);
+    if (i < 0) {
+      i = lanes.indexOf(null);
+      if (i < 0) i = lanes.length;
+      lanes[i] = sha;
+    }
+    return i;
+  }
+  const x = (i) => 14 + i * 18;
+  for (const { sha, parents, subject } of data.commits) {
+    const row = el('div', undefined, 'log-entry');
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    function line(d, i) {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('stroke', colors[i % colors.length]);
+      path.setAttribute('vector-effect', 'non-scaling-stroke');
+      svg.append(path);
+    }
+    lanes.forEach((target, i) => {
+      if (target) line('M' + x(i) + ' 0 V' + (target === sha ? 50 : 100), i);
+    });
+    const col = lane(sha);
+    lanes[col] = null;
+    const outside = [];
+    for (const parent of parents) {
+      if (!known.has(parent)) {
+        outside.push(short(parent));
+        continue;
+      }
+      if (!lanes.includes(parent) && !lanes[col]) lanes[col] = parent;
+      const to = lane(parent);
+      line('M' + x(col) + ' 50 C' + x(col) + ' 75 ' + x(to) + ' 67 ' + x(to) + ' 90 V100', to);
+    }
+    const dot = document.createElementNS(ns, 'line');
+    for (const end of ['1', '2']) {
+      dot.setAttribute('x' + end, x(col));
+      dot.setAttribute('y' + end, '50');
+    }
+    dot.setAttribute('stroke', colors[col % colors.length]);
+    dot.setAttribute('stroke-width', '8');
+    dot.setAttribute('stroke-linecap', 'round');
+    dot.setAttribute('vector-effect', 'non-scaling-stroke');
+    svg.append(dot);
+    const text = el('div');
+    labels(text, sha);
+    text.append(el('code', short(sha)), ' ' + subject);
+    if (outside.length)
+      text.append(el('small', '親は表示範囲外 • ' + outside.join('、'), 'blocked'));
+    row.title = sha + ' ← ' + parents.join(' / ');
+    const rail = el('div', undefined, 'rail');
+    rail.append(svg);
+    row.append(rail, text);
+    graph.append(row);
+  }
+  const width = x(lanes.length);
+  for (const svg of graph.querySelectorAll('svg')) {
+    svg.setAttribute('viewBox', '0 0 ' + width + ' 100');
+    svg.setAttribute('width', width);
+  }
+  panel.append(graph);
+}
+
+const linkLabel = (link) => {
+  const status = {
+    missing: '現在見つからない枝',
+    uncertain: '継続性を要確認',
+    snapshot: '保存先端のみ一致',
+  };
+  return (status[link.state] ? status[link.state] + ' • ' : '') + refLabel(link.ref);
+};
+const selectedTask = () => document.querySelector('#list button[aria-current=true]')?.value;
+
+function localView(root, data, tasks, chosen, save) {
+  let syncPicker;
+  const { branches, current, head, links } = data;
+  const names = new Map(tasks.map((t) => [t.id, t.title]));
+  const byRef = new Map(branches.map((b) => [b.ref, b]));
+  const tips = new Map();
+  for (const { sha, ref } of branches) {
+    if (!tips.has(sha)) tips.set(sha, []);
+    tips.get(sha).push(ref);
+  }
+  const local = branches.filter((b) => b.ref.startsWith('refs/heads/')).length;
+  root.replaceChildren();
+  root.append(
+    el(
+      'strong',
+      current
+        ? '● 作業中　' + refLabel(current) + (head ? '' : '（初回コミット前）')
+        : '◆ HEAD 分離　' + short(head),
+      'working',
+    ),
+    el(
+      'p',
+      'ローカル ' +
+        local +
+        ' 本　リモート追跡 ' +
+        (branches.length - local) +
+        ' 本（取得済みのみ）　' +
+        data.commits.length +
+        ' コミット',
+      'hint',
+    ),
+  );
+  if (!branches.length && !head) root.append(el('p', 'コミットはまだありません。'));
+  if (data.unavailable)
+    root.append(el('p', '履歴を読み取れません。不足オブジェクトの取得は行いません。', 'blocked'));
+  if (data.truncated || data.shallow)
+    root.append(
+      el(
+        'p',
+        (data.shallow ? '浅い履歴です。' : '') +
+          (data.truncated ? '先頭 ' + data.limit + ' 件まで表示しています。' : ''),
+        'blocked',
+      ),
+    );
+  const labels = (parent, sha) => {
+    if (!current && head === sha) parent.append(el('strong', '◆ HEAD 分離', 'working'));
+    for (const ref of tips.get(sha) ?? []) {
+      const tag = el(
+        'span',
+        (ref === current ? '● 作業中　' : '') + refLabel(ref),
+        ref === current ? 'working' : 'ref-label',
+      );
+      for (const link of links.filter((l) => l.ref === ref && l.state === 'active'))
+        tag.append(el('small', '↳ ' + names.get(link.taskId) + ' ・ ' + link.taskId));
+      parent.append(tag);
+    }
+  };
+  if (tasks.length && branches.length) {
+    const form = el('div', undefined, 'local-links');
+    const task = field(form, 'タスク', el('select'));
+    for (const t of tasks)
+      task.append(Object.assign(el('option', t.title + ' ・ ' + t.id), { value: t.id }));
+    task.value = chosen.taskId ?? '';
+    const branch = field(form, '実ブランチ', el('select'));
+    for (const b of branches)
+      branch.append(Object.assign(el('option', refLabel(b.ref)), { value: b.ref }));
+    if (byRef.has(chosen.ref)) branch.value = chosen.ref;
+    else if (byRef.has(current)) branch.value = current;
+    const previous = () => links.find((l) => l.taskId === task.value && l.ref === branch.value);
+    const submit = button('', () => {
+      if (selectedTask() !== task.value) return;
+      const linked = previous();
+      if (
+        linked?.state === 'uncertain' &&
+        !confirm(
+          names.get(task.value) +
+            '（' +
+            task.value +
+            '）を現在の ' +
+            refLabel(branch.value) +
+            '（' +
+            short(linked.sha) +
+            '）に紐付け直しますか？',
+        )
+      )
+        return;
+      save(submit.dataset.action, linked ?? { taskId: task.value, ...byRef.get(branch.value) });
+    });
+    function update() {
+      const linked = previous();
+      const review = linked?.state === 'uncertain';
+      submit.disabled = !task.value;
+      submit.dataset.action = review ? 'localConfirm' : linked ? 'localUnlink' : 'localLink';
+      submit.textContent = review
+        ? '現在の枝に紐付け直す'
+        : linked
+          ? '紐付けを解除'
+          : '実枝に紐付ける';
+    }
+    syncPicker = () => {
+      task.value = selectedTask() ?? '';
+      update();
+    };
+    branch.onchange = update;
+    task.onchange = () => {
+      // 一覧と同じ選択手続きを経由し、破棄確認がキャンセルされたら元に戻す。
+      if (task.value !== selectedTask())
+        [...document.querySelectorAll('#list button')].find((b) => b.value === task.value)?.click();
+      syncPicker();
+    };
+    update();
+    form.append(submit);
+    root.append(form);
+  } else if (!tasks.length)
+    root.append(el('p', 'タスクを作成すると実枝に紐付けられます。', 'hint'));
+  for (const l of links)
+    if (l.state !== 'active') {
+      const row = el(
+        'p',
+        linkLabel(l) +
+          ' ↔ ' +
+          names.get(l.taskId) +
+          '（' +
+          l.taskId +
+          '） • 保存時 ' +
+          (l.savedSha ? short(l.savedSha) : '不明') +
+          (l.sha ? ' → 現在 ' + short(l.sha) : ''),
+        'blocked',
+      );
+      row.append(
+        ' ',
+        button('保存した関連を解除', () => save('localUnlink', l)),
+      );
+      root.append(row);
+    }
+  const known = new Set(data.commits.map((c) => c.sha));
+  for (const sha of new Set([...tips.keys(), head])) {
+    if (!sha || known.has(sha)) continue;
+    const row = el('div', short(sha) + ' ・ 履歴範囲外 ');
+    labels(row, sha);
+    root.append(row);
+  }
+  commitGraph(root, data, labels);
+  return syncPicker;
+}
+
 export function branchPanel() {
   const get = (id) => document.getElementById('branch-' + id);
   const open = get('open'),
@@ -136,12 +368,19 @@ export function branchPanel() {
     message = get('message'),
     link = get('link');
   link.href = '/github' + location.hash;
+  let lastLocal = false,
+    routeObserver,
+    selectionObserver;
   let epoch = 0,
     dirty = false,
     disconnect,
     disconnectHistory;
   function reset() {
     epoch++;
+    selectionObserver?.disconnect();
+    get('saved')?.remove();
+    routeObserver?.disconnect();
+    get('local')?.remove();
     disconnect?.();
     disconnectHistory?.();
     open.disabled = dirty = false;
@@ -500,8 +739,152 @@ export function branchPanel() {
         Boolean(model.errors.length),
       );
     }
+    const query = new URLSearchParams(location.search);
+    const local = button('ローカルの履歴を表示', () => loadLocal());
+    local.id = 'branch-local';
+    get('local')?.remove();
+    open.before(local);
+    open.hidden = !planId;
+    const hint = document.querySelector('#branches > .hint');
+    if (hint)
+      hint.textContent =
+        'ローカルは取得済みの履歴だけを読みます。GitHub の仮計画は破線で表示し、実枝への紐付けと分けて保存します。';
+    const bound = epoch;
+    let syncPicker;
+    let saved = tasks.flatMap((t) => t.localBranchDetails ?? []);
+    const controls = el('div');
+    controls.id = 'branch-saved';
+    const status = el('div');
+    status.setAttribute('role', 'status');
+    const entries = el('div');
+    controls.append(entries, status);
+    get('saved')?.remove();
+    document.getElementById('identity')?.after(controls);
+    function syncSelection() {
+      if (bound !== epoch || !active()) return;
+      syncPicker?.();
+      entries.replaceChildren();
+      status.textContent = '';
+      for (const link of saved.filter((l) => l.taskId === selectedTask())) {
+        const row = el('p', linkLabel(link) + ' ');
+        row.append(
+          button('保存した関連を解除', () => {
+            if (link.taskId === selectedTask() && saved.includes(link))
+              loadLocal({ action: 'localUnlink', fields: link, fromTask: true });
+          }),
+        );
+        entries.append(row);
+      }
+    }
+    function annotate(links) {
+      saved = links;
+      for (const node of document.querySelectorAll('#list button')) {
+        node.querySelector('.branch-links')?.remove();
+        const refs = links.filter((l) => l.taskId === node.value).map(linkLabel);
+        if (refs.length)
+          node.append(el('small', '保存した関連　' + refs.join('、'), 'branch-links'));
+      }
+      syncSelection();
+    }
+    selectionObserver?.disconnect();
+    selectionObserver = new document.defaultView.MutationObserver(syncSelection);
+    selectionObserver.observe(document.getElementById('list'), {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['aria-current'],
+    });
+    queueMicrotask(() => {
+      if (bound === epoch && active()) annotate(saved);
+    });
+    let localEpoch = 0;
+    async function loadLocal(change) {
+      if (bound !== epoch || !active() || open.disabled || !discard()) return;
+      if (change?.fromTask) status.textContent = '確認中…';
+      syncPicker = undefined;
+      lastLocal = true;
+      const attempt = ++localEpoch;
+      const live = () => bound === epoch && attempt === localEpoch && active();
+      dirty = false;
+      disconnect?.();
+      disconnectHistory?.();
+      link.hidden = true;
+      panel.replaceChildren();
+      local.disabled = open.disabled = true;
+      note('作業ツリーを確認中…');
+      try {
+        const state = await current();
+        if (!live() || !state) return;
+        if (!state.gitRoot) {
+          note(
+            '選択した案件の Git 作業ツリーを確認できません。プロジェクト設定で Git ルートを確認してください。',
+            true,
+          );
+          return;
+        }
+        const input = { projectId, planId, gitRoot: state.gitRoot };
+        const target = () => post('branches', { ...input, action: 'localTarget' });
+        const before = await target();
+        if (!live()) return;
+        if (
+          before.activeProjectId !== projectId ||
+          before.gitRoot !== input.gitRoot ||
+          JSON.stringify(before.titles) !== JSON.stringify([...titles])
+        )
+          throw new Error(messages.stale);
+        const { activeProjectId, selectionRevision, revision } = before;
+        const selected = { ...input, activeProjectId, selectionRevision, revision };
+        if (change) {
+          if (
+            (!change.fromTask && JSON.stringify(change.before) !== JSON.stringify(before)) ||
+            (change.fromTask && change.fields.taskId !== selectedTask())
+          )
+            throw new Error(messages.stale);
+          const result = await post('branches', {
+            ...selected,
+            ...change.fields,
+            action: change.action,
+          });
+          if (!live()) return;
+          selected.revision = before.revision = result.revision;
+        }
+        const data = await post('branches', { ...selected, action: 'localOpen' });
+        if (!live() || !(await current()) || !live()) return;
+        const after = await target();
+        if (!live()) return;
+        if (JSON.stringify(after) !== JSON.stringify(before)) throw new Error(messages.stale);
+        syncPicker = localView(
+          panel,
+          data,
+          tasks,
+          { taskId: selectedTask(), ref: change?.fields.ref },
+          (action, fields) => {
+            if (live()) loadLocal({ action, fields, before });
+          },
+        );
+        annotate(data.links);
+        local.textContent = 'ローカルを再読込';
+        note(
+          change
+            ? change.action !== 'localUnlink'
+              ? '実枝に紐付けました。'
+              : '紐付けを解除しました。'
+            : '',
+        );
+      } catch (error) {
+        if (live()) note(error.message, true);
+      } finally {
+        if (bound === epoch && attempt === localEpoch) {
+          local.disabled = open.disabled = false;
+          if (change?.fromTask && change.fields.taskId === selectedTask())
+            status.textContent = message.textContent;
+        }
+      }
+    }
     open.onclick = () => {
+      if (open.disabled || bound !== epoch || !active()) return;
       if (!discard()) return;
+      syncPicker = undefined;
+      lastLocal = false;
       dirty = false;
       disconnect?.();
       disconnectHistory?.();
@@ -536,7 +919,24 @@ export function branchPanel() {
         render();
       });
     };
-    if (reopen) open.onclick();
+    // 同じ /tasks 内の画面遷移ではモジュールも一覧も再初期化されない。
+    routeObserver?.disconnect();
+    routeObserver = new document.defaultView.MutationObserver(() => {
+      if (
+        document.body.dataset.view === 'branches' &&
+        !dirty &&
+        (lastLocal || !panel.childElementCount)
+      )
+        loadLocal();
+    });
+    routeObserver.observe(document.body, { attributes: true, attributeFilter: ['data-view'] });
+    if (
+      query.get('view') === 'branches' ||
+      (!planId && !query.has('view')) ||
+      (reopen && lastLocal)
+    )
+      loadLocal();
+    else if (reopen) open.onclick();
   }
   return {
     bind,
