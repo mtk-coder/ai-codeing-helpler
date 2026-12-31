@@ -98,6 +98,7 @@ export function setupProposals(doc, records, enabled, request, projectId, curren
           '入力：' + row.input,
           ...row.steps.map((s, i) => i + 1 + '. ' + s),
           '期待結果：' + row.expected,
+          ...(row.proposal.reason ? [row.proposal.reason] : []),
           ...(row.proposal.incomplete ? ['未確認のため実測値の記録不可'] : []),
         ].join('\n');
         list.append(label, details);

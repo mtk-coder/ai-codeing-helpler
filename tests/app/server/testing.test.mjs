@@ -404,3 +404,55 @@ test('候補は他案件の観点と改変した選択を拒み、未確認を�
   assert.ok(cases.every((r) => r.status === 'pending' && !r.runs.length));
   assert.equal(project.links.length, 9);
 });
+
+test('矛盾した整数範囲は全分類で記録と実行を拒否し、範囲指定なしなら明示入力で照合する', async () => {
+  for (const range of ['整数範囲：20〜30\n', '整数範囲：1〜10\n', '']) {
+    const { project, request, services } = fixture();
+    project.documents = [
+      {
+        id: specId,
+        type: 'SPEC',
+        title: '数量',
+        content: (range ? '整数範囲：1〜10\n' : '') + '正常系：保存\n異常系：拒否\n境界値：保存',
+      },
+      {
+        id: designId,
+        type: 'DESIGN',
+        title: '編集',
+        content:
+          range + '前提条件：表示済み\n手順：入力\n正常系入力：5\n異常系入力：11\n境界値入力：1',
+      },
+    ];
+    const input = { ...body, kind: 'unit', specIds: [specId] };
+    const { candidates } = request('/generate_test_cases', input);
+    const { cases } = request('/register', {
+      ...input,
+      confirmed: true,
+      selected: candidates.map((r) => r.proposal.key),
+    });
+    for (const row of cases) {
+      const target = { projectId, caseId: row.id };
+      const record = () => request('/record', { ...target, actual: row.expected });
+      if (range.startsWith('整数範囲：20')) {
+        assert.throws(record, /整数範囲.*矛盾/);
+        let calls = 0;
+        await assert.rejects(
+          runLocal(
+            {},
+            target,
+            () => {
+              calls++;
+              return row.expected;
+            },
+            services,
+          ),
+          /整数範囲.*矛盾/,
+        );
+        assert.equal(calls, 0);
+        assert.deepEqual(row.runs, []);
+      } else {
+        assert.equal(record().status, 'passed');
+      }
+    }
+  }
+});

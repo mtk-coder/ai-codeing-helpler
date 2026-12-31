@@ -1,5 +1,6 @@
 import {
   generateTestCases,
+  proposalIssue,
   selectProposals,
   sourceVersion,
   proposalTool,
@@ -246,6 +247,8 @@ function findCase(project, caseId) {
   const row = project.testCases?.find((t) => t.id === caseId);
   if (!row || !current(project, row))
     throw new Error('対象が存在しないか、変更されています。再生成してください。');
+  const reason = proposalIssue(project, row);
+  if (reason) throw new Error('未確認：' + reason);
   if (row.proposal?.incomplete)
     throw new Error('未確認の条件があります。仕様と設計を補って再作成してください。');
   return row;
@@ -287,8 +290,19 @@ export function handle({ c, method, url, body }, services) {
       const shared = scope(project, row.changeId, row.designId);
       const specIds = row.specIds.filter((id) => shared?.includes(id));
       if (specId && !specIds.includes(specId)) return [];
-      const needsReview = !current(project, row, shared);
-      return [{ ...row, specIds, needsReview, status: needsReview ? 'pending' : row.status }];
+      const valid = current(project, row, shared);
+      const reason = valid && proposalIssue(project, row);
+      const needsReview =
+        !valid || Boolean(reason && (!row.proposal.incomplete || row.runs.length));
+      return [
+        {
+          ...row,
+          ...(reason ? { proposal: { ...row.proposal, incomplete: true, reason } } : {}),
+          specIds,
+          needsReview,
+          status: needsReview ? 'pending' : row.status,
+        },
+      ];
     });
     return { projectId: project.id, cases, proposalsEnabled: enabled(project, proposalTool.name) };
   }

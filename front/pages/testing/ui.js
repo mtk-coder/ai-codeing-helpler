@@ -157,6 +157,12 @@ function renderCase(doc, row, bind) {
     const source = doc.createElement('pre');
     source.textContent = '出典\n' + evidence(row);
     form.before(source);
+    if (row.proposal.reason) {
+      const reason = doc.createElement('p');
+      reason.className = 'review';
+      reason.textContent = '未確認：' + row.proposal.reason;
+      form.before(reason);
+    }
   }
   if (row.proposal?.incomplete && !row.needsReview) {
     form.replaceWith('未確認の条件があります。資料を補って候補を再作成してください。');

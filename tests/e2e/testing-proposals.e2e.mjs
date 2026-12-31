@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { browserTest as test } from '../helpers/browser-test.mjs';
 import { reviewWorkspace, reviewPage } from '../helpers/review-browser.mjs';
 import { updateProjects, readProjects } from '../../app/storage/projects.mjs';
 import assert from 'node:assert/strict';
 
-test('テスト候補を実HTTPで照合し、選んだケースだけを未実施で登録する', async (t) => {
+async function workspace(t, extra = '') {
   const { repo, registry, launch } = reviewWorkspace(t);
   const projectId = 'PROJECT-a';
   const specIds = ['SPEC-a'];
@@ -22,7 +23,7 @@ test('テスト候補を実HTTPで照合し、選んだケースだけを未実�
       id: 'DESIGN-a',
       specIds,
       sourceIds: specIds,
-      content: '前提条件：ログイン済み\n手順：数量を保存',
+      content: '前提条件：ログイン済み\n手順：数量を保存' + extra,
     },
   ];
   const table = {
@@ -47,7 +48,11 @@ test('テスト候補を実HTTPで照合し、選んだケースだけを未実�
       ],
     });
   });
-  const { url, request } = await launch();
+  return { registry, projectId, ...(await launch()) };
+}
+
+test('テスト候補を実HTTPで照合し、選んだケースだけを未実施で登録する', async (t) => {
+  const { url, request, registry, projectId } = await workspace(t);
   const page = await reviewPage(t);
   page.setDefaultTimeout(8000);
   const writes = [];
@@ -108,4 +113,126 @@ test('テスト候補を実HTTPで照合し、選んだケースだけを未実�
   });
   assert.equal((await request('/api/testing/generate_test_cases', payload)).status, 409);
   assert.equal((await register({})).status, 409);
+});
+
+// 0007505 の保存形式。現行の生成・照合処理に依存せず、合成資料から旧候補を組み立てる。
+function legacyNormal(project) {
+  const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const [spec, design] = project.documents;
+  const change = project.records.find((r) => r.id === 'CHANGE-a');
+  const item = { id: 'ITEM-a', text: '入力検証', checklistId: 'CHECKLIST-a' };
+  const row = {
+    kind: 'unit',
+    itemId: item.id,
+    point: item.text,
+    title: '正常系 · 入力検証（仕様を満たす値）',
+    precondition: 'ログイン済み',
+    input: '999',
+    steps: [
+      '仕様を満たす値を用意する（999）',
+      '操作：数量を保存',
+      '結果を照合する（保存）',
+      '入力検証 を確認する',
+    ],
+    expected: '保存',
+    status: 'pending',
+    runs: [],
+  };
+  const sources = [spec, design].flatMap(({ id, title, content }) =>
+    content.split('\n').map((text, i) => ({ id, title, line: i + 1, text })),
+  );
+  const proposal = { category: '正常系', sources, specVersion: hash([spec]), incomplete: false };
+  const version = hash([project.id, change.id, [spec, design], item, row.kind]);
+  const identity = hash([version, row, proposal]);
+  row.proposal = {
+    ...proposal,
+    identity,
+    key: hash([identity, change, project.toolSettings?.revision]),
+  };
+  row.conditionsHash = hash([
+    row.kind,
+    item.checklistId,
+    item.id,
+    row.point,
+    row.precondition,
+    row.input,
+    row.steps,
+    row.expected,
+    [spec.id],
+    row.proposal,
+  ]);
+  return row;
+}
+
+test('矛盾した範囲を明示入力で回避できず、旧版の成功は履歴にのみ残る', async (t) => {
+  const { url, request, registry, projectId } = await workspace(
+    t,
+    '\n整数範囲：20〜30\n正常系入力：999',
+  );
+  const page = await reviewPage(t);
+  await page.goto(url.origin + '/testing?step=test' + url.hash);
+  await page.locator('#preview').click();
+  const choices = page.locator('#candidates input');
+  await choices.first().waitFor();
+  assert.equal(await choices.count(), 3);
+  assert.match(await page.locator('#candidates').innerText(), /整数範囲.*矛盾/);
+  await choices.first().check();
+  await page.locator('#register [name=confirmed]').check();
+  const sent = page.waitForResponse((r) => r.url().endsWith('/api/testing/register'));
+  await page.locator('#register button').click();
+  const response = await sent;
+  assert.equal(response.status(), 200);
+  const [row] = (await response.json()).cases;
+  assert.equal(row.proposal.incomplete, true);
+  await page.locator('.case').waitFor();
+  assert.match(await page.locator('.case').innerText(), /整数範囲.*矛盾/);
+  assert.equal(await page.locator('.case [name=actual]').count(), 0);
+  const record = () =>
+    request('/api/testing/record', { projectId, caseId: row.id, actual: '保存' });
+  assert.equal((await record()).status, 409);
+  const saved = () => readProjects(registry).projects[0].testCases[0];
+  assert.deepEqual(saved().runs, []);
+  const legacy = legacyNormal(readProjects(registry).projects[0]);
+  const replay = await request('/api/testing/register', {
+    ...response.request().postDataJSON(),
+    selected: [legacy.proposal.key],
+  });
+  assert.equal(replay.status, 409);
+  updateProjects(registry, (db) => {
+    const project = db.projects[0];
+    const old = Object.assign(project.testCases[0], legacy);
+    old.status = 'passed';
+    old.runs.push({
+      id: 'RUN-old',
+      actual: '保存',
+      status: 'passed',
+      diff: [],
+      executedAt: '2026-01-01T00:00:00Z',
+    });
+    project.records.push({
+      id: 'RUN-old',
+      title: '旧実行',
+      caseId: row.id,
+      historical: true,
+      specIds: row.specIds,
+    });
+    project.links.push({ fromId: 'RUN-old', toId: row.id, relation: 'executes' });
+  });
+  const before = saved();
+  const list = await (await request('/api/testing?projectId=' + projectId)).json();
+  const [old] = list.cases;
+  assert.equal(old.needsReview, true);
+  assert.equal(old.status, 'pending');
+  assert.equal(old.proposal.incomplete, true);
+  assert.match(old.proposal.reason, /整数範囲.*矛盾/);
+  assert.deepEqual(old.runs, before.runs);
+  const rejected = await record();
+  assert.equal(rejected.status, 409);
+  assert.match((await rejected.json()).error, /整数範囲.*矛盾/);
+  assert.deepEqual(saved(), before);
+  await page.reload();
+  await page.locator('.case summary').click();
+  assert.match(await page.locator('.case').innerText(), /整数範囲.*矛盾/);
+  assert.match(await page.locator('.runs').innerText(), /成功/);
+  assert.equal(await page.locator('.case [name=actual]').count(), 0);
 });

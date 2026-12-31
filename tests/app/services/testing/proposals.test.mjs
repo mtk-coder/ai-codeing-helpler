@@ -60,3 +60,54 @@ test('文字列入力を明記した仕様からも候補を作る', () => {
   );
   assert.ok(rows.every((r) => !r.proposal.incomplete));
 });
+
+const inputs = '正常系入力：5\n異常系入力：11\n境界値入力：1';
+
+test('範囲が矛盾・不正なら全分類の明示入力で回避できない', () => {
+  for (const [range, reason] of [
+    ['整数範囲：1〜10\n整数範囲：20〜30', /整数範囲.*矛盾/],
+    ['整数範囲：10〜1', /整数範囲.*不正/],
+    ['整数範囲：未確認', /整数範囲.*不正/],
+    ['整数範囲：', /整数範囲.*不正/],
+    ['整数範囲：0〜9007199254740991', /整数範囲.*不正/],
+  ]) {
+    const rows = propose(range + '\n' + inputs);
+    assert.deepEqual(
+      rows.map((r) => r.proposal.category),
+      ['正常系', '異常系', '境界値'],
+    );
+    for (const { proposal } of rows) {
+      assert.equal(proposal.incomplete, true);
+      assert.match(proposal.reason, reason);
+    }
+  }
+});
+
+test('同じ範囲・明示入力が整合する場合は有効で、範囲未指定は明示入力を使う', () => {
+  const ranged = propose('整数範囲：1〜10\n整数範囲：1〜10\n' + inputs);
+  assert.deepEqual(
+    ranged.map((r) => r.input),
+    [5, 11, 0, 1, 10],
+  );
+  const plain = propose(inputs);
+  assert.deepEqual(
+    plain.map((r) => r.input),
+    ['5', '11', '1'],
+  );
+  assert.ok([...plain, ...ranged].every((r) => !r.proposal.incomplete && !r.proposal.reason));
+});
+
+test('範囲と食い違う入力や同一分類の複数指定は該当分類だけ未確認にする', () => {
+  for (const [category, value] of [
+    ['正常系', '999'],
+    ['異常系', '3'],
+    ['境界値', '4'],
+    ['正常系', '5\n正常系入力：6'],
+  ]) {
+    const rows = propose('整数範囲：1〜10\n' + category + '入力：' + value);
+    for (const { proposal } of rows) {
+      assert.equal(proposal.incomplete, proposal.category === category);
+      if (proposal.incomplete) assert.match(proposal.reason, new RegExp(category + '入力'));
+    }
+  }
+});
