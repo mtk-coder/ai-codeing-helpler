@@ -66,6 +66,9 @@ test('テスト候補を実HTTPで照合し、選んだケースだけを未実�
   assert.equal(await choices.count(), 5);
   assert.match(await page.locator('#evidence').innerText(), /SPEC-a・1行目/);
   const current = () => readProjects(registry).projects[0];
+  const matrix = async () =>
+    await (await request('/api/traceability?projectId=' + projectId)).json();
+  assert.equal((await matrix()).rows[0].cells.test.state, '未紐付け');
   assert.equal(current().testCases?.length ?? 0, 0);
   for (const width of [1280, 360]) {
     await page.setViewportSize({ width, height: 800 });
@@ -90,6 +93,11 @@ test('テスト候補を実HTTPで照合し、選んだケースだけを未実�
   const [row] = current().testCases;
   assert.equal(row.status, 'pending');
   assert.deepEqual(row.runs, []);
+  assert.equal((await matrix()).rows[0].cells.test.state, '未実施');
+  const target = (await matrix()).targets.find((t) => t.id === row.id);
+  assert.match(target.evidence, /テスト候補から登録　異常系/);
+  assert.match(target.evidence, /出典　数量仕様（SPEC-a・1行目）/);
+  assert.match(target.evidence, /実行履歴　0件/);
   assert.equal(row.input, 11);
   assert.equal(row.expected, '拒否');
   const register = (patch) => request('/api/testing/register', { ...payload, ...patch });
@@ -102,12 +110,43 @@ test('テスト候補を実HTTPで照合し、選んだケースだけを未実�
     200,
   );
   assert.equal(current().testCases[0].runs.length, 1);
+  assert.equal((await matrix()).rows[0].cells.test.state, '合格');
+  const path = '/api/implementation/tools';
+  let config = await (await request(path)).json();
+  const local = 'generate_test_cases',
+    trace = 'check_traceability';
+  for (const disabled of [[trace], [trace, local], [local], []]) {
+    const saved = await request(path, {
+      projectId,
+      selectionRevision: config.selectionRevision,
+      revision: config.revision,
+      disabled,
+    });
+    assert.equal(saved.status, 200);
+    config = await saved.json();
+    const rules = await (await request('/api/ai-rules')).json();
+    assert.deepEqual(new Set(rules.disabledTools), new Set(disabled));
+    const preview = await request('/api/testing/generate_test_cases', payload);
+    assert.equal(preview.status, disabled.includes(local) ? 409 : 200);
+    // 追跡の権限だけを変更した場合や元の設定に戻した場合も旧キーは無効。
+    assert.equal((await register({})).status, 409);
+    if (preview.ok) {
+      const next = (await preview.json()).candidates.find((c) => c.input === 11);
+      const fresh = await register({ selected: [next.proposal.key] });
+      assert.equal(fresh.status, 200);
+      assert.equal((await fresh.json()).cases[0].id, row.id);
+    }
+    assert.equal((await matrix()).rows[0].cells.test.state, '合格');
+    assert.equal(current().testCases.length, 1);
+    assert.equal(current().testCases[0].runs.length, 1);
+  }
   updateProjects(registry, (db) => {
     db.projects[0].documents[0].content += '\n更新';
   });
   assert.equal((await register({})).status, 409);
   const list = await (await request('/api/testing?projectId=' + projectId)).json();
   assert.equal(list.cases[0].needsReview, true);
+  assert.equal((await matrix()).rows[0].cells.test.state, '古い結果');
   updateProjects(registry, (db) => {
     db.projects[0].toolSettings = { revision: 1, disabled: ['generate_test_cases'], tests: [] };
   });
@@ -226,6 +265,11 @@ test('矛盾した範囲を明示入力で回避できず、旧版の成功は�
   assert.equal(old.proposal.incomplete, true);
   assert.match(old.proposal.reason, /整数範囲.*矛盾/);
   assert.deepEqual(old.runs, before.runs);
+  const matrix = await (await request('/api/traceability?projectId=' + projectId)).json();
+  assert.equal(matrix.rows[0].cells.test.state, '古い結果');
+  const evidence = matrix.targets.find((t) => t.id === row.id).evidence;
+  assert.match(evidence, /整数範囲.*矛盾/);
+  assert.match(evidence, /実行履歴　1件/);
   const rejected = await record();
   assert.equal(rejected.status, 409);
   assert.match((await rejected.json()).error, /整数範囲.*矛盾/);

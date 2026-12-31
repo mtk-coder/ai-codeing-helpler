@@ -225,6 +225,7 @@ if (root) {
     ['/design', '設計資料・実装計画', 0],
     ['/inspection', '観点表', 0],
     ['/ai-rules.html', 'AI指示・規約', 0],
+    ['/traceability', 'トレーサビリティ', 0],
     ['/consistency', '文書整合性', 0],
     ['/review', '実装・変更レビュー', 3],
     ['/security', 'セキュリティ', 4],
@@ -517,6 +518,7 @@ if (root) {
   document.querySelector('main')?.addEventListener('input', ({ target }) => {
     if (
       !home &&
+      path !== '/traceability' &&
       target.matches('textarea, input:not([type=checkbox], [type=radio]), form select, form input')
     )
       edits.add(target);
@@ -673,7 +675,7 @@ if (root) {
 
   function reloadProject() {
     // 別案件の同名タスクに引き継がない。認証用フラグメントと工程は維持する。
-    if ([chat, '/testing', '/tasks', '/review', '/inspection'].includes(path)) {
+    if ([chat, '/testing', '/tasks', '/review', '/inspection', '/traceability'].includes(path)) {
       const url = new URL(location.href);
       url.pathname = path;
       url.searchParams.delete('taskId');

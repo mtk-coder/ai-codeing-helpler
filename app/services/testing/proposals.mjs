@@ -104,7 +104,13 @@ export function proposalIssue(project, row) {
   }
 }
 
-export function generateTestCases(project, { designId, changeId, kind }, specIds, items) {
+export function generateTestCases(
+  project,
+  { designId, changeId, kind },
+  specIds,
+  items,
+  revision = 0,
+) {
   if (items.length !== 1 || specIds.length !== 1)
     throw new Error('共通仕様と確認項目を各1件選んでください。');
   const { docs, sources, field, range, issue } = proposalFacts(project, specIds[0], designId);
@@ -159,7 +165,7 @@ export function generateTestCases(project, { designId, changeId, kind }, specIds
       proposal: {
         ...proposal,
         identity,
-        key: hash([identity, change, project.toolSettings?.revision]),
+        key: hash([identity, change, revision]),
       },
     };
   });

@@ -9,6 +9,7 @@ import { fixture, reply, answer as patch } from '../helpers/ai-provider.mjs';
 import { attachSpec, answer, clear } from '../helpers/chat-candidates.mjs';
 import { openRegistry, readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { server } from '../../app/server/web.mjs';
+import { reviewWriter, reviewSequence } from '../helpers/traceability.mjs';
 import { git, setup } from '../helpers/review.mjs';
 
 const implementation = '+export function diff(x: number, y: number): number { return x - y; }';
@@ -39,6 +40,12 @@ for (const [language, replacement, target = 'note.txt'] of [
   project.documents.push(design);
   project.plans = [plan];
   project.records.push(plan, design);
+  if (target === 'math.ts') {
+    const step = { id: 'STEP-a', title: '確認', dependsOn: [] };
+    plan.steps.push(step);
+    project.records.push({ ...step, specIds: plan.specIds });
+    project.links.push({ fromId: plan.id, toId: step.id, relation: 'contains' });
+  }
   project.tasks[0].planId = project.records[0].planId = plan.id;
   project.links.push({ fromId: plan.id, toId: taskId, relation: 'hasTask' });
   project.checklists = [
@@ -154,7 +161,7 @@ for (const [language, replacement, target = 'note.txt'] of [
   };
   assert.ok((await invoke('initialize', { protocolVersion: '2025-06-18' })).capabilities.tools);
   const { tools } = await invoke('tools/list');
-  assert.equal(tools.length, 12);
+  assert.equal(tools.length, 13);
   if (declaration) {
     const call = {name:'run_tests',arguments:args};
     const result = (await invoke('tools/call',call)).structuredContent;
@@ -170,7 +177,7 @@ for (const [language, replacement, target = 'note.txt'] of [
   for (const tool of tools) {
     const params = { name: tool.name, arguments: args };
     const result = await invoke('tools/call', params);
-    assert.equal(result.structuredContent?.status, 'passed', tool.name);
+    assert.equal(result.structuredContent?.status, tool.name==='check_traceability'?'failed':'passed', tool.name);
     assert.deepEqual(result.structuredContent, await api(settings + '/call', params));
     assert.doesNotMatch(
       JSON.stringify(result),
@@ -179,6 +186,7 @@ for (const [language, replacement, target = 'note.txt'] of [
   }
   for (const params of [
     { name: 'apply', arguments: args },
+    { name: 'generate_test_cases', arguments: args },
     ...['projectId', 'taskId', 'resultId', 'command'].map((k) => ({
       name: 'get_task',
       arguments: { ...args, [k]: 'other' },
@@ -194,6 +202,16 @@ for (const [language, replacement, target = 'note.txt'] of [
     checklistId: 'CL-a',
     itemId: 'IT-a',
   };
+  if (target === 'math.ts') {
+    const trace = { name: 'check_traceability', arguments: args };
+    const write = await reviewWriter(api, projectId);
+    await reviewSequence(write, plan, taskId, async (state) => {
+      const result = (await invoke('tools/call', trace)).structuredContent;
+      assert.deepEqual(result, await api(settings + '/call', trace));
+      assert.ok(result.details.includes('レビュー　' + state + '1件'));
+      assert.doesNotMatch(JSON.stringify(result), /注文条件|STEP-a|PLAN-a/);
+    });
+  }
   const change = await api('implementation/propose', proposal);
   const view = await api('implementation');
   const apply = {
@@ -214,10 +232,36 @@ for (const [language, replacement, target = 'note.txt'] of [
     return;
   }
   if (target === 'math.ts') {
+    const trace = {name:'check_traceability', arguments:args};
+    const local = 'generate_test_cases';
+    let config = ready;
+    for (const disabled of [[trace.name], [trace.name, local], [local], []]) {
+      const previous = config;
+      config = await api(settings, { ...previous, disabled });
+      delete config.tools;
+      delete config.sourceSwitches;
+      assert.deepEqual(new Set(config.disabled), new Set(disabled));
+      assert.ok(config.revision > previous.revision);
+      await api(settings, previous, 409);
+      const result = await invoke('tools/call', trace);
+      if (disabled.includes(trace.name)) {
+        assert.equal(result.isError, true);
+        await api(settings + '/call', trace, 409);
+      } else {
+        assert.deepEqual(result.structuredContent, await api(settings + '/call', trace));
+      }
+      const task = await invoke('tools/call', { name: 'get_task', arguments: args });
+      assert.equal(task.structuredContent.status, 'passed');
+    }
     const applied = await api('implementation/apply',apply);
     assert.equal(applied.approvals[0].testReceipt.status,'passed');
     assert.equal(readFileSync(file,'utf8'),implementation.slice(1)+'\n');
     assert.equal(git(project.directory,'show',':math.ts'),implementation.slice(1)+'\n');
+    const cells=async()=> (await api('traceability?projectId='+projectId)).rows[0].cells;
+    assert.equal((await cells()).implementation.state,'反映済み');
+    assert.equal((await cells()).test.state,'合格');
+    writeFileSync(file,'changed\n');
+    assert.equal((await cells()).test.state,'古い結果');
     return;
   }
   const scope = { name: 'check_scope', arguments: args };

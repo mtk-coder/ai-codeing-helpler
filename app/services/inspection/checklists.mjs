@@ -164,7 +164,7 @@ function approvalOnly(project, target, run) {
   );
 }
 
-function needsReview(project, run) {
+export function needsReview(project, run) {
   const target = project.records.find((x) => x.id === run.targetId);
   return (
     !target ||

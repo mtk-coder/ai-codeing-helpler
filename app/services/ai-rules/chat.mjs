@@ -1,4 +1,6 @@
+import { traceSummary } from '../review/traceability.mjs';
 import {
+  traceSources,
   catalog,
   report,
   requiredTools,
@@ -320,6 +322,10 @@ export function callTool(db, name, args, scope) {
   }
   verifyReport(project, review, row, false);
   const files = checkedFiles(project, row);
+  if (name === 'check_traceability') {
+    for (const key of traceSources) requireTool(project, key);
+    return traceSummary(project, taskId);
+  }
   // MCP と HTTP の読取で Docker の起動権限を与えない。
   const result =
     name === 'run_tests' && project.toolSettings?.runner

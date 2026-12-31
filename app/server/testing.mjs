@@ -5,7 +5,7 @@ import {
   sourceVersion,
   proposalTool,
 } from '../services/testing/proposals.mjs';
-import { enabled, requireTool } from '../services/review/tools.mjs';
+import { enabled, requireTool, settingsRevision } from '../services/review/tools.mjs';
 import { digest } from '../core/patch.mjs';
 import { createRequire } from 'node:module';
 import { buildTest, evaluate, generateCases, testSource } from '../services/testing/cases.mjs';
@@ -120,7 +120,7 @@ function testTable(project, id) {
   );
 }
 
-function current(project, row, shared = scope(project, row.changeId, row.designId)) {
+function matchesSources(project, row, shared = scope(project, row.changeId, row.designId)) {
   if (row.proposal && sourceVersion(project, row.specIds) !== row.proposal.specVersion)
     return false;
   if (shared === null || !row.specIds.every((id) => shared.includes(id))) return false;
@@ -154,6 +154,23 @@ function current(project, row, shared = scope(project, row.changeId, row.designI
     return false;
   const original = new Set(row.fragments);
   return fragments(change.patch).every((part) => original.has(part));
+}
+
+// 要件対応表も、旧候補の合格を現在の実行結果から除外する。
+export function reviewCase(project, row, shared = scope(project, row.changeId, row.designId)) {
+  const valid = matchesSources(project, row, shared);
+  const reason = valid && proposalIssue(project, row);
+  const needsReview = !valid || Boolean(reason && (!row.proposal.incomplete || row.runs?.length));
+  return {
+    ...row,
+    ...(reason ? { proposal: { ...row.proposal, incomplete: true, reason } } : {}),
+    needsReview,
+    status: needsReview ? 'pending' : row.status,
+  };
+}
+
+export function current(project, row, shared) {
+  return !reviewCase(project, row, shared).needsReview;
 }
 
 function generate(project, body, api, mode = 'manual') {
@@ -196,7 +213,7 @@ function generate(project, body, api, mode = 'manual') {
   let cases =
     mode === 'manual'
       ? generateCases(scenarios, items)
-      : generateTestCases(project, body, specIds, items);
+      : generateTestCases(project, body, specIds, items, settingsRevision(project));
   if (mode === 'preview') return cases;
   if (mode === 'register') cases = selectProposals(cases, body);
   if (items.some((item) => !cases.some((row) => row.itemId === item.id)))
@@ -245,7 +262,7 @@ function generate(project, body, api, mode = 'manual') {
 
 function findCase(project, caseId) {
   const row = project.testCases?.find((t) => t.id === caseId);
-  if (!row || !current(project, row))
+  if (!row || !matchesSources(project, row))
     throw new Error('対象が存在しないか、変更されています。再生成してください。');
   const reason = proposalIssue(project, row);
   if (reason) throw new Error('未確認：' + reason);
@@ -290,19 +307,7 @@ export function handle({ c, method, url, body }, services) {
       const shared = scope(project, row.changeId, row.designId);
       const specIds = row.specIds.filter((id) => shared?.includes(id));
       if (specId && !specIds.includes(specId)) return [];
-      const valid = current(project, row, shared);
-      const reason = valid && proposalIssue(project, row);
-      const needsReview =
-        !valid || Boolean(reason && (!row.proposal.incomplete || row.runs.length));
-      return [
-        {
-          ...row,
-          ...(reason ? { proposal: { ...row.proposal, incomplete: true, reason } } : {}),
-          specIds,
-          needsReview,
-          status: needsReview ? 'pending' : row.status,
-        },
-      ];
+      return [{ ...reviewCase(project, row, shared), specIds }];
     });
     return { projectId: project.id, cases, proposalsEnabled: enabled(project, proposalTool.name) };
   }

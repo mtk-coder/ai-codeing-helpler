@@ -13,6 +13,69 @@ import { fixture } from '../../helpers/ai-provider.mjs';
 import { attachSpec } from '../../helpers/chat-candidates.mjs';
 import { git, setup as temporary } from '../../helpers/review.mjs';
 
+test('対応表は現在の計画について件数だけを明示添付し、許可変更後の送信を拒否', async (t) => {
+  const { run, input, c, calls } = setup(t);
+  updateProjects(c, (db) => {
+    const p = db.projects[0],
+      plan = { id: 'PLAN-a', title: '計画', specIds: ['SPEC-a'], steps: [] };
+    p.plans = [plan];
+    p.records.push(plan);
+    p.tasks[0].planId = plan.id;
+  });
+  const { toolRevision, selectionRevision, choices } = await run(undefined, 'tracked');
+  const id = 'check_traceability';
+  assert.ok(choices.some((r) => r.id === id));
+  const draft = { ...input, toolRevision, selectionRevision, sourceIds: [id] };
+  assert.doesNotMatch((await run(input)).materials, /対応表/);
+  const preview = await run(draft);
+  assert.match(preview.materials, /要件 1件/);
+  assert.doesNotMatch(preview.materials, /SPEC-a|見出し|initial/);
+  const send = { ...draft, action: 'send', approved: true, confirmation: preview.confirmation };
+  await run(send);
+  assert.equal(calls.length, 1);
+  const next = await run(draft);
+  updateProjects(c, (db) => settings(db, { ...settings(db), disabled: [id] }));
+  await assert.rejects(run({ ...send, confirmation: next.confirmation }));
+  await assert.rejects(run(draft));
+  assert.equal(calls.length, 1);
+  assert.ok(!(await run(undefined, 'tracked')).choices.some((r) => r.id === id));
+});
+
+test('対応表と候補生成の許可を独立させ、各変更で古い送信確認を拒否する', async (t) => {
+  const { run, input, c, calls } = setup(t);
+  const trace = 'check_traceability';
+  const local = 'generate_test_cases';
+  updateProjects(c, (db) => {
+    const p = db.projects[0];
+    const plan = { id: 'PLAN-a', title: '計画', specIds: ['SPEC-a'], steps: [] };
+    p.plans = [plan];
+    p.records.push(plan);
+    p.tasks[0].planId = plan.id;
+  });
+  let stale;
+  for (const disabled of [[], [local], [trace, local], [trace], []]) {
+    updateProjects(c, (db) => settings(db, { ...settings(db), disabled }));
+    if (stale) await assert.rejects(run(stale));
+    const { choices, selectionRevision, toolRevision } = await run(undefined, 'tracked');
+    const attach = !disabled.includes(trace);
+    assert.equal(
+      choices.some((item) => item.id === trace),
+      attach,
+    );
+    assert.ok(!choices.some((item) => item.id === local));
+    const draft = { ...input, selectionRevision, toolRevision, sourceIds: attach ? [trace] : [] };
+    await assert.rejects(run({ ...draft, sourceIds: [local] }));
+    if (!attach) await assert.rejects(run({ ...draft, sourceIds: [trace] }));
+    const preview = await run(draft);
+    assert.equal(preview.materials.includes('対応表'), attach);
+    assert.doesNotMatch(preview.payload.text, /generate_test_cases|SPEC-a|見出し/);
+    const send = { ...draft, action: 'send', approved: true, confirmation: preview.confirmation };
+    await run(send);
+    stale = { ...send, confirmation: (await run(draft)).confirmation };
+  }
+  assert.equal(calls.length, 5);
+});
+
 function setup(t) {
   const { c } = fixture(t);
   updateProjects(c, (db) => {
