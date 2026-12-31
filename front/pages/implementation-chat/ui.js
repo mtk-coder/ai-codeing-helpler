@@ -97,6 +97,10 @@ $('missing').after(guide);
 const extras = node('details', '');
 extras.id = 'extras';
 const count = node('summary', '');
+const badge = node('span', '');
+const included = node('small', '');
+included.setAttribute('aria-live', 'polite');
+count.append(node('b', '一緒に送信する内容'), badge, included);
 const sources = node('div', '');
 sources.id = 'sources';
 const detail = node('pre', '');
@@ -104,7 +108,85 @@ detail.id = 'materials';
 detail.setAttribute('aria-live', 'polite');
 const clear = node('button', '全て解除');
 const sourceNotice = node('small', '');
-extras.append(count, sourceNotice, sources, clear, detail);
+const fileSection = node('div', '');
+fileSection.append(groupHeading('追跡ファイル'));
+extras.append(
+  count,
+  sourceNotice,
+  sources,
+  fileSection,
+  clear,
+  node('h3', '送信する添付本文'),
+  detail,
+);
+
+function groupHeading(kind) {
+  const paths = {
+    タスク: 'M5 3h14v18H5z M8 11l3 3 5-6',
+    設計書: 'M3 4h18v16H3z M10 4v16 M10 11h11',
+    仕様書: 'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4',
+    規約: 'M12 2l8 4v6q0 6-8 10-8-4-8-10V6z M8 11l3 3 5-6',
+    追跡ファイル: 'M2 5h7l2 3h11v12H2z',
+  };
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', paths[kind]);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.append(path);
+  const title = node('h3', kind);
+  title.prepend(svg);
+  return title;
+}
+
+function renderSources(items, task, same) {
+  const selected = same ? checked('sources') : [];
+  sources.replaceChildren();
+  const tools = {
+    タスク: 'get_task',
+    仕様書: 'search_spec',
+    設計書: 'search_design',
+    規約: 'get_rules',
+  };
+  const groups = new Map();
+  for (const { id, kind, title } of items) {
+    if (!Object.hasOwn(tools, kind) || disabledTools.includes(tools[kind])) continue;
+    if (!groups.has(kind)) {
+      const group = node('div', '');
+      group.append(groupHeading(kind));
+      groups.set(kind, group);
+      sources.append(group);
+    }
+    const current =
+      kind === 'タスク' &&
+      id === task.id &&
+      typeof id === 'string' &&
+      id.startsWith('TASK-') &&
+      typeof title === 'string' &&
+      title.trim() &&
+      title === task.title;
+    const row = node('label', '');
+    const box = Object.assign(document.createElement('input'), {
+      type: 'checkbox',
+      value: id,
+      checked: same ? selected.includes(id) : consulting && current,
+    });
+    const caption = node('span', '');
+    caption.append(node('b', title), node('small', (current ? '現在のタスク · ' : '') + id));
+    box.dataset.name = kind + '「' + title + '」';
+    row.append(box, caption);
+    groups.get(kind).append(row);
+  }
+}
+
+function summarizeExtras(state = '') {
+  const names = [...sources.querySelectorAll('input:checked')].map((box) => box.dataset.name);
+  names.push(...files.attachments());
+  badge.textContent = names.length + '件';
+  badge.classList.toggle('included', names.length > 0);
+  included.textContent = names.length ? state + names.join('、') : '質問のみを送信';
+  clear.disabled = !names.length;
+}
 $('request').parentElement.after(extras);
 let inspection = 0,
   materials = '';
@@ -121,9 +203,9 @@ function resetExtras() {
   inspection++;
   materials = '';
   detail.textContent = '質問だけを送信します。';
-  count.textContent = '一緒に送信する内容（0件）';
   for (const box of sources.querySelectorAll('input')) box.checked = false;
   files.clear();
+  summarizeExtras();
   extras.open = false;
 }
 clear.onclick = () => {
@@ -136,7 +218,7 @@ async function inspect() {
   const version = generation;
   const input = attachments();
   const n = input.sourceIds.length + input.targetPaths.length;
-  count.textContent = '一緒に送信する内容（' + n + '件）';
+  summarizeExtras('確認中 · ');
   materials = n ? undefined : '';
   detail.textContent = n ? '本文を取得中…' : '質問だけを送信します。';
   requirements();
@@ -150,10 +232,21 @@ async function inspect() {
       version !== generation
     )
       return;
-    if (!result.materials) throw new Error();
+    if (typeof result.materials !== 'string' || !result.materials) throw new Error();
     detail.textContent = materials = result.materials;
+    summarizeExtras();
+    if (n === 1 && input.sourceIds[0] === active.taskId) {
+      const prefix = 'タスク　' + active.title + '\n';
+      if (materials.startsWith(prefix)) {
+        const description = materials.slice(prefix.length).trim();
+        if (description)
+          included.textContent +=
+            ' — ' + description.slice(0, 80) + (description.length > 80 ? '…' : '');
+      }
+    }
   } catch {
     if (id !== inspection || version !== generation) return;
+    summarizeExtras('確認失敗 · ');
     detail.textContent =
       '本文を取得できません。機密情報、容量、変更の有無を確認し、選び直してください。';
   }
@@ -231,7 +324,9 @@ function picker() {
   }
   function summarize() {
     const set = selected();
-    summary.replaceChildren(node('strong', '選択 ' + set.size + ' / 25 件'));
+    summary.replaceChildren(
+      node('strong', (set === attachments ? 'ファイルの選択 ' : '選択 ') + set.size + ' / 25 件'),
+    );
     for (const path of set) {
       const remove = node('button', path + ' を解除');
       remove.onclick = () => {
@@ -275,14 +370,18 @@ function picker() {
     configure(data, same) {
       unavailable = !data?.paths;
       paths = data?.paths ?? [];
-      attachments = new Set([...attachments].filter((path) => paths.includes(path)));
+      attachments = new Set(
+        disabledTools.includes('get_files')
+          ? []
+          : [...attachments].filter((path) => paths.includes(path)),
+      );
       targets = new Set([...(same ? targets : analyzed)].filter((path) => paths.includes(path)));
       render();
     },
     show() {
       if (impactPanel) {
         if (view === 'impact') impactPanel.prepend(container);
-        else extras.insertBefore(container, clear);
+        else fileSection.append(container);
         container.hidden = view !== 'impact' && !consulting;
       }
       label.firstChild.textContent =
@@ -299,7 +398,7 @@ const files = picker();
 
 function showMode() {
   extras.hidden = !consulting;
-  $('draft').querySelector('small').textContent = consulting
+  $('draft').querySelector(':scope > small').textContent = consulting
     ? '送信先・権限・機密・利用料金を確認してください。Enter で改行します。'
     : 'Enter で改行 · Ctrl / ⌘ + Enter で確認。シェル実行はしません。秘密情報を入力しないでください。';
   $('scope').parentElement.hidden = consulting && view !== 'impact';
@@ -409,6 +508,7 @@ function stop() {
   resetApproval();
   invalidate();
   $('workspace').hidden = true;
+  $('preview').disabled = true;
   $('task').disabled = true;
   $('history').replaceChildren();
   $('project').textContent = $('connection').textContent = '';
@@ -493,15 +593,8 @@ function configure(data, task, impact, same, tracked, revision) {
     ? 'Tool設定でオフ　' + unavailable.join('、') + '。質問だけでも送信できます。'
     : '';
   if (disabledTools.includes('get_history')) clearFollow();
-  resetExtras();
-  choices(
-    'sources',
-    (tracked?.choices ?? []).map(({ id, kind, title }) => ({
-      id,
-      title: kind + '　' + title + ' · ' + id,
-    })),
-    [],
-  );
+  renderSources(tracked?.choices ?? [], task, same);
+  fileSection.hidden = disabledTools.includes('get_files');
   const rules = same && manual ? checked('rules') : (task.ruleIds ?? []);
   choices('rules', data.rules, rules);
   $('source').textContent = manual
@@ -528,7 +621,14 @@ function configure(data, task, impact, same, tracked, revision) {
         ...(impact.tests ?? []),
       ].join(' · ')
     : '未分析';
-  active = { ...scope(), revision, analysisId: impact?.id, toolRevision: tracked?.toolRevision };
+  active = {
+    ...scope(),
+    title: task.title,
+    revision,
+    analysisId: impact?.id,
+    toolRevision: tracked?.toolRevision,
+  };
+  if (consulting) inspect();
 }
 
 async function approval(row) {
@@ -734,7 +834,7 @@ async function verify(version, projectId, revision = active?.revision, status = 
 async function refresh(wanted = selectedId, message = '') {
   stop();
   const version = generation;
-  const { projectId, taskId } = scope();
+  const { projectId } = scope();
   if (nav.dataset.projectState !== 'ready' || !projectId) {
     if (nav.dataset.projectState !== 'loading') resetDraft();
     notice(
@@ -743,6 +843,10 @@ async function refresh(wanted = selectedId, message = '') {
         : '案件を確認できるまで操作を停止します。',
     );
     return;
+  }
+  if (active && active.projectId !== projectId) {
+    resetDraft();
+    $('task').replaceChildren();
   }
   try {
     const [data, impl, connection] = await Promise.all([
@@ -766,9 +870,9 @@ async function refresh(wanted = selectedId, message = '') {
       notice('リンク先の案件と一致しません。タスク管理で対象を確認してください。');
       return;
     }
-    const wantedTask = taskId || (requested.length === 1 ? requested[0] : '');
+    const wantedTask = requested[0] ?? $('task').value;
     const task =
-      tasks.find((t) => t.id === wantedTask) ?? (requested.length ? undefined : tasks[0]);
+      requested.length || wantedTask ? tasks.find((t) => t.id && t.id === wantedTask) : tasks[0];
     const same =
       active?.projectId === projectId &&
       active.taskId === task?.id &&

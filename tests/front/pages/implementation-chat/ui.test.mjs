@@ -234,3 +234,93 @@ test('応答後に案件が往復していれば本文を捨て、受信した�
     ['preview', 'send'],
   );
 });
+
+function taskChoices(handlers) {
+  const tasks = handlers['/api/ai-rules'].tasks;
+  for (const task of tasks) task.id = 'TASK-' + task.id;
+  const listing = handlers['/api/ai-rules/instructions?tracked'];
+  listing.choices = tasks.map(({ id, title }) => ({ id, title, kind: 'タスク' }));
+  return listing;
+}
+
+test('初回の添付検査が遅れても切替先と手動解除を上書きしない', async (t) => {
+  const late = Promise.withResolvers();
+  const { $, handlers, calls } = setup(t, (_, body) => {
+    if (body?.action === 'inspect')
+      return body.taskId === 'TASK-a' ? late.promise : { materials: 'タスク　b\n次の説明' };
+  });
+  taskChoices(handlers);
+  await flush();
+  assert.deepEqual(calls[0].sourceIds, ['TASK-a']);
+  assert.ok($('preview').disabled);
+  $('task').value = 'TASK-b';
+  $('task').onchange();
+  await flush();
+  assert.deepEqual(calls[1].sourceIds, ['TASK-b']);
+  assert.match($('extras').querySelector('summary').textContent, /次の説明/);
+  $('sources').querySelector(':checked').click();
+  $('reload').click();
+  await flush();
+  late.resolve({ materials: '旧本文' });
+  await flush();
+  assert.equal(calls.length, 2);
+  assert.equal($('sources').querySelector(':checked'), null);
+  assert.match($('extras').querySelector('summary').textContent, /質問のみ/);
+  assert.doesNotMatch($('materials').textContent, /旧本文|次の説明/);
+});
+
+test('Tool オフ・一覧の世代違い・別種別・不正リンクでは自動添付しない', async (t) => {
+  for (const state of ['disabled', 'stale', 'wrongKind', 'invalid', 'missing']) {
+    const { $, handlers, w, calls } = setup(t);
+    const listing = taskChoices(handlers);
+    if (state === 'disabled') handlers['/api/ai-rules'].disabledTools = ['get_task'];
+    if (state === 'stale') listing.selectionRevision = 999;
+    if (state === 'wrongKind') listing.choices[0].kind = '規約';
+    if (state === 'invalid') w.history.replaceState(null, '', '?taskId=TASK-none');
+    if (state === 'missing') handlers['/api/implementation'].tasks = [];
+    await flush();
+    assert.equal($('sources').querySelector(':checked'), null, state);
+    assert.equal(calls.length, 0, state);
+    if (state === 'invalid' || state === 'missing') assert.ok($('workspace').hidden);
+  }
+});
+
+test('案件の再同期中は送信を止め、同じ世代だけ下書きと解除状態を復元する', async (t) => {
+  const { $, handlers, w, calls } = setup(t, (_, body) => {
+    if (body?.action === 'inspect') return { materials: 'タスク　a' };
+  });
+  const listing = taskChoices(handlers);
+  const impl = handlers['/api/implementation'];
+  listing.selectionRevision = impl.selectionRevision = 1;
+  const publish = (projectState, activeProjectId) => {
+    Object.assign($('app-nav').dataset, { projectState, activeProjectId });
+    w.document.dispatchEvent(new w.Event('ach:project-state'));
+  };
+  await flush();
+  $('request').value = '保持する質問';
+  $('sources').querySelector(':checked').click();
+  assert.ok(!$('preview').disabled);
+  publish('loading', '');
+  assert.ok($('preview').disabled);
+  $('preview').click();
+  publish('ready', 'p');
+  await flush();
+  assert.equal($('request').value, '保持する質問');
+  assert.equal($('sources').querySelector(':checked'), null);
+  assert.deepEqual(
+    calls.map((body) => body.action),
+    ['inspect'],
+  );
+  publish('loading', '');
+  listing.selectionRevision = impl.selectionRevision = 2;
+  publish('ready', 'p');
+  await flush();
+  assert.equal($('request').value, '');
+  assert.equal(calls.at(-1).selectionRevision, 2);
+  $('request').value = '旧案件';
+  publish('loading', '');
+  publish('ready', 'other');
+  assert.equal($('request').value, '');
+  assert.equal($('sources').childElementCount, 0);
+  assert.ok($('workspace').hidden);
+});
