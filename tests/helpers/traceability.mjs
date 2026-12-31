@@ -1,3 +1,4 @@
+import { handle } from '../../app/server/testing.mjs';
 import assert from 'node:assert/strict';
 import { openRegistry, updateProjects } from '../../app/storage/projects.mjs';
 import * as trace from '../../app/core/trace.mjs';
@@ -110,4 +111,60 @@ export async function reviewSequence(write, plan, taskId, check) {
   await check('失敗', 3, [taskId]);
   await write(taskId, 'pass');
   await check('合格', 3, []);
+}
+
+// 実際の生成・記録処理で旧版と現行版を作り、保存済み run だけに異なる所属を設定する。
+export function caseHistory(p, design, mixed = true) {
+  const task = p.tasks[0];
+  const changeId = 'CHANGE-history';
+  trace.upsertRecord(p, {
+    id: changeId,
+    title: '確認',
+    taskId: task.id,
+    specIds: task.specIds,
+    status: 'proposed',
+  });
+  const table = {
+    id: 'CL-history',
+    title: '試験',
+    purpose: 'test',
+    items: [{ id: 'IT-history', text: '照合' }],
+  };
+  (p.checklists ??= []).push(table);
+  trace.upsertRecord(p, table);
+  const call = (path, body) =>
+    handle(
+      {
+        method: 'POST',
+        url: new URL('http://localhost/api/testing/' + path),
+        body: { projectId: p.id, ...body },
+      },
+      { ...trace, updateProjects: (_, fn) => fn({ projects: [p], activeProjectId: p.id }) },
+    );
+  const generate = (actual = 2) => {
+    const { cases } = call('generate', {
+      changeId,
+      designId: design.id,
+      selectedItems: [{ checklistId: table.id, itemId: 'IT-history' }],
+      scenarios: [
+        {
+          itemId: 'IT-history',
+          title: '保存',
+          precondition: '入力済み',
+          steps: ['確定'],
+          input: 1,
+          expected: 2,
+          kinds: ['unit', 'integration', 'regression'],
+        },
+      ],
+    });
+    for (const row of cases) call('record', { caseId: row.id, actual });
+    return cases;
+  };
+  const old = generate();
+  design.content += ' ';
+  generate();
+  const run = p.testCases.at(-1).runs[0];
+  if (mixed) Object.assign(run, { projectId: 'PROJECT-other', detail: 'foreign-only' });
+  return { old, run, generate };
 }

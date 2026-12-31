@@ -9,7 +9,7 @@ import { fixture, reply, answer as patch } from '../helpers/ai-provider.mjs';
 import { attachSpec, answer, clear } from '../helpers/chat-candidates.mjs';
 import { openRegistry, readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { server } from '../../app/server/web.mjs';
-import { reviewWriter, reviewSequence } from '../helpers/traceability.mjs';
+import { caseHistory, reviewWriter, reviewSequence } from '../helpers/traceability.mjs';
 import { git, setup } from '../helpers/review.mjs';
 
 const implementation = '+export function diff(x: number, y: number): number { return x - y; }';
@@ -51,6 +51,7 @@ for (const [language, replacement, target = 'note.txt'] of [
   project.checklists = [
     { id: 'CL-a', purpose: 'implementation', items: [{ id: 'IT-a', text: '表示' }] },
   ];
+  const foreignId = language === 'javascript' ? caseHistory(project, design).run.id : undefined;
   updateProjects(c, (db) => {
     db.activeProjectId = projectId;
     db.projects.push(project);
@@ -180,6 +181,11 @@ for (const [language, replacement, target = 'note.txt'] of [
     const result = await invoke('tools/call', params);
     assert.equal(result.structuredContent?.status, tool.name==='check_traceability'?'failed':'passed', tool.name);
     assert.deepEqual(result.structuredContent, await api(settings + '/call', params));
+    if (foreignId && tool.name === 'check_traceability') {
+      assert.ok(result.structuredContent.details.includes('テスト　部分1件'));
+      assert.ok(!JSON.stringify(result).includes(foreignId));
+      assert.doesNotMatch(JSON.stringify(result), /foreign-only|PROJECT-other/);
+    }
     assert.doesNotMatch(
       JSON.stringify(result),
       /synthetic-only|原本を送信しない|blocked.txt|diff --git/,

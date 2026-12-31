@@ -1,3 +1,4 @@
+import { caseHistory } from '../../helpers/traceability.mjs';
 import test from 'node:test';
 import { once } from 'node:events';
 import { setImmediate as settle } from 'node:timers/promises';
@@ -15,12 +16,23 @@ import { git, setup as temporary } from '../../helpers/review.mjs';
 
 test('対応表は現在の計画について件数だけを明示添付し、許可変更後の送信を拒否', async (t) => {
   const { run, input, c, calls } = setup(t);
+  let foreignId;
   updateProjects(c, (db) => {
     const p = db.projects[0],
       plan = { id: 'PLAN-a', title: '計画', specIds: ['SPEC-a'], steps: [] };
     p.plans = [plan];
     p.records.push(plan);
     p.tasks[0].planId = plan.id;
+    const design = {
+      id: 'DESIGN-a',
+      title: '設計',
+      type: 'DESIGN',
+      specIds: plan.specIds,
+      content: '保存',
+    };
+    p.documents.push(design);
+    p.records.push(design);
+    foreignId = caseHistory(p, design).run.id;
   });
   const { toolRevision, selectionRevision, choices } = await run(undefined, 'tracked');
   const id = 'check_traceability';
@@ -33,6 +45,11 @@ test('対応表は現在の計画について件数だけを明示添付し、�
   const send = { ...draft, action: 'send', approved: true, confirmation: preview.confirmation };
   await run(send);
   assert.equal(calls.length, 1);
+  for (const text of [preview.materials, JSON.stringify(calls[0])]) {
+    assert.match(text, /テスト　部分1件/);
+    assert.doesNotMatch(text, /foreign-only|PROJECT-other/);
+    assert.ok(!text.includes(foreignId));
+  }
   const next = await run(draft);
   updateProjects(c, (db) => settings(db, { ...settings(db), disabled: [id] }));
   await assert.rejects(run({ ...send, confirmation: next.confirmation }));
