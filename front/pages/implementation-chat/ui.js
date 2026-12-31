@@ -63,6 +63,7 @@ let generation = 0,
 const consultEndpoint = endpoint + '?consult';
 let consulting = true;
 let disabledTools = [];
+let optionalTools = [];
 let view = document.body.dataset.view;
 let transcript = [];
 let analyzed = [];
@@ -558,7 +559,9 @@ function requirements() {
   guide.hidden = consulting || (active?.analysisId && files.matches() && analyzed.length);
   if (!consulting) {
     const off = disabledTools.filter(
-      (n) => !['get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
+      (n) =>
+        !optionalTools.includes(n) &&
+        !['get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
     );
     if (off.length) missing.push('Tool設定で有効にしてください　' + off.join('、'));
     if (!guide.hidden) missing.push('影響分析で追跡ファイルを選んで分析を保存');
@@ -590,6 +593,7 @@ function choices(id, items, values) {
 }
 function configure(data, task, impact, same, tracked, revision) {
   disabledTools = data.disabledTools ?? [];
+  optionalTools = data.optionalTools ?? [];
   const unavailable = disabledTools.filter((n) =>
     ['get_task', 'search_spec', 'search_design', 'get_rules', 'get_files', 'check_phase_gate'].includes(n),
   );

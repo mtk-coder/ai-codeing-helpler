@@ -1,4 +1,4 @@
-import { requireTool } from '../services/review/tools.mjs';
+import { optionalTools, requireTool } from '../services/review/tools.mjs';
 import { generationResult, registerOnce } from '../services/tasks/materials.mjs';
 import { createRequire } from 'node:module';
 import { codex } from '../integrations/codex.mjs';
@@ -159,6 +159,7 @@ export function handle(
           projectId: project.id,
           name: project.name,
           disabledTools: project.toolSettings?.disabled ?? [],
+          optionalTools,
           tasks: tasks.map((task) => ({
             ...task,
             ...selection(project, task.id),
