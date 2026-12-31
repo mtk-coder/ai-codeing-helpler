@@ -481,3 +481,210 @@ test('実装依頼の結果が再確認中に届いても画面を閉じず、�
   assert.match($('status').textContent, /成功 · result-a/);
   assert.equal($('request').value, '');
 });
+
+const publisher = ({ $, w }) => (projectState, activeProjectId = '') => {
+  Object.assign($('app-nav').dataset, { projectState, activeProjectId });
+  w.document.dispatchEvent(new w.Event('ach:project-state'));
+};
+const write = ({ $, w }, value) => {
+  $('request').value = value;
+  $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
+};
+const settle = async () => {
+  for (let i = 0; i < 6; i++) await flush();
+};
+
+test('照合の通信中に復帰しても、完了順によらず入力・選択・回答を維持する', async (t) => {
+  for (const scene of ['資料選択後', '送信前', '回答受信後', '実装依頼の確認準備'])
+    for (const order of ['照合が先', '案件が先', '案件が変化']) {
+      const name = scene + '・' + order;
+      let gate;
+      let armed = false;
+      const ui = setup(t, (path, body) => {
+        if (body?.action === 'inspect') {
+          armed ||= scene === '資料選択後';
+          return { materials: '仕様本文' };
+        }
+        if (body?.action === 'preview')
+          return { previewId: 'v', materials: '', confirmation: 'once', traceId: 'x' };
+        if (body?.action === 'providerPreview') {
+          armed = true;
+          return {
+            confirmation: 'ok',
+            analysisId: 'current',
+            payload: { model: 'mock' },
+            targetPaths: ['a'],
+          };
+        }
+        if (body?.action === 'send') {
+          armed ||= scene === '回答受信後';
+          return { status: 'answered', delivery: 'received', answer: '届いた回答' };
+        }
+        if (armed && path === '/api/implementation' && !gate) {
+          gate = Promise.withResolvers();
+          return gate.promise;
+        }
+      });
+      const { $, handlers, calls } = ui;
+      handlers['/api/ai-rules/instructions?tracked'].choices = [
+        { id: 'SPEC-1', kind: '仕様書', title: '仕様' },
+      ];
+      const publish = publisher(ui);
+      await settle();
+      const implementing = scene === '実装依頼の確認準備';
+      if (implementing) $('implement').click();
+      write(ui, '入力した本文');
+      if (scene === '資料選択後') $('sources').querySelector('input').click();
+      else {
+        if (implementing) $('targets').querySelector('input').click();
+        if (scene === '送信前') armed = true;
+        $('preview').click();
+      }
+      await settle();
+      assert.ok(gate, name);
+      const verified = structuredClone(handlers['/api/implementation']);
+      publish('loading');
+      if (order !== '案件が先') {
+        gate.resolve(verified);
+        await settle();
+        assert.ok(!$('workspace').hidden, name);
+        assert.equal($('request').value, '入力した本文', name);
+      }
+      if (order === '案件が変化') {
+        handlers['/api/implementation'].selectionRevision = 9;
+        publish('ready', 'p');
+        await settle();
+        assert.equal($('request').value, '', name);
+        assert.doesNotMatch($('history').textContent, /届いた回答/, name);
+        assert.ok($('confirmation').hidden, name);
+        assert.equal($('sources').querySelector(':checked'), null, name);
+        assert.equal(
+          calls.filter((c) => c.action === 'send').length,
+          scene === '回答受信後' ? 1 : 0,
+          name,
+        );
+        continue;
+      }
+      publish('ready', 'p');
+      await settle();
+      if (order === '案件が先') {
+        gate.resolve(verified);
+        await settle();
+      }
+      assert.ok(!$('workspace').hidden, name);
+      assert.equal($('request').value, '入力した本文', name);
+      const sends = calls.filter((c) => c.action === 'send').length;
+      if (scene === '資料選択後') {
+        assert.ok($('sources').querySelector('input').checked, name);
+        assert.equal($('materials').textContent, '仕様本文', name);
+        assert.ok(!$('preview').disabled, name);
+      } else if (implementing) {
+        assert.ok($('targets').querySelector('input').checked, name);
+        assert.ok(!$('confirmation').hidden, name);
+        assert.equal(sends, 0, name);
+      } else {
+        assert.match($('history').textContent, /届いた回答/, name);
+        assert.equal(sends, 1, name);
+      }
+    }
+});
+
+test('再確認中に変更したタスクを元に戻さない', async (t) => {
+  for (const mode of ['consult', 'implement'])
+    for (const state of ['loading', 'error']) {
+      const ui = setup(t);
+      const { $, w } = ui;
+      const publish = publisher(ui);
+      await settle();
+      $(mode).click();
+      w.history.replaceState(null, '', '/implementation-chat?taskId=a&projectId=p#local');
+      publish('loading');
+      if (state === 'error') publish('error');
+      $('task').value = 'b';
+      $('task').onchange();
+      await settle();
+      if (state === 'error') publish('loading');
+      publish('ready', 'p');
+      await settle();
+      assert.equal($('task').value, 'b', mode + state);
+      assert.match(w.location.search, /taskId=b/);
+      assert.match($('history').textContent, /依頼 b/);
+      assert.ok(!$('workspace').hidden);
+    }
+});
+
+test('再確認の失敗中に届いた回答を、更新後に表示する', async (t) => {
+  const answer = Promise.withResolvers();
+  let fail = false;
+  const ui = setup(t, (path, body) => {
+    if (body?.action === 'preview') return { materials: '', confirmation: 'once', traceId: 'x' };
+    if (body?.action === 'send') return answer.promise;
+    if (fail && path === '/api/ai-settings') return Promise.reject(new Error('通信失敗'));
+  });
+  const { $, calls } = ui;
+  const publish = publisher(ui);
+  await settle();
+  write(ui, '質問');
+  $('preview').click();
+  await settle();
+  fail = true;
+  publish('loading');
+  publish('ready', 'p');
+  await settle();
+  answer.resolve({ status: 'answered', delivery: 'received', answer: '待っていた回答' });
+  await settle();
+  assert.doesNotMatch($('history').textContent, /待っていた回答/);
+  // 失敗が続く間に押しても捨てない。
+  $('reload').click();
+  await settle();
+  assert.match($('status').textContent, /入力は保持/);
+  fail = false;
+  $('reload').click();
+  await settle();
+  assert.match($('history').textContent, /待っていた回答/);
+  assert.equal($('request').value, '質問');
+  assert.equal(calls.filter((c) => c.action === 'send').length, 1);
+});
+
+test('復帰時に資料本文だけの変更を表示し、変更なしでは表示に触れず、取得失敗では送信を止める', async (t) => {
+  let respond = () => ({ materials: '初版の本文' });
+  const ui = setup(t, (_, body) => {
+    if (body?.action === 'inspect') return respond();
+  });
+  const { $, handlers } = ui;
+  handlers['/api/ai-rules/instructions?tracked'].choices = [
+    { id: 'SPEC-1', kind: '仕様書', title: '仕様' },
+  ];
+  const publish = publisher(ui);
+  const resume = async () => {
+    publish('loading');
+    publish('ready', 'p');
+    await settle();
+  };
+  await settle();
+  write(ui, '質問');
+  $('sources').querySelector('input').click();
+  await settle();
+  const shown = $('materials').firstChild;
+  await resume();
+  assert.equal($('materials').firstChild, shown);
+  assert.ok(!$('preview').disabled);
+  respond = () => ({ materials: '改訂した本文' });
+  await resume();
+  assert.equal($('materials').textContent, '改訂した本文');
+  assert.ok($('sources').querySelector('input').checked);
+  assert.ok(!$('preview').disabled);
+  // 通信の失敗は更新で復旧し、サーバーが拒否した資料は送信を止める。
+  respond = () => Promise.reject(new Error('通信失敗'));
+  await resume();
+  assert.ok($('preview').disabled);
+  respond = () => ({ materials: '改訂した本文' });
+  $('reload').click();
+  await settle();
+  assert.ok(!$('preview').disabled);
+  respond = () => Promise.reject(Object.assign(new Error('拒否'), { status: 409 }));
+  await resume();
+  assert.match($('materials').textContent, /本文を取得できません/);
+  assert.ok($('preview').disabled);
+  assert.equal($('request').value, '質問');
+});

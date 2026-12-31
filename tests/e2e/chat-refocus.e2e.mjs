@@ -3,14 +3,14 @@ import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { fixture } from '../helpers/ai-provider.mjs';
+import { fixture, reply } from '../helpers/ai-provider.mjs';
 import { git } from '../helpers/review.mjs';
 import { attachSpec } from '../helpers/chat-candidates.mjs';
 import { browserTest } from '../helpers/browser-test.mjs';
 import { updateProjects } from '../../app/storage/projects.mjs';
 import { server } from '../../app/server/web.mjs';
 
-browserTest('両モードのチャット欄の操作と画面復帰で、再読み込みや作り直しをしない', async (t) => {
+async function open(t) {
   const { c } = fixture(t);
   mkdirSync(join(c.root, 'src'));
   writeFileSync(join(c.root, 'src/name.js'), 'sample');
@@ -36,10 +36,12 @@ browserTest('両モードのチャット欄の操作と画面復帰で、再読�
     if (old === undefined) delete process.env.ANTHROPIC_API_KEY;
     else process.env.ANTHROPIC_API_KEY = old;
   });
-  let sent = 0;
-  t.mock.method(globalThis, 'fetch', async () => {
-    sent++;
-    throw new Error('送信しない');
+  const ai = { calls: 0, answer: Promise.reject(new Error('送信しない')) };
+  ai.answer.catch(() => {});
+  t.mock.method(globalThis, 'fetch', async (target) => {
+    assert.equal(String(target), 'https://api.anthropic.com/v1/messages');
+    ai.calls++;
+    return ai.answer;
   });
   let url;
   t.mock.method(console, 'log', (line) => {
@@ -51,14 +53,19 @@ browserTest('両モードのチャット欄の操作と画面復帰で、再読�
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1000, height: 600 } });
-  let navigations = 0;
-  page.on('request', (request) => {
-    if (request.isNavigationRequest()) navigations++;
-  });
   await page.goto(url.origin + '/implementation-chat' + url.hash);
   const $ = (id) => page.locator('#' + id);
   await $('workspace').waitFor();
   await $('ai').selectOption('Claude');
+  return { page, $, ai };
+}
+
+browserTest('両モードのチャット欄の操作と画面復帰で、再読み込みや作り直しをしない', async (t) => {
+  const { page, $, ai } = await open(t);
+  let navigations = 0;
+  page.on('request', (request) => {
+    if (request.isNavigationRequest()) navigations++;
+  });
   const text = '入力中の文章です';
   const state = () =>
     page.evaluate(() => {
@@ -157,5 +164,80 @@ browserTest('両モードのチャット欄の操作と画面復帰で、再読�
     assert.equal(navigations, loaded);
     assert.ok(await $('confirmation').isHidden());
   }
-  assert.equal(sent, 0);
+  assert.equal(ai.calls, 0);
 });
+
+// 指定した GET を止め、届いたことを確認してから順番に進める。
+async function gate(page, path) {
+  const reached = Promise.withResolvers();
+  const released = Promise.withResolvers();
+  await page.route(
+    (url) => url.pathname === path,
+    async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      reached.resolve();
+      await released.promise;
+      await route.continue();
+    },
+  );
+  return { reached: reached.promise, release: released.resolve };
+}
+
+for (const scene of ['相談の資料選択後', '相談の回答受信後', '実装依頼の確認前'])
+  browserTest('照合の通信中に復帰しても入力・選択・回答を失わない　' + scene, async (t) => {
+    const { page, $, ai } = await open(t);
+    const answer = Promise.withResolvers();
+    ai.answer = answer.promise;
+    if (scene === '実装依頼の確認前') {
+      await $('implement').click();
+      await $('targets').locator('input').first().check();
+      await $('rules').locator('input').first().check();
+    }
+    await $('request').fill('入力した本文');
+    await page.locator('#preview:enabled').waitFor();
+    const spec = $('sources').locator('input[value="SPEC-a"]');
+    if (scene === '相談の資料選択後') await $('extras').locator('summary').first().click();
+    if (scene === '相談の回答受信後') {
+      const dispatched = page.waitForRequest(
+        (request) => request.postDataJSON()?.action === 'send',
+      );
+      await $('preview').click();
+      await dispatched;
+    }
+    const verification = await gate(page, '/api/implementation');
+    if (scene === '相談の資料選択後') await spec.check();
+    if (scene === '相談の回答受信後') answer.resolve(reply({ answer: '模擬の回答' }));
+    if (scene === '実装依頼の確認前') await $('preview').click();
+    await verification.reached;
+    const projects = await gate(page, '/api/projects');
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('focus')));
+    await projects.reached;
+    assert.equal(await page.locator('#app-nav').getAttribute('data-project-state'), 'loading');
+    const verified = page.waitForResponse((r) => r.url().endsWith('/api/implementation'));
+    verification.release();
+    await (await verified).finished();
+    // 応答を受けた画面側の処理が終わるまで待つ。
+    await page.evaluate(
+      () => new Promise((done) => globalThis.setTimeout(() => globalThis.setTimeout(done))),
+    );
+    assert.ok(await $('workspace').isVisible());
+    assert.equal(await $('request').inputValue(), '入力した本文');
+    projects.release();
+    await page.locator('#app-nav[data-project-state=ready]').waitFor();
+    if (scene === '相談の資料選択後') {
+      await $('materials').filter({ hasText: '見出しを短くする' }).waitFor();
+      await page.locator('#preview:enabled').waitFor();
+      assert.ok(await spec.isChecked());
+    }
+    if (scene === '相談の回答受信後') {
+      await $('history').getByText('模擬の回答').waitFor();
+      assert.equal(ai.calls, 1);
+    }
+    if (scene === '実装依頼の確認前') {
+      await page.locator('#draft:enabled').waitFor();
+      assert.ok(await $('targets').locator('input').first().isChecked());
+      assert.equal(ai.calls, 0);
+    }
+    assert.ok(await $('workspace').isVisible());
+    assert.equal(await $('request').inputValue(), '入力した本文');
+  });

@@ -249,24 +249,52 @@ async function inspect() {
     )
       return;
     if (typeof result.materials !== 'string' || !result.materials) throw new Error();
-    detail.textContent = materials = result.materials;
-    summarizeExtras();
-    if (n === 1 && input.sourceIds[0] === active.taskId) {
-      const prefix = 'タスク　' + active.title + '\n';
-      if (materials.startsWith(prefix)) {
-        const description = materials.slice(prefix.length).trim();
-        if (description)
-          included.textContent +=
-            ' — ' + description.slice(0, 80) + (description.length > 80 ? '…' : '');
-      }
-    }
+    showMaterials(result.materials, input);
   } catch {
     if (id !== inspection || version !== generation) return;
-    summarizeExtras('確認失敗 · ');
-    detail.textContent =
-      '本文を取得できません。機密情報、容量、変更の有無を確認し、選び直してください。';
+    rejectMaterials();
   }
   requirements();
+}
+function showMaterials(text, input) {
+  detail.textContent = materials = text;
+  summarizeExtras();
+  if (input.sourceIds.length === 1 && !input.targetPaths.length && input.sourceIds[0] === active.taskId) {
+    const prefix = 'タスク　' + active.title + '\n';
+    if (materials.startsWith(prefix)) {
+      const description = materials.slice(prefix.length).trim();
+      if (description)
+        included.textContent +=
+          ' — ' + description.slice(0, 80) + (description.length > 80 ? '…' : '');
+    }
+  }
+}
+function rejectMaterials() {
+  materials = undefined;
+  summarizeExtras('確認失敗 · ');
+  detail.textContent =
+    '本文を取得できません。機密情報、容量、変更の有無を確認し、選び直してください。';
+}
+// 本文だけの変更は一覧に現れないため、復帰時に取り直す。変更がなければ表示に触れない。
+async function reinspect(id) {
+  const input = attachments();
+  if (!consulting || !(input.sourceIds.length + input.targetPaths.length)) return;
+  const current = inspection;
+  const live = () => id === recheckId && current === inspection;
+  try {
+    const result = await post(consultEndpoint, { ...input, action: 'inspect' });
+    if (!live()) return;
+    if (typeof result.materials !== 'string' || !result.materials) throw new Error();
+    // 復帰前に始めた取得の古い本文で上書きさせない。
+    inspection++;
+    if (result.materials !== materials) showMaterials(result.materials, input);
+  } catch (error) {
+    if (!live()) return;
+    // 通信の失敗は再確認の失敗として扱い、更新ボタンでやり直せるようにする。
+    if (!error.status) throw error;
+    inspection++;
+    rejectMaterials();
+  }
 }
 sources.oninput = inspect;
 
@@ -857,10 +885,14 @@ function renderHistory(history, wanted) {
 }
 
 async function verify(version, projectId, revision = active?.revision, status = '') {
-  if (hold) await hold.promise;
-  if (version !== generation) return false;
-  const data = await api('/api/implementation');
-  if (version !== generation) return false;
+  let data;
+  // 照合の通信中に画面へ復帰すると案件 ID が一時的に空になる。再確認を待って照合し直す。
+  do {
+    if (hold) await hold.promise;
+    if (version !== generation) return false;
+    data = await api('/api/implementation');
+    if (version !== generation) return false;
+  } while (hold);
   if (
     data.projectId !== projectId ||
     data.selectionRevision !== revision ||
@@ -933,6 +965,9 @@ async function recheck() {
       const tracked =
         listing?.projectId === projectId && listing.selectionRevision === revision ? listing : null;
       configure(data, task, impl.impacts[taskId], true, tracked, revision);
+    } else {
+      await reinspect(id);
+      if (id !== recheckId) return;
     }
     // 承認欄は分析・資料の版にも依存するため、どちらが変わっても組み立て直す。
     if (next.config !== shown.config || next.history !== shown.history) {
@@ -1388,9 +1423,11 @@ $('task').onchange = () => {
     return;
   }
   const url = new URL(location.href);
-  if (nav.dataset.activeProjectId) {
-    url.searchParams.set('taskId', $('task').value);
-    url.searchParams.set('projectId', nav.dataset.activeProjectId);
+  // 再確認中の変更も URL に残し、確認後に元のタスクへ戻さない。
+  const { projectId, taskId } = scope();
+  if (projectId) {
+    url.searchParams.set('taskId', taskId);
+    url.searchParams.set('projectId', projectId);
     const plan = $('task').selectedOptions[0]?.dataset.planId;
     if (plan) url.searchParams.set('planId', plan);
     else url.searchParams.delete('planId');
@@ -1401,9 +1438,11 @@ $('task').onchange = () => {
 };
 $('connect').addEventListener('click', invalidate);
 $('reload').onclick = () => {
-  if (nav.dataset.projectState === 'error')
-    document.dispatchEvent(new CustomEvent('ach:project-resync'));
-  else refresh();
+  const { projectState } = nav.dataset;
+  if (projectState === 'error') document.dispatchEvent(new CustomEvent('ach:project-resync'));
+  // 再確認の失敗中は照合だけをやり直し、待機中の回答を捨てない。
+  else if (!hold) refresh();
+  else if (projectState === 'ready') recheck();
 };
 document.addEventListener('ach:project-state', projectChanged);
 refresh();
