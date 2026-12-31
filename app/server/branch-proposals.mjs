@@ -162,8 +162,8 @@ export async function handle({ c, method, url, body, session = c }, { connection
       Buffer.byteLength(JSON.stringify(payload)) <= limit,
       '送信全体を128 KiB以内にしてください。',
     );
-    const credential = client ? client.ticket() : claudeKey();
-    ensure(credential?.trim(), 'AI接続設定を確認してください。');
+    const ticket = client ? client.ticket() : claudeTicket();
+    ensure(ticket?.trim() && (client || claudeKey()), 'AI接続設定を確認してください。');
     const { directory, language, framework, githubRepositoryId } = project;
     const defaults = { ...project.defaults };
     delete defaults.draftCheck;
@@ -184,8 +184,7 @@ export async function handle({ c, method, url, body, session = c }, { connection
         plans,
         project.tasks.filter((t) => t.planId === planId),
         ai,
-        credential,
-        client ? undefined : claudeTicket(),
+        ticket,
         endpoint,
         payload,
       ]),

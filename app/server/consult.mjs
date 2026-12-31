@@ -200,8 +200,8 @@ export async function consult({ c, method, url, body }, storage, request, connec
       const payload = client ? codexMessage(prompt, true) : prompt;
       validate(JSON.stringify(payload));
       if (client?.ready === false) throw new Rejected('mismatch');
-      const credential = client ? client.ticket() : claudeKey()?.trim();
-      requireValid(credential);
+      const ticket = client ? client.ticket() : claudeTicket();
+      requireValid(ticket && (client || claudeKey()));
       const binding = fingerprint([
         'consult',
         projectId,
@@ -213,8 +213,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
         targetPaths,
         endpoint,
         payload,
-        credential,
-        client ? undefined : claudeTicket(),
+        ticket,
       ]);
       return { binding, payload, materials };
     }

@@ -39,7 +39,7 @@
 
 Claude のキーはローカルサーバーのメモリにだけ保持し、画面やログには返しません。設定時の外部通信はなく、初回の明示送信が HTTP 成功となった時点で認証済みと表示します。401 で使用を停止し、再設定を促します。認証済み表示は次回の成功や残高を保証しません。Claude Code のログインや、追加のワークスペース指定が必要な組織単位のキーは使えません。環境変数の上書き・解除は今回の起動だけに適用され、詳細から環境変数に戻せます。キーの失効処理は提供元で行います。
 
-設定一覧は GET /api/ai-settings?summary を使い、Codex の外部認証確認を行いません。Claude の設定操作は同一 Origin・起動 URL の認証を要する POST /api/ai-settings で action（setClaude、clearClaude、useEnvironment）、version（claudeVersion）、設定時だけ key を渡します。変更前の送信確認は無効です。送信済みの依頼は取り消せません。
+設定一覧は GET /api/ai-settings?summary を使い、Codex の外部認証確認を行いません。Claude の設定操作は同一 Origin・起動 URL の認証を要する POST /api/ai-settings で action（setClaude、clearClaude、useEnvironment）、version（claudeVersion）、設定時だけ key を渡します。送信確認にはキーやそのハッシュを含めず、接続ごとに発行するランダムな ID を使います。設定操作や環境変数の変更を検出すると、それまでの確認は無効になります。送信済みの依頼は取り消せません。
 
 合成データの画面例　[PC](../screens/connections/settings-1280.png)・[狭幅](../screens/connections/settings-360.png)・[Claude 詳細](../screens/connections/claude-360.png)
 

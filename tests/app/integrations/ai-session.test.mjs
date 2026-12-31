@@ -23,7 +23,19 @@ test('起動単位のキー、環境変数の復帰、解除後の遅延応答�
   await run(async () => {
     const key = 'synthetic-only-value';
     const set = () => claudeSettings({ action: 'setClaude', version: claudeTicket(), key });
+    const initial = claudeTicket();
+    assert.equal(claudeTicket(), initial);
+    assert.notEqual(other(claudeTicket), initial);
+    await callClaude({}, claudeKey(), async () => reply());
+    assert.equal(claudeSettings().claudeVerified, true);
+    process.env.ANTHROPIC_API_KEY = 'synthetic-rotated';
+    const rotated = claudeSettings();
+    assert.notEqual(rotated.claudeVersion, initial);
+    assert.equal(rotated.claudeVerified, false);
+    assert.equal(rotated.claudeVersion, claudeTicket());
+    process.env.ANTHROPIC_API_KEY = 'synthetic-environment';
     const previous = claudeTicket();
+    assert.notEqual(previous, initial);
     assert.equal(set().claudeVerified, false);
     assert.throws(() => claudeSettings({ action: 'clearClaude', version: previous }));
     assert.equal(claudeKey(), key);

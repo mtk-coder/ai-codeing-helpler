@@ -122,7 +122,7 @@ export async function handle({ c, method, url, body, session = c }, { connection
         project.id,
         version,
         provider,
-        client ? client.ticket() : [key, claudeTicket()],
+        client ? client.ticket() : claudeTicket(),
         endpoint,
         payload,
       ]),

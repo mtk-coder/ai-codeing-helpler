@@ -2,6 +2,22 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 
 const scope = new AsyncLocalStorage();
+const direct = { source: 'environment', version: randomUUID() };
+
+// HTTP 外の直接呼び出しも含め、環境変数の変更を観測したら確認を失効させる。
+// 送信確認にはキー自体やそのハッシュを含めず、独立した乱数だけを使う。
+function current() {
+  const state = scope.getStore() ?? direct;
+  if (state.source === 'environment') {
+    const key = process.env.ANTHROPIC_API_KEY?.trim();
+    if (state.key !== key) {
+      state.key = key;
+      state.version = randomUUID();
+      state.verified = false;
+    }
+  }
+  return state;
+}
 
 // 起動 URL ごとに分離する。案件データ・子プロセス環境・通常の CLI には渡さない。
 export function aiSession(server) {
@@ -22,19 +38,17 @@ function disconnect(state) {
 }
 
 export function claudeKey() {
-  const state = scope.getStore();
-  if (state && state.source !== 'environment') return state.key;
-  return process.env.ANTHROPIC_API_KEY?.trim();
+  return current().key;
 }
 
 export function claudeTicket() {
-  return scope.getStore()?.version;
+  return current().version;
 }
 
 export function claudeSettings(change) {
-  const state = scope.getStore();
+  const state = current();
   if (change) {
-    if (!state || change.version !== state.version)
+    if (state === direct || change.version !== state.version)
       throw new Error('接続状態が変わりました。更新してからやり直してください。');
     const set = change.action === 'setClaude';
     if (
@@ -48,13 +62,14 @@ export function claudeSettings(change) {
       state.key = change.key;
     } else if (change.action === 'useEnvironment') state.source = 'environment';
   }
+  const configured = Boolean(claudeKey());
   return {
-    claudeVersion: state?.version,
-    claudeConfigured: Boolean(claudeKey()),
-    claudeSource: claudeKey() ? (state?.source ?? 'environment') : 'none',
+    claudeVersion: state.version,
+    claudeConfigured: configured,
+    claudeSource: configured ? state.source : 'none',
     claudeEnvironment: Boolean(process.env.ANTHROPIC_API_KEY?.trim()),
-    claudeVerified: !!state?.verified,
-    claudeRejected: !!state?.rejected,
+    claudeVerified: !!state.verified,
+    claudeRejected: !!state.rejected,
   };
 }
 
@@ -64,8 +79,8 @@ export function sessionCodex(create) {
 }
 
 export function recordClaudeResponse(version, key, response) {
-  const state = scope.getStore();
-  if (!state || state.version !== version || key !== claudeKey()) return;
+  const state = current();
+  if (state === direct || state.version !== version || key !== state.key) return;
   if (response.ok) state.verified = true;
   if (response.status === 401) {
     disconnect(state);
