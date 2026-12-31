@@ -1,3 +1,4 @@
+import { catalog, sourceSwitches } from '../../app/services/review/tools.mjs';
 import { browserTest as test } from '../helpers/browser-test.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -27,10 +28,12 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
   };
   await open();
   const boxes = page.locator('#tool-list input, #tool-sources input');
-  assert.equal(await boxes.count(), 16);
+  const names = [...catalog, ...sourceSwitches].map((tool) => tool.name);
+  assert.deepEqual(await boxes.evaluateAll((items) => items.map((item) => item.value)), names);
+  const proposals = page.locator('#tool-sources input[value="generate_test_cases"]');
   for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 800 });
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < names.length; i++) {
       const box = boxes.nth(i);
       const detail = page.locator('#tool-fields div > div > details').nth(i);
       const summary = detail.locator('summary');
@@ -52,6 +55,7 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
   }
   assert.equal(writes, 0);
   await boxes.nth(4).uncheck();
+  await proposals.uncheck();
   const save = page.locator('#save-tools');
   await save.click();
   await page
@@ -63,11 +67,13 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
   srv = await serve(t, aux);
   await open();
   assert.equal(await boxes.nth(4).isChecked(), false);
+  assert.equal(await proposals.isChecked(), false);
   assert.equal(await page.locator('#tool-list input:checked').count(), 11);
   await create(second.repo, '次');
   await save.click();
   await page.getByText(/保存を確認できません/).waitFor();
   await page.reload();
   await boxes.first().waitFor();
+  assert.equal(await proposals.isChecked(), true);
   assert.equal(await page.locator('#tool-list input:checked').count(), 12);
 });
