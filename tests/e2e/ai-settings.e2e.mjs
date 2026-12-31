@@ -99,7 +99,10 @@ browserTest('模擬Codexでブラウザー認証、確認送信、履歴参照�
   const change = await response.json();
   assert.equal(change.resultId, resultId);
   assert.equal(change.instructionId, instructionId);
-  await page.locator('#ai-review').getByText(/直接送信の結果は参照専用/).waitFor();
+  await page
+    .locator('#ai-review')
+    .getByText(/直接送信の結果は参照専用/)
+    .waitFor();
   assert.equal(await page.locator('#ai-review input, #ai-review button').count(), 0);
   assert.equal(readFileSync(file, 'utf8'), 'initial\n');
   assert.equal(calls.filter((c) => c.method === 'turn/start').length, 1);
@@ -108,4 +111,84 @@ browserTest('模擬Codexでブラウザー認証、確認送信、履歴参照�
   await $('logout').click();
   await $('login').waitFor();
   assert.equal(calls.at(-1).method, 'account/logout');
+});
+
+browserTest('未接続のチャットから詳細を開き、キー設定と復帰で下書きだけを保持', async (t) => {
+  const { c } = fixture(t);
+  const previous = process.env.ANTHROPIC_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  t.after(() => {
+    if (previous !== undefined) process.env.ANTHROPIC_API_KEY = previous;
+  });
+  let url;
+  const logs = [];
+  t.mock.method(console, 'log', (line) => {
+    if (line.startsWith('Dashboard: ')) url = new URL(line.slice(11));
+    else logs.push(line);
+  });
+  let sends = 0;
+  t.mock.method(globalThis, 'fetch', () => {
+    sends++;
+    throw new Error();
+  });
+  const srv = server(c, 0);
+  t.after(() => srv.close());
+  await once(srv, 'listening');
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  await context.route('**/*', (route) =>
+    new URL(route.request().url()).origin === url.origin ? route.continue() : route.abort(),
+  );
+  const page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  await page.goto(url.origin + '/settings?view=menu' + url.hash);
+  await page.locator('#claude-state:text("未設定")').waitFor();
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
+      ),
+    );
+    if (process.env.WDA_CONNECTION_SHOTS === '1')
+      await page
+        .locator('#connections')
+        .screenshot({ path: 'docs/screens/connections/settings-' + width + '.png' });
+  }
+  await page.goto(url.origin + '/implementation-chat' + url.hash);
+  await page.fill('#request', '保持する質問');
+  await page.selectOption('#ai', 'Claude');
+  assert.ok(await page.locator('#preview').isDisabled());
+  const opened = context.waitForEvent('page');
+  await page.click('#connect');
+  const detail = await opened;
+  await detail.setViewportSize({ width: 360, height: 900 });
+  await detail.locator('#credentials summary').click();
+  await detail.locator('#claude:text("未設定")').waitFor();
+  assert.ok(
+    await detail.evaluate(
+      () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
+    ),
+  );
+  if (process.env.WDA_CONNECTION_SHOTS === '1')
+    await detail
+      .locator('[data-panel=claude]')
+      .screenshot({ path: 'docs/screens/connections/claude-360.png' });
+  const key = 'synthetic-unshared-value';
+  await detail.fill('#key', key);
+  await detail.click('#setClaude');
+  await detail.locator('#claude:text("設定済み")').waitFor();
+  assert.equal(await detail.inputValue('#key'), '');
+  assert.ok(!(await detail.content()).includes(key));
+  const closed = detail.waitForEvent('close');
+  await detail.click('#back');
+  await closed;
+  await page.bringToFront();
+  await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+  await page.locator('#connection:text("認証未確認")').waitFor();
+  assert.equal(await page.inputValue('#request'), '保持する質問');
+  assert.ok(await page.locator('#confirmation').isHidden());
+  assert.equal(sends, 0);
+  assert.ok(!JSON.stringify([logs, readProjects(c)]).includes(key));
 });

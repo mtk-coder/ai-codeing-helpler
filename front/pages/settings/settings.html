@@ -18,15 +18,15 @@
         <p>接続先や作業プロジェクトの資料を管理します。</p>
       </header>
       <nav data-panel="menu" aria-label="設定項目">
-        <section hidden>
-          <h2>接続</h2>
-          <a data-page="/github"
-            ><strong>GitHub</strong>アカウントを接続し、リポジトリとの連携を確認します。</a
-          >
-          <a data-page="/ai-settings"
-            ><strong>AI接続設定</strong>Codex のログインや Claude
-            の接続状態を確認します。全案件で共通です。</a
-          >
+        <section id="connections" hidden>
+          <h2>外部サービス連携</h2>
+          <a data-page="/github"><strong>GitHub</strong>
+            <span id="github-state">確認中…</span><small>リポジトリの閲覧・接続管理 →</small></a>
+          <a data-page="/ai-settings"><strong>OpenAI / Codex</strong>
+            <span id="codex-state">確認中…</span><small>AI接続設定 · ChatGPT →</small></a>
+          <a id="claude-settings" hidden><strong>Claude</strong>
+            <span id="claude-state">確認中…</span><small>API キーの設定・解除 →</small></a>
+          <p>接続は全案件で共通です。ローカルの作業には不要です。</p>
         </section>
         <section hidden>
           <h2>プロジェクト</h2>

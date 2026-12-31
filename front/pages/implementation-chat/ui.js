@@ -547,13 +547,15 @@ function busy(value) {
 function requirements() {
   const codex = $('ai').value === 'Codex';
   const connected = codex ? settings?.state === 'ready' : settings?.claudeConfigured;
+  $('connect').href = '/ai-settings?view=' + (codex ? 'codex' : 'claude') + '&from=chat' + location.hash;
+  $('connect').textContent = connected ? 'AI接続設定' : $('ai').value + ' を接続（別タブ）';
   $('connection').textContent = connected
     ? codex
       ? 'ログイン済み'
-      : 'キー設定済み'
+      : settings.claudeVerified ? '認証済み（前回送信時）' : 'キー設定済み・認証未確認'
     : codex
       ? 'AI接続設定で Codex にログインしてください'
-      : 'サーバーで ANTHROPIC_API_KEY を設定してください';
+      : settings?.claudeRejected ? '認証失敗・Claude を再設定してください' : 'AI接続設定で Claude のキーを設定してください';
   const missing = [];
   if (consulting && materials === undefined) missing.push('添付内容の確認');
   if (!connected) missing.push('AI接続設定');
@@ -1259,6 +1261,7 @@ $('task').onchange = () => {
   resetDraft();
   refresh();
 };
+$('connect').addEventListener('click', invalidate);
 $('reload').onclick = () => refresh();
 document.addEventListener('ach:project-state', () => refresh());
 refresh();

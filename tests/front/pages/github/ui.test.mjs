@@ -51,3 +51,29 @@ test('設定案内と遅延した一覧の破棄', async (t) => {
   assert.equal(get('results').textContent, '');
   assert.ok(get('workspace').hidden);
 });
+
+test('リポジトリ画面だけで許可済み候補の照合を依頼し、自動では紐付けない', async (t) => {
+  const read = (name) =>
+    readFileSync(new URL('../../../../front/pages/github/' + name, import.meta.url), 'utf8');
+  const { window } = new JSDOM(read('github.html'), {
+    runScripts: 'outside-only',
+    url: 'http://localhost/github?view=connect',
+  });
+  t.after(() => window.close());
+  const actions = [];
+  window.BroadcastChannel = class { postMessage() {} };
+  window.api = async (_, options) => {
+    const state = { configured: true, version: 'v', login: 'sample' };
+    if (!options.body) return state;
+    actions.push(JSON.parse(options.body).action);
+    return { ...state, candidates: true, list: { rows: [{ id: 5, name: 'team/repo' }], page: 1 } };
+  };
+  window.eval(read('ui.js').replace(/^import .*$/m, ''));
+  await setImmediate();
+  assert.deepEqual(actions, []);
+  window.document.body.dataset.view = 'repositories';
+  await setImmediate();
+  assert.deepEqual(actions, ['suggest']);
+  assert.match(window.document.getElementById('notice').textContent, /候補/);
+  assert.equal(window.document.getElementById('detail').textContent, '');
+});

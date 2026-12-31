@@ -1,3 +1,4 @@
+import { claudeKey, claudeTicket } from '../../integrations/ai-session.mjs';
 import { gateTool } from '../tasks/phase-gate.mjs';
 import { traceSummary } from '../review/traceability.mjs';
 import {
@@ -152,7 +153,7 @@ export function chat(db, project, data, task, input, trace, client) {
     comparisonId,
     candidateId,
     latest(project, task.id)?.resultId,
-    client?.ticket(),
+    client ? client.ticket() : claudeTicket(),
   ]);
   const previous = project.aiResults?.find((r) => r.deliveryId === deliveryId);
   if (previous) {
@@ -182,7 +183,7 @@ export function chat(db, project, data, task, input, trace, client) {
     return { endpoint, payload, confirmation, ...target, references: sourceIndex(snapshot) };
   }
   ensure(input.action === 'send' && input.approved === true && input.confirmation === confirmation);
-  if (!client && !process.env.ANTHROPIC_API_KEY?.trim())
+  if (!client && !claudeKey()?.trim())
     throw new Error('Claude 接続設定を確認してください。');
   const record = saveInstruction(
     project,

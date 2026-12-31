@@ -73,7 +73,7 @@ async function* pages(get, path, key) {
 }
 
 // 一覧も詳細・紐付けの再確認も同じ許可リストから解決する。
-export async function repositories(get, { query = '', page = 1, id }) {
+export async function repositories(get, { query = '', page = 1, id, match }) {
   if (typeof query !== 'string' || !Number.isSafeInteger(page) || page < 1)
     throw new GitHubError('検索条件が不正です。');
   const rows = [];
@@ -98,9 +98,10 @@ export async function repositories(get, { query = '', page = 1, id }) {
           return { id, name, branch, updated, permissions: installation.permissions };
         continue;
       }
+      if (match && !match({ id: repoId, name })) continue;
       if (!name.toLowerCase().includes(query.trim().toLowerCase()) || skip-- > 0) continue;
       if (rows.length === 10) return { rows, page, next: true };
-      rows.push({ id: repoId, name, updated });
+      rows.push({ id: repoId, name, updated, ...(match ? { branch, permissions: installation.permissions } : {}) });
     }
   }
   if (id !== undefined) throw new GitHubError(forbidden);
