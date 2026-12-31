@@ -9,6 +9,9 @@ import {
 import { createRequire } from 'node:module';
 import { buildTest, evaluate, generateCases, testSource } from '../services/testing/cases.mjs';
 
+// 既存の参照元にも共通の照合関数を公開する。
+export { current };
+
 // 共通基盤は利用時に読み込み、他のルートには影響させない。
 function dependencies() {
   const require = createRequire(import.meta.url);

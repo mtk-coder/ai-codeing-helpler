@@ -1,5 +1,6 @@
 import { gateSummary } from '../services/tasks/phase-gate.mjs';
-import { enabled } from '../services/review/tools.mjs';
+import { traceSummary } from '../services/review/traceability.mjs';
+import { enabled, settingsRevision, traceSources } from '../services/review/tools.mjs';
 import { inspectReply } from '../core/chat-response.mjs';
 import { randomUUID } from 'node:crypto';
 import { trackedFiles } from '../core/ai-results.mjs';
@@ -43,6 +44,8 @@ export class ConsultationError extends Error {
 }
 
 // 候補と本文を分離し、索引外・別案件・重複した行を除く。
+const traceIdKey = 'check_traceability';
+const traceAllowed = (p) => [traceIdKey, ...traceSources].every((n) => enabled(p, n));
 const permission = {
   タスク: 'get_task',
   仕様書: 'search_spec',
@@ -104,11 +107,16 @@ export async function consult({ c, method, url, body }, storage, request, connec
       return {
         projectId: project.id,
         selectionRevision: revision,
-        toolRevision: project.toolSettings?.revision ?? 0,
+        toolRevision: settingsRevision(project),
         paths,
         choices: [...rows.values()]
           .filter((item) => item && enabled(project, permission[item.kind]))
-          .map(({ id, kind, title }) => ({ id, kind, title })),
+          .map(({ id, kind, title }) => ({ id, kind, title }))
+          .concat(
+            traceAllowed(project) && project.plans?.length
+              ? [{ id: traceIdKey, kind: '対応表', title: '現在のタスクに関する工程別件数' }]
+              : [],
+          ),
       };
     }
     requireValid(method === 'POST' && url.search === '?consult' && body);
@@ -172,9 +180,18 @@ export async function consult({ c, method, url, body }, storage, request, connec
           rows.get(taskId)?.kind === 'タスク',
       );
       if ((targetPaths.length || sourceIds.length) && body.toolRevision !== undefined)
-        requireValid(body.toolRevision === (project.toolSettings?.revision ?? 0), 'disabled');
+        requireValid(body.toolRevision === settingsRevision(project), 'disabled');
       requireValid(!targetPaths.length || enabled(project, 'get_files'), 'disabled');
       const texts = sourceIds.map((id) => {
+        if (id === traceIdKey) {
+          requireValid(
+            traceAllowed(project) &&
+              body.toolRevision === settingsRevision(project) &&
+              selectionRevision === revision,
+            'disabled',
+          );
+          return '対応表　' + traceSummary(project, taskId).details.join('\n');
+        }
         const item = rows.get(id);
         requireValid(item && typeof item.title === 'string');
         requireValid(enabled(project, permission[item.kind]), 'disabled');
@@ -213,7 +230,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
         taskId,
         revision,
         project.directory,
-        project.toolSettings?.revision,
+        settingsRevision(project),
         sourceIds,
         targetPaths,
         endpoint,

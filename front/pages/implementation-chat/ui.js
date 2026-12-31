@@ -123,6 +123,7 @@ extras.append(
 
 function groupHeading(kind) {
   const paths = {
+    対応表: 'M3 4h18v16H3z M9 4v16 M3 10h18',
     タスク: 'M5 3h14v18H5z M8 11l3 3 5-6',
     設計書: 'M3 4h18v16H3z M10 4v16 M10 11h11',
     仕様書: 'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4',
@@ -144,6 +145,7 @@ function renderSources(items, task, same) {
   const selected = same ? checked('sources') : [];
   sources.replaceChildren();
   const tools = {
+    対応表: 'check_traceability',
     タスク: 'get_task',
     仕様書: 'search_spec',
     設計書: 'search_design',
