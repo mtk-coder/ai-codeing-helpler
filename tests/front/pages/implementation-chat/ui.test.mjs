@@ -284,3 +284,43 @@ test('Tool オフ・一覧の世代違い・別種別・不正リンクでは自
     if (state === 'invalid' || state === 'missing') assert.ok($('workspace').hidden);
   }
 });
+
+test('案件の再同期中は送信を止め、同じ世代だけ下書きと解除状態を復元する', async (t) => {
+  const { $, handlers, w, calls } = setup(t, (_, body) => {
+    if (body?.action === 'inspect') return { materials: 'タスク　a' };
+  });
+  const listing = taskChoices(handlers);
+  const impl = handlers['/api/implementation'];
+  listing.selectionRevision = impl.selectionRevision = 1;
+  const publish = (projectState, activeProjectId) => {
+    Object.assign($('app-nav').dataset, { projectState, activeProjectId });
+    w.document.dispatchEvent(new w.Event('ach:project-state'));
+  };
+  await flush();
+  $('request').value = '保持する質問';
+  $('sources').querySelector(':checked').click();
+  assert.ok(!$('preview').disabled);
+  publish('loading', '');
+  assert.ok($('preview').disabled);
+  $('preview').click();
+  publish('ready', 'p');
+  await flush();
+  assert.equal($('request').value, '保持する質問');
+  assert.equal($('sources').querySelector(':checked'), null);
+  assert.deepEqual(
+    calls.map((body) => body.action),
+    ['inspect'],
+  );
+  publish('loading', '');
+  listing.selectionRevision = impl.selectionRevision = 2;
+  publish('ready', 'p');
+  await flush();
+  assert.equal($('request').value, '');
+  assert.equal(calls.at(-1).selectionRevision, 2);
+  $('request').value = '旧案件';
+  publish('loading', '');
+  publish('ready', 'other');
+  assert.equal($('request').value, '');
+  assert.equal($('sources').childElementCount, 0);
+  assert.ok($('workspace').hidden);
+});

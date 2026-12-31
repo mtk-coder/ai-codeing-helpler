@@ -103,8 +103,35 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   await source('TASK-a').uncheck();
   await summary.press('Space');
   assert.ok(await $('sources').isHidden());
-  await $('reload').click();
+  // フォーカス復帰で案件IDが一時的に空になる。再照合中に送信できないことも確認する。
+  const pending = Promise.withResolvers();
+  await page.route(
+    '**/api/projects',
+    async (route) => {
+      await pending.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('focus')));
+  try {
+    await page.locator('#app-nav[data-project-state=loading]').waitFor();
+    assert.ok(await $('workspace').isHidden());
+    assert.ok(await $('preview').isDisabled());
+  } finally {
+    pending.resolve();
+  }
   await $('workspace').waitFor();
+  assert.equal(await $('task').inputValue(), 'TASK-a');
+  assert.equal(await $('request').inputValue(), question);
+  assert.equal(
+    await $('history')
+      .getByText(/変更案 <img>/)
+      .count(),
+    1,
+  );
+  assert.match(await summary.textContent(), /0件質問のみ/);
+  assert.ok(!(await source('TASK-a').isChecked()));
   await submit(question);
   await summary.click();
   await source('TASK-a').check();

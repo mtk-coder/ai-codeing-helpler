@@ -70,10 +70,14 @@ for (const width of [1366, 320])
       }
       const tab = page.locator('body[data-view="' + key + '"] .screen-links [aria-current=page]');
       await tab.waitFor();
-      assert.ok(await tab.evaluate((el) => {
-        const { color, backgroundColor } = globalThis.getComputedStyle(el);
-        return color !== backgroundColor;
-      }));
+      // /api/pages の応答でリンクが作り直される。現行要素の検索と色の取得を同じ処理で行う。
+      const colors = await tab.evaluateAll((links) =>
+        links.map((el) => {
+          const { color, backgroundColor } = globalThis.getComputedStyle(el);
+          return color !== backgroundColor;
+        }),
+      );
+      assert.deepEqual(colors, [true]);
       assert.ok(new URL(page.url()).hash === url.hash);
       assert.ok(
         await page.evaluate(

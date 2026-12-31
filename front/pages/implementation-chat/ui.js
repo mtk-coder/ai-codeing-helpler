@@ -508,6 +508,7 @@ function stop() {
   resetApproval();
   invalidate();
   $('workspace').hidden = true;
+  $('preview').disabled = true;
   $('task').disabled = true;
   $('history').replaceChildren();
   $('project').textContent = $('connection').textContent = '';
@@ -834,10 +835,6 @@ async function refresh(wanted = selectedId, message = '') {
   stop();
   const version = generation;
   const { projectId } = scope();
-  if (active && active.projectId !== projectId) {
-    resetDraft();
-    $('task').replaceChildren();
-  }
   if (nav.dataset.projectState !== 'ready' || !projectId) {
     if (nav.dataset.projectState !== 'loading') resetDraft();
     notice(
@@ -846,6 +843,10 @@ async function refresh(wanted = selectedId, message = '') {
         : '案件を確認できるまで操作を停止します。',
     );
     return;
+  }
+  if (active && active.projectId !== projectId) {
+    resetDraft();
+    $('task').replaceChildren();
   }
   try {
     const [data, impl, connection] = await Promise.all([

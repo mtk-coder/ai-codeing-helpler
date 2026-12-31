@@ -4,6 +4,33 @@ import { reviewWorkspace, reviewPage, taskRecords } from '../helpers/review-brow
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { git } from '../helpers/review.mjs';
 
+// 初期添付の本文検査だけは読取専用の POST。preview・send や他資料の取得も禁止する。
+function watchWrites(page, origin, tasks) {
+  const writes = [];
+  page.on('request', (req) => {
+    if (req.method() === 'GET') return;
+    if (req.method() === 'POST' && req.url() === origin + '/api/ai-rules/instructions?consult') {
+      const body = req.postDataJSON();
+      if (
+        body?.action === 'inspect' &&
+        body.projectId === 'PROJECT-a' &&
+        tasks.some((task) => task.id === body.taskId) &&
+        Number.isSafeInteger(body.selectionRevision) &&
+        Number.isSafeInteger(body.toolRevision) &&
+        Array.isArray(body.sourceIds) &&
+        body.sourceIds.length === 1 &&
+        body.sourceIds[0] === body.taskId &&
+        Array.isArray(body.targetPaths) &&
+        body.targetPaths.length === 0 &&
+        Object.keys(body).length === 7
+      )
+        return;
+    }
+    writes.push(req.method() + ' ' + new URL(req.url()).pathname);
+  });
+  return writes;
+}
+
 test('工程の直接移動と前後移動でタスク・入力・実進捗を維持する', async (t) => {
   const { repo, registry: c, launch } = reviewWorkspace(t);
   const plan = { id: 'PLAN-a', title: '入力チェック', specIds: [], steps: [] };
@@ -40,10 +67,7 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
     assert.ok(new URL(page.url()).hash === url.hash);
     assert.ok(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth));
   };
-  const writes = [];
-  page.on('request', (req) => {
-    if (req.method() !== 'GET') writes.push(req.method());
-  });
+  const writes = watchWrites(page, url.origin, tasks);
   await page.goto(url.origin + '/tasks' + url.hash);
   await current('tasks');
   await page.locator('#list button').filter({ hasText: 'メールの検証' }).press('Enter');
@@ -176,10 +200,7 @@ for (const width of [1366, 320])
     const { url } = await launch();
     const page = await reviewPage(t, { viewport: { width, height: 820 } });
     page.setDefaultTimeout(15000);
-    const writes = [];
-    page.on('request', (req) => {
-      if (req.method() === 'POST') writes.push(new URL(req.url()).pathname);
-    });
+    const writes = watchWrites(page, url.origin, tasks);
     const nav = page.locator('#app-nav');
     const picker = nav.locator('#app-project');
     const go = async (path) => page.goto(url.origin + path + url.hash);
