@@ -389,8 +389,17 @@ async function request(action, fields = {}) {
       el('results').replaceChildren();
     }
     if (data.list) results(data.list);
+    if (data.automatic) {
+      selected = data.detail.id;
+      el('notice').textContent = '作業案件に紐付けたリポジトリを選択しました。';
+      el('results').querySelector('[data-repo]')?.setAttribute('aria-pressed', 'true');
+    } else if (data.candidates) {
+      el('notice').textContent = '案件の候補を確認して選択してください。検索で許可一覧を表示できます。';
+    }
     if (data.detail) show(data.detail);
-    if (data.login && action === 'poll' && !data.error) search(1);
+    if (data.login && !data.error && (!action || action === 'poll') &&
+        new URLSearchParams(location.search).get('view') === 'repositories') request('suggest');
+    else if (data.login && action === 'poll' && !data.error && document.body.dataset.view !== 'connect') search(1);
   } catch {
     if (n !== serial) return;
     clear();
@@ -420,6 +429,11 @@ el('search').onsubmit = (event) => {
   query = el('query').value;
   search(1);
 };
+// 共通ナビは同じ画面内の切替で HTML を再読込しない。
+new MutationObserver(() => {
+  if (document.body.dataset.view === 'repositories' && !el('workspace').hidden && !selected)
+    request('suggest');
+}).observe(document.body, { attributes: true, attributeFilter: ['data-view'] });
 channel.onmessage = sync;
 window.addEventListener('pageshow', (event) => {
   if (event.persisted) sync();

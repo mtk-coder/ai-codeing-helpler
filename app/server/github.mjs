@@ -54,10 +54,10 @@ function current(session) {
   return state;
 }
 
-function matches(project, { id, name }) {
+function remotes(project) {
   try {
     const dir = project.directory;
-    if (gitRoot(dir) !== dir) return false;
+    if (gitRoot(dir) !== dir) return [];
     const lines = git(dir, [
       'config',
       '--local',
@@ -66,22 +66,28 @@ function matches(project, { id, name }) {
       '--get-regexp',
       '^remote\\..+\\.url$',
     ]);
-    return lines.split('\0').some((entry) => {
+    return [...new Set(lines.split('\0').map((entry) => {
       const url = entry.slice(entry.indexOf('\n') + 1);
       const match =
         /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([a-z0-9-]+\/[a-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(
           url,
         );
-      const remote = match?.[1].toLowerCase();
-      const currentName = name.toLowerCase();
-      // 改名前の clone は許可一覧で同一 ID と移行先の両方を確認した場合だけ扱う。
-      if (remote === 'mtk-coder/ai-codeing-helpler')
-        return id === 1512866348 && currentName === 'mtk-coder/waterfall-dev-assistant';
-      return remote === currentName;
-    });
+      return match?.[1].toLowerCase();
+    }).filter(Boolean))];
   } catch {
-    return false;
+    return [];
   }
+}
+
+function matchesRemote(remote, { id, name }) {
+  // 改名前の clone は許可一覧で同一 ID と移行先の両方を確認した場合だけ扱う。
+  if (remote === 'mtk-coder/ai-codeing-helpler')
+    return id === 1512866348 && name.toLowerCase() === 'mtk-coder/waterfall-dev-assistant';
+  return remote === name.toLowerCase();
+}
+
+function matches(project, repo) {
+  return remotes(project).some((remote) => matchesRemote(remote, repo));
 }
 
 function projects(c, repo, body) {
@@ -310,6 +316,40 @@ export async function handle(
     if (!state.token) throw new GitHubError('ログインしてください。');
     if (action === 'progress') return { ...status(), progress: moveIssue(c, state, body) };
     const get = reader(fetcher, state.token, check);
+    if (action === 'suggest') {
+      const db = readProjects(c);
+      selection = db.selectionRevision;
+      const project = db.projects.find((p) => p.id === db.activeProjectId);
+      const names = project ? remotes(project) : [];
+      const list = await repositories(get, {
+        match: names.length ? (repo) => names.some((remote) => matchesRemote(remote, repo)) : undefined,
+      });
+      check();
+      const candidate = list.rows[0];
+      list.rows = list.rows.map(({ id, name, updated }) => ({ id, name, updated }));
+      const unique = names.length === 1 && list.rows.length === 1 && !list.next;
+      if (unique && candidate.id === project.githubRepositoryId) {
+        const verify = () => {
+          check();
+          const current = selected(c, project.id)?.project;
+          const now = current ? remotes(current) : [];
+          if (current?.directory !== project.directory || current?.githubLinkVersion !== project.githubLinkVersion ||
+              current?.githubRepositoryId !== candidate.id || now.length !== 1 ||
+              !matchesRemote(now[0], candidate))
+            throw new GitHubError('案件とリポジトリを再確認してください。');
+        };
+        verify();
+        const detail = await details(get, candidate);
+        const allowed = await repositories(get, { id: candidate.id });
+        verify();
+        if (allowed.name !== candidate.name)
+          throw new GitHubError('リポジトリが変わりました。再検索してください。');
+        detail.projects = projects(c, candidate, body);
+        detail.issues.board = issueBoard(c, state, detail);
+        return { ...status(), list, detail, automatic: true };
+      }
+      return { ...status(), list, candidates: !!names.length };
+    }
     if (action === 'list') {
       const list = await repositories(get, { query: body.query, page: body.page });
       check();

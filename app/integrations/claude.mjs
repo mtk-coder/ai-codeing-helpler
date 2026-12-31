@@ -1,3 +1,4 @@
+import { claudeKey, claudeTicket, recordClaudeResponse } from './ai-session.mjs';
 import { normalizePatch } from '../core/patch.mjs';
 
 export const endpoint = 'https://api.anthropic.com/v1/messages';
@@ -9,7 +10,7 @@ const assignment = new RegExp('(?:' + credentialName.source + ')\\s*=', 'iu');
 
 // 規約には secrets/ や credentials.json など、除外したい名前も記述する。
 // 名前だけでは拒否せず、鍵の形状・値の代入・非表示文字は共通で拒否する。
-export function checkPolicyPath(text, key = process.env.ANTHROPIC_API_KEY) {
+export function checkPolicyPath(text, key = claudeKey()) {
   if (
     (key && text.includes(key)) ||
     /(?![\t\n\r])\p{Cc}|[\p{Cf}\ufffd]|bearer\s|BEGIN .*KEY|sk-[\w-]{8}|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|ASIA[A-Z0-9]{16}|AIza[\w-]{30}|xox[baprs]-|:\/\/[^/\s]+:[^/\s]+@|[a-zA-Z0-9+/=_-]{48,}/iu.test(
@@ -20,7 +21,7 @@ export function checkPolicyPath(text, key = process.env.ANTHROPIC_API_KEY) {
     throw new Error('秘密情報または非表示文字の疑いがあります。送信できません。');
 }
 
-export function checkPublic(text, key = process.env.ANTHROPIC_API_KEY) {
+export function checkPublic(text, key = claudeKey()) {
   checkPolicyPath(text, key);
   if (credentialName.test(text))
     throw new Error('秘密情報または非表示文字の疑いがあります。送信できません。');
@@ -60,6 +61,7 @@ async function resultText(response, key, validate) {
     typeof content[0].text !== 'string'
   )
     throw new Error();
+  if (content[0].text.includes(key)) throw new Error();
   return validate(content[0].text, key);
 }
 
@@ -103,6 +105,8 @@ export function validateAnswer(raw, key) {
 
 // 例外・HTTP エラー本文は保存も転送もしない。結果不明を含め再試行しない。
 export async function callClaude(body, key, request = fetch, validate = validateAnswer) {
+  if (!key || JSON.stringify(body).includes(key)) return { status: 'invalid' };
+  const version = claudeTicket();
   const signal = AbortSignal.timeout(60000);
   try {
     const response = await request(endpoint, {
@@ -116,12 +120,15 @@ export async function callClaude(body, key, request = fetch, validate = validate
       },
       body: JSON.stringify(body),
     });
+    recordClaudeResponse(version, key, response);
     if (!response.ok) {
       await response.body?.cancel();
       return { status: response.status >= 500 || response.status === 408 ? 'unknown' : 'failed' };
     }
     try {
-      return { status: 'success', text: await resultText(response, key, validate) };
+      const text = await resultText(response, key, validate);
+      if (claudeTicket() !== version) return { status: 'invalid', failure: 'stale' };
+      return { status: 'success', text };
     } catch {
       return { status: signal.aborted ? 'unknown' : 'invalid' };
     }

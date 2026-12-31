@@ -404,3 +404,25 @@ test('ローカル進捗は表示時の案件・リポジトリ・Issue と版�
     ).error,
   );
 });
+
+test('初回は候補のみ、保存 ID・許可・一意の案件 remote が揃えば詳細まで復元', async (t) => {
+  const { c, run, mock, login } = setup(t);
+  await login();
+  const first = await run('suggest');
+  assert.equal(first.list.rows[0].id, 5);
+  assert.equal(first.detail, undefined);
+  assert.equal(readProjects(c).projects[0].githubRepositoryId, undefined);
+  await run('link', { projectId: 'PROJECT-1', id: 5, confirmed: true });
+  await run('logout');
+  await login();
+  const restored = await run('suggest');
+  assert.equal(restored.automatic, true);
+  assert.equal(restored.detail.issues.rows[0].number, 1);
+  git(c.root, 'remote', 'add', 'second', 'https://github.com/team/another.git');
+  assert.equal((await run('suggest')).detail, undefined);
+  git(c.root, 'remote', 'remove', 'second');
+  git(c.root, 'remote', 'set-url', 'origin', 'https://github.com/team/another.git');
+  assert.equal((await run('suggest')).detail, undefined);
+  mock.invalid = true;
+  assert.match((await run('suggest')).error, /失効/);
+});

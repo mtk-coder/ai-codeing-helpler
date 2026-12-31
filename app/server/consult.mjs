@@ -1,3 +1,4 @@
+import { claudeKey, claudeTicket } from '../integrations/ai-session.mjs';
 import { enabled } from '../services/review/tools.mjs';
 import { inspectReply } from '../core/chat-response.mjs';
 import { randomUUID } from 'node:crypto';
@@ -199,7 +200,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
       const payload = client ? codexMessage(prompt, true) : prompt;
       validate(JSON.stringify(payload));
       if (client?.ready === false) throw new Rejected('mismatch');
-      const credential = client ? client.ticket() : process.env.ANTHROPIC_API_KEY?.trim();
+      const credential = client ? client.ticket() : claudeKey()?.trim();
       requireValid(credential);
       const binding = fingerprint([
         'consult',
@@ -213,6 +214,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
         endpoint,
         payload,
         credential,
+        client ? undefined : claudeTicket(),
       ]);
       return { binding, payload, materials };
     }
@@ -245,7 +247,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
     }
     const result = client
       ? (await client.send(reserve, true)).result
-      : await callClaude(reserve().payload, process.env.ANTHROPIC_API_KEY, request, validate);
+      : await callClaude(reserve().payload, claudeKey(), request, validate);
     stage = 'recheck';
     if (result.status === 'success' && typeof result.text === 'string' && result.text.trim())
       state = 'received';
