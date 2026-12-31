@@ -704,6 +704,40 @@ test('相談は機密の値を質問・資料・ファイルのどこからも�
   assert.equal(calls.length, 1);
   assert.doesNotMatch(logs.join('\n'), /abcdefgh|foobarbaz/);
 
+  // 以前は通過していた形。質問・資料・ファイルのどこにあっても、確認なしでは送らない。
+  const mixed = 'Kx7v' + 'Q2mZ';
+  for (const text of [
+    'パスワード（本番）: 12345678',
+    'Password for admin: correcthorse',
+    'Password = MySecretPassword;',
+    '<key>api_key</key>\n<string>' + mixed + '</string>',
+    '// token for CI\nconst t = "' + mixed + '";',
+    '- value: ' + mixed + '\n  name: DB_PASSWORD',
+  ]) {
+    put(text, text);
+    for (const target of [
+      draft(text),
+      draft('質問', { sourceIds: ['TASK-a'] }),
+      draft('質問', { targetPaths: ['note.txt'] }),
+    ]) {
+      const shown = await run(target).catch((error) => error);
+      if (shown instanceof Error) continue;
+      assert.ok(shown.cautions?.length, text);
+      const { confirmation } = shown;
+      await assert.rejects(
+        run({ ...target, action: 'send', approved: true, confirmation }),
+        /今回は未送信.*判断できない/,
+      );
+    }
+  }
+  assert.equal(calls.length, 1);
+
+  // 21件目以降も件数を示す。
+  const many = Array.from({ length: 25 }, (_, i) => 'password kxvqm' + String.fromCharCode(97 + i));
+  const listed = await run(draft(many.join('\n')));
+  assert.equal(listed.cautions.length, 20);
+  assert.equal(listed.moreCautions, 5);
+
   // 疑わしい値がなければ、確認の手数は増えない。
   put('説明');
   const plain = await run(draft('パスワード検証の抜けを直したい'));

@@ -1,15 +1,19 @@
+import {
+  algorithm,
+  explain,
+  linked,
+  measured,
+  nameOnly,
+  names,
+  product,
+  words,
+} from './secret-reasons.mjs';
+
 // 認証に関する語だけなら通し、語の近くにある値を「停止」「送信前に確認」「通過」に分ける。
 // 英字と数字・記号が混在する値は停止し、英字だけなど機械的に判断できない値は確認を求める。
-const names =
-  'password|passwd|secret|token|api[_. -]?key|authorization|cookie|private[_. -]?key|credentials?|パスワード|秘密鍵|認証情報|シークレット|アクセスキー|トークン|暗証番号|合言葉';
-const nameOnly = new RegExp(names, 'iu');
 // 数字を含むが値ではない、方式名・規格・文字の範囲。
 const known =
   /argon2(?:id?|d)?|pbkdf2|md5|sha-?\d{1,3}(?:-\d{3})?|[hrep]s\d{3}|aes-?\d{3}|ed25519|x25519|p-?256|secp\d+[kr]1|x\.?509|oauth-?2?|base-?(?:32|58|64)|utf-?(?:8|16)|http\/?[123]|tls\d|e2e|i18n|l10n|a11y|es20\d\d|ipv[46]|h264|v\d+(?:alpha|beta)\d*|2fa|\d-\d|a-z|(?:cve|cwe|rfc|iso|asvs|sp)-?[\d.:-]+/gi;
-const algorithm =
-  /^(?:argon2(?:id?|d)?|bcrypt|scrypt|pbkdf2|md5|sha-?\d+(?:-\d+)?|hmac(?:-?sha-?\d+)?|[hrep]s\d{3}|aes(?:-?\d+)?(?:-?(?:gcm|cbc|ctr))?|ed25519|x25519|rsa(?:-?\d+)?|oauth-?\d?(?:\.\d)?|base(?:32|64)(?:url)?|utf-?8|http\/?\d(?:\.\d)?|tls\d?(?:v?\d(?:\.\d)?)?|(?:cve|cwe|rfc|iso|asvs|sp)-?[\d.:-]+|hex|jwt|jws|jwe|totp|saml|oidc)$/i;
-const words =
-  /^(?:null|undefined|true|false|none|nil|string|number|boolean|bool|str|bytes|text|char|varchar|any|unknown|void|never|object|required|optional|missing|empty|blank|invalid|valid|expired|incorrect|wrong|hashed|encrypted|stored|httponly|secure|samesite|lax|strict|redacted|masked|placeholder)$/i;
 const roots =
   /^(?:req|request|res|response|ctx|context|this|self|process|os|env|config|settings|options|opts|params|body|input|user|account|session|data|props|state|form|event|args|headers|credentials|crypto|bcrypt|argon|jwt)$/;
 const descriptive =
@@ -71,7 +75,13 @@ function strength(raw) {
 // 語に直接続く値の判定。数字だけの長い値と、記号が混在する値も含める。
 function mixed(raw) {
   const value = raw.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9!@#$%^&*]+$/g, '');
-  if (value.length < 6 || algorithm.test(value) || /^\d{4}-\d\d-\d\d$/.test(value)) return false;
+  if (
+    value.length < 6 ||
+    algorithm.test(value) ||
+    product.test(value) ||
+    /^\d{4}-\d\d-\d\d$/.test(value)
+  )
+    return false;
   return (
     /^\d+$/.test(value) ||
     strength(value) > 0 ||
@@ -86,6 +96,9 @@ function placeholder(value) {
     .join('')
     .trim();
   if (/^(?:bearer|basic|[*x.…•_\s-]*)$/i.test(rest)) return true;
+  // f"Bearer {token}" と your-api-key-here。
+  if (/^(?:bearer|basic)\s+\{[a-z_.]+\}$/i.test(rest) && nameOnly.test(rest)) return true;
+  if (/^your(?:[-_ ][a-z]+)+$/i.test(rest) && nameOnly.test(rest)) return true;
   // 短い区切りの続く記号入りの値（例 p@s-s!w）は伏せ字ではない。
   if (!/\s/.test(rest) && /[!@#$%^&*]/.test(rest) && rest.match(/[A-Za-z]/g)?.length > 1)
     return false;
@@ -132,6 +145,7 @@ function assigned(text, key, tail, operator, { spaced, member, declared } = {}) 
   const value = text
     .replace(/^\/\*[^*\n]*\*\/\s*/, '')
     .replace(/^(?:(?:await|typeof|return|new(?!\s+String\b))\s+|[!([]\s*)+/, '')
+    .replace(/^[bfru]{1,2}(?=["'])/i, '')
     // YAML のアンカーと型指定の後ろに実際の値が続く。
     .replace(/^(?:&\w+|!!?\w+)\s+(?=\S)/, '');
   if (!value) return PASS;
@@ -139,10 +153,26 @@ function assigned(text, key, tail, operator, { spaced, member, declared } = {}) 
   if (literal !== undefined) {
     if (/^credentials$/i.test(key) && /^(?:include|same-origin|omit)$/.test(literal)) return PASS;
     if (operator === ':' && /cookie|token/i.test(key) && version.test(literal)) return PASS;
+    // Cookie の属性と、差込記法で渡す値。
+    const attributes =
+      /;\s*(?:path|domain|expires|max-age|samesite|secure|httponly)\b(?:=[^;]*)?/gi;
+    if (/cookie/i.test(key) && /^[\w-]+=\$\{[\w.]+\}$/.test(literal.replace(attributes, '')))
+      return PASS;
     if (placeholder(literal)) return embedded(value.slice(literal.length + 2));
     return !descriptive.test(tail) || mixed(literal) ? STOP : PASS;
   }
   if (/^\P{ASCII}/u.test(value)) return first(value);
+  if (/^your/i.test(value) && placeholder(value.replace(/\s+#.*$/, ''))) return PASS;
+  // GitHub Actions の権限、正規表現、色、問い合わせのない URL。
+  if (/^id-token$/i.test(key) && /^(?:write|read|none)\s*$/.test(value)) return PASS;
+  if (/^_?re$/i.test(tail) && /^\/[^\n]*[\\^$[(+*]/.test(value)) return PASS;
+  if (/colou?r/i.test(key) && /^#[\da-f]{3,8}\s*;?\s*$/i.test(value)) return PASS;
+  if (
+    /^_?(?:url|uri|endpoint)$/i.test(tail) &&
+    /^https?:\/\/[\w.-]+(?::\d+)?(?:\/[\w./-]*)?$/.test(value)
+  )
+    return strength(value.replace(/^https?:\/\/|\//g, ' ')) === 2 ? STOP : PASS;
+  if (/^(?:[a-z_]+::)+[a-z_]+\(/i.test(value)) return embedded(value);
   // passwordRegex = /…/ のような正規表現。
   if (descriptive.test(tail) && value.startsWith('/') && /[\\^$[(]/.test(value)) return PASS;
   const nested =
@@ -155,7 +185,9 @@ function assigned(text, key, tail, operator, { spaced, member, declared } = {}) 
   const rest = value.slice(word.length);
   if (/^\d+$/.test(word)) {
     if (tail === 's') return /token/i.test(key) || word.length < 6 ? PASS : STOP;
-    return word.length >= 3 && !descriptive.test(tail) && !unit.test(rest) ? STOP : PASS;
+    return word.length >= 3 && !descriptive.test(tail) && !measured(key) && !unit.test(rest)
+      ? STOP
+      : PASS;
   }
   // 型注釈の後ろにある初期値。
   const initial = /^[\w$.<>|?[\] ]{1,60}?\s*=(?![=>])\s*(\S.*)/.exec(value)?.[1];
@@ -225,6 +257,8 @@ function doubtful(lead, raw, rest) {
     unit.test(rest)
   )
     return PASS;
+  // 「401 を返す」「200 と Cookie を返す」の応答番号。
+  if (/^[1-5]\d\d$/.test(value) && /返/.test(rest)) return PASS;
   if (/^\d{3,5}$/.test(value)) return ask(value);
   if (words.test(value) || algorithm.test(value) || nameOnly.test(value)) return PASS;
   if (/^[A-Za-z0-9]{4,5}$/.test(value) && /\d/.test(value))
@@ -259,6 +293,13 @@ function nearby(line, start = 0) {
     if (nameOnly.test(value) && strength(value.replace(nameOnly, '')) < 2) continue;
     const level = Math.max(...value.split('/').map(strength));
     if (level === 2) return STOP;
+    // Chrome120 などの製品名と、src/auth2/token.ts のような場所。
+    if (product.test(value)) continue;
+    if (
+      level < 2 &&
+      /^(?:(?:[\w-]+\/)+[\w-]*\.[a-z]{2,4}\b|(?:[\w-]+\/){2,}$)/.test(line.slice(index))
+    )
+      continue;
     if (level === 1 && !code) {
       if (/(?:[:=]|は|が|\bis)\s*["'`「『]?$/u.test(before)) return STOP;
       found = ask(value);
@@ -409,30 +450,77 @@ function around(text, { 0: name, index }) {
 // ログイン処理の引数。認証の語がなくても、直接書かれた2つ目以降の値を調べる。
 const login = /\b(?:log_?in|sign_?in|log_?on|authenticate)\s*\(([^()\n]{1,200})\)/gi;
 
-// 停止すべき値があれば、その場で終える。確認が必要な箇所は最大20件。
+const spelled =
+  /^(?:[a-z]*task|risk|disk|desk|helpdesk|mask|ask|flask|kiosk|dusk|brisk|whisk|asterisk)(?:-[a-z]{1,16})+$/i;
+// 停止すべき値があれば、その場で終える。値の候補が残る語は確認に回し、通した語には理由を付ける。
 export function inspectSecrets(input) {
   // 全角の英数字と記号、JSON の中に入った引用符・改行も、元の文字として調べる。かっこは日本語の説明に使うため残す。
   const text = input
     .replace(/[！-＇＊-：＝-Ｚ＿-ｚ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
-    .replace(/\\+(["'`])/g, '$1')
-    .replace(/\\+[nr]/g, '\n');
+    // 連続する逆斜線は先頭からだけ照合する。途中から照合し直すと長さの2乗の時間がかかる。
+    .replace(/(?<!\\)\\+(["'`])/g, '$1')
+    .replace(/(?<!\\)\\+[nr]/g, '\n')
+    .replace(/\r\n?|\u2028|\u2029/g, '\n');
   const cautions = [];
+  const passed = [];
+  const seen = new Set();
+  let line = 1;
+  let position = 0;
+  function lineAt(index) {
+    for (; position < index; position++) if (text[position] === '\n') line++;
+    return line;
+  }
+  // 同じ前後関係の繰り返しは、最初の判定を使う。
+  const memo = new Map();
+  function examine(match) {
+    const { 0: name, index } = match;
+    const end = index + name.length;
+    const id =
+      index - Math.max(0, index - 700) + '/' + text.slice(Math.max(0, index - 700), end + 4700);
+    if (!memo.has(id)) memo.set(id, judge(match));
+    return memo.get(id);
+  }
+  function judge(match) {
+    const result = around(text, match);
+    if (result.level > 1 || (result.level && !explain(result.value))) return result;
+    const { value, reason } = linked({
+      text,
+      index: match.index,
+      name: match[0],
+      strong: (item) => strength(item) === 2,
+    });
+    return value === undefined ? { ...PASS, reason } : ask(value);
+  }
   function stops(index, name, { level, value }) {
-    if (level === 1 && cautions.length < 20 && !cautions.some((c) => c.value === value))
-      cautions.push({ line: text.slice(0, index).split('\n').length, name, value });
+    if (level === 1 && !seen.has(value)) {
+      seen.add(value);
+      cautions.push({ line: lineAt(index), name, value });
+    }
     return level === 2;
   }
-  for (const match of text.matchAll(new RegExp(names, 'giu')))
-    if (stops(match.index, match[0], around(text, match))) return { stop: true, cautions: [] };
+  for (const match of text.matchAll(new RegExp(names, 'giu'))) {
+    const result = examine(match);
+    if (!result.level) passed.push({ name: match[0], reason: result.reason });
+    if (stops(match.index, match[0], result)) return { stop: true, cautions: [], passed: [] };
+  }
+  line = 1;
+  position = 0;
   for (const match of text.matchAll(login))
     for (const [, value] of [...match[1].matchAll(/["'`]([^"'`]*)["'`]/g)].slice(1))
       if (stops(match.index, 'ログイン処理の引数', literalLevel(value)))
-        return { stop: true, cautions: [] };
-  return { stop: false, cautions };
+        return { stop: true, cautions: [], passed: [] };
+  // 英単語の一部（task-management など）と区別できない、英字に続く鍵の接頭辞。
+  line = 1;
+  position = 0;
+  for (const { 0: value, index } of text.matchAll(/[a-z]{1,40}(?<=sk)-[\w-]{8,}/gi))
+    if (spelled.test(value)) passed.push({ name: 'sk-', reason: 'prose' });
+    else stops(index, '鍵の形', ask(value));
+  return { stop: false, cautions, passed };
 }
 export const hasCredentialValue = (text) => inspectSecrets(text).stop;
 
 const cover = '●●●●';
+const shown = 20;
 // parts は [場所, 本文, 見出しの行数] の一覧。場所・行・語だけを rows で返し、値は画面やログに渡さない。
 export function reviewCautions(parts) {
   const found = parts.flatMap(([place, text, heading = 0]) =>
@@ -442,15 +530,28 @@ export function reviewCautions(parts) {
       line: Math.max(1, c.line - heading),
     })),
   );
-  const values = [...new Set(found.map((c) => c.value))].sort((a, b) => b.length - a.length);
-  const hide = (text) => values.reduce((s, value) => s.replaceAll(value, cover), text);
+  // 長い値から順に伏せる。短い値は、ほかの語や番号の一部まで伏せない。
+  const values = [...new Set(found.map((c) => c.value))]
+    .sort((a, b) => b.length - a.length)
+    .map((value) => {
+      const literal = value.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&');
+      return value.length < 4 ? '(?<![\\p{L}\\p{N}])' + literal + '(?![\\p{L}\\p{N}])' : literal;
+    });
+  const pattern = values.length ? new RegExp(values.join('|'), 'gu') : undefined;
+  const hide = (text) => (pattern ? text.replace(pattern, cover) : text);
+  const rows = found
+    .slice(0, shown)
+    .map(({ place, line, name }) => ({ place: hide(place), line, name }));
+  const more = found.length - rows.length;
   return {
-    rows: found.map(({ place, line, name }) => ({ place: hide(place), line, name })),
+    rows,
+    // API の応答に加える欄。一覧に載せきれない件数も示し、値は件数に関係なくすべて伏せる。
+    notice: rows.length ? { cautions: rows, ...(more ? { moreCautions: more } : {}) } : {},
     // 送信する JSON を画面に出すときの写し。送信内容そのものは変えない。
     hidden: (payload) =>
-      values.length
-        ? JSON.parse(JSON.stringify(payload), (_, item) =>
-            typeof item === 'string' ? hide(item) : item,
+      pattern
+        ? JSON.parse(JSON.stringify(payload), (key, item) =>
+            typeof item === 'string' && key !== 'model' ? hide(item) : item,
           )
         : payload,
   };

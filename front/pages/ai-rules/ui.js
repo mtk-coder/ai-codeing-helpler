@@ -108,11 +108,16 @@ function clearDelivery() {
 }
 
 // 値は受け取らず、場所と語だけを示す。
-function describeCautions(rows) {
+function describeCautions({ cautions: rows, moreCautions: more }) {
   const list = document.createElement('ul');
   for (const { place, line, name } of rows) {
     const item = document.createElement('li');
     item.textContent = place + '　' + line + '行目　「' + name + '」の近く ●●●●';
+    list.append(item);
+  }
+  if (more) {
+    const item = document.createElement('li');
+    item.textContent = 'ほかに' + more + '件あります。';
     list.append(item);
   }
   list.prepend('機密かどうかを判断できない記述があります。機密であれば伏せ字にしてください。');
@@ -406,7 +411,7 @@ async function preview(event) {
     $('preview').value = instruction = result.instruction;
     $('record').disabled = $('copy').disabled = false;
     $('feedback').textContent = input.ai + ' に渡す指示を作成しました。';
-    if (result.cautions?.length) $('feedback').append(describeCautions(result.cautions));
+    if (result.cautions?.length) $('feedback').append(describeCautions(result));
     $('preview').focus();
   } catch (error) {
     if (draft !== input) return;
@@ -522,7 +527,7 @@ $('prepare').onclick = async () => {
         $('deliver').disabled = !box.checked;
       };
       label.append(box, ' 示された箇所を確認し、機密ではないと判断しました');
-      $('doubts').append(describeCautions(result.cautions), label);
+      $('doubts').append(describeCautions(result), label);
       $('deliver').disabled = true;
       $('doubts').hidden = false;
     }

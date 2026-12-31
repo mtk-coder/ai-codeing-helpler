@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkText } from '../../../app/integrations/claude.mjs';
-import { inspectSecrets } from '../../../app/core/secret-text.mjs';
+import { checkPublic, checkText } from '../../../app/integrations/claude.mjs';
+import { inspectSecrets, reviewCautions } from '../../../app/core/secret-text.mjs';
+import { reasons } from '../../../app/core/secret-reasons.mjs';
+import { daily } from '../../helpers/secret-daily.mjs';
+import { ordinary, reviewed, shapes, expand as rebuild } from '../../helpers/secret-reviewed.mjs';
+import { combinations, commonValues, contexts } from '../../helpers/secret-shapes.mjs';
 
 // 値はすべて合成。期待値は「停止」「確認」（送信前に利用者が確かめる）「通過」。
 // 改行は \n、鍵の形は {NAME} で書き、実行時に values から組み立てる。
@@ -98,7 +102,7 @@ const secrets = [
   ['停止', 'DB_PASSWORD=hunter2x9'],
   ['停止', 'export API_KEY=hunter2x9'],
   ['停止', 'DB_PASSWORD="hunter2x9"'],
-  ['通過', 'password=12'],
+  ['確認', 'password=12'],
   ['停止', 'password=ab'],
   ['停止', '{"password":"hunter2x9"}'],
   ['停止', '{"password":{"value":"hiddenvalue"}}'],
@@ -163,7 +167,7 @@ const secrets = [
   ['停止', 'password == "hiddenvalue"'],
   ['停止', '"hiddenvalue" == password'],
   ['停止', '"hunter2x9" === password'],
-  ['通過', "const passwordMessage = 'hiddenvalue'"],
+  ['確認', "const passwordMessage = 'hiddenvalue'"],
   ['確認', 'password abcdefgh'],
   ['確認', 'パスワード abcdefgh'],
   ['停止', 'パスワードは abcdefgh'],
@@ -531,17 +535,103 @@ function level(text) {
   return inspectSecrets(text).cautions.length ? '確認' : '通過';
 }
 
-for (const [name, rows] of Object.entries({ secrets, benign, variations }))
+for (const [name, rows] of Object.entries({
+  secrets,
+  benign,
+  variations,
+  reviewed,
+  shapes,
+  ordinary,
+  daily: daily.map((text) => ['通過', text]),
+}))
   test('機密検査の期待値　' + name + ' ' + rows.length + '件', async (t) => {
     for (const [expected, text] of rows)
       await t.test(expected + '　' + text.replaceAll('\n', '⏎').slice(0, 50), () =>
-        assert.equal(level(expand(text)), expected),
+        assert.equal(level(rebuild(expand(text))), expected),
       );
   });
 
 test('件数の合計を固定し、停止から通過への後退を見逃さない', () => {
   const count = (rows) =>
     ['停止', '確認', '通過'].map((name) => rows.filter(([expected]) => expected === name).length);
-  assert.deepEqual(count(secrets), [181, 26, 3]);
+  assert.deepEqual(count(secrets), [181, 28, 1]);
   assert.deepEqual(count(benign), [0, 1, 91]);
+  assert.deepEqual(count(reviewed), [203, 113, 14]);
+  assert.deepEqual(count(shapes), [20, 5, 12]);
+  assert.deepEqual(count(ordinary), [3, 1, 136]);
+});
+
+// 語だけで停止していた以前の検査。緩めた範囲を測る基準にする。
+function stoppedBefore(text) {
+  try {
+    checkPublic(text, '');
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+test('機密の形は、以前の検査で停止していれば通過しない', () => {
+  const rows = [...secrets, ...reviewed, ...shapes].map(([, text]) => rebuild(expand(text)));
+  assert.deepEqual(
+    rows.filter((text) => stoppedBefore(text) && level(text) === '通過'),
+    [],
+  );
+});
+
+test('語・区切り・値・構造の組み合わせは、許可した理由なしに通過しない', () => {
+  const total = { 停止: 0, 確認: 0, 通過: 0 };
+  const passed = {};
+  const unexpected = [];
+  for (const { text, structure, value } of combinations()) {
+    const result = level(text);
+    total[result]++;
+    if (result !== '通過' || !stoppedBefore(text)) continue;
+    passed[value] = (passed[value] ?? 0) + 1;
+    // 通してよいのは、記入例の <admin> と、文の中に置かれた普通の単語だけ。
+    const example = /<V>|\{\{V\}\}/.test(structure) && ['window', 'admin'].includes(value);
+    const ordinaryWord = contexts.includes(structure) && commonValues.includes(value);
+    if (!example && !ordinaryWord) unexpected.push(text);
+  }
+  assert.deepEqual(unexpected, []);
+  assert.deepEqual(total, { 停止: 15007, 確認: 12718, 通過: 262 });
+  assert.deepEqual(passed, { window: 84, admin: 84, 桜咲く: 52 });
+});
+
+test('通過した語には、公開している理由が必ず付く', () => {
+  const texts = [
+    ...[...secrets, ...benign, ...variations, ...reviewed, ...ordinary].map(([, text]) => text),
+    ...daily,
+  ];
+  const used = new Set();
+  for (const text of texts)
+    for (const { name, reason } of inspectSecrets(rebuild(expand(text))).passed) {
+      assert.ok(Object.hasOwn(reasons, reason), name + ' ' + reason + ' ' + text);
+      used.add(reason);
+    }
+  // 使われない理由を残さない。
+  assert.deepEqual([...used].sort(), Object.keys(reasons).sort());
+});
+
+test('確認が20件を超えても残りの件数を示し、すべての値を伏せる', () => {
+  const letters = [...'abcdefghijklmnopqrstuvwxyz'];
+  const secretWords = letters.map((letter) => 'kxvqmz' + letter);
+  const text = secretWords.map((value) => 'password ' + value).join('\n');
+  const review = reviewCautions([['依頼文', text]]);
+  assert.equal(review.rows.length, 20);
+  assert.equal(review.notice.moreCautions, 6);
+  assert.deepEqual(review.notice.cautions, review.rows);
+  const shown = JSON.stringify(review.hidden({ model: 'sample', messages: [{ content: text }] }));
+  for (const value of secretWords) assert.ok(!shown.includes(value));
+  assert.ok(!JSON.stringify(review.notice).includes('kxvqmz'));
+  assert.deepEqual(reviewCautions([['依頼文', '本文']]).notice, {});
+});
+
+test('短い値を伏せても、モデル名やほかの番号は変えない', () => {
+  const review = reviewCautions([['依頼文', 'password=5']]);
+  assert.equal(review.rows.length, 1);
+  assert.deepEqual(review.hidden({ model: 'sample-5-5', text: 'password=5 and 15' }), {
+    model: 'sample-5-5',
+    text: 'password=●●●● and 15',
+  });
 });

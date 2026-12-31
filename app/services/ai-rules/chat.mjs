@@ -207,7 +207,7 @@ export function chat(db, project, data, task, input, trace, client) {
       confirmation,
       ...target,
       references: sourceIndex(snapshot),
-      ...(caution.rows.length ? { cautions: caution.rows } : {}),
+      ...caution.notice,
     };
   }
   ensure(input.action === 'send' && input.approved === true && input.confirmation === confirmation);

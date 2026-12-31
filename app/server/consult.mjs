@@ -308,16 +308,16 @@ export async function consult({ c, method, url, body }, storage, request, connec
         ticket,
       ]);
       // 資料の1行目は種類と名称なので、行番号からは除く。
-      const { rows: cautions } = reviewCautions([
+      const { notice } = reviewCautions([
         ['質問', question],
         ...texts.map((text) => [text.split('\n', 1)[0], text, 1]),
       ]);
-      return { binding, payload, materials, cautions };
+      return { binding, payload, materials, notice };
     }
 
     if (inspect) return prepare();
     stage = send ? 'beforeSend' : 'preview';
-    const { binding, payload, materials, cautions } = prepare();
+    const { binding, payload, materials, notice } = prepare();
     if (!send) {
       const id = randomUUID();
       if (confirmations.size >= 256) confirmations.delete(confirmations.keys().next().value);
@@ -329,11 +329,11 @@ export async function consult({ c, method, url, body }, storage, request, connec
         materials,
         confirmation: id,
         traceId,
-        ...(cautions.length ? { cautions } : {}),
+        ...notice,
       };
     }
     requireValid(pending.binding === binding);
-    requireValid(!cautions.length || body.acknowledged === true, 'caution');
+    requireValid(!notice.cautions || body.acknowledged === true, 'caution');
     function reserve() {
       requireValid(pending.expires > Date.now(), 'expired');
       requireValid(prepare().binding === binding);

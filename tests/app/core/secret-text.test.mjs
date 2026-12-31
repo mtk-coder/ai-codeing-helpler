@@ -94,10 +94,12 @@ const rejected = [
 
 for (const text of allowed)
   test('認証に関する語だけなら許可　' + text.slice(0, 40), () =>
-    assert.equal(hasCredentialValue(text), false));
+    assert.equal(hasCredentialValue(text), false),
+  );
 for (const text of rejected)
   test('認証に関する語に続く値を検出　' + text.slice(0, 40), () =>
-    assert.equal(hasCredentialValue(text), true));
+    assert.equal(hasCredentialValue(text), true),
+  );
 
 test('回答の検査ではトークンなどの日本語表記に続く値も検出する', () => {
   assert.equal(hasCredentialValue('トークンの期限を確認する', true), false);
@@ -105,15 +107,41 @@ test('回答の検査ではトークンなどの日本語表記に続く値も�
   assert.equal(hasCredentialValue('暗証番号は 123456 です', true), true);
 });
 
-test('大きな入力でも検査を終える', () => {
-  const start = Date.now();
-  hasCredentialValue('password '.repeat(14000));
-  hasCredentialValue('password' + ' '.repeat(128 * 1024));
-  hasCredentialValue('token' + '"'.repeat(128 * 1024));
-  hasCredentialValue('token = "' + 'a!'.repeat(64 * 1024));
-  hasCredentialValue('token,'.repeat(20000));
-  hasCredentialValue('token: | a_-'.repeat(10000));
-  hasCredentialValue('トークン　\n'.repeat(20000));
-  hasCredentialValue('login(' + '"a",'.repeat(30000));
-  assert.ok(Date.now() - start < 5000);
-});
+// 秒数は計算機の混み具合で変わるため、入力を4倍にしたときの CPU 時間の比で調べる。
+// 長さに比例すれば約4倍、2乗なら約16倍になる。
+function growth(make) {
+  const cost = (size) => {
+    const text = make(size);
+    let best = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const start = process.cpuUsage();
+      hasCredentialValue(text);
+      const { user, system } = process.cpuUsage(start);
+      best = Math.min(best, user + system);
+    }
+    return best;
+  };
+  cost(4096);
+  // 時計の分解能より短い処理は、比を求めずに合格とする。
+  const large = cost(128 * 1024);
+  return large < 100_000 ? 1 : large / cost(32 * 1024);
+}
+const repeated = {
+  逆斜線: (n) => '\\'.repeat(n),
+  逆斜線と語: (n) => 'token ' + '\\'.repeat(n) + 'x',
+  認証の語: (n) => 'password '.repeat(n / 9),
+  空白: (n) => 'password' + ' '.repeat(n),
+  引用符: (n) => 'token' + '"'.repeat(n),
+  閉じない文字列: (n) => 'token = "' + 'a!'.repeat(n / 2),
+  区切り: (n) => 'token,'.repeat(n / 6),
+  表: (n) => 'token: | a_-'.repeat(n / 12),
+  日本語の改行: (n) => 'トークン　\n'.repeat(n / 6),
+  引数: (n) => 'login(' + '"a",'.repeat(n / 4),
+  タグ: (n) => '<a>token</a>'.repeat(n / 12),
+  鍵の接頭辞: (n) => 'ask'.repeat(n / 3),
+};
+for (const [name, make] of Object.entries(repeated))
+  test('入力の長さに対して処理が急に増えない　' + name, () => {
+    const ratio = growth(make);
+    assert.ok(ratio < 10, '4倍の入力で ' + ratio.toFixed(1) + '倍');
+  });

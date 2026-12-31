@@ -131,10 +131,11 @@ doubts.tabIndex = -1;
 doubts.hidden = true;
 let doubtful = false;
 $('confirmation').before(doubts);
-function showDoubts(rows, action) {
+function showDoubts({ cautions: rows, moreCautions: more }, action) {
   const list = node('ul', '');
   for (const { place, line, name } of rows)
     list.append(node('li', place + '　' + line + '行目　「' + name + '」の近く ●●●●'));
+  if (more) list.append(node('li', 'ほかに' + more + '件あります。'));
   doubts.replaceChildren(
     node('h3', '送信前に確認してください'),
     node(
@@ -1117,12 +1118,12 @@ async function run(kind, choice) {
         resetExtras();
         return;
       }
-      const cautions = JSON.stringify(review.cautions ?? []);
+      const cautions = JSON.stringify([review.cautions, review.moreCautions]);
       if (review.cautions?.length && choice?.acknowledged !== cautions) {
         const confirm = node('button', '機密ではないことを確認して送信');
         confirm.className = 'primary';
         confirm.onclick = () => run('preview', { acknowledged: cautions });
-        showDoubts(review.cautions, confirm);
+        showDoubts(review, confirm);
         doubts.focus();
         notice('まだ送信していません。示した箇所を確認してください。');
         return;
@@ -1253,7 +1254,7 @@ async function run(kind, choice) {
         $('send').disabled = doubtful;
       };
       label.append(box, ' 示された箇所を確認し、機密ではないと判断しました');
-      showDoubts(review.cautions, label);
+      showDoubts(review, label);
     }
     $('confirmation').hidden = false;
     $('payload').focus();

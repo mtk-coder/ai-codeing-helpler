@@ -427,7 +427,7 @@ test('判断できない記述がある相談だけ、箇所を示して確認�
   let cautions = [{ place: '質問', line: 1, name: 'password' }];
   const { $, w, calls } = setup(t, (_, body) => {
     if (body?.action === 'preview')
-      return { materials: '', confirmation: 'once', traceId: 'local-id', ...(cautions ? { cautions } : {}) };
+      return { materials: '', confirmation: 'once', traceId: 'local-id', ...(cautions ? { cautions, moreCautions: 7 } : {}) };
     if (body?.action === 'send') return { status: 'answered', answer: '回答', delivery: 'received' };
   });
   const sent = () => calls.filter((body) => body.action === 'send');
@@ -442,6 +442,7 @@ test('判断できない記述がある相談だけ、箇所を示して確認�
   assert.equal(sent().length, 0);
   assert.equal($('doubts').hidden, false);
   assert.match($('doubts').textContent, /質問\s1行目\s「password」の近く ●●●●/);
+  assert.match($('doubts').textContent, /ほかに7件あります/);
   assert.doesNotMatch($('doubts').textContent, /foobarbaz/);
   assert.match($('status').textContent, /まだ送信していません/);
 

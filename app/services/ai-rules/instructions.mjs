@@ -208,7 +208,7 @@ export function instruct(project, data, task, input, trace, client) {
         payload: review.hidden(payload),
         confirmation,
         ...target,
-        ...(review.rows.length ? { cautions: review.rows } : {}),
+        ...review.notice,
       };
     }
     if (input.approved !== true || input.confirmation !== confirmation)
@@ -243,13 +243,13 @@ export function instruct(project, data, task, input, trace, client) {
     // 依頼用 JSON の上限。AI に渡す前に記録リクエストのサイズを検査する。
     if (Buffer.byteLength(JSON.stringify(recordBody)) > instructionLimit)
       throw new Error('記録できる長さを超えています。依頼やパスを短くしてください。');
-    const { rows: cautions } = reviewInstruction(data, task, input, ruleIds);
+    const { notice } = reviewInstruction(data, task, input, ruleIds);
     return {
       instruction,
       previewId,
       ruleIds,
       ruleSource,
-      ...(cautions.length ? { cautions } : {}),
+      ...notice,
     };
   }
   if (action !== 'record' || input.previewId !== previewId || 'instruction' in input)

@@ -363,6 +363,33 @@ test('実装依頼は機密の値を送らず、判断できない値は確認�
     'user,password\nadmin,hunter2x9',
   ])
     assert.throws(() => preview(text), /伏せ字/);
+  // 以前は通過していた形。停止するか、確認なしの送信を拒否する。
+  const mixed = 'Kx7v' + 'Q2mZ';
+  for (const text of [
+    'パスワード（本番）: 12345678',
+    'Password for admin: correcthorse',
+    'Password = MySecretPassword;',
+    '<key>api_key</key>\n<string>' + mixed + '</string>',
+    '// token for CI\nconst t = "' + mixed + '";',
+    '- value: ' + mixed + '\n  name: DB_PASSWORD',
+  ]) {
+    let doubtful;
+    try {
+      doubtful = preview('初期値を直す\n' + text);
+    } catch (error) {
+      assert.match(error.message, /伏せ字/);
+      continue;
+    }
+    const { cautions } = post({ ...doubtful, action: 'providerPreview' });
+    assert.ok(cautions?.length, text);
+    assert.throws(() => post(doubtful), /判断できない/);
+  }
+  assert.equal(calls.length, 0);
+  const many = Array.from({ length: 25 }, (_, i) => 'password kxvqm' + String.fromCharCode(97 + i));
+  const listed = post({ ...preview(many.join('\n')), action: 'providerPreview' });
+  assert.equal(listed.cautions.length, 20);
+  assert.equal(listed.moreCautions, 5);
+  assert.doesNotMatch(JSON.stringify(listed), /kxvqm/);
   const body = preview('初期値を直す\npassword foobarbaz');
   const shown = post({ ...body, action: 'providerPreview' });
   assert.deepEqual(shown.cautions, [{ place: '依頼文', line: 2, name: 'password' }]);

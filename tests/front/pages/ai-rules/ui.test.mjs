@@ -437,6 +437,7 @@ test('直接送信は判断できない記述を示し、確認欄を選ぶま�
     payload: { model: 'mock' },
     targetPaths: ['a.js'],
     cautions: [{ place: '依頼文', line: 2, name: 'password' }],
+    moreCautions: 3,
   });
   $('ai').value = 'Claude';
   $('rules').querySelector('input').click();
@@ -450,6 +451,7 @@ test('直接送信は判断できない記述を示し、確認欄を選ぶま�
   await setImmediate();
   assert.equal($('doubts').hidden, false);
   assert.match($('doubts').textContent, /依頼文\s2行目\s「password」の近く ●●●●/);
+  assert.match($('doubts').textContent, /ほかに3件あります/);
   assert.ok($('deliver').disabled);
   const box = $('doubts').querySelector('input');
   box.click();
