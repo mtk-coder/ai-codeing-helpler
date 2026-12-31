@@ -127,13 +127,14 @@ export const catalog = definitions.map(([name, description, steps, example, cond
     '実装依頼と反映を停止。',
   ...toolSchemas(name),
 }));
+const nextTool = 'suggest_next_task';
 catalog.push({
-  name: 'suggest_next_task',
+  name: nextTool,
   description: '次の作業を提案',
   requirement: '任意',
   detail:
     '同一計画内の依存が完了した作業中・未着手の順に候補と理由を表示。例　作業中・先行タスクなし。自動着手・変更・テスト実行なし。質問・相談でタスク取得もオンのとき、選択・確認した場合だけ AI に送信します。オフ時は提案と添付を停止します。実装の必須検査には影響しません。',
-  ...toolSchemas('suggest_next_task'),
+  ...toolSchemas(nextTool),
 });
 export const specTool = 'analyze_spec_change';
 export const specSources = ['get_task', 'search_spec', 'search_design', 'get_files'];
@@ -164,7 +165,7 @@ catalog.push({
 });
 // 任意の照会と候補生成の変更で実装検査の証跡を失効させない。
 export const settingsRevision = (p) =>
-  (p.toolSettings?.revision ?? 0) + (p.specToolRevision ?? 0) + (p.traceToolRevision ?? 0) + (p.proposalToolRevision ?? 0);
+  (p.toolSettings?.revision ?? 0) + (p.specToolRevision ?? 0) + (p.traceToolRevision ?? 0) + (p.proposalToolRevision ?? 0) + (p.nextToolRevision ?? 0);
 catalog.push({
   name: 'check_phase_gate',
   description: '工程完了を確認',
@@ -210,7 +211,11 @@ export const sourceSwitches = [
     (name === 'get_files' ? '相談でファイルを添付できません。' : ''),
 }));
 sourceSwitches.push(proposalTool);
+// 以前は提案のオフも検査設定に保存した。その証跡を維持するため旧記録を残し、個別の状態を優先する。
+const nextDisabled = (project) =>
+  project.nextToolDisabled ?? Boolean(project.toolSettings?.disabled.includes(nextTool));
 export const enabled = (project, name) =>
+  name === nextTool ? !nextDisabled(project) :
   !(name === traceTool && project.traceToolDisabled) &&
   !(name === specTool && project.specToolDisabled) &&
   !(name === proposalTool.name && project.proposalToolDisabled) &&
@@ -218,7 +223,8 @@ export const enabled = (project, name) =>
 export function disabledTools(project) {
   return [
     ...new Set([
-      ...(project.toolSettings?.disabled ?? []),
+      ...(project.toolSettings?.disabled ?? []).filter((name) => name !== nextTool),
+      ...(nextDisabled(project) ? [nextTool] : []),
       ...(project.specToolDisabled ? [specTool] : []),
       ...(project.traceToolDisabled ? [traceTool] : []),
       ...(project.proposalToolDisabled ? [proposalTool.name] : []),
@@ -318,7 +324,7 @@ export function settings(db, body) {
           throw new Error('再検出して内容を確認し、実行を明示許可してください。');
       }
     }
-    const checks = disabled.filter((name) => name !== specTool && name !== traceTool && name !== proposalTool.name);
+    const checks = disabled.filter((name) => name !== specTool && name !== traceTool && name !== proposalTool.name && name !== nextTool);
     if (disabled.includes(specTool) !== Boolean(project.specToolDisabled)) {
       project.specToolDisabled = disabled.includes(specTool);
       project.specToolRevision = (project.specToolRevision ?? 0) + 1;
@@ -331,9 +337,15 @@ export function settings(db, body) {
       project.traceToolDisabled = disabled.includes(traceTool);
       project.traceToolRevision = (project.traceToolRevision ?? 0) + 1;
     }
+    const nextOff = disabled.includes(nextTool);
+    if (nextOff !== nextDisabled(project))
+      project.nextToolRevision = (project.nextToolRevision ?? 0) + 1;
+    // 検査設定を書き直すと旧記録が消えるので、保存のたびに個別の状態へ移す。
+    project.nextToolDisabled = nextOff;
+    const currentChecks = current.disabled.filter((name) => name !== nextTool);
     if (
       fingerprint([checks, tests, runner]) !==
-      fingerprint([current.disabled, current.tests, current.runner])
+      fingerprint([currentChecks, current.tests, current.runner])
     )
       project.toolSettings = {
         revision: current.revision + 1,
