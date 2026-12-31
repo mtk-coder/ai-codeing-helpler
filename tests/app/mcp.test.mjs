@@ -155,7 +155,8 @@ for (const [language, replacement, target = 'note.txt'] of [
   t.after(() => child.kill());
   const reader = createInterface({ input: child.stdout });
   const invoke = async (method, params) => {
-    const next = once(reader, 'line', { signal: AbortSignal.timeout(5000) });
+    // Windows の並行試験では Git と子プロセスの起動待ちも含む。隔離サーバーと同じ上限にする。
+    const next = once(reader, 'line', { signal: AbortSignal.timeout(15000) });
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) + '\n');
     return JSON.parse((await next)[0]).result;
   };

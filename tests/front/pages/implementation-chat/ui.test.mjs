@@ -123,6 +123,9 @@ test('設定の再取得で入力を保持し、IME・送信中の連打と送�
   $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
   assert.ok($('preview').disabled);
   assert.match($('missing').textContent, /AI接続/);
+  assert.match($('connect').href, /ai-settings\?view=codex&from=chat/);
+  assert.equal($('connect').target, '_blank');
+  assert.equal($('connect').rel, 'noopener');
   handlers['/api/ai-settings'].state = 'ready';
   $('reload').click();
   await flush();

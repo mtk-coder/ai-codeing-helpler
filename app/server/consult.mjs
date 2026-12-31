@@ -1,3 +1,4 @@
+import { claudeKey, claudeTicket } from '../integrations/ai-session.mjs';
 import { traceSummary } from '../services/review/traceability.mjs';
 import { enabled, settingsRevision, traceSources } from '../services/review/tools.mjs';
 import { inspectReply } from '../core/chat-response.mjs';
@@ -216,8 +217,8 @@ export async function consult({ c, method, url, body }, storage, request, connec
       const payload = client ? codexMessage(prompt, true) : prompt;
       validate(JSON.stringify(payload));
       if (client?.ready === false) throw new Rejected('mismatch');
-      const credential = client ? client.ticket() : process.env.ANTHROPIC_API_KEY?.trim();
-      requireValid(credential);
+      const ticket = client ? client.ticket() : claudeTicket();
+      requireValid(ticket && (client || claudeKey()));
       const binding = fingerprint([
         'consult',
         projectId,
@@ -229,7 +230,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
         targetPaths,
         endpoint,
         payload,
-        credential,
+        ticket,
       ]);
       return { binding, payload, materials };
     }
@@ -262,7 +263,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
     }
     const result = client
       ? (await client.send(reserve, true)).result
-      : await callClaude(reserve().payload, process.env.ANTHROPIC_API_KEY, request, validate);
+      : await callClaude(reserve().payload, claudeKey(), request, validate);
     stage = 'recheck';
     if (result.status === 'success' && typeof result.text === 'string' && result.text.trim())
       state = 'received';

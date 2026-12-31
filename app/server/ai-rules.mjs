@@ -1,3 +1,4 @@
+import { claudeKey } from '../integrations/ai-session.mjs';
 import { disabledTools, requireTool } from '../services/review/tools.mjs';
 import { generationResult, registerOnce } from '../services/tasks/materials.mjs';
 import { createRequire } from 'node:module';
@@ -104,7 +105,7 @@ function history(project, taskId, visibleIds, db) {
 
 // 通信の前に同一依頼をロック下で予約・永続化する。応答は元のプロジェクトだけに保存する。
 async function deliver(c, storage, { row, payload, validate }, request) {
-  const result = await callClaude(payload, process.env.ANTHROPIC_API_KEY, request, validate);
+  const result = await callClaude(payload, claudeKey(), request, validate);
   return finish(c, storage, { row, result });
 }
 
@@ -183,7 +184,7 @@ export function handle(
         hiddenCount: stored.length - visible.length,
       };
     }
-    const key = process.env.ANTHROPIC_API_KEY;
+    const key = claudeKey();
     if (key && JSON.stringify(body)?.includes(key)) throw new Error('認証情報は入力できません。');
     if (body?.projectId !== project.id) throw new Error('作業対象を再確認してください。');
     if (!instructions && body.action === 'setTaskRules') {

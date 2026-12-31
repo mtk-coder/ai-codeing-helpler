@@ -1,3 +1,4 @@
+import { claudeKey } from '../integrations/ai-session.mjs';
 import { callTool } from '../services/ai-rules/chat.mjs';
 import { runChecks, runnerCurrent } from '../services/testing/runner.mjs';
 import { settings, requireTool, requireAvailable, testsFor } from '../services/review/tools.mjs';
@@ -15,7 +16,7 @@ import { checkChatEvidence } from '../services/review/chat-evidence.mjs';
 
 // 結果参照モジュール未導入の手動登録でも、規約のパスと指示本文を別々に検査する。
 function checkManualText(text) {
-  const key = process.env.ANTHROPIC_API_KEY;
+  const key = claudeKey();
   if (
     typeof text !== 'string' ||
     !text.trim() ||

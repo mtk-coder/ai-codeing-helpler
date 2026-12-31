@@ -1,4 +1,5 @@
-﻿import { randomUUID } from 'node:crypto';
+﻿import { claudeKey, claudeTicket } from '../integrations/ai-session.mjs';
+import { randomUUID } from 'node:crypto';
 import { taskUuid } from '../core/ai-results.mjs';
 import { digest } from '../core/patch.mjs';
 import { readProjects } from '../storage/projects.mjs';
@@ -161,8 +162,8 @@ export async function handle({ c, method, url, body, session = c }, { connection
       Buffer.byteLength(JSON.stringify(payload)) <= limit,
       '送信全体を128 KiB以内にしてください。',
     );
-    const credential = client ? client.ticket() : process.env.ANTHROPIC_API_KEY;
-    ensure(credential?.trim(), 'AI接続設定を確認してください。');
+    const ticket = client ? client.ticket() : claudeTicket();
+    ensure(ticket?.trim() && (client || claudeKey()), 'AI接続設定を確認してください。');
     const { directory, language, framework, githubRepositoryId } = project;
     const defaults = { ...project.defaults };
     delete defaults.draftCheck;
@@ -183,7 +184,7 @@ export async function handle({ c, method, url, body, session = c }, { connection
         plans,
         project.tasks.filter((t) => t.planId === planId),
         ai,
-        credential,
+        ticket,
         endpoint,
         payload,
       ]),
@@ -209,7 +210,7 @@ export async function handle({ c, method, url, body, session = c }, { connection
   }
   const result = client
     ? (await client.send(reserve)).result
-    : await callClaude(reserve().payload, process.env.ANTHROPIC_API_KEY, request, validateResult);
+    : await callClaude(reserve().payload, claudeKey(), request, validateResult);
   ensure(result.status === 'success', 'AI提案を取得できません。接続と応答を確認してください。');
   ensure(prepare().binding === binding);
   return JSON.parse(result.text);

@@ -208,3 +208,33 @@ byId('save-tools').onclick = () => tools(true);
 byId('reload-tools').onclick = () => tools();
 document.addEventListener('ach:project-state', () => tools());
 tools();
+
+// 一覧の表示ではプロバイダーへ通信しない。
+let snapshot = 0;
+function connections() {
+  const revision = ++snapshot;
+  api('/api/github').then((data) => {
+    if (snapshot === revision)
+      byId('github-state').textContent = data.login ? '接続中 @' + data.login
+        : data.code ? '承認待ち' : data.configured ? '未接続' : 'App 未設定';
+  }).catch(() => {
+    if (snapshot === revision) byId('github-state').textContent = '状態不明';
+  });
+  api('/api/ai-settings?summary').then((data) => {
+    if (snapshot !== revision) return;
+    const link = byId('claude-settings');
+    link.href = '/ai-settings?view=claude' + location.hash;
+    link.hidden = false;
+    byId('codex-state').textContent = ({
+      ready: 'ログイン済み', missing: '未導入', signedOut: '未ログイン',
+      expired: '再ログインが必要', failed: '接続失敗',
+    })[data.state] ?? '接続中…';
+    byId('claude-state').textContent = data.claudeRejected ? '認証失敗・再設定が必要'
+      : data.claudeVerified ? '認証済み（前回送信時）'
+      : data.claudeConfigured ? '設定済み・未確認' : '未設定';
+  }).catch(() => {
+    if (snapshot === revision) byId('codex-state').textContent = '状態不明';
+  });
+}
+window.addEventListener('pageshow', connections);
+window.addEventListener('focus', connections);

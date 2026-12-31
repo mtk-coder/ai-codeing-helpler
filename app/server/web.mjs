@@ -1,3 +1,4 @@
+import { aiSession } from '../integrations/ai-session.mjs';
 import { taskUuid } from '../core/ai-results.mjs';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -160,7 +161,7 @@ export function server(c,port,routes=handlers,apply=applyStep) {
         }
       }
       if(handle&&(method==='GET'||method==='POST')){
-        const result=await handle(['github','draft-check'].includes(name)?{c,method,url,body,session:srv}:{c,method,url,body,registrationId:req.headers['x-registration-id']});
+        const result=await inSession(()=>handle(['github','draft-check'].includes(name)?{c,method,url,body,session:srv}:{c,method,url,body,registrationId:req.headers['x-registration-id']}));
         if(result!==undefined)return json(200,result);
       }
       return json(404,{error:'見つかりません。'});
@@ -174,6 +175,7 @@ export function server(c,port,routes=handlers,apply=applyStep) {
       return json(409,{error:e.message});
     }
   });
+  const inSession = aiSession(srv);
   srv.on('error',e=>{
     const reason={EADDRINUSE:'使用中です',EACCES:'使用する権限がありません'}[e.code];
     console.error(reason?'ポート '+port+' は'+reason+'。別の番号を指定するか、省略して自動で選んでください。':'サーバーを起動できません: '+e.message);

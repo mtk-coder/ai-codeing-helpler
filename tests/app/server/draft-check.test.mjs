@@ -89,6 +89,11 @@ test('下書きHTTPは確認番号を一度だけ受理し、切替・編集・�
     await post({ draft: { ...draft, ...change } }, 409);
   await post({ draft: { ...draft, content: '大'.repeat(350000) } }, 413);
   await post({ ...(await prepare()), approved: false }, 409);
+  const rotated = await prepare();
+  process.env.ANTHROPIC_API_KEY = 'synthetic-replacement';
+  await post(rotated, 409);
+  assert.equal(calls.length, 0);
+  process.env.ANTHROPIC_API_KEY = 'synthetic-draft-key';
   const edited = await prepare();
   await post({ ...edited, draft: { ...draft, title: '別' } }, 409);
   await post(edited, 409);

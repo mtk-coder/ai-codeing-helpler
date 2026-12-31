@@ -15,12 +15,10 @@
     <main>
       <header>
         <h1>AI接続設定</h1>
-        <p>
-          このサーバーの全プロジェクトで接続を共有します。外部送信は「AI指示・規約」で内容を確認したときだけ行えます。
-        </p>
+        <p>このサーバーの全案件で共有します。接続操作で質問やファイルは送信しません。</p>
       </header>
       <section data-panel="codex">
-        <h2>Codex</h2>
+        <h2>OpenAI / Codex</h2>
         <p>
           ChatGPT の公式ログイン画面が別タブで開きます。認証はサーバー終了まで有効です。普段の CLI
           のログインは使いません。
@@ -35,9 +33,32 @@
       </section>
       <section data-panel="claude">
         <h2>Claude</h2>
-        <p id="claude">設定を確認中…</p>
-        <p>API キーはサーバー起動時の環境変数 ANTHROPIC_API_KEY で設定します。</p>
+        <p id="claude" role="status">設定を確認中…</p>
+        <p id="source"></p>
+        <details id="credentials">
+          <summary>詳細 · API キーを設定・変更</summary>
+          <p>
+            Claude Code のログインは使いません。利用料金を確認し、許可されたワークスペースの
+            Developer API キーを入力します。
+          </p>
+          <label for="key">API キー</label>
+          <input type="password" id="key" maxlength="1024" autocomplete="off" spellcheck="false" />
+          <p>
+            このサーバーのメモリだけに保持し、終了時に破棄します。ブラウザーに保存しないでください。
+          </p>
+          <button id="setClaude" class="primary" disabled>この起動中だけ設定</button>
+          <button id="useEnvironment" hidden>起動時の環境変数を使う</button>
+        </details>
+        <div class="actions">
+          <button id="clearClaude" hidden>この起動中の接続を解除</button>
+          <button id="refreshClaude">状態を更新</button>
+        </div>
+        <p id="key-error" role="alert"></p>
       </section>
+      <p id="return" hidden>
+        <button id="back">元のチャットに戻る</button>
+        このタブを閉じると元のタブで設定を再確認します。自動送信はしません。
+      </p>
       <a id="instructions">AI指示・規約へ</a>
       <p>接続しなくても指示のコピーと記録は利用できます。</p>
     </main>
