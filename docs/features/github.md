@@ -1,14 +1,20 @@
 # GitHub の状況確認
 
-[基本機能のタスク・進捗管理とプロジェクト管理](../requirements/基本機能.md)に対応。[Issue #75](https://github.com/mtk-coder/ai-codeing-helpler/issues/75)
+[基本機能のタスク・進捗管理とプロジェクト管理](../requirements/基本機能.md)に対応。[Issue #75](https://github.com/mtk-coder/waterfall-dev-assistant/issues/75)
 
-## ローカル配布版で使う（[Issue #101](https://github.com/mtk-coder/ai-codeing-helpler/issues/101)）
+## ローカル配布版で使う（[Issue #101](https://github.com/mtk-coder/waterfall-dev-assistant/issues/101)）
 
 通常どおり `npm start` で起動します。GitHub 用の環境変数、利用者ごとの App 登録、gh ログインは不要です。タスク管理 → Branch Tree →「ローカルの履歴を表示」と差分確認は、未接続で手元の Git だけを使います。欠けたオブジェクトを自動取得しません。
 
-1. 起動 URL を開き、設定 → GitHub →「GitHub App をインストール」で [配布用 App](https://github.com/apps/ai-coding-helper-by-mtk-coder) を確認します。個人または組織を選び、Only select repositories で必要な対象だけを許可します。導入済みなら Configure で変更できます。
+1. 起動 URL を開き、設定 → GitHub →「GitHub App をインストール」で [AI Coding Helper by mtk-coder](https://github.com/apps/ai-coding-helper-by-mtk-coder) を確認します。個人または組織を選び、Only select repositories で必要な対象だけを許可します。導入済みなら Configure で変更できます。
 2. インストールと本人認可は別の操作です。「GitHubと連携」を押すと Device Flow が始まります。自分で開始した場合だけ「GitHub で承認」から一時コードを入力し、App と本人のアカウントを確認して承認します。中止は「取消」、期限切れならやり直します。
 3. 「リポジトリ検索」で検索して対象を選びます。対象が出ない場合はアカウントと対象設定を確認します。組織の承認待ちなら管理者に依頼し、承認後に再検索します。選択済みの詳細は「更新」で再取得します。
+
+## 製品名と GitHub App
+
+Waterfall Dev Assistant の配布用 GitHub App は既存版と同じです。認可画面では「AI Coding Helper by mtk-coder」を確認してください。製品名の変更に伴う再インストールや設定変更は不要です。
+
+本ツール自身を案件にした場合、改名前の remote（`mtk-coder/ai-codeing-helpler`）も、許可一覧のリポジトリ ID が 1512866348 で正式名が `mtk-coder/waterfall-dev-assistant` のときに限り照合します。Git 設定は自動変更しません。旧名の再利用による取り違えを避けるため、今後は新 URL を使用してください。
 
 ## 未解決 Issue の一覧とボード
 
@@ -16,7 +22,7 @@
 
 Tab でボタンに移動し Enter またはスペースで切り替えます。検索条件とリポジトリ選択は維持され、再取得はありません。各表示とも番号と件名から GitHub の詳細を開けます。更新・再選択時は一覧に戻り、案件切替時は選択が解除されます。表示形式は保存しません。
 
-合成データの画面例　[一覧](../screens/github/board-list.png) ・ [ボード](../screens/github/board-pc.png) ・ [狭幅](../screens/github/board-mobile.png)
+合成データの画面例（製品改名前）　[一覧](../screens/github/board-list.png) ・ [ボード](../screens/github/board-pc.png) ・ [狭幅](../screens/github/board-mobile.png)
 
 ### 進捗別ボード
 
@@ -28,7 +34,7 @@ SQLite の案件登録簿に githubIssueProgress[リポジトリID][Issue番号]
 
 POST /api/github の detail・link 応答の detail.issues.board に boardId、projectName、progress が入ります。進捗変更は同じ認証・Origin 制約で action=progress、version、boardId、number、status、revision を送ります。セッション内の直近32回の詳細に含まれた Issue だけが対象です。案件の切替世代と版を保存時に照合し、成功時は progress、失敗時は error または stale を返します。移動時の外部通信はありません。
 
-合成データの画面例　[PC](../screens/github/progress-pc.png) ・ [狭幅](../screens/github/progress-mobile.png)
+合成データの画面例（製品改名前）　[PC](../screens/github/progress-pc.png) ・ [狭幅](../screens/github/progress-mobile.png)
 
 ## 配布元の初回登録
 
@@ -54,7 +60,7 @@ General の公開 Client ID（App ID とは別）と、[公開インストール
 
 登録済み Git ルートのローカル設定から github.com の HTTPS・SSH リモートを照合します。別名ホスト、認証情報付き HTTPS、include 設定は対象外です。候補を確認して「紐付ける」を承認すると案件の githubRepositoryId を更新します。リモートが引き続き一致する場合に限り全タスクの完了数を併記します。作業案件・ブランチの切替、clone、GitHub の更新は行いません。
 
-## タスク用の履歴（[Issue #85](https://github.com/mtk-coder/ai-codeing-helpler/issues/85)）
+## タスク用の履歴（[Issue #85](https://github.com/mtk-coder/waterfall-dev-assistant/issues/85)）
 
 配布版には Contents 権限がないためローカル履歴を使用します。独自の GitHub App で GitHub 上の履歴を利用する場合は Permissions & events で Contents を Read-only に変更し、インストール先で権限変更を承認してから再ログインします。Contents は選択したリポジトリのファイル内容も読める権限です。この機能はファイル本文を要求せず、コミットの著者やメッセージも画面に渡しません。
 

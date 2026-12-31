@@ -68,6 +68,6 @@ export function showScreen(path, key) {
   const details = { test: 'builder', create: 'create', originals: 'recovery', connect: 'setup' };
   const open = document.getElementById(details[key]);
   if (open) open.open = true;
-  if (key) document.title = screens.get(path)[key] + ' | 変更レビュー';
+  if (key) document.title = screens.get(path)[key] + ' | Waterfall Dev Assistant';
   document.dispatchEvent(new document.defaultView.CustomEvent('ach:screen', { detail: key }));
 }

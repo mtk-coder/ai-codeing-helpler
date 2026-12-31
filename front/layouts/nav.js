@@ -101,7 +101,7 @@ if (root) {
   summary.onclick = () => showGuide(guide.hidden);
   showGuide(false);
   guide.append(
-    'まずプロジェクト管理で名前とフォルダを登録し、資料を設定します。「設計資料・実装計画」で計画を作成してください。工程は自由に移動できます。実際の進捗は「タスク確認」に表示されます。切替前に入力を保存してください。',
+    'Waterfall Dev Assistant は設計から実装・テストまでのウォーターフォール開発を支援します。まずプロジェクト管理で名前とフォルダを登録し、資料を設定します。「設計資料・実装計画」で計画を作成してください。工程は自由に移動できます。実際の進捗は「タスク確認」に表示されます。切替前に入力を保存してください。',
   );
   const skip = document.createElement('button');
   skip.type = 'button';
@@ -144,10 +144,11 @@ if (root) {
   });
   const bar = node('div', 'app-bar');
   const crumb = node('div', 'hint');
-  const brand = node('strong', 'brand', 'ACH');
+  const brand = node('strong', 'brand', 'Waterfall Dev Assistant');
   brand.prepend(icon('Parallelogram'));
+  const mobileBrand = node('strong', 'mobile-brand', brand.textContent);
   bar.append(menu, label, node('span', 'divider', '/'), crumb);
-  root.replaceChildren(skip, bar, status, guide, nav);
+  root.replaceChildren(skip, mobileBrand, bar, status, guide, nav);
   const controls = node('nav', 'directions');
   controls.setAttribute('aria-label', '工程の前後移動');
   const footer = node('footer', '');

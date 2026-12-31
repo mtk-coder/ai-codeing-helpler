@@ -352,6 +352,7 @@ body :focus-visible {
   overflow: hidden;
   padding: 0;
 }
+#app-nav .mobile-brand,
 #app-nav .menu-toggle {
   display: none;
 }
@@ -375,7 +376,9 @@ body :focus-visible {
   z-index: 5;
 }
 .rail .brand {
-  font-size: 1.5em;
+  font-size: 1em;
+  line-height: 1.25;
+  text-wrap: balance;
   font-weight: 700;
   gap: 0.55em;
   padding: 0.1em 0.75em;
@@ -615,6 +618,10 @@ body .task-badge.paused,
   }
   #app-nav > .rail {
     display: none;
+  }
+  #app-nav .mobile-brand {
+    display: block;
+    padding-top: 0.75rem;
   }
   #app-nav .menu-toggle {
     display: flex;

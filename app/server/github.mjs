@@ -54,7 +54,7 @@ function current(session) {
   return state;
 }
 
-function matches(project, name) {
+function matches(project, { id, name }) {
   try {
     const dir = project.directory;
     if (gitRoot(dir) !== dir) return false;
@@ -72,7 +72,12 @@ function matches(project, name) {
         /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([a-z0-9-]+\/[a-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(
           url,
         );
-      return match?.[1].toLowerCase() === name.toLowerCase();
+      const remote = match?.[1].toLowerCase();
+      const currentName = name.toLowerCase();
+      // 改名前の clone は許可一覧で同一 ID と移行先の両方を確認した場合だけ扱う。
+      if (remote === 'mtk-coder/ai-codeing-helpler')
+        return id === 1512866348 && currentName === 'mtk-coder/waterfall-dev-assistant';
+      return remote === currentName;
     });
   } catch {
     return false;
@@ -84,14 +89,14 @@ function projects(c, repo, body) {
     if (body.confirmed !== true) throw new GitHubError('確認が必要です。');
     updateProjects(c, (db) => {
       const project = db.projects.find((p) => p.id === body.projectId);
-      if (!project || !matches(project, repo.name))
+      if (!project || !matches(project, repo))
         throw new GitHubError('一致候補を再確認してください。');
       project.githubRepositoryId = repo.id;
       project.githubLinkVersion = randomUUID();
     });
   }
   return readProjects(c)
-    .projects.filter((p) => matches(p, repo.name))
+    .projects.filter((p) => matches(p, repo))
     .map((p) => {
       const item = { id: p.id, name: p.name, linked: p.githubRepositoryId === repo.id };
       if (item.linked) {
@@ -187,10 +192,10 @@ async function projectHistory(c, query, session, state, fetcher) {
     try {
       const repo = await historyRepository(get, repositoryId);
       check();
-      if (!matches(project, repo.name)) return { status: 'unlinked' };
+      if (!matches(project, repo)) return { status: 'unlinked' };
       const data = await history(get, repo);
       const after = await historyRepository(get, repositoryId);
-      if (after.name !== repo.name || after.branch !== repo.branch || !matches(project, repo.name))
+      if (after.name !== repo.name || after.branch !== repo.branch || !matches(project, repo))
         return { status: 'stale' };
       result = {
         ...data,

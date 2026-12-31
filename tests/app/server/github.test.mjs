@@ -69,6 +69,29 @@ test('GitHub Appの許可を毎回確認し、確認済みの一致案件だけ�
   assert.equal((await run()).login, undefined);
 });
 
+test('改名前の remote は配布元の同一 ID と新しい正式名の両方を要求する', async (t) => {
+  const { c, run, mock, login } = setup(t);
+  const name = 'mtk-coder/waterfall-dev-assistant';
+  const old = 'mtk-coder/ai-codeing-helpler';
+  const id = 1512866348;
+  const fetch = mock.fetch;
+  let allowed = { id, full_name: name };
+  mock.fetch = (url, options) => {
+    if (new URL(url).pathname === '/user/installations/8/repositories')
+      return Response.json({ repositories: [allowed] });
+    return fetch(String(url).replace('/repos/' + allowed.full_name + '/', '/repos/team/repo/'), options);
+  };
+  git(c.root, 'remote', 'set-url', 'origin', 'git@github.com:' + old + '.git');
+  await login();
+  const input = { id, projectId: 'PROJECT-1', confirmed: true };
+  assert.equal((await run('link', input)).detail.projects[0].linked, true);
+  git(c.root, 'remote', 'set-url', 'origin', 'https://github.com/' + old);
+  assert.equal((await run('detail', { id })).detail.projects[0].linked, true);
+  for (allowed of [{ id: 5, full_name: name }, { id, full_name: 'team/repo' }, { id: 5, full_name: old }])
+    assert.ok((await run('link', { ...input, id: allowed.id })).error);
+  assert.equal(readProjects(c).projects[0].githubRepositoryId, id);
+});
+
 test('Issue は担当者の有無だけを返し、欠損・未割り当て・複数担当を区別する', async (t) => {
   const { run, mock, login } = setup(t);
   await login();

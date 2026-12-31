@@ -64,9 +64,9 @@ function account(data) {
   el('setup').hidden = !data.configured;
   if (changed) el('setup').open = !data.login;
   el('install').replaceChildren(
-    data.slug
-      ? link('apps/' + data.slug + '/installations/new', 'GitHub App をインストール')
-      : '独自 App の管理者から案内されたインストール先を開きます。',
+    ...(data.slug
+      ? [link('apps/' + data.slug + '/installations/new', 'GitHub App をインストール'), '（AI Coding Helper by mtk-coder）']
+      : ['独自 App の管理者から案内されたインストール先を開きます。']),
   );
   el('login').hidden = !data.configured || !!data.login || !!data.code;
   el('logout').hidden = el('workspace').hidden = !data.login;
