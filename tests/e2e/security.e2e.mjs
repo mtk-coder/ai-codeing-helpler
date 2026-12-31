@@ -99,18 +99,7 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
     .last()
     .fill('console.log({token:"' + marker + '"});');
   await page.locator('.line').last().fill('9');
-  // Playwright のフォーカス固定を解除し、別の空タブから実際に戻る。
-  const session = await browserContext.newCDPSession(page);
-  await session.send('Emulation.setFocusEmulationEnabled', { enabled: false });
-  const blank = await browserContext.newPage();
-  await blank.bringToFront();
-  const verified = page.waitForResponse((response) => response.url().endsWith('/api/security'));
-  await page.bringToFront();
-  await verified;
-  await field('workspace').waitFor();
-  await blank.close();
-  await session.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  await session.detach();
+  await verifyOnFocus(page);
   assert.equal(await field('target').inputValue(), 'CHANGE-demo');
   assert.ok(await field('table').inputValue());
   assert.equal(await page.locator('.path').first().inputValue(), 'app.js');
@@ -291,6 +280,21 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
   assert.equal(inspections, 4);
 });
 
+async function verifyOnFocus(page) {
+  // Headless Shell ではタブを切り替えてもフォーカスが残る。復帰通知だけを模擬し、
+  // 照合中の非表示と実サーバーの応答、照合後の再表示を順に確認する。
+  const verified = page.waitForResponse(
+    (response) => response.request().method() === 'GET' && response.url().endsWith('/api/security'),
+  );
+  const hidden = await page.evaluate(() => {
+    globalThis.dispatchEvent(new Event('focus'));
+    return globalThis.document.getElementById('workspace').hidden;
+  });
+  assert.ok(hidden);
+  assert.equal((await verified).status(), 200);
+  await page.locator('#workspace').waitFor();
+}
+
 async function verifyChangeRace(page, c, marker, tableId, count) {
   const file = join(c.dir, 'projects.json');
   const field = (id) => page.locator('#' + id);
@@ -308,10 +312,6 @@ async function verifyChangeRace(page, c, marker, tableId, count) {
       snapshot = contents();
     };
     if (phase === 'restore') {
-      const session = await page.context().newCDPSession(page);
-      await session.send('Emulation.setFocusEmulationEnabled', { enabled: false });
-      const blank = await page.context().newPage();
-      await blank.bringToFront();
       await page.route(
         '**/api/security',
         async (route) => {
@@ -321,13 +321,7 @@ async function verifyChangeRace(page, c, marker, tableId, count) {
         },
         { times: 1 },
       );
-      const received = page.waitForResponse((response) => response.url().endsWith('/api/security'));
-      await page.bringToFront();
-      await received;
-      await field('workspace').waitFor();
-      await blank.close();
-      await session.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-      await session.detach();
+      await verifyOnFocus(page);
     } else if (phase === 'before') {
       changeVersion('d');
       await field('inspect').click();

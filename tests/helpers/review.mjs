@@ -6,7 +6,8 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import readline from 'node:readline';
 const script=fileURLToPath(new URL('../../app/review.mjs',import.meta.url));
-const fixture=()=>{const path=mkdtempSync(join(tmpdir(),'change-review-'));return path;};
+// Windows の TEMP が 8.3 形式でも Git と同じ長いパスで作業先を渡す。
+const fixture=()=>mkdtempSync(join(realpathSync.native(tmpdir()),'change-review-'));
 const quiet={encoding:'utf8',stdio:['pipe','pipe','pipe']};
 export const git=(repo,...args)=>execFileSync('git',['-C',repo,...args],quiet);
 export const run=(repo,cmd,...args)=>execFileSync(process.execPath,[script,cmd,repo,...args],quiet);
