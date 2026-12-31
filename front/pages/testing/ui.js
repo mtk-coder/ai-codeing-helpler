@@ -306,6 +306,14 @@ export async function start(doc, request) {
       if (version !== revision || !confirmed(latest, projectId)) return;
       resyncRequested = false;
       const rows = testing.cases;
+      const caseId = target.get('caseId');
+      if (
+        target.has('caseId') &&
+        (target.getAll('caseId').length !== 1 ||
+          target.get('projectId') !== projectId ||
+          !rows.some((row) => row.id === caseId))
+      )
+        return invalid();
       let busy = false;
       function bind(form, action, data) {
         form.onsubmit = async (event) => {
@@ -400,7 +408,7 @@ export async function start(doc, request) {
             restored = true;
           }
         }
-        if (saved?.projectId === projectId && saved.id === row.id) {
+        if (saved ? saved.projectId === projectId && saved.id === row.id : caseId === row.id) {
           card.open = true;
           focus = card.querySelector('summary');
         }

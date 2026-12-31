@@ -127,6 +127,14 @@ export const catalog = definitions.map(([name, description, steps, example, cond
     '実装依頼と反映を停止。',
   ...toolSchemas(name),
 }));
+catalog.push({
+  name: 'suggest_next_task',
+  description: '次の作業を提案',
+  requirement: '任意',
+  detail:
+    '同一計画内の依存が完了した作業中・未着手の順に候補と理由を表示。例　作業中・先行タスクなし。自動着手・変更・テスト実行なし。質問・相談でタスク取得もオンのとき、選択・確認した場合だけ AI に送信します。オフ時は提案と添付を停止します。実装の必須検査には影響しません。',
+  ...toolSchemas('suggest_next_task'),
+});
 export const specTool = 'analyze_spec_change';
 export const specSources = ['get_task', 'search_spec', 'search_design', 'get_files'];
 // 任意の照会は設定・相談の版だけを進め、実装検査の証跡を維持する。

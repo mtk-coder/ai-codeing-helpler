@@ -474,7 +474,7 @@ test('案件の集計、検索、状態、差分の対象と失敗時の表示�
     assert.equal(dest.searchParams.get('planId'), 'PLAN-1');
     assert.equal(dest.searchParams.get('projectId'), 'PROJECT-a');
   }
-  await page.route('**/api/implementation', (r) => r.abort());
+  await page.route('**/api/implementation?dashboard', (r) => r.abort());
   await page.goto(url.href);
   await page.getByText(/進捗を取得できません/).waitFor();
   assert.equal(await page.locator('.review-action').count(), 0);

@@ -1,3 +1,4 @@
+import { dashboard } from '../../../app/server/dashboard.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
@@ -58,6 +59,74 @@ function fixture(c = {}, api) {
   }
   return { request, project, services };
 }
+
+test('ダッシュボードは実測の差、例外、未実施、旧版、最新再試験を区別', async () => {
+  const { request, project, services } = fixture();
+  const [a, b] = request('/generate', body).cases;
+  request('/record', { projectId, caseId: a.id, actual: 1 });
+  await runLocal(
+    {},
+    { projectId, caseId: b.id },
+    () => {
+      throw new Error('失敗');
+    },
+    services,
+  );
+  const { tests } = dashboard(project);
+  assert.equal(tests.pending.length, 1);
+  assert.deepEqual(
+    tests.mismatch.map((t) => t.id),
+    [a.id],
+  );
+  assert.deepEqual(
+    tests.failed.map((t) => t.id),
+    [b.id],
+  );
+  request('/record', { projectId, caseId: a.id, actual: 0 });
+  assert.equal(dashboard(project).tests.mismatch.length, 0);
+  assert.equal(dashboard(project).tests.passed, 1);
+  project.documents[0].content = '改訂';
+  assert.equal(dashboard(project).tests.unknown.length, 3);
+});
+
+test('別案件・別ケース・別変更の実測と削除済み履歴は現行の判定に含めない', () => {
+  const { request, project } = fixture();
+  const [row] = request('/generate', body).cases;
+  request('/record', { projectId, caseId: row.id, actual: 0 });
+  const testCase = project.testCases[0];
+  const original = testCase.runs[0];
+  for (const attributes of [
+    { projectId: 'other' },
+    { caseId: 'other' },
+    { changeId: 'other' },
+    { deleted: true },
+    { deletedAt: 'yesterday' },
+    { id: '' },
+  ]) {
+    testCase.runs = [{ ...original, ...attributes }];
+    const { tests } = dashboard(project);
+    assert.equal(tests.passed, 0);
+    assert.equal(tests.unknown[0].id, row.id);
+  }
+  testCase.runs = [original, { ...original, projectId: 'other', status: 'failed' }];
+  assert.equal(dashboard(project).tests.passed, 1);
+  testCase.projectId = 'other';
+  assert.equal(dashboard(project).total, 2);
+});
+
+test('再生成した同条件の現行ケースは旧版のみを置換し現行の失敗は残す', () => {
+  const { request, project } = fixture();
+  request('/generate', body);
+  project.records[0].title = '変更案の改訂';
+  const [row] = request('/generate', body).cases;
+  request('/record', { projectId, caseId: row.id, actual: 1 });
+  request('/generate', body);
+  const result = dashboard(project);
+  assert.equal(result.total, 6);
+  assert.equal(result.tests.unknown.length, 0);
+  assert.equal(result.tests.mismatch[0].id, row.id);
+  assert.equal(project.testCases.length, 9);
+});
 
 test('生成版とローカル実行は省略可能な第2引数を渡さない', async () => {
   const { request, services } = fixture();
@@ -403,6 +472,7 @@ test('候補は他案件の観点と改変した選択を拒み、未確認を�
   );
   assert.ok(cases.every((r) => r.status === 'pending' && !r.runs.length));
   assert.equal(project.links.length, 9);
+  assert.equal(dashboard(project).tests.unknown.length, 3);
 });
 
 test('矛盾した整数範囲は全分類で記録と実行を拒否し、範囲指定なしなら明示入力で照合する', async () => {
@@ -453,6 +523,21 @@ test('矛盾した整数範囲は全分類で記録と実行を拒否し、範�
       } else {
         assert.equal(record().status, 'passed');
       }
+    }
+    if (!range) {
+      assert.equal(dashboard(project).tests.passed, cases.length);
+      project.documents[0].content += '\n仕様改訂';
+      assert.equal(dashboard(project).tests.unknown.length, cases.length);
+      const revised = request('/generate_test_cases', input).candidates;
+      request('/register', {
+        ...input,
+        confirmed: true,
+        selected: revised.map((r) => r.proposal.key),
+      });
+      const overview = dashboard(project);
+      assert.equal(overview.total, cases.length);
+      assert.equal(overview.tests.pending.length, cases.length);
+      assert.equal(overview.tests.passed, 0);
     }
   }
 });

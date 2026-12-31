@@ -125,6 +125,7 @@ function groupHeading(kind) {
   const paths = {
     仕様変更: 'M4 7h16M4 17h16M15 2l5 5-5 5M9 12l-5 5 5 5',
     対応表: 'M3 4h18v16H3z M9 4v16 M3 10h18',
+    次の作業: 'M3 12h18m-7-7 7 7-7 7',
     タスク: 'M5 3h14v18H5z M8 11l3 3 5-6',
     設計書: 'M3 4h18v16H3z M10 4v16 M10 11h11',
     仕様書: 'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4',
@@ -148,6 +149,7 @@ function renderSources(items, task, same) {
   const tools = {
     仕様変更: 'analyze_spec_change',
     対応表: 'check_traceability',
+    次の作業: 'suggest_next_task',
     タスク: 'get_task',
     仕様書: 'search_spec',
     設計書: 'search_design',
@@ -599,9 +601,9 @@ function choices(id, items, values) {
 }
 function configure(data, task, impact, same, tracked, revision) {
   disabledTools = data.disabledTools ?? [];
-  optionalTools = data.optionalTools ?? ['analyze_spec_change', 'check_traceability', 'check_phase_gate'];
+  optionalTools = data.optionalTools ?? ['analyze_spec_change', 'check_traceability', 'check_phase_gate', 'suggest_next_task'];
   const unavailable = disabledTools.filter((n) =>
-    ['get_task', 'search_spec', 'search_design', 'get_rules', 'get_files', 'check_phase_gate'].includes(n),
+    optionalTools.includes(n) || ['get_task', 'search_spec', 'search_design', 'get_rules', 'get_files'].includes(n),
   );
   sourceNotice.textContent = unavailable.length
     ? 'Tool設定でオフ　' + unavailable.join('、') + '。質問だけでも送信できます。'

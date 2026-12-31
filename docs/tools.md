@@ -110,6 +110,7 @@ def diff(a: int, b: int) -> int:
 
 | 情報 | 設定 | 相談 | 実装依頼 |
 | --- | --- | --- | --- |
+| 次の作業の名称・理由 | suggest_next_task と get_task | 個別選択。初期選択なし | 送信しない |
 | タスク名・説明 | get_task | 現在のタスクのみ初期選択、解除可 | 必須。IDも含む |
 | 設計書 | search_design | 個別選択 | 関連設計があれば必須 |
 | 仕様変更の新旧差分、対象名・ID・位置・根拠 | analyze_spec_change、get_task、search_spec、search_design、get_files | 仕様ごとに選択・確認 | 自動添付なし |
@@ -156,6 +157,7 @@ get_files、get_viewpoints、get_template、get_history は情報源専用の設
 
 | Tool | 目的・参照元 | 担当と必須条件 | 出力例・失敗時 |
 | --- | --- | --- | --- |
+| suggest_next_task | [次の作業](features/dashboard.md)を依存と状態から選ぶ | プログラム・任意。MCP と HTTP の Tool 呼出は get_task も必要 | 登録範囲内の候補 ID と理由。対象外は skipped。着手なし |
 | get_task | 作業案件のタスクを特定 | プログラム・必須 | 保存処理を追加。対象不一致は拒否 |
 | analyze_spec_change | [仕様変更の影響](features/spec-change.md)を保存版と設計・コード・試験の証跡から分析 | プログラム・任意 | 旧行・新行と関連の確度、旧版なしは skipped |
 | get_scope | 選択パス、禁止数と上限を取得 | プログラム・必須 | note.txt、上限1件 / 10行。不正パスは停止 |

@@ -47,6 +47,7 @@ for (const [language, replacement, target = 'note.txt', noDesign = false] of [
   project.documents.push(design);
   project.plans = [plan];
   project.records.push(plan, design);
+  project.tasks[0].status = 'pending';
   if (target === 'math.ts') {
     const step = { id: 'STEP-a', title: '確認', dependsOn: [] };
     plan.steps.push(step);
@@ -173,6 +174,8 @@ for (const [language, replacement, target = 'note.txt', noDesign = false] of [
   assert.ok((await invoke('initialize', { protocolVersion: '2025-06-18' })).capabilities.tools);
   const { tools } = await invoke('tools/list');
   assert.deepEqual(tools.map((tool) => tool.name), catalog.map((tool) => tool.name));
+  assert.ok(tools.some(t => t.name === 'suggest_next_task'));
+  assert.equal(tools.length, 16);
   assert.ok(tools.some(t => t.name === 'analyze_spec_change'));
   const specCall = { name:'analyze_spec_change', arguments:args };
   if (noDesign) {
@@ -201,7 +204,11 @@ for (const [language, replacement, target = 'note.txt', noDesign = false] of [
     const params = { name: tool.name, arguments: args };
     const result = await invoke('tools/call', params);
     const expectedStatus = { check_phase_gate: 'skipped', check_traceability: 'failed' };
+    if (foreignId) expectedStatus.suggest_next_task = 'skipped';
     assert.equal(result.structuredContent?.status, expectedStatus[tool.name] ?? 'passed', tool.name);
+    if (tool.name === 'suggest_next_task')
+      assert.deepEqual(result.structuredContent.details,
+        foreignId ? ['対象タスクは候補外です。'] : [taskId, '未着手・先行タスクなし']);
     if (tool.name === 'analyze_spec_change')
       assert.match(result.structuredContent.details.join(' '), /変更前の見出し.*設計 確定/);
     assert.deepEqual(result.structuredContent, await api(settings + '/call', params));

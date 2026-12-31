@@ -1,3 +1,4 @@
+import { suggestNextTask } from '../services/review/next-task.mjs';
 import { claudeKey, claudeTicket } from '../integrations/ai-session.mjs';
 import { gateSummary } from '../services/tasks/phase-gate.mjs';
 import { traceSummary } from '../services/review/traceability.mjs';
@@ -56,6 +57,7 @@ export class ConsultationError extends Error {
 const traceIdKey = 'check_traceability';
 const traceAllowed = (p) => [traceIdKey, ...traceSources].every((n) => enabled(p, n));
 const permission = {
+  次の作業: 'suggest_next_task',
   仕様変更: specTool,
   タスク: 'get_task',
   仕様書: 'search_spec',
@@ -103,6 +105,14 @@ function sources(project) {
       if (!rows.get(doc.id) || !hasRevision(project, doc)) continue;
       const id = 'spec-change:' + doc.id;
       rows.set(id, { id, kind: '仕様変更', title: doc.title, specId: doc.id, allowed: true });
+    }
+  }
+  if (enabled(project, 'suggest_next_task') && enabled(project, 'get_task')) {
+    const next = suggestNextTask(project);
+    const task = rows.get(next?.taskId);
+    if (task?.kind === 'タスク' && task.allowed) {
+      const id = 'suggest_next_task:' + task.id;
+      rows.set(id, { id, kind: '次の作業', allowed: true, title: task.title, content: next.reason });
     }
   }
   const id = 'check_phase_gate:' + project.id;

@@ -1,3 +1,4 @@
+import { suggestNextTask } from '../review/next-task.mjs';
 import { claudeKey, claudeTicket } from '../../integrations/ai-session.mjs';
 import { gateTool } from '../tasks/phase-gate.mjs';
 import { traceSummary } from '../review/traceability.mjs';
@@ -328,6 +329,20 @@ export function callTool(db, name, args, scope) {
   }
   verifyReport(project, review, row, false);
   const files = checkedFiles(project, row);
+  if (name === 'suggest_next_task') {
+    requireTool(project, 'get_task');
+    const next = suggestNextTask(project);
+    // MCP の登録範囲外にある他タスクの情報は返さない。
+    // TASK-UUID 内の SK- を鍵と誤判定しない。引数と同一の ID のみ返す。
+    if (
+      next?.taskId === taskId &&
+      !/^TASK-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(taskId)
+    )
+      checkPublic(taskId);
+    return next?.taskId === taskId
+      ? { name, status: 'passed', details: [taskId, next.reason] }
+      : { name, status: 'skipped', details: ['対象タスクは候補外です。'] };
+  }
   if (name === specTool) {
     const task = project.tasks.find((t) => t.id === taskId);
     const details = (task.specIds ?? []).flatMap((id) => {
