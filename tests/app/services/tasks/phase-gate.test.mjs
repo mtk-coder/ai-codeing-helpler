@@ -1,8 +1,12 @@
+import { once } from 'node:events';
+import { fixture } from '../../../helpers/ai-provider.mjs';
+import { server } from '../../../../app/server/web.mjs';
+import { updateProjects, readProjects } from '../../../../app/storage/projects.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { digest } from '../../../../app/core/patch.mjs';
 import { gateSummary, gateTool, phaseGate } from '../../../../app/services/tasks/phase-gate.mjs';
-import { fingerprint } from '../../../../app/services/testing/current.mjs';
+import { fingerprint, selectionConditions } from '../../../../app/services/testing/current.mjs';
 import { handle } from '../../../../app/server/tasks.mjs';
 
 function sample() {
@@ -112,4 +116,169 @@ test('不足、未確認、別案件、設定オフと切替を区別する', ()
   assert.equal(read().phases, null);
   db.activeProjectId = 'other';
   assert.throws(read, /作業案件/);
+});
+
+test('別案件の実行だけでは合格せず、有効な失敗を別案件の成功で消さない', () => {
+  const project = sample();
+  const row = project.testCases[0];
+  row.runs = [{ projectId: 'OTHER', id: 'RUN-other', status: 'passed' }];
+  assert.equal(gateTool(project).status, 'skipped');
+  assert.doesNotMatch(gateTool(project).details.join(' '), /RUN-other/);
+  row.runs.unshift({ id: 'RUN-local', status: 'failed' });
+  assert.equal(gateTool(project).status, 'failed');
+  assert.match(gateSummary(project), /テスト\s失敗/);
+});
+
+test('実HTTPで旧ケースと他案件の実行を除外し、選択範囲の版・設定を再照合する', async (t) => {
+  const { c } = fixture(t);
+  const projectId = 'PROJECT-a',
+    changeId = 'CHANGE-a',
+    designId = 'DESIGN-a',
+    checklistId = 'CL-test',
+    itemId = 'ITEM-test';
+  const change = {
+    id: changeId,
+    title: '変更',
+    taskId: 'TASK-a',
+    specIds: ['SPEC-a'],
+    status: 'proposed',
+    patch: 'synthetic',
+    digest: digest('synthetic'),
+    targetPaths: ['note.txt'],
+    targetVersion: 'v1',
+    resultId: 'RESULT-a',
+    approvals: [],
+  };
+  const edit = (fn) =>
+    updateProjects(c, (db) => {
+      fn(db.projects[0]);
+    });
+  edit((p) => {
+    p.documents = [
+      { id: designId, type: 'DESIGN', title: '設計', specIds: change.specIds, content: '初版' },
+    ];
+    p.records.push(
+      change,
+      ...p.documents,
+      { id: 'SPEC-a', title: '仕様', specIds: change.specIds },
+      { id: checklistId, title: '表', specIds: [] },
+    );
+    p.checklists = [{ id: checklistId, purpose: 'test', items: [{ id: itemId, text: '件数' }] }];
+  });
+  let url;
+  t.mock.method(console, 'log', (line) => {
+    if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
+  });
+  const srv = server(c, 0);
+  t.after(() => srv.close());
+  await once(srv, 'listening');
+  async function request(path, body) {
+    const response = await fetch(url.origin + '/api/' + path, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        Origin: url.origin,
+        Authorization: 'Bearer ' + url.hash.slice(1),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const phase = async (name) =>
+    (await request('tasks?phaseGate=1&projectId=' + projectId)).phases.find(
+      (p) => p.phase === name,
+    );
+  const tests = async () => (await phase('テスト')).counts;
+  const generate = async (title = '保存') =>
+    (
+      await request('testing/generate', {
+        projectId,
+        changeId,
+        designId,
+        selectedItems: [{ checklistId, itemId }],
+        scenarios: [
+          {
+            itemId,
+            title,
+            precondition: '準備',
+            steps: ['保存'],
+            input: '',
+            expected: 0,
+            kinds: ['unit', 'integration', 'regression'],
+          },
+        ],
+      })
+    ).cases;
+  const record = (row, actual) => request('testing/record', { projectId, caseId: row.id, actual });
+  for (const row of await generate()) await record(row, 0);
+  assert.deepEqual(await tests(), ['確認済み 3件']);
+  edit((p) => {
+    p.documents[0].content += ' ';
+  });
+  assert.deepEqual(await tests(), ['古い結果 3件']);
+  const rows = await generate();
+  for (const row of rows) await record(row, 0);
+  assert.deepEqual(await tests(), ['確認済み 3件']);
+  assert.equal(readProjects(c).projects[0].testCases.length, 6);
+  edit((p) => {
+    Object.assign(p.testCases.at(-1).runs[0], { projectId: 'PROJECT-b', id: 'RUN-other' });
+  });
+  assert.deepEqual(await tests(), ['未確認 1件', '確認済み 2件']);
+  assert.doesNotMatch(JSON.stringify(await phase('テスト')), /RUN-other/);
+  await record(rows[2], 1);
+  for (const row of await generate('別ケース')) await record(row, 0);
+  assert.deepEqual(await tests(), ['失敗 1件', '確認済み 5件']);
+  const selection = async () =>
+    (await phase('実装')).evidence.find((e) => e.reason.includes('選択範囲')).state;
+  const target = (p) => p.records.find((r) => r.id === changeId);
+  edit((p) => {
+    p.toolSettings = { revision: 1, disabled: [], tests: [], runner: { version: '1' } };
+    target(p).lastTest = {
+      status: 'failed',
+      patchDigest: digest('part'),
+      targets: ['next'],
+      basis: 'synthetic',
+    };
+  });
+  assert.equal(await selection(), '未確認');
+  edit((p) => {
+    const r = target(p);
+    r.lastTest.conditions = selectionConditions(p, r, r.lastTest);
+  });
+  assert.equal(await selection(), '失敗');
+  edit((p) => {
+    target(p).targetVersion = 'v2';
+  });
+  assert.equal(await selection(), '古い結果');
+  edit((p) => {
+    target(p).targetVersion = 'v1';
+    p.toolSettings.revision++;
+    p.toolSettings.runner.version = '2';
+  });
+  assert.equal(await selection(), '古い結果');
+});
+
+test('古いケースの置換後は全工程が合格でき、異なる条件と現行の失敗は残る', () => {
+  const project = sample();
+  const old = project.testCases[0];
+  project.documents[1].content += ' ';
+  assert.equal(gateTool(project).status, 'skipped');
+  const replacement = {
+    ...old,
+    id: 'TEST-new',
+    sourceHash: fingerprint(project, project.records[0], old.designId),
+    runs: [{ id: 'RUN-new', status: 'passed' }],
+  };
+  project.testCases.push(replacement);
+  assert.equal(gateTool(project).status, 'passed');
+  project.testCases.unshift({ ...old, id: 'TEST-other', itemId: 'ITEM-other' });
+  assert.equal(gateTool(project).status, 'skipped');
+  project.testCases.unshift({
+    ...replacement,
+    id: 'TEST-failed',
+    runs: [{ id: 'RUN-failed', status: 'failed' }],
+    status: 'failed',
+  });
+  assert.equal(gateTool(project).status, 'failed');
 });

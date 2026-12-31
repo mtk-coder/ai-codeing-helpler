@@ -1,6 +1,6 @@
 import { needsReview } from '../inspection/checklists.mjs';
 import { needsRecheck } from '../security/recheck.mjs';
-import { current } from '../testing/current.mjs';
+import { current, conditions, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
 
 const labels = ['失敗', '古い結果', '不足', '未確認', '確認済み'];
@@ -19,6 +19,48 @@ const routes = {
 // 同じ対象・観点表の再検査だけで旧結果を置き換える。別の表の失敗は残す。
 function latest(rows, key) {
   return [...new Map(rows.map((row) => [key(row), row])).values()];
+}
+
+function selectionState(project, change) {
+  const receipt = change.lastTest;
+  if (
+    !receipt.conditions ||
+    !receipt.patchDigest ||
+    !receipt.targets?.length ||
+    !change.targetVersion ||
+    !change.resultId ||
+    !change.taskId ||
+    typeof change.patch !== 'string'
+  )
+    return unknown;
+  if (
+    digest(change.patch) !== change.digest ||
+    receipt.conditions !== selectionConditions(project, change, receipt)
+  )
+    return stale;
+  return receipt.status === 'failed' && receipt.basis && project.toolSettings?.runner
+    ? failed
+    : unknown;
+}
+
+// 同一の設計・シナリオ・試験条件で後から再生成した現行ケースだけが旧版を置換する。
+// 同じ条件でも現行の失敗を他のケースで消さず、保存済みの実行履歴は変更しない。
+function activeCases(project, tests) {
+  const replacements = new Set();
+  const active = [];
+  for (const test of tests.toReversed()) {
+    const key = JSON.stringify([test.designId, test.title, conditions(test)]);
+    const state =
+      !test.sourceHash || !Array.isArray(test.specIds)
+        ? unknown
+        : current(project, test)
+          ? ok
+          : stale;
+    if (state === stale && replacements.has(key)) continue;
+    if (state === ok) replacements.add(key);
+    active.push({ test, state });
+  }
+  return active.reverse();
 }
 
 export function phaseGate(project) {
@@ -74,7 +116,8 @@ export function phaseGate(project) {
       add('実装計画', missing, '仕様に対応する計画なし', spec.id);
   }
   for (const plan of plans) {
-    if (!plan.steps?.length) add('実装計画', missing, '工程なし', plan.id);
+    if (!indexed.has(plan.id)) add('実装計画', unknown, '索引を確認', plan.id);
+    else if (!plan.steps?.length) add('実装計画', missing, '工程なし', plan.id);
     else if (plan.material?.review) add('実装計画', stale, '出典の変更を再確認', plan.id);
     else if (
       !plan.sourceIds?.length ||
@@ -119,13 +162,8 @@ export function phaseGate(project) {
     )
       add('実装', ok, '最終承認の差分と一致', id);
     else add('実装', unknown, '承認記録を確認', id);
-    if (change.lastTest)
-      add(
-        '実装',
-        change.lastTest.status === 'failed' ? failed : unknown,
-        '直近の選択範囲の試験',
-        id,
-      );
+    if (change.lastTest && local([change.lastTest]).length)
+      add('実装', selectionState(project, change), '直近の選択範囲の試験', id);
     const runs = latest(
       reviews.filter((r) => r.targetId === id),
       (r) => r.checklistId,
@@ -171,12 +209,17 @@ export function phaseGate(project) {
     }
     const tests = cases.filter((t) => t.changeId === id);
     if (!tests.length) add('テスト', missing, 'ケースなし', id);
-    for (const test of tests) {
-      const run = test.runs?.at(-1);
+    for (const { test, state } of activeCases(basis, tests)) {
+      const run = local(test.runs).findLast(
+        (r) =>
+          (!Object.hasOwn(r, 'caseId') || r.caseId === test.id) &&
+          (!Object.hasOwn(r, 'changeId') || r.changeId === id),
+      );
       const record = (state, reason) => add('テスト', state, reason, id, test.id, run?.id);
-      if (!test.sourceHash || !Array.isArray(test.specIds)) record(unknown, '照合根拠なし');
-      else if (!current(basis, test)) record(stale, '設計・変更案・観点から再生成');
-      else if (!run || run.status !== test.status) record(unknown, '未実行または記録不一致');
+      if (state === unknown) record(unknown, '照合根拠なし');
+      else if (state === stale) record(stale, '設計・変更案・観点から再生成');
+      else if (!run?.id || (run.status !== test.status && run.status !== 'failed'))
+        record(unknown, '未実行または記録不一致');
       else if (run.status === 'failed') record(failed, '最新の実行が失敗');
       else if (run.status === 'passed') record(ok, '最新の実行が成功');
       else record(unknown, '実行状態不明');

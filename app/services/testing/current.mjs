@@ -120,3 +120,26 @@ export function current(project, row, shared = scope(project, row.changeId, row.
   const original = new Set(row.fragments);
   return fragments(change.patch).every((part) => original.has(part));
 }
+
+// 選択差分は候補全体の digest とは異なる。実行時の両方と対象版・設定を結び付ける。
+export function selectionConditions(project, change, receipt) {
+  return digest(
+    JSON.stringify([
+      project.id,
+      project.toolSettings,
+      change.id,
+      change.taskId,
+      change.resultId,
+      change.status,
+      change.digest,
+      change.targetVersion,
+      change.targetPaths,
+      change.expectedTargets,
+      change.approvals,
+      receipt.patchDigest,
+      receipt.targets,
+      receipt.basis,
+      receipt.status,
+    ]),
+  );
+}
