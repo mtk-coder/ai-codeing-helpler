@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { fixture, reply, answer as patch } from '../helpers/ai-provider.mjs';
+import { envelope, fixture, reply, thinking, answer as patch } from '../helpers/ai-provider.mjs';
 import { clear, problem, attachSpec, answer } from '../helpers/chat-candidates.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { handle } from '../../app/server/ai-rules.mjs';
@@ -41,7 +41,8 @@ function prepare(t, route = handle, initial) {
       undefined,
       async (_, options) => {
         calls.push(JSON.parse(options.body));
-        return reply(await respond());
+        const value = await respond();
+        return value instanceof Response ? value : reply(value);
       },
     );
   const preview = (request, choice = {}, ai = 'Claude', connection) => {
@@ -308,4 +309,45 @@ test('関数の自己申告に依存せず、宣言外の実差分を検出す�
     assert.equal(report.results.find((r) => r.name === 'check_scope').status, valid ? 'passed' : 'failed');
     if (!valid) assert.throws(() => assertChatCandidateCurrent(db, {projectId:'PROJECT-a',resultId:response.resultId}));
   }
+});
+
+test('セキュリティの実装依頼を思考付き応答で照合・生成し、制限後は同じ内容で送り直せる', async (t) => {
+  const { post, preview, c, calls } = prepare(t, handle, 'const token = req.headers.token;\n');
+  const request = 'ログインの認証とパスワード検証の脆弱性を直し、token の期限切れを拒否する';
+  const respond = (value) => () =>
+    envelope([thinking, { type: 'text', text: JSON.stringify(value) }]);
+  const limited = await post(preview(request), () => new Response('', { status: 429 }));
+  assert.equal(limited.status, 'failed');
+  assert.equal(limited.failure, 'rate');
+  const refused = await post(preview(request), () => envelope([], 'refusal'));
+  assert.equal(refused.status, 'invalid');
+  assert.equal(refused.failure, 'refused');
+  assert.equal(Object.hasOwn(refused, 'unverified'), false);
+  // 受け付けられた依頼は、これまでどおり同じ内容を重複送信しない。
+  assert.throws(() => preview(request), /送信手続き済み/);
+
+  const security = structuredClone(clear);
+  security.candidates[0].reason = '認証の前にトークンの期限を検証する';
+  const compared = await post(preview(request + '。'), respond(security));
+  assert.equal(compared.status, 'compared');
+  const choice = { comparisonId: compared.comparisonId, candidateId: 'C1' };
+  const busy = await post(preview(request + '。', choice), () => new Response('', { status: 529 }));
+  assert.equal(busy.failure, 'overloaded');
+  const diff = patch.patch
+    .replace('-initial', '-const token = req.headers.token;')
+    .replace('+updated', '+const token = verifyToken(req.headers.token);');
+  const generated = await post(
+    preview(request + '。', choice),
+    respond(answer(diff, ['期限切れの token を拒否し、認証を通さない'])),
+  );
+  assert.equal(generated.status, 'success');
+  assert.equal(calls.length, 5);
+  for (const { system } of calls)
+    assert.match(system, /利用者がこのツールに登録した開発案件.*安全の保証は不要/);
+  assert.deepEqual(
+    readProjects(c).projects[0].aiResults.map((r) => r.failure ?? r.status),
+    ['rate', 'refused', 'compared', 'overloaded', 'success'],
+  );
+  assert.throws(() => preview('password=hidden を直す'), /秘密情報/);
+  assert.equal(calls.length, 5);
 });

@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { fixture, reply } from '../helpers/ai-provider.mjs';
+import { envelope, fixture, thinking } from '../helpers/ai-provider.mjs';
 import { git, setup } from '../helpers/review.mjs';
 import { attachSpec } from '../helpers/chat-candidates.mjs';
 import { openRegistry, readProjects, updateProjects } from '../../app/storage/projects.mjs';
@@ -52,7 +52,8 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url, 'https://api.anthropic.com/v1/messages');
     calls.push(JSON.parse(options.body));
-    return reply({ answer: '変更案 <img> diff --git a/name.js b/name.js' });
+    const text = '変更案 <img> 認証とトークンの error 処理 diff --git a/name.js b/name.js';
+    return envelope([thinking, { type: 'text', text }]);
   });
   let url;
   t.mock.method(console, 'log', (line) => {

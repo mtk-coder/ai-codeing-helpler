@@ -13,7 +13,7 @@ import {
 import { codexMessage, endpoint as codexEndpoint } from '../../integrations/codex.mjs';
 import {
   checkPolicyPath,
-  checkPublic,
+  checkText,
   endpoint as claudeEndpoint,
   message,
 } from '../../integrations/claude.mjs';
@@ -105,7 +105,7 @@ export function instruct(project, data, task, input, trace, client) {
     ...rules.map((rule) => '規約 ' + rule.title + '\n' + rule.text),
   ];
   const prefix = prefixFor(task.id);
-  checkPublic((issuedTask(project, task) ? prefixFor('') : prefix).join('\n\n'));
+  checkText((issuedTask(project, task) ? prefixFor('') : prefix).join('\n\n'));
   const instruction = [...prefix, manualPolicyText(policy)].join('\n\n');
   // 本文を二重送信せず、確認した内容と選択先を再生成時に照合する。
   const previewId = instructionPreview(

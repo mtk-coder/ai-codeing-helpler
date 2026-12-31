@@ -67,13 +67,13 @@ Claude のキーはローカルサーバーのメモリにだけ保持し、画�
 4. 「Claude に送信」を押すと、再照合に成功した場合に限り1回だけ通信します。送信内容には雛形、タスクの ID と題名、依頼、規約、選んだパスだけに狭めた許可範囲、上限、選択ファイルの全文、応答形式の指示が含まれます。
 5. タスクの指示履歴で状態、指示、送信先、結果 ID、分析 ID、対象版、パス、成功時の未検証 JSON、紐付いた CHANGE の ID を確認します。「実装支援を開く」で認証を保ったままトップに移動します。結果の取込・検証・承認は別工程です。指示と結果は SQLite 登録簿 のプロジェクト内に保存されます。入力ファイル全文を別途保存しませんが、返された差分にはその一部が含まれます。
 
-送信対象は分析の直接対象と変更規約が両方許可する Git 追跡済み通常ファイル（UTF-8）のみです。新規・隠しファイル、リンク、バイナリ、鍵ファイル、認証情報らしい語や長い符号列、版の不一致は拒否します。誤検出時は対象と入力を再検討してください。選択は最大25件か規約上限の小さい方で、外部リクエストと応答はそれぞれ128 KiBまでです。規約の行数は差分の追加・削除合計に対する上限です。
+送信対象は分析の直接対象と変更規約が両方許可する Git 追跡済み通常ファイル（UTF-8）のみです。新規・隠しファイル、リンク、バイナリ、鍵ファイル、認証情報を疑うファイル名、本文中の認証値らしい記述や長い符号列、版の不一致は拒否します。誤検出時は対象と入力を再検討してください。選択は最大25件か規約上限の小さい方で、外部リクエストと応答の本文はそれぞれ128 KiBまでです。規約の行数は差分の追加・削除合計に対する上限です。
 
-通信前に送信予約を永続化します。60秒のタイムアウトや通信切断、5xx、サーバー停止時は成否を確定できません。「送信中または結果不明」が残ったときも再送せず、再読込して履歴とプロバイダ側の利用状況を確認してください。HTTP エラー本文や例外は記録しません。同一の指示・対象版・送信内容は成否にかかわらず重複送信を拒否します。自動再試行、リダイレクト、別 AI への切替は行いません。
+通信前に送信予約を永続化します。180秒のタイムアウトや通信切断、5xx、サーバー停止時は成否を確定できません。「送信中または結果不明」が残ったときも再送せず、再読込して履歴とプロバイダ側の利用状況を確認してください。HTTP エラー本文や例外は記録しません。同一の指示・対象版・送信内容は成否にかかわらず重複送信を拒否します。自動再試行、リダイレクト、別 AI への切替は行いません。
 
 ### 公式仕様と検証
 
-- [Claude Messages API](https://platform.claude.com/docs/en/api/messages/create) の POST `https://api.anthropic.com/v1/messages` を使用します。[認証とバージョン](https://platform.claude.com/docs/en/api/overview) に従ってサーバーのみが Authorization の Bearer と anthropic-version（2026-10-21）を付けます。[モデル一覧](https://platform.claude.com/docs/en/models/overview) の `claude-haiku-5-5` を使用します。
+- [Claude Messages API](https://platform.claude.com/docs/en/api/messages/create) の POST `https://api.anthropic.com/v1/messages` を使用します。[認証とバージョン](https://platform.claude.com/docs/en/api/overview) に従ってサーバーのみが Authorization の Bearer と anthropic-version（2026-10-21）を付けます。[モデル一覧](https://platform.claude.com/docs/en/models/overview) の `claude-haiku-5-5` を使用します。このモデルは[思考が既定で有効](https://platform.claude.com/docs/en/build-with-claude/thinking)なため、応答は位置ではなく種類で読み取ります。[拒否](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)と出力上限は HTTP 200 で届くため、`stop_reason` で区別します。
 - `npm ci` 後に `npm run ci` を実行します。Chrome 実行ファイルを環境変数 CHROMIUM_PATH に指定し、`node --test tests/e2e/ai-provider.e2e.mjs tests/e2e/ai-rules.e2e.mjs` で合成データと模擬応答による送信、履歴、手渡しを検証できます。実キーや利用料は不要です。
 
 ## API

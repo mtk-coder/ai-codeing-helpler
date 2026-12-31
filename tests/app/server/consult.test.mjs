@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { catalog, sourceSwitches, settings } from '../../../app/services/review/tools.mjs';
 import { handle } from '../../../app/server/ai-rules.mjs';
 import { openRegistry, readProjects, updateProjects } from '../../../app/storage/projects.mjs';
-import { fixture } from '../../helpers/ai-provider.mjs';
+import { envelope, fixture, thinking } from '../../helpers/ai-provider.mjs';
 import { attachSpec } from '../../helpers/chat-candidates.mjs';
 import { git, setup as temporary } from '../../helpers/review.mjs';
 
@@ -594,4 +594,60 @@ test('工程の添付は明示選択時の集計だけ。状態変更とオフ�
   await assert.rejects(run(draft), /オフ/);
   await assert.rejects(run({ ...draft, sourceIds: ['check_phase_gate:PROJECT-b'] }));
   assert.equal(calls.length, 0);
+});
+
+test('Claude へのセキュリティ相談は思考付きの回答を表示し、拒否・制限の理由を区別する', async (t) => {
+  const { c } = fixture(t);
+  updateProjects(c, (db) => {
+    const project = db.projects[0];
+    attachSpec(project);
+    project.documents[0].content = 'ログイン失敗時はパスワードの正誤を表示しない';
+  });
+  const old = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'synthetic-consult-only';
+  t.after(() => {
+    if (old === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = old;
+  });
+  t.mock.method(console, 'info', () => {});
+  const calls = [];
+  let respond;
+  const url = new URL('http://localhost/api/ai-rules/instructions?consult');
+  const run = async (body) =>
+    handle({ c, method: 'POST', url, body }, undefined, undefined, async (_, options) => {
+      calls.push(JSON.parse(options.body));
+      return respond();
+    });
+  const input = {
+    projectId: 'PROJECT-a',
+    taskId: 'TASK-a',
+    ai: 'Claude',
+    request: 'ログイン画面の認証とパスワード検証の脆弱性を直したい。token の期限も確認して',
+    sourceIds: ['SPEC-a'],
+  };
+  const send = async () => {
+    const { confirmation } = await run({ ...input, action: 'preview' });
+    return run({ ...input, action: 'send', approved: true, confirmation });
+  };
+  const text = '認証の失敗回数を制限し、トークンの期限を検証します。error の詳細は表示しません。';
+  respond = () => envelope([thinking, { type: 'text', text }]);
+  const answered = await send();
+  assert.equal(answered.status, 'answered');
+  assert.equal(answered.answer, text);
+  assert.match(calls[0].system, /利用者がこのツールに登録した開発案件.*安全の保証は不要/);
+  for (const [make, status, failure, delivery] of [
+    [() => envelope([], 'refusal'), 'invalid', 'refused', 'sent'],
+    [() => envelope([], 'max_tokens'), 'invalid', 'truncated', 'sent'],
+    [() => new Response('', { status: 429 }), 'failed', 'rate', 'sent'],
+    [() => new Response('', { status: 503 }), 'unknown', 'server', 'unknown'],
+  ]) {
+    respond = make;
+    const { traceId, ...result } = await send();
+    assert.ok(traceId);
+    assert.deepEqual(result, { status, failure, delivery });
+  }
+  const count = calls.length;
+  for (const request of ['パスワードは hunter2 です', 'token=private'])
+    await assert.rejects(run({ ...input, request, action: 'preview' }), /値を伏せ字に.*追跡ID/);
+  assert.equal(calls.length, count);
 });

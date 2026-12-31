@@ -19,11 +19,38 @@ const failures = {
   evidence: '仕様・観点表との照合結果や根拠の参照が不正です。',
   patch: '選択案と差分、変更理由、根拠の対応を検証できません。',
   stale: '対象または仕様の版が変わり、回答を使用できません。',
-  hidden: '安全性を確認できないため本文を非表示にしました。',
+  hidden:
+    '回答は届きましたが、認証値や内部ログに似た記述があるため、このアプリが本文を非表示にしました。AI の拒否ではありません。値を含めず説明だけを答えるよう依頼文を直してください。',
+  refused:
+    'AI の提供元が、この依頼への回答を見送りました。アプリや接続の故障ではありません。直したい箇所、防ぎたい問題、対象ファイルを具体的に書き直してください。',
+  truncated:
+    '回答が長さの上限に達し、途中で終わりました。対象ファイルを減らすか、依頼を分けてください。',
+};
+// 接続先が受け付けなかったときの原因と次の操作。エラー本文は受け取らない。
+const rejections = {
+  auth: 'API キーが無効です。AI接続設定でキーを設定し直してください。',
+  billing: '支払い設定または残高に問題があります。Claude Console の請求を確認してください。',
+  permission: 'この API キーには利用権限がありません。Claude Console でキーの権限を確認してください。',
+  model: '指定のモデルを利用できません。Claude Console で利用できるモデルを確認してください。',
+  size: '送信内容が大きすぎます。対象ファイルや資料を減らしてください。',
+  rate: '利用量の上限に達しています。時間をおくか、Claude Console で上限を確認してから送り直してください。',
+  overloaded: '接続先が混雑しています。時間をおいて送り直してください。',
+  request:
+    '接続先が依頼を受け付けませんでした。Claude Console で支出上限を確認し、対象や資料を減らしてください。',
+};
+const interruptions = {
+  timeout: '時間内に回答が届きませんでした。対象を減らすか、依頼を分けると短くなります。',
+  network: '接続先と通信できませんでした。ネットワークを確認してください。',
+  server: '接続先で障害が発生しています。時間をおいてください。',
 };
 function outcome(result) {
   const status = statuses[result.status] ?? '結果不明';
-  if (result.status !== 'invalid') return status;
+  if (result.status !== 'invalid') {
+    const reason = { failed: rejections, unknown: interruptions }[result.status]?.[result.failure];
+    return status + (reason ? '。' + reason : '');
+  }
+  // 回答が届かなかった、または表示しない理由が明確なら、検証の失敗とは分けて伝える。
+  if (['refused', 'truncated', 'hidden'].includes(result.failure)) return failures[result.failure];
   return (
     status +
     '。' +
@@ -366,6 +393,10 @@ function picker() {
   };
   return {
     attachments: () => [...attachments],
+    attach(wanted) {
+      attachments = new Set(wanted.filter((path) => paths.includes(path)));
+      render();
+    },
     clear() {
       attachments.clear();
       if (view !== 'impact') search.value = '';
@@ -1015,6 +1046,16 @@ async function run(kind, choice) {
   const asking = consultation && kind === 'preview';
   if (consultation && kind === 'send') return;
   const sendingNow = kind === 'send' || asking;
+  let attached;
+  // 回答を得られなかったときは、選択した資料を戻して依頼文と一緒に見直せるようにする。
+  function restore() {
+    if (!attached || !consulting) return;
+    for (const box of sources.querySelectorAll('input'))
+      box.checked = attached.sources.includes(box.value);
+    files.attach(attached.paths);
+    attached = undefined;
+    inspect();
+  }
   let dispatched = false,
     evidence = '',
     trace = '';
@@ -1050,6 +1091,7 @@ async function run(kind, choice) {
         resetExtras();
         return;
       }
+      attached = { sources: checked('sources'), paths: files.attachments() };
       const opened = extras.open;
       resetExtras();
       extras.open = opened;
@@ -1072,6 +1114,7 @@ async function run(kind, choice) {
         version !== generation
       )
         return;
+      if (result.status !== 'answered') restore();
       transcript.push({ request: question.request, ai: question.ai, ...result });
       $('history').replaceChildren();
       renderHistory(historyData);
@@ -1080,7 +1123,11 @@ async function run(kind, choice) {
           '。' +
           (result.status === 'answered'
             ? '回答を表示しました。変更・承認は行っていません。'
-            : outcome(result) + ' 再送せず利用状況を確認してください。') +
+            : outcome(result) +
+              ' 入力と選択した資料は残しています。' +
+              (result.status === 'unknown'
+                ? '再送せず利用状況を確認してください。'
+                : '自動では再送しません。')) +
           trace,
       );
       $('history').focus();
@@ -1176,13 +1223,18 @@ async function run(kind, choice) {
             stop();
           }
           notice(error.message + ' 案件と接続を確認し、履歴・設定を更新してください。');
-        } else notice(error.message);
-      } else
+        } else {
+          if (error.consultation.reason !== 'disabled') restore();
+          notice(error.message);
+        }
+      } else {
+        restore();
         notice(
           (evidence || (dispatched ? '送信状態不明' : '未送信')) +
             '。確認できません。再送せず利用状況を確認してください。' +
             trace,
         );
+      }
       return;
     }
     notice(

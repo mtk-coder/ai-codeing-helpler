@@ -159,7 +159,9 @@ export function chat(db, project, data, task, input, trace, client) {
     latest(project, task.id)?.resultId,
     client ? client.ticket() : claudeTicket(),
   ]);
-  const previous = project.aiResults?.find((r) => r.deliveryId === deliveryId);
+  const previous = project.aiResults?.find(
+    (r) => r.deliveryId === deliveryId && r.status !== 'failed',
+  );
   if (previous) {
     if (
       compare &&
@@ -237,7 +239,15 @@ export function finishChat(db, project, row, result) {
   row.finishedAt = new Date().toISOString();
   row.status = ['unknown', 'failed'].includes(result.status) ? result.status : 'invalid';
   const compare = row.chatStage === 'compare';
-  if (row.status === 'invalid' && result.failure === 'empty') row.failure = 'empty';
+  if (result.status !== 'success' && result.failure) row.failure = result.failure;
+  // 接続先が受け付けなかった生成は、同じ照合結果からもう一度確認できる。
+  if (row.status === 'failed' && !compare) {
+    const review = project.aiResults.find((r) => r.resultId === row.comparisonId);
+    if (review?.selectedResultId === row.resultId) {
+      delete review.selectedResultId;
+      delete review.candidateId;
+    }
+  }
   let verifiedScope = false;
   if (result.status === 'success') {
     try {

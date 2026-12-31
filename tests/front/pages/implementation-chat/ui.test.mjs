@@ -345,3 +345,80 @@ test('任意の対応表・テスト候補は実装依頼を妨げず、必須�
     assert.equal(calls.length, 0);
   }
 });
+
+test('相談の拒否・制限は原因と次の操作を示し、質問と選択した資料を残す', async (t) => {
+  let result;
+  const { $, w, handlers } = setup(t, (_, body) => {
+    if (body?.action === 'inspect') return { materials: 'タスク　a\n説明' };
+    if (body?.action === 'preview')
+      return { materials: 'タスク　a\n説明', confirmation: 'once', traceId: 'local-id' };
+    if (body?.action === 'send') {
+      if (result instanceof Error) throw result;
+      return result;
+    }
+  });
+  taskChoices(handlers);
+  await flush();
+  $('request').value = '認証の脆弱性を直したい';
+  $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
+  $('tracked').querySelector('input[value=a]').click();
+  await flush();
+  const rejected = Object.assign(new Error('未送信。値を伏せ字にしてください。'), {
+    consultation: { stage: 'beforeSend', reason: 'secret' },
+  });
+  for (const [value, expected] of [
+    [{ status: 'invalid', failure: 'refused', delivery: 'sent' }, /提供元.*見送り.*故障ではありません/],
+    [{ status: 'invalid', failure: 'hidden', delivery: 'received' }, /このアプリが本文を非表示.*拒否ではありません/],
+    [{ status: 'failed', failure: 'rate', delivery: 'sent' }, /利用量の上限.*残しています/],
+    [{ status: 'unknown', failure: 'timeout', delivery: 'unknown' }, /時間内に.*再送せず/],
+    [rejected, /値を伏せ字/],
+    [new Error('internal'), /再送せず/],
+  ]) {
+    result = value;
+    $('preview').click();
+    await flush();
+    await flush();
+    assert.match($('status').textContent, expected);
+    assert.doesNotMatch($('status').textContent, /internal/);
+    assert.equal($('request').value, '認証の脆弱性を直したい');
+    assert.ok($('sources').querySelector('input').checked);
+    assert.ok($('tracked').querySelector('input[value=a]').checked);
+    assert.equal($('preview').disabled, false);
+  }
+  result = { status: 'answered', answer: '回答', delivery: 'received' };
+  $('preview').click();
+  await flush();
+  await flush();
+  assert.equal($('extras').querySelectorAll('input:checked').length, 0);
+});
+
+test('実装依頼の履歴は拒否・利用制限・時間切れの理由と次の操作を区別する', async (t) => {
+  const states = [
+    ['invalid', 'refused'],
+    ['failed', 'rate'],
+    ['failed', 'auth'],
+    ['unknown', 'timeout'],
+    ['failed', 'internal'],
+  ];
+  const { $ } = setup(t, (path) => {
+    if (!path.endsWith('=a')) return;
+    const data = history('a');
+    const { instructions, results } = data;
+    data.instructions = states.map((_, i) => ({ ...instructions[0], id: 'i' + i }));
+    data.results = states.map(([status, failure], i) => ({
+      ...results[0],
+      resultId: 'r' + i,
+      instructionId: 'i' + i,
+      status,
+      failure,
+    }));
+    return data;
+  });
+  await flush();
+  $('implement').click();
+  await flush();
+  const text = $('history').textContent;
+  for (const expected of [/見送りました/, /利用量の上限/, /API キーが無効/, /時間内に回答/])
+    assert.match(text, expected);
+  assert.doesNotMatch(text, /internal/);
+});
