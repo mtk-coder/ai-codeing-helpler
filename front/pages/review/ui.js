@@ -401,7 +401,7 @@ function showChange(change){
   }
   if(blockedBy.length)return;
   panel.append(el('p','承認先 · '+project.name+' / '+project.gitRoot));
-  const button=el('button','選択したブロックを承認してステージ','primary');
+  const button=el('button','選択分を承認してステージ','primary');
   const count=el('p');
   count.setAttribute('role','status');
   button.disabled=true;

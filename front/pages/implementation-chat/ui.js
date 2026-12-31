@@ -328,13 +328,16 @@ function picker() {
       node('strong', (set === attachments ? 'ファイルの選択 ' : '選択 ') + set.size + ' / 25 件'),
     );
     for (const path of set) {
-      const remove = node('button', path + ' を解除');
+      const row = node('div', path + ' ');
+      const remove = node('button', '解除');
+      remove.setAttribute('aria-label', '解除 ' + path);
       remove.onclick = () => {
         set.delete(path);
         changed();
         render();
       };
-      summary.append(remove);
+      row.append(remove);
+      summary.append(row);
     }
     $('analyze').disabled = !set.size;
   }
@@ -412,7 +415,7 @@ function showMode() {
     : followId
       ? '追加指示　' + followId
       : '新しい依頼';
-  $('preview').textContent = consulting ? '質問を送信' : '意味照合の送信内容を確認';
+  $('preview').textContent = consulting ? '質問を送信' : '送信内容を確認';
   $('request').placeholder = consulting
     ? 'いま設定されているタスク読めている？'
     : '例　保存前に空欄を検査してください';
@@ -420,7 +423,7 @@ function showMode() {
     consulting && view !== 'impact' ? '参照範囲' : '対象と規約';
   progress.textContent = consulting
     ? '質問と選択した内容だけを送信します。回答から変更は行いません。'
-    : '影響分析 → 仕様・観点表との照合 → 候補選択 → 差分と理由の確認 → 承認';
+    : '影響分析 → 仕様・観点表との意味照合 → 候補選択 → 差分と理由の確認 → 承認';
   if (!impactPanel) {
     $('analyze').hidden = consulting;
     $('analyze').previousElementSibling.hidden = consulting;
@@ -962,7 +965,8 @@ function showComparison({ comparisonId, comparison, references }, panel = $('com
     comparison.candidates.forEach((c, i) => {
       const candidateId = 'C' + (i + 1);
       const card = node('article', '');
-      const choose = node('button', candidateId + ' の差分生成内容を確認');
+      const choose = node('button', '差分生成を確認');
+      choose.setAttribute('aria-label', '差分生成を確認 ' + candidateId);
       choose.onclick = () => {
         if (card.isConnected) run('generate', { comparisonId, candidateId });
       };
@@ -1141,7 +1145,7 @@ async function run(kind, choice) {
     $('references').textContent =
       '抜粋の参照先（照合用のIDと位置はローカル表示のみ）\n' +
       referenceText(review.references ?? []);
-    $('send').textContent = stage + ' を ' + draft.ai + ' に依頼する';
+    $('send').textContent = draft.ai + ' に送信';
     $('confirmation').hidden = false;
     $('payload').focus();
     notice('まだ送信していません。');

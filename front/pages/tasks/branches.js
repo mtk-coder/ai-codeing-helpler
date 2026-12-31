@@ -416,7 +416,7 @@ export function branchPanel() {
         if (error.status === 409 && input.action === 'send')
           throw new Error(
             error.message +
-              ' 確認は5分間・1回限りです。再送する場合は「送信前に内容を確認」からやり直してください。',
+              ' 確認は5分間・1回限りです。再送する場合は「送信内容を確認」からやり直してください。',
             { cause: error },
           );
         throw error;
@@ -637,7 +637,7 @@ export function branchPanel() {
         const { previewId, confirmation, endpoint, payload } = data;
         if (data.ai !== input.ai || !previewId || !confirmation || !endpoint || !payload)
           throw new Error('送信内容を確認できません。');
-        const send = button('送信内容を承認して ' + input.ai + ' に送信', () =>
+        const send = button('承認して送信', () =>
           run(async (valid) => {
             review.replaceChildren();
             await request('verify');
@@ -692,7 +692,7 @@ export function branchPanel() {
       const area = details('AI に依存・競合・順序・仮名を相談');
       ai = field(area, '送信先', select(['Codex', 'Claude'], 'Codex'));
       settings = el('p');
-      preview = button('送信前に内容を確認', prepare);
+      preview = button('送信内容を確認', prepare);
       review = el('div');
       proposal = el('div');
       ai.onchange = () => {
@@ -779,10 +779,11 @@ export function branchPanel() {
     function annotate(links) {
       saved = links;
       for (const node of document.querySelectorAll('#list button')) {
-        node.querySelector('.branch-links')?.remove();
+        const detail = node.nextElementSibling;
+        detail.querySelector('.branch-links')?.remove();
         const refs = links.filter((l) => l.taskId === node.value).map(linkLabel);
         if (refs.length)
-          node.append(el('small', '保存した関連　' + refs.join('、'), 'branch-links'));
+          detail.append(el('small', '保存した関連　' + refs.join('、'), 'branch-links'));
       }
       syncSelection();
     }

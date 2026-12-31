@@ -53,7 +53,7 @@ export function createView(document) {
     if (draft?.ai === 'Codex' && !codexReady)
       $('delivery').textContent =
         '直接送信には AI接続設定 でログインし、指示を再確認してください。';
-    if (draft) $('deliver').textContent = '確認した内容を ' + draft.ai + ' に送信';
+    if (draft) $('deliver').textContent = draft.ai + ' に送信';
     $('targets').replaceChildren();
     if ($('external').disabled) return;
     const { allowedPaths, deniedPaths } = draft.policy;

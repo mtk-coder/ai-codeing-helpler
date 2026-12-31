@@ -5,6 +5,16 @@ export function el(tag, value, className) {
   return node;
 }
 
+export function buttonRow(button, descriptionId, ...details) {
+  const row = el('div');
+  const description = el('div');
+  description.id = descriptionId;
+  description.append(...details);
+  button.setAttribute('aria-describedby', descriptionId);
+  row.append(button, description);
+  return row;
+}
+
 export function showGeneration(node, generation, projectId) {
   if (!generation || generation.projectId !== projectId) return;
   const { count, planIds } = generation;

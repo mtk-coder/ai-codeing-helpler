@@ -5,6 +5,46 @@ import { setup, launch } from '../helpers/review.mjs';
 import { context } from '../../app/integrations/git.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 
+browserTest('同名タスクをボタン横のIDで区別し、キーで選択できる', async (t) => {
+  const { repo } = setup(t);
+  const plan = { id: 'PLAN-a', title: '登録', specIds: [], steps: [] };
+  const ids = ['a', 'b'].map((suffix) => 'TASK-' + '1234567890'.repeat(5) + suffix);
+  updateProjects(context(repo), (db) => {
+    db.activeProjectId = 'PROJECT-a';
+    db.projects.push({
+      id: db.activeProjectId,
+      name: '試作',
+      directory: repo,
+      plans: [plan],
+      records: [plan],
+      links: [],
+      tasks: ids.map((id) => ({
+        id, planId: plan.id, title: '同名作業', specIds: [], dependsOn: [], status: 'pending',
+      })),
+    });
+  });
+  const { url } = await launch(t, repo);
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(url.origin + '/tasks' + url.hash);
+  const buttons = page.locator('#list').getByRole('button', { name: '同名作業', exact: true });
+  await buttons.last().waitFor();
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const index of [1, 0]) {
+      const button = buttons.nth(index);
+      const detail = page.locator('#' + await button.getAttribute('aria-describedby'));
+      assert.ok(await detail.isVisible());
+      assert.ok((await detail.innerText()).includes(ids[index]));
+      await button.press(index ? 'Space' : 'Enter');
+      assert.equal(await button.getAttribute('aria-current'), 'true');
+      assert.ok((await page.locator('#identity').textContent()).includes(ids[index]));
+      assert.ok(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth));
+    }
+  }
+});
+
 browserTest('生成したタスクと保存済みタスクから観点表設定と実装支援へ移動する', async (t) => {
   const { repo, aux } = setup(t);
   const c = context(repo);

@@ -1,5 +1,5 @@
 import { api } from '/static/api/client.js';
-import { el } from '/static/utils/dom.js';
+import { buttonRow, el } from '/static/utils/dom.js';
 import { branchPanel } from './branches.js';
 
 const $ = (id) => document.getElementById(id);
@@ -248,7 +248,7 @@ async function guidance(task) {
 function edit(task, resumed) {
   selected = task;
   dirty = edited = false;
-  for (const button of $('list').children)
+  for (const button of $('list').querySelectorAll('button'))
     button.setAttribute('aria-current', String(button.value === task?.id));
   $('heading').textContent = task ? 'タスク編集' : '新規タスク';
   $('identity').textContent = task
@@ -335,12 +335,13 @@ function render(data, id) {
     data.resume.length;
   const names = new Map(tasks.map((t) => [t.id, t.title]));
   $('list').replaceChildren();
-  for (const task of tasks) {
-    const button = el('button');
+  for (const [index, task] of tasks.entries()) {
+    const button = el('button', task.title);
     button.value = task.id;
-    button.append(
+    const row = buttonRow(
+      button,
+      'task-detail-' + index,
       el('small', task.id),
-      el('strong', task.title),
       el(
         'span',
         task.checkpoint ? '中断中' : statuses[task.status],
@@ -348,7 +349,7 @@ function render(data, id) {
       ),
     );
     if (task.blockedBy.length)
-      button.append(
+      row.lastElementChild.append(
         el(
           'span',
           '完了待ち：' + task.blockedBy.map((key) => names.get(key)).join('、'),
@@ -356,7 +357,7 @@ function render(data, id) {
         ),
       );
     button.onclick = () => choose(task);
-    $('list').append(button);
+    $('list').append(row);
   }
   if (!tasks.length)
     $('list').textContent = 'タスクはありません。工程から生成するか、新規作成してください。';

@@ -215,8 +215,12 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   assert.equal(calls.length, 0);
   await $('limit').fill('99');
   assert.ok(await $('confirmation').isHidden());
-  await $('preview').click();
+  assert.equal(await $('preview').innerText(), '送信内容を確認');
+  await $('preview').press('Enter');
   await $('payload').waitFor();
+  assert.match(await $('stage').innerText(), /意味照合/);
+  assert.equal(await $('send').innerText(), 'Claude に送信');
+  assert.equal(calls.length, 0);
   const confirmed = JSON.parse(await $('payload').textContent());
   const instructions = url.origin + '/api/ai-rules/instructions';
   const post = async (route, data, status = 409) => {
@@ -289,7 +293,7 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
     .waitFor();
   assert.equal(calls.length, 1);
   assert.equal(await $('comparison').locator('article').count(), 2);
-  await $('comparison').getByRole('button', { name: /C1/ }).click();
+  await $('comparison').getByRole('button', { name: '差分生成を確認 C1', exact: true }).press('Space');
   await $('payload').waitFor();
   const selected = JSON.parse(await $('payload').textContent());
   assert.doesNotMatch(
