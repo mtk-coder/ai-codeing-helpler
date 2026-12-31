@@ -27,10 +27,10 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
   };
   await open();
   const boxes = page.locator('#tool-list input, #tool-sources input');
-  assert.equal(await boxes.count(), 16);
+  assert.equal(await boxes.count(), 17);
   for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 800 });
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 17; i++) {
       const box = boxes.nth(i);
       const detail = page.locator('#tool-fields div > div > details').nth(i);
       const summary = detail.locator('summary');
@@ -69,5 +69,5 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
   await page.getByText(/保存を確認できません/).waitFor();
   await page.reload();
   await boxes.first().waitFor();
-  assert.equal(await page.locator('#tool-list input:checked').count(), 12);
+  assert.equal(await page.locator('#tool-list input:checked').count(), 13);
 });

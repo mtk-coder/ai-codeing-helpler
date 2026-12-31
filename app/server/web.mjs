@@ -12,7 +12,7 @@ import {streamLimit,jsonLimit} from './request-size.mjs';
 
 // ルート名は固定し、未導入の機能だけをスキップする。
 const handlers=new Map([['projects',projects],['related',projects]]);
-for(const name of ['security','inspection','tasks','design','implementation','knowledge','ai-rules','ai-settings','draft-check','consistency','testing','github']){
+for(const name of ['security','inspection','tasks','design','implementation','knowledge','ai-rules','ai-settings','draft-check','consistency','testing','traceability','github']){
  const file=new URL('./'+name+'.mjs',import.meta.url);
  if(existsSync(file))handlers.set(name,async args=>(await import(file.href)).handle(args));
 }
@@ -48,7 +48,7 @@ const pages = new Map([
   ['/static/components/markdown.js', ['components/markdown.js', 'text/javascript']],
   ['/static/utils/dom.js', ['utils/dom.js', 'text/javascript']]
 ]);
-for (const name of ['projects', 'inspection', 'knowledge', 'design', 'tasks', 'security', 'testing', 'consistency', 'ai-settings', 'implementation-chat', 'github']) {
+for (const name of ['projects', 'inspection', 'knowledge', 'design', 'tasks', 'security', 'testing', 'traceability', 'consistency', 'ai-settings', 'implementation-chat', 'github']) {
   const dir = 'pages/' + name;
   pages.set('/' + name, [dir + '/' + name + '.html', 'text/html']);
   pages.set('/static/' + dir + '/ui.js', [dir + '/ui.js', 'text/javascript']);

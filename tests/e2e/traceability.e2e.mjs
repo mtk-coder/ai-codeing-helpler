@@ -1,0 +1,73 @@
+import { browserTest as test } from '../helpers/browser-test.mjs';
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+import { setup } from '../helpers/review.mjs';
+import { isolated, serve } from '../helpers/sqlite.mjs';
+import { seed } from '../helpers/traceability.mjs';
+import { join } from 'node:path';
+
+test('ナビから要件対応表を開き、狭幅・キーボード・絞り込み・対応編集・再起動を確認', async (t) => {
+  const { repo, aux } = isolated(t, setup);
+  const { plan } = seed(repo, aux);
+  let server = await serve(t, aux);
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  page.setDefaultTimeout(8000);
+  const at = (s) => page.locator(s);
+  const open = (path) => page.goto(server.url.origin + path + server.url.hash);
+  await open('/design');
+  const nav = at('#app-nav a[href^="/traceability"]').first();
+  await at('#list').getByText(/注文の確定/).first().waitFor();
+  await at('#title').fill('保存前の入力');
+  let prompted = false;
+  page.once('dialog', async (dialog) => {
+    prompted = true;
+    await dialog.dismiss();
+  });
+  await nav.click();
+  assert.ok(prompted);
+  assert.equal(await at('#title').inputValue(), '保存前の入力');
+  page.once('dialog', (dialog) => dialog.accept());
+  await nav.click();
+  await at('#rows tr').nth(1).waitFor();
+  assert.equal(await at('#head th').count(), 6);
+  for (const width of [1360, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
+      ),
+    );
+    if (process.env.ACH_TRACE_SHOTS)
+      await page.screenshot({
+        path: join(process.env.ACH_TRACE_SHOTS, 'matrix-' + width + '.png'),
+        fullPage: true,
+      });
+  }
+  await at('#filter').selectOption('basic');
+  assert.equal(await at('#rows tr').count(), 1);
+  const basic = at('#rows td').first().locator('button');
+  await basic.press('Enter');
+  const proof = at('#proof');
+  await proof.locator('summary').filter({ hasText: '入力項目' }).press('Enter');
+  await proof.getByRole('button', { name: '登録' }).press('Enter');
+  await proof.locator('summary').filter({ hasText: '手動' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await at('#rows tr').count(), 0);
+  await server.stop();
+  server = await serve(t, aux);
+  await open('/traceability');
+  const linked = at('#rows tr').nth(1).locator('td button').first();
+  await linked.click();
+  await proof.locator('summary').filter({ hasText: '手動' }).press('Enter');
+  await proof.getByText(/住所と郵便番号/).waitFor();
+  await proof.getByRole('button', { name: '解除' }).click();
+  await proof.getByText(/未紐付け/).waitFor();
+  await at('#close').click();
+  await at('#plan').selectOption(plan.id);
+  await at('#notice')
+    .filter({ hasText: /1 \/ 1/ })
+    .waitFor();
+  assert.equal(await at('#rows tr').count(), 1);
+});

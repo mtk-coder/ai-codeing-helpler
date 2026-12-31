@@ -154,7 +154,7 @@ for (const [language, replacement, target = 'note.txt'] of [
   };
   assert.ok((await invoke('initialize', { protocolVersion: '2025-06-18' })).capabilities.tools);
   const { tools } = await invoke('tools/list');
-  assert.equal(tools.length, 12);
+  assert.equal(tools.length, 13);
   if (declaration) {
     const call = {name:'run_tests',arguments:args};
     const result = (await invoke('tools/call',call)).structuredContent;
@@ -170,7 +170,7 @@ for (const [language, replacement, target = 'note.txt'] of [
   for (const tool of tools) {
     const params = { name: tool.name, arguments: args };
     const result = await invoke('tools/call', params);
-    assert.equal(result.structuredContent?.status, 'passed', tool.name);
+    assert.equal(result.structuredContent?.status, tool.name==='check_traceability'?'failed':'passed', tool.name);
     assert.deepEqual(result.structuredContent, await api(settings + '/call', params));
     assert.doesNotMatch(
       JSON.stringify(result),
@@ -214,10 +214,21 @@ for (const [language, replacement, target = 'note.txt'] of [
     return;
   }
   if (target === 'math.ts') {
+    const trace = {name:'check_traceability', arguments:args};
+    const disabled=await api(settings,{...ready,disabled:[trace.name]});
+    assert.equal((await invoke('tools/call',trace)).isError,true);
+    await api(settings+'/call',trace,409);
+    assert.equal((await invoke('tools/call',{name:'get_task',arguments:args})).structuredContent.status,'passed');
+    await api(settings,{...disabled,disabled:[]});
     const applied = await api('implementation/apply',apply);
     assert.equal(applied.approvals[0].testReceipt.status,'passed');
     assert.equal(readFileSync(file,'utf8'),implementation.slice(1)+'\n');
     assert.equal(git(project.directory,'show',':math.ts'),implementation.slice(1)+'\n');
+    const cells=async()=> (await api('traceability?projectId='+projectId)).rows[0].cells;
+    assert.equal((await cells()).implementation.state,'反映済み');
+    assert.equal((await cells()).test.state,'合格');
+    writeFileSync(file,'changed\n');
+    assert.equal((await cells()).test.state,'古い結果');
     return;
   }
   const scope = { name: 'check_scope', arguments: args };
