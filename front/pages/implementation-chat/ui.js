@@ -565,7 +565,7 @@ function requirements() {
     const off = disabledTools.filter(
       (n) =>
         !optionalTools.includes(n) &&
-        !['get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
+        !['generate_test_cases', 'get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
     );
     if (off.length) missing.push('Tool設定で有効にしてください　' + off.join('、'));
     if (!guide.hidden) missing.push('影響分析で追跡ファイルを選んで分析を保存');
@@ -597,7 +597,7 @@ function choices(id, items, values) {
 }
 function configure(data, task, impact, same, tracked, revision) {
   disabledTools = data.disabledTools ?? [];
-  optionalTools = data.optionalTools ?? [];
+  optionalTools = data.optionalTools ?? ['check_traceability', 'check_phase_gate'];
   const unavailable = disabledTools.filter((n) =>
     ['get_task', 'search_spec', 'search_design', 'get_rules', 'get_files', 'check_phase_gate'].includes(n),
   );

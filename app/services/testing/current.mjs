@@ -1,4 +1,5 @@
 import { digest } from '../../core/patch.mjs';
+import { proposalIssue, sourceVersion } from './proposals.mjs';
 
 export function fingerprint(project, change, designId) {
   const design = project.records.find((r) => r.id === designId);
@@ -20,6 +21,7 @@ export function conditions(row) {
       steps,
       expected,
       specIds,
+      ...(row.proposal ? [row.proposal] : []),
     ]),
   );
 }
@@ -85,15 +87,27 @@ export function scope(project, changeId, designId) {
   return linked ? [] : null;
 }
 
-export function current(project, row, shared = scope(project, row.changeId, row.designId)) {
+export function testTable(project, id) {
+  return project.checklists?.find(
+    (t) =>
+      t.id === id &&
+      t.purpose === 'test' &&
+      !t.deleted &&
+      !t.deletedAt &&
+      !project.retiredChecklistIds?.includes(t.id) &&
+      (!t.projectId || t.projectId === project.id),
+  );
+}
+
+export function matchesSources(project, row, shared = scope(project, row.changeId, row.designId)) {
+  if (row.proposal && sourceVersion(project, row.specIds) !== row.proposal.specVersion)
+    return false;
   if (shared === null || !row.specIds.every((id) => shared.includes(id))) return false;
   const change = project.records.find((r) => r.id === row.changeId);
   if (change.status === 'superseded') return false;
   if (row.conditionsHash && conditions(row) !== row.conditionsHash) return false;
   if (row.point !== undefined || row.conditionsHash) {
-    const table = project.checklists?.find(
-      (t) => t.id === row.checklistId && !t.deleted && t.purpose === 'test',
-    );
+    const table = testTable(project, row.checklistId);
     if (table?.items.find((i) => i.id === row.itemId)?.text.trim() !== row.point) return false;
   }
   if (fingerprint(project, change, row.designId) === row.sourceHash) return true;
@@ -119,6 +133,23 @@ export function current(project, row, shared = scope(project, row.changeId, row.
     return false;
   const original = new Set(row.fragments);
   return fragments(change.patch).every((part) => original.has(part));
+}
+
+// 要件対応表も、旧候補の合格を現在の実行結果から除外する。
+export function reviewCase(project, row, shared = scope(project, row.changeId, row.designId)) {
+  const valid = matchesSources(project, row, shared);
+  const reason = valid && proposalIssue(project, row);
+  const needsReview = !valid || Boolean(reason && (!row.proposal.incomplete || row.runs?.length));
+  return {
+    ...row,
+    ...(reason ? { proposal: { ...row.proposal, incomplete: true, reason } } : {}),
+    needsReview,
+    status: needsReview ? 'pending' : row.status,
+  };
+}
+
+export function current(project, row, shared) {
+  return !reviewCase(project, row, shared).needsReview;
 }
 
 // 選択差分は候補全体の digest とは異なる。実行時の両方と対象版・設定を結び付ける。

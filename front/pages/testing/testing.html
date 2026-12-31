@@ -35,44 +35,111 @@
               <label>テスト観点表<select name="checklistId" required></select></label>
               <label>確認項目<select name="itemId" required></select></label>
             </div>
-            <label
-              ><input type="checkbox" name="importDesign" /> 設計資料の scenarios
-              から条件と種別を取り込む</label
-            >
-            <fieldset id="manual">
-              <legend>設計条件</legend>
-              <div class="actions">
-                <label><input type="checkbox" name="kind" value="unit" checked /> 単体</label>
-                <label><input type="checkbox" name="kind" value="integration" /> 結合</label>
-                <label><input type="checkbox" name="kind" value="regression" /> 回帰</label>
-              </div>
-              <label>ケース名<input name="title" required placeholder="空欄で保存" /></label>
-              <label
-                >前提条件<input name="precondition" required placeholder="設定画面を表示済み"
-              /></label>
-              <label
-                >手順（1行に1操作）<textarea
-                  name="steps"
-                  required
-                  placeholder="保存を押す"
-                ></textarea>
-              </label>
+            <fieldset>
+              <legend>仕様・設計から候補を作成</legend>
+              <p>案件内で処理します。AI送信・テスト実行はありません。</p>
               <div class="pair">
+                <label>共通仕様<select id="spec" name="spec"></select></label>
                 <label
-                  >入力（JSON）<textarea name="input" required placeholder='{"name":""}'></textarea>
-                </label>
-                <label
-                  >期待値（JSON）<textarea
-                    name="expected"
-                    required
-                    placeholder='{"calls":0}'
-                  ></textarea>
-                </label>
+                  >種別<select id="proposal-kind" name="proposalKind">
+                    <option value="unit">単体</option>
+                    <option value="integration">結合</option>
+                    <option value="regression">回帰</option>
+                  </select></label
+                >
               </div>
+              <details>
+                <summary>資料の書き方</summary>
+                <p>
+                  仕様と設計に次のように1項目ずつ記載します。不明・不一致は未確認になり、実測値を記録できません。
+                </p>
+                <pre>
+整数範囲：1〜10
+前提条件：編集画面を表示
+手順：数量を入力して保存
+正常系：保存済み
+異常系：範囲外
+境界値：保存済み</pre>
+              </details>
+              <button type="button" id="preview">候補を作成</button>
+              <p role="status" id="proposal-status"></p>
             </fieldset>
-            <button class="primary">ケースを生成する</button>
             <p role="alert"></p>
           </form>
+          <form id="register" hidden autocomplete="off">
+            <h3>出典</h3>
+            <pre id="evidence"></pre>
+            <div id="candidates"></div>
+            <label
+              ><input type="checkbox" name="confirmed" required />
+              選択した条件・期待結果と出典を確認しました</label
+            >
+            <button class="primary" disabled>選択を登録</button>
+            <p role="alert"></p>
+          </form>
+          <details>
+            <summary>手入力・設計 JSON から直接登録</summary>
+            <div id="direct">
+              <label
+                ><input form="generate" type="checkbox" name="importDesign" /> 設計資料の scenarios
+                から条件と種別を取り込む</label
+              >
+              <fieldset form="generate" id="manual">
+                <legend>設計条件</legend>
+                <div class="actions">
+                  <label
+                    ><input form="generate" type="checkbox" name="kind" value="unit" checked />
+                    単体</label
+                  >
+                  <label
+                    ><input form="generate" type="checkbox" name="kind" value="integration" />
+                    結合</label
+                  >
+                  <label
+                    ><input form="generate" type="checkbox" name="kind" value="regression" />
+                    回帰</label
+                  >
+                </div>
+                <label
+                  >ケース名<input form="generate" name="title" required placeholder="空欄で保存"
+                /></label>
+                <label
+                  >前提条件<input
+                    form="generate"
+                    name="precondition"
+                    required
+                    placeholder="設定画面を表示済み"
+                /></label>
+                <label
+                  >手順（1行に1操作）<textarea
+                    form="generate"
+                    name="steps"
+                    required
+                    placeholder="保存を押す"
+                  ></textarea>
+                </label>
+                <div class="pair">
+                  <label
+                    >入力（JSON）<textarea
+                      form="generate"
+                      name="input"
+                      required
+                      placeholder='{"name":""}'
+                    ></textarea>
+                  </label>
+                  <label
+                    >期待値（JSON）<textarea
+                      form="generate"
+                      name="expected"
+                      required
+                      placeholder='{"calls":0}'
+                    ></textarea>
+                  </label>
+                </div>
+              </fieldset>
+              <button class="primary" form="generate">直接登録</button>
+            </div>
+          </details>
         </details>
         <h2 data-panel="record results">テストケース</h2>
         <div id="counts" class="actions"></div>

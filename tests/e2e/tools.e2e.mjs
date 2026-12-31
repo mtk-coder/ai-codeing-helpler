@@ -28,11 +28,12 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
   };
   await open();
   const boxes = page.locator('#tool-list input, #tool-sources input');
-  const total = catalog.length + sourceSwitches.length;
-  assert.equal(await boxes.count(), total);
+  const names = [...catalog, ...sourceSwitches].map((tool) => tool.name);
+  assert.deepEqual(await boxes.evaluateAll((items) => items.map((item) => item.value)), names);
+  const proposals = page.locator('#tool-sources input[value="generate_test_cases"]');
   for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 800 });
-    for (let i = 0; i < total; i++) {
+    for (let i = 0; i < names.length; i++) {
       const box = boxes.nth(i);
       const detail = page.locator('#tool-fields div > div > details').nth(i);
       const summary = detail.locator('summary');
@@ -57,6 +58,7 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
   const gate = page.locator('#tool-list input[value="check_phase_gate"]');
   await gate.uncheck();
   await boxes.nth(4).uncheck();
+  await proposals.uncheck();
   await trace.uncheck();
   const save = page.locator('#save-tools');
   await save.click();
@@ -69,6 +71,7 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
   srv = await serve(t, aux);
   await open();
   assert.equal(await boxes.nth(4).isChecked(), false);
+  assert.equal(await proposals.isChecked(), false);
   assert.equal(await trace.isChecked(), false);
   assert.equal(await gate.isChecked(), false);
   assert.equal(await page.locator('#tool-list input:checked').count(), catalog.length - 3);
@@ -77,5 +80,6 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
   await page.getByText(/保存を確認できません/).waitFor();
   await page.reload();
   await boxes.first().waitFor();
+  assert.equal(await proposals.isChecked(), true);
   assert.equal(await page.locator('#tool-list input:checked').count(), catalog.length);
 });

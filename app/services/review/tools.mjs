@@ -1,3 +1,4 @@
+import { proposalTool } from '../testing/proposals.mjs';
 import { fingerprint, ensure } from '../../core/chat-plan.mjs';
 import { checkChanges } from '../../core/ai-rules.mjs';
 import { detect } from '../testing/detect.mjs';
@@ -136,8 +137,9 @@ catalog.push({
   detail:
     '作業タスクの計画と仕様について工程別の状態を集計。例　テスト 未実施1件。読取専用でテスト実行なし。相談で明示選択・確認した場合だけ件数を送信。タスク・仕様・設計・ファイルの許可も必要。オフ時は相談への添付と MCP・HTTP 呼出を停止。',
 });
-// 任意の照会権限の変更で実装検査の証跡を失効させない。
-export const settingsRevision = (p) => (p.toolSettings?.revision ?? 0) + (p.traceToolRevision ?? 0);
+// 任意の照会と候補生成の変更で実装検査の証跡を失効させない。
+export const settingsRevision = (p) =>
+  (p.toolSettings?.revision ?? 0) + (p.traceToolRevision ?? 0) + (p.proposalToolRevision ?? 0);
 catalog.push({
   name: 'check_phase_gate',
   description: '工程完了を確認',
@@ -182,9 +184,20 @@ export const sourceSwitches = [
     (name === 'get_history' ? '前案を使う追加指示を停止します。' : '実装依頼を停止します。') +
     (name === 'get_files' ? '相談でファイルを添付できません。' : ''),
 }));
+sourceSwitches.push(proposalTool);
 export const enabled = (project, name) =>
   !(name === traceTool && project.traceToolDisabled) &&
+  !(name === proposalTool.name && project.proposalToolDisabled) &&
   !project.toolSettings?.disabled.includes(name);
+export function disabledTools(project) {
+  return [
+    ...new Set([
+      ...(project.toolSettings?.disabled ?? []),
+      ...(project.traceToolDisabled ? [traceTool] : []),
+      ...(project.proposalToolDisabled ? [proposalTool.name] : []),
+    ]),
+  ];
+}
 export function requireTool(project, name) {
   if (!enabled(project, name))
     throw new Error(name + ' がオフです。設定 → Tool設定で有効にしてください。');
@@ -267,7 +280,11 @@ export function settings(db, body) {
           throw new Error('再検出して内容を確認し、実行を明示許可してください。');
       }
     }
-    const checks = disabled.filter((n) => n !== traceTool);
+    const checks = disabled.filter((n) => n !== traceTool && n !== proposalTool.name);
+    if (disabled.includes(proposalTool.name) !== Boolean(project.proposalToolDisabled)) {
+      project.proposalToolDisabled = disabled.includes(proposalTool.name);
+      project.proposalToolRevision = (project.proposalToolRevision ?? 0) + 1;
+    }
     if (disabled.includes(traceTool) !== Boolean(project.traceToolDisabled)) {
       project.traceToolDisabled = disabled.includes(traceTool);
       project.traceToolRevision = (project.traceToolRevision ?? 0) + 1;
@@ -292,10 +309,7 @@ export function settings(db, body) {
     sourceSwitches,
     ...(project.toolSettings ?? current),
     revision: settingsRevision(project),
-    disabled: [
-      ...(project.toolSettings ?? current).disabled,
-      ...(project.traceToolDisabled ? [traceTool] : []),
-    ],
+    disabled: disabledTools(project),
   };
 }
 

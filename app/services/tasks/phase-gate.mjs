@@ -49,7 +49,13 @@ function activeCases(project, tests) {
   const replacements = new Set();
   const active = [];
   for (const test of tests.toReversed()) {
-    const key = JSON.stringify([test.designId, test.title, conditions(test)]);
+    // 生成候補のキーには出典の版も含まれるため、置換時は実際の試験条件で比較する。
+    const key = JSON.stringify([
+      test.designId,
+      test.title,
+      test.proposal?.category,
+      conditions({ ...test, proposal: undefined }),
+    ]);
     const state =
       !test.sourceHash || !Array.isArray(test.specIds)
         ? unknown
@@ -218,6 +224,7 @@ export function phaseGate(project) {
       const record = (state, reason) => add('テスト', state, reason, id, test.id, run?.id);
       if (state === unknown) record(unknown, '照合根拠なし');
       else if (state === stale) record(stale, '設計・変更案・観点から再生成');
+      else if (test.proposal?.incomplete) record(unknown, '候補の条件を確認');
       else if (!run?.id || (run.status !== test.status && run.status !== 'failed'))
         record(unknown, '未実行または記録不一致');
       else if (run.status === 'failed') record(failed, '最新の実行が失敗');

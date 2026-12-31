@@ -8,6 +8,7 @@ import { digest } from '../../../../app/core/patch.mjs';
 import { gateSummary, gateTool, phaseGate } from '../../../../app/services/tasks/phase-gate.mjs';
 import { fingerprint, selectionConditions } from '../../../../app/services/testing/current.mjs';
 import { handle } from '../../../../app/server/tasks.mjs';
+import { handle as testing } from '../../../../app/server/testing.mjs';
 
 function sample() {
   const specIds = ['SPEC-a'];
@@ -281,4 +282,58 @@ test('古いケースの置換後は全工程が合格でき、異なる条件�
     status: 'failed',
   });
   assert.equal(gateTool(project).status, 'failed');
+});
+
+test('生成候補の仕様変更を検出し、再登録後は同じ試験条件の旧版だけを除外する', () => {
+  const project = sample();
+  project.testCases = [];
+  project.documents[0].content = '正常系：保存\n異常系：拒否\n境界値：保存';
+  project.documents[1].content =
+    '前提条件：表示済み\n手順：入力\n正常系入力：5\n異常系入力：11\n境界値入力：1';
+  project.checklists.push({
+    id: 'CL-test',
+    purpose: 'test',
+    items: [{ id: 'ITEM-test', text: '数量' }],
+  });
+  let seq = 0;
+  const db = { activeProjectId: project.id, projects: [project] };
+  const call = (action, body) =>
+    testing(
+      {
+        method: 'POST',
+        url: new URL('http://localhost/api/testing/' + action),
+        body: { projectId: project.id, ...body },
+      },
+      {
+        readProjects: () => db,
+        updateProjects: (_, fn) => fn(db),
+        createId: (prefix) => prefix + '-' + ++seq,
+        upsertRecord: (p, r) => p.records.push(r),
+        linkRecords: (p, l) => p.links.push(l),
+      },
+    );
+  function register() {
+    const input = {
+      changeId: 'CHANGE-a',
+      designId: 'DESIGN-a',
+      kind: 'unit',
+      specIds: ['SPEC-a'],
+      selectedItems: [{ checklistId: 'CL-test', itemId: 'ITEM-test' }],
+    };
+    const { candidates } = call('generate_test_cases', input);
+    const { cases } = call('register', {
+      ...input,
+      confirmed: true,
+      selected: candidates.map((c) => c.proposal.key),
+    });
+    for (const row of cases) call('record', { caseId: row.id, actual: row.expected });
+  }
+  register();
+  assert.equal(gateTool(project).status, 'passed');
+  project.documents[0].content += ' ';
+  assert.match(gateSummary(project), /テスト\s古い結果 3件/);
+  register();
+  assert.equal(project.testCases.length, 6);
+  assert.equal(gateTool(project).status, 'passed');
+  assert.match(gateSummary(project), /テスト\s確認済み 3件/);
 });

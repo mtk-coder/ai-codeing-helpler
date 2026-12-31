@@ -1,5 +1,5 @@
 import { trackedFiles } from '../../core/ai-results.mjs';
-import { current } from '../testing/current.mjs';
+import { reviewCase } from '../testing/current.mjs';
 import { needsReview } from '../inspection/checklists.mjs';
 import { digest } from '../../core/patch.mjs';
 
@@ -95,8 +95,8 @@ function review(project, run) {
   const passed = run.items.filter((i) => i.status === 'pass' && i.reason && i.location).length;
   return !passed ? '未実施' : passed === run.items.length ? '合格' : '部分';
 }
-function test(project, row) {
-  if (!current(project, row)) return '古い結果';
+function test(row) {
+  if (row.needsReview) return '古い結果';
   const last = row.runs?.at(-1);
   if (!last) return '未実施';
   if (last.status !== row.status) return '古い結果';
@@ -201,15 +201,28 @@ export function matrix(project, planId = '') {
     );
   for (const r of local(project.testCases)) {
     if (!changes.has(r.changeId) || !docs.has(r.designId)) continue;
-    const { changeId, designId, point, input, expected, runs, steps, precondition } = r;
+    const reviewed = reviewCase(project, r);
+    const { changeId, designId, point, input, expected, runs, steps, precondition, proposal } =
+      reviewed;
     add(
       'test',
       r,
-      stale.has(changeId) ? '古い結果' : test(project, r),
+      stale.has(changeId) ? '古い結果' : test(reviewed),
       [
         '変更案　' + changeId,
         '設計　' + designId,
         '観点　' + (point ?? r.title),
+        ...(proposal
+          ? [
+              'テスト候補から登録　' + proposal.category,
+              ...proposal.sources.map(
+                (s) => '出典　' + s.title + '（' + s.id + '・' + s.line + '行目） ' + s.text,
+              ),
+              ...(proposal.incomplete
+                ? ['未確認　' + (proposal.reason ?? '条件が不足しています。')]
+                : []),
+            ]
+          : []),
         '期待値　' + describe(expected),
         '実行履歴　' + (runs?.length ?? 0) + '件',
         describe({ precondition, steps, input, runs }),
