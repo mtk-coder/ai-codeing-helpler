@@ -31,6 +31,23 @@ function fixture() {
 function validate(db, snapshot, evidenceIds = snapshot.evidence.map((e) => e.id)) {
   return validateChatEvidence(db, { snapshot, evidenceIds });
 }
+test('設計参照がオフなら関連する設計の本文・名称・IDを根拠に含めない', () => {
+  const { db, project } = fixture();
+  project.documents.push({
+    id: 'DESIGN-other',
+    type: 'DESIGN',
+    specIds: ['S'],
+    title: 'other-design',
+    get content() {
+      return assert.fail('設計本文を参照');
+    },
+  });
+  project.toolSettings = { revision: 1, disabled: ['search_design'] };
+  const result = collectChatEvidence(db, input);
+  assert.ok(result.issues.some((i) => i.kind === 'design'));
+  assert.doesNotMatch(JSON.stringify(result), /DESIGN-other|other-design/);
+  assert.equal(validate(db, result).ok, false);
+});
 test('切替世代0を保存し、別案件と元案件への復帰を拒否', () => {
   const { db } = fixture();
   const snapshot = collectChatEvidence(db, input);

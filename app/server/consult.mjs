@@ -1,7 +1,15 @@
 import { claudeKey, claudeTicket } from '../integrations/ai-session.mjs';
 import { gateSummary } from '../services/tasks/phase-gate.mjs';
 import { traceSummary } from '../services/review/traceability.mjs';
-import { enabled, settingsRevision, traceSources } from '../services/review/tools.mjs';
+import {
+  enabled,
+  traceSources,
+  settingsRevision,
+  specAllowed,
+  specTool,
+  taskSourcesAllowed,
+} from '../services/review/tools.mjs';
+import { analyze, hasRevision, summary } from '../services/review/spec-change.mjs';
 import { inspectReply } from '../core/chat-response.mjs';
 import { randomUUID } from 'node:crypto';
 import { trackedFiles } from '../core/ai-results.mjs';
@@ -48,6 +56,7 @@ export class ConsultationError extends Error {
 const traceIdKey = 'check_traceability';
 const traceAllowed = (p) => [traceIdKey, ...traceSources].every((n) => enabled(p, n));
 const permission = {
+  仕様変更: specTool,
   タスク: 'get_task',
   仕様書: 'search_spec',
   設計書: 'search_design',
@@ -57,7 +66,7 @@ const permission = {
 function sources(project) {
   const rows = new Map();
   const indexed = new Set(project.records.map((r) => r.id));
-  function add(row, kind, content) {
+  function add(row, kind, field) {
     if (
       !indexed.has(row.id) ||
       row.deleted ||
@@ -65,15 +74,39 @@ function sources(project) {
       (row.projectId !== undefined && row.projectId !== project.id)
     )
       return;
-    rows.set(row.id, rows.has(row.id) ? null : { id: row.id, kind, title: row.title, content });
+    const allowed =
+      enabled(project, permission[kind]) &&
+      (kind !== 'タスク' || !row.specChange || taskSourcesAllowed(project, row.id));
+    // 質問だけの送信には現在のタスクの存在確認が必要。オフ時は本文・名称を読まない。
+    rows.set(
+      row.id,
+      rows.has(row.id)
+        ? null
+        : {
+            id: row.id,
+            kind,
+            allowed,
+            ...(allowed
+              ? { title: row.title, content: row[field] ?? (kind === 'タスク' ? '' : undefined) }
+              : {}),
+          },
+    );
   }
-  for (const row of project.tasks ?? []) add(row, 'タスク', row.description ?? '');
+  for (const row of project.tasks ?? []) add(row, 'タスク', 'description');
   for (const row of project.documents ?? [])
     if (['SPEC', 'DESIGN'].includes(row.type))
-      add(row, row.type === 'SPEC' ? '仕様書' : '設計書', row.content);
-  for (const row of project.aiRules?.rules ?? []) add(row, '規約', row.text);
+      add(row, row.type === 'SPEC' ? '仕様書' : '設計書', 'content');
+  for (const row of project.aiRules?.rules ?? []) add(row, '規約', 'text');
+  // 新旧の仕様本文、設計名とコード位置をまとめて添付するため各参照許可も確認する。
+  if (specAllowed(project)) {
+    for (const doc of project.documents ?? []) {
+      if (!rows.get(doc.id) || !hasRevision(project, doc)) continue;
+      const id = 'spec-change:' + doc.id;
+      rows.set(id, { id, kind: '仕様変更', title: doc.title, specId: doc.id, allowed: true });
+    }
+  }
   const id = 'check_phase_gate:' + project.id;
-  if (!rows.has(id)) rows.set(id, { id, kind: '工程', title: '完了チェック（案件全体）' });
+  if (!rows.has(id)) rows.set(id, { id, kind: '工程', allowed: enabled(project, permission.工程), title: '完了チェック（案件全体）' });
   return rows;
 }
 function validate(raw) {
@@ -111,7 +144,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
         toolRevision: settingsRevision(project),
         paths,
         choices: [...rows.values()]
-          .filter((item) => item && enabled(project, permission[item.kind]))
+          .filter((item) => item?.allowed)
           .map(({ id, kind, title }) => ({ id, kind, title }))
           .concat(
             traceAllowed(project) && project.plans?.length
@@ -183,6 +216,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
       if ((targetPaths.length || sourceIds.length) && body.toolRevision !== undefined)
         requireValid(body.toolRevision === settingsRevision(project), 'disabled');
       requireValid(!targetPaths.length || enabled(project, 'get_files'), 'disabled');
+      const versions = [];
       const texts = sourceIds.map((id) => {
         if (id === traceIdKey) {
           requireValid(
@@ -194,8 +228,21 @@ export async function consult({ c, method, url, body }, storage, request, connec
           return '対応表　' + traceSummary(project, taskId).details.join('\n');
         }
         const item = rows.get(id);
-        requireValid(item && typeof item.title === 'string');
-        requireValid(enabled(project, permission[item.kind]), 'disabled');
+        if (item?.kind === '仕様変更') {
+          requireValid(
+            body.toolRevision === settingsRevision(project) &&
+              selectionRevision === revision &&
+              specAllowed(project),
+            'disabled',
+          );
+          const result = analyze(project, item.specId);
+          requireValid(result);
+          versions.push(result.version);
+          return [item.kind + '　' + item.title, item.specId, ...summary(result)].join('\n');
+        }
+        requireValid(item);
+        requireValid(item.allowed, 'disabled');
+        requireValid(typeof item.title === 'string');
         const content = item.kind === '工程' ? gateSummary(project) : item.content;
         requireValid(typeof content === 'string');
         return item.kind + '　' + item.title + '\n' + content;
@@ -233,6 +280,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
         project.directory,
         settingsRevision(project),
         sourceIds,
+        versions,
         targetPaths,
         endpoint,
         payload,

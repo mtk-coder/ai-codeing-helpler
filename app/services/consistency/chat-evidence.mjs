@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { enabled, taskSourcesAllowed } from '../review/tools.mjs';
 
 const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const filled = (s) => typeof s === 'string' && s.trim().length > 0;
@@ -90,6 +91,13 @@ export function collectChatEvidence(db, { projectId, taskId, ruleIds } = {}) {
     issues.push(
       issue('inconsistent', 'spec', taskId, '作業案件、タスクと実装計画を再確認してください。'),
     );
+  } else if (
+    !taskSourcesAllowed(project, taskId) ||
+    !['get_task', 'search_spec', 'get_rules', 'get_viewpoints'].every((name) =>
+      enabled(project, name),
+    )
+  ) {
+    issues.push(issue('unchecked', 'spec', '', '根拠の参照をTool設定で許可してください。'));
   } else {
     function readSources(kind, sourceIds, rows, field) {
       if (!list(sourceIds).length) {
@@ -118,7 +126,9 @@ export function collectChatEvidence(db, { projectId, taskId, ruleIds } = {}) {
         d.type === 'DESIGN' &&
         list(d.specIds ?? d.sourceIds).some((id) => list(task.specIds).includes(id)),
     );
-    if (designs.length)
+    if (designs.length && !enabled(project, 'search_design'))
+      issues.push(issue('unchecked', 'design', '', '設計の参照をTool設定で許可してください。'));
+    else if (designs.length)
       readSources(
         'design',
         designs.map((d) => d.id),

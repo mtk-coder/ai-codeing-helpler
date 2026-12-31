@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
-import { setup, patch } from '../helpers/review.mjs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { setup, patch, git } from '../helpers/review.mjs';
+import { analyze } from '../../app/services/review/spec-change.mjs';
 import { handle as inspection } from '../../app/server/inspection.mjs';
 
 const app = new URL('../../app/', import.meta.url);
@@ -10,9 +12,14 @@ const skip =
     (path) => !existsSync(new URL(path, app)),
   ) && '実装支援・共通基盤・AI規約の統合後に実行';
 
-for (const partial of [true, false]) {
+for (const [partial, replace] of [
+  [true, false],
+  [false, false],
+  [true, true],
+]) {
   test(
-    (partial ? '部分承認後の全承認' : '一括承認') + 'でレビュー結果と履歴を維持する',
+    (replace ? '部分承認後の別ファイル再提案' : partial ? '部分承認後の全承認' : '一括承認') +
+      'でレビュー結果と履歴を維持する',
     { skip },
     async (t) => {
       const { handle } = await import(new URL('server/implementation.mjs', app));
@@ -22,6 +29,11 @@ for (const partial of [true, false]) {
       const { repo, aux } = setup(t, 'note.txt', from);
       const c = { dir: aux, root: repo };
       const task = { id: 'TASK-A', title: '編集', stepId: null, planId: null, specIds: [] };
+      if (replace) {
+        writeFileSync(join(repo, 'next.txt'), 'a\n');
+        git(repo, 'add', '--', 'next.txt');
+        task.specIds = ['SPEC-a'];
+      }
       const projectId = 'PROJECT-A',
         checklistId = 'CHECKLIST-A',
         instructionId = 'INSTRUCTION-A';
@@ -43,11 +55,25 @@ for (const partial of [true, false]) {
                 taskId: task.id,
                 ai: 'Codex',
                 instruction: '変更',
-                policy: { allowedPaths: ['note.txt'], deniedPaths: [], maxFiles: 1, maxLines: 3 },
+                policy: {
+                  allowedPaths: replace ? ['note.txt', 'next.txt'] : ['note.txt'],
+                  deniedPaths: [],
+                  maxFiles: 1,
+                  maxLines: 3,
+                },
               },
             ],
           },
         });
+        if (replace) {
+          const p = db.projects[0];
+          const spec = { id: 'SPEC-a', type: 'SPEC', title: '仕様', content: '変更後' };
+          p.records.push(spec);
+          p.documents = [spec];
+          p.specRevisions = {
+            [spec.id]: { id: spec.id, projectId, revision: 'rev', content: '変更前' },
+          };
+        }
       });
       const implement = (path, body) =>
         handle({
@@ -128,6 +154,25 @@ for (const partial of [true, false]) {
         current = await approve(change, [change.blocks[0]]);
         assert.notEqual(current.digest, change.digest);
         verify();
+      }
+      if (replace) {
+        await implement('impact', { targets: [{ file: 'next.txt' }] });
+        const next = await implement('propose', {
+          ...proposal,
+          patch: readFileSync(patch(aux, repo, 'a\n', 'b\n', 'next.diff', 'next.txt'), 'utf8'),
+          annotations: proposal.annotations.slice(0, 1),
+        });
+        const p = readProjects(c).projects[0];
+        const code = analyze(p, 'SPEC-a').targets.filter((t) => t.kind === 'コード');
+        assert.deepEqual(
+          code.map((t) => t.id),
+          [change.id, next.id],
+        );
+        assert.match(code[0].reason, /再提案前の反映記録/);
+        assert.equal(code[0].location, change.blocks[0].file + ' ' + change.blocks[0].range);
+        assert.match(code[1].location, /next.txt/);
+        assert.deepEqual(p.records.find((r) => r.id === change.id).approvals, current.approvals);
+        return;
       }
       const applied = await approve(current, current.blocks);
       assert.equal(applied.status, 'applied');

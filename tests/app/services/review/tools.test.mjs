@@ -12,7 +12,7 @@ test('全 Tool の独立した設定と実行条件を検査し、任意コマ�
   const project = { id: 'A', tasks: [task] };
   const db = { activeProjectId: 'A', projects: [project], selectionRevision: 0 };
   assert.equal(new Set(catalog.map((t) => t.name)).size, catalog.length);
-  for (const name of ['check_traceability', 'check_phase_gate']) assert.ok(optionalTools.includes(name));
+  for (const name of ['analyze_spec_change', 'check_traceability', 'check_phase_gate']) assert.ok(optionalTools.includes(name));
   for (const tool of catalog) {
     const initial = settings(db);
     assert.deepEqual(initial.disabled, []);

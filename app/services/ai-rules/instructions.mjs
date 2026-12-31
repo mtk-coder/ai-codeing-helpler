@@ -1,5 +1,5 @@
 import { claudeKey, claudeTicket } from '../../integrations/ai-session.mjs';
-import { requireTool, requireAvailable } from '../review/tools.mjs';
+import { requireTool, requireAvailable, taskSourcesAllowed } from '../review/tools.mjs';
 import { createHmac, randomBytes } from 'node:crypto';
 import { validatePolicy } from '../../core/ai-rules.mjs';
 import { digest } from '../../core/patch.mjs';
@@ -80,6 +80,8 @@ export function resolveRules(data, ruleIds) {
 
 export function instruct(project, data, task, input, trace, client) {
   const { ai, templateId, action } = input;
+  if (!taskSourcesAllowed(project, task.id))
+    throw new Error('修正タスクの出典をTool設定で許可してください。');
   for (const name of ['get_task', 'get_rules', 'get_template', 'get_scope'])
     requireTool(project, name);
   if (['providerPreview', 'send'].includes(action)) requireAvailable(project, task);
