@@ -37,6 +37,8 @@ main input {
   grid-template-columns: minmax(0, 1fr);
 }
 #list button {
+  width: 100%;
+  overflow-wrap: anywhere;
   text-align: left;
 }
 #list small {

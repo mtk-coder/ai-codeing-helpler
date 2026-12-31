@@ -131,7 +131,7 @@ browserTest('未接続で実履歴・選択タスク・紐付けと解除をPC�
       });
   }
   await go({});
-  await page.locator('#list button[value="TASK-2"] .branch-links').waitFor();
+  await page.locator('#list button[value="TASK-2"] + div .branch-links').waitFor();
   await go({ view: 'branches' });
   await submit.waitFor();
   await area.locator('.local-links select').last().selectOption('refs/heads/feat/form');
@@ -158,7 +158,7 @@ browserTest('未接続で実履歴・選択タスク・紐付けと解除をPC�
     await submit.click();
     await area.getByText('紐付けを解除', { exact: true }).waitFor();
     await move('list', 'TASK-2');
-    await page.locator('#list button[value="TASK-2"] .branch-links').waitFor();
+    await page.locator('#list button[value="TASK-2"] + div .branch-links').waitFor();
     if (process.env.ACH_BRANCH_IMAGES)
       await page
         .locator('#list')

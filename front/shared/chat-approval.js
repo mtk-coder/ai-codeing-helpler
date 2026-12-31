@@ -382,7 +382,7 @@ export function mountChatApproval(
           el('p', '承認保留中です。対象 Git、先行作業、観点表と規約を確認してください。'),
         );
       const count = el('p'),
-        button = el('button', '選択分を承認して作業ファイルとステージに反映');
+        button = el('button', '選択分を承認して反映');
       count.setAttribute('aria-live', 'polite');
       const selected = new Set();
       function update() {
@@ -434,7 +434,10 @@ export function mountChatApproval(
             selectionRevision: model.selectionRevision,
           });
       };
-      panel.append(count, button);
+      const effect = el('p', '承認すると作業ファイルとステージに反映します。');
+      effect.id = 'chat-approval-effect';
+      button.setAttribute('aria-describedby', effect.id);
+      panel.append(count, effect, button);
     } catch {
       if (live()) retry('保存結果、差分と変更理由の対応、または案件を確認できません。');
     }

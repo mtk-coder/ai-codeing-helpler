@@ -82,7 +82,7 @@ test('初期設定と個別画面の全下書きで確認後だけ送信し、�
   assert.deepEqual(before.projects[0].defaults, { other: 1, draftCheck: true });
   async function check(form, kind) {
     const box = form.locator('.draft-check');
-    const preview = box.getByText('AIチェックの送信内容を確認');
+    const preview = box.getByText('送信内容を確認');
     await box.locator('select').selectOption('Claude');
     const count = calls.length;
     await preview.click();
@@ -93,7 +93,7 @@ test('初期設定と個別画面の全下書きで確認後だけ送信し、�
     if (kind === 'CHECKLIST') assert.deepEqual(draft.items, ['項目1', '項目2']);
     else assert.equal(draft.content, '項目1\n項目2');
     assert.equal(calls.length, count);
-    await box.getByText('内容を承認してAIに送信').click();
+    await box.getByText('承認して送信').click();
     await box.getByText('不足機能の可能性').waitFor();
     await box.getByText('任意の改善案').waitFor();
     assert.equal(await box.locator('img').count(), 0);
@@ -186,7 +186,7 @@ test('初期設定と個別画面の全下書きで確認後だけ送信し、�
   await page.locator('#text').fill('項目1\n項目2');
   await check(editor, 'RULE');
   const box = editor.locator('.draft-check');
-  const preview = box.getByText('AIチェックの送信内容を確認');
+  const preview = box.getByText('送信内容を確認');
   await preview.click();
   await box.locator('pre').waitFor();
   await page.locator('#text').fill('修正');
@@ -198,7 +198,7 @@ test('初期設定と個別画面の全下書きで確認後だけ送信し、�
   ]) {
     setAnswer(value);
     await preview.click();
-    await box.getByText('内容を承認してAIに送信').click();
+    await box.getByText('承認して送信').click();
     await box.getByText(label).waitFor();
   }
   await page.locator('#save').click();
@@ -212,7 +212,7 @@ test('初期設定と個別画面の全下書きで確認後だけ送信し、�
   await box.locator('select').selectOption('Claude');
   const choose = async () => {
     await preview.click();
-    await box.getByText('内容を承認してAIに送信').click();
+    await box.getByText('承認して送信').click();
     await box.getByRole('checkbox').check();
   };
   const apply = box.getByText('選択した提案を反映');
@@ -229,7 +229,7 @@ test('初期設定と個別画面の全下書きで確認後だけ送信し、�
   };
   await page.route('**/api/draft-check', delay);
   await preview.click();
-  await box.getByText('内容を承認してAIに送信').click();
+  await box.getByText('承認して送信').click();
   await arrived.promise;
   await content.fill('途中編集');
   await content.fill('項目1と項目1');
@@ -344,8 +344,8 @@ test('初期設定と個別画面の全下書きで確認後だけ送信し、�
   await area.locator('textarea').fill('手編集した項目1');
   const design = area.locator('.draft-check');
   await design.locator('select').selectOption('Claude');
-  await design.getByText('AIチェックの送信内容を確認').click();
-  await design.getByText('内容を承認してAIに送信').click();
+  await design.getByText('送信内容を確認').click();
+  await design.getByText('承認して送信').click();
   await design.getByRole('checkbox').check();
   await design.getByText('選択した提案を反映').click();
   await design.getByText(/下書きに反映しました/).waitFor();
@@ -453,8 +453,8 @@ test('長文の提案を保存・再読込して取消でき、記録込み上�
   await page.fill('#content', '項目1/乙節/丙節');
   const box = page.locator('.draft-check');
   await box.locator('select').selectOption('Claude');
-  await box.getByText('AIチェックの送信内容を確認').click();
-  await box.getByText('内容を承認してAIに送信').click();
+  await box.getByText('送信内容を確認').click();
+  await box.getByText('承認して送信').click();
   await box.getByRole('checkbox').first().check();
   const fill = (el, length) =>
     el.evaluate((node, n) => {
@@ -518,8 +518,8 @@ test('保存済み反映の上で新案だけを取り消し、取得失敗後�
   const selected = box.getByRole('checkbox').nth(1);
   const choose = async () => {
     await box.locator('select').selectOption('Claude');
-    await box.getByText('AIチェックの送信内容を確認').click();
-    await box.getByText('内容を承認してAIに送信').click();
+    await box.getByText('送信内容を確認').click();
+    await box.getByText('承認して送信').click();
     await selected.check();
     await proposal.fill('新案');
     await apply.click();

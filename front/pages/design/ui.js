@@ -1,5 +1,5 @@
 import { mountAttachments, renderMarkdown } from '/shared/attachments.js';
-import { showGeneration } from '/static/utils/dom.js';
+import { buttonRow, showGeneration } from '/static/utils/dom.js';
 import { api } from '/static/api/client.js';
 
 const $ = (id) => document.getElementById(id);
@@ -235,15 +235,12 @@ function openItem(item, focus = true) {
   $('add').textContent = planning ? '＋ 計画を作成' : '＋ 資料を作成';
   const items = planning ? plans : documents;
   $('list').replaceChildren(
-    ...items.map((entry) => {
+    ...items.map((entry, index) => {
       const button = element('button', entry.title);
-      button.prepend(
-        element('small', planning ? entry.steps.length + ' 工程' : types.get(entry.type)),
-      );
-      button.append(element('small', entry.id));
+      const type = planning ? entry.steps.length + ' 工程' : types.get(entry.type);
       button.setAttribute('aria-current', String(entry === item));
       button.onclick = () => openItem(entry);
-      return button;
+      return buttonRow(button, 'entry-detail-' + index, element('small', type + ' ・ ' + entry.id));
     }),
   );
   if (!items.length)

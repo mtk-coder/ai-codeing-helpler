@@ -190,7 +190,11 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   await $('materials').filter({ hasText: 'server/name.js content' }).waitFor();
   for (const path of paths)
     assert.ok((await $('materials').innerText()).includes(path + ' content'));
-  await boxes.first().uncheck();
+  const removeClient = $('selected-files').getByRole('button', { name: '解除 client/name.js', exact: true });
+  assert.equal(await removeClient.innerText(), '解除');
+  await removeClient.press('Enter');
+  assert.equal(await boxes.first().isChecked(), false);
+  assert.equal(await boxes.last().isChecked(), true);
   assert.ok(await $('confirmation').isHidden());
   assert.equal(calls.length, 3);
   await $('implement').click();

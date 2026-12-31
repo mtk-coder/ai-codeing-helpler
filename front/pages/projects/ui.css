@@ -79,6 +79,11 @@ aside button,
   font-size: 0.875rem;
   margin-bottom: 1rem;
 }
+#records > div,
+#list > div {
+  margin-bottom: 0.8rem;
+}
+#records small,
 #list small {
   display: block;
   color: var(--muted);

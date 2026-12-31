@@ -141,10 +141,10 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
   const provider = node('select');
   provider.append(node('option', 'Codex'), node('option', 'Claude'));
   label.append(provider);
-  const preview = node('button', 'AIチェックの送信内容を確認');
+  const preview = node('button', '送信内容を確認');
   const output = node('div');
   output.setAttribute('role', 'status');
-  const send = node('button', '内容を承認してAIに送信');
+  const send = node('button', '承認して送信');
   const cancel = node('button', '取り消す');
   box.append(label, preview, output);
   let generation = 0;

@@ -29,7 +29,10 @@ test('切替先の資料・設定を文字列として表示する', async (t) =
       id: 'a',
       name: '<img>',
       defaults: { rules: ['r'] },
-      records: [{ id: 'TASK-a', title: '<img>', status: '完了' }],
+      records: [
+        { id: 'TASK-a', title: '<img>', status: '完了' },
+        { id: 'TASK-b', title: '<img>', status: '完了' },
+      ],
     },
   ];
   t.mock.method(globalThis, 'fetch', async (path) =>
@@ -39,7 +42,12 @@ test('切替先の資料・設定を文字列として表示する', async (t) =
   const { projectBody } = await import(new URL('pages/projects/ui.js', root));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(document.querySelector('img'), null);
-  assert.match(document.querySelector('#records').textContent, /完了/);
+  const buttons = [...document.querySelectorAll('#records button')];
+  assert.deepEqual(buttons.map((button) => button.textContent), ['<img>', '<img>']);
+  assert.deepEqual(
+    buttons.map((button) => document.getElementById(button.getAttribute('aria-describedby')).textContent),
+    ['完了 ・ TASK-a', '完了 ・ TASK-b'],
+  );
   assert.match(document.querySelector('textarea').value, /rules/);
   assert.equal(document.querySelector('#back').hash, '#sample');
   document.querySelector('#add').click();

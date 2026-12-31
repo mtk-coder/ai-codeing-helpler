@@ -377,14 +377,14 @@ test('タスク・計画・プロジェクトの切替前の応答は成功も�
   };
   publish('ready', state.active);
   await tick();
-  get('list').lastElementChild.click();
+  get('list').querySelectorAll('button')[1].click();
   reads[1].resolve(inspection('t2', '後のタスク'));
   await tick();
   reads[0].resolve(inspection('t&1', '古いタスク'));
   await tick();
   assert.match(get('checklists').textContent, /後のタスク/);
   assert.equal(get('implement').search, '?view=impact&projectId=p%261&planId=a&taskId=t2');
-  get('list').firstElementChild.click();
+  get('list').querySelector('button').click();
   get('plan').value = 'b';
   get('plan').onchange();
   await tick();

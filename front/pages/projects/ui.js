@@ -1,3 +1,4 @@
+import { buttonRow, el } from '/static/utils/dom.js';
 import { api } from '/static/api/client.js';
 
 import {
@@ -86,15 +87,17 @@ function button(text, click) {
 
 function renderTrace({ records, links = [] }) {
   $('records').replaceChildren(
-    ...records.map((r) =>
-      button([r.title, r.status, r.id].filter(Boolean).join(' ・ '), () =>
+    ...records.map((r, index) => {
+      const item = button(r.title || '関連を表示', () =>
         run(async (current, expected) => {
           const query = new URLSearchParams({ projectId: active.id, id: r.id });
           const trace = await api('/api/related?' + query);
           if ((await verify(current, expected)) && current === revision) renderTrace(trace);
         }),
-      ),
-    ),
+      );
+      const detail = el('small', [r.status, r.id].filter(Boolean).join(' ・ '));
+      return buttonRow(item, 'record-detail-' + index, detail);
+    }),
   );
   if (!records.length) $('records').textContent = '登録された資料や作業はありません。';
   const items = links.map((l) => [l.fromId, l.relation, l.toId]);
@@ -297,14 +300,12 @@ function render({ projects, activeProjectId }, refreshing) {
       ? '名前を選ぶと作業対象が切り替わります。'
       : '作業対象を選択してください。';
   $('list').replaceChildren(
-    ...projects.map((p) => {
+    ...projects.map((p, index) => {
       const item = button(p.name, () => submit({ action: 'switch', id: p.id }));
-      const folder = document.createElement('small');
-      folder.textContent = p.directory;
-      item.append(folder);
+      const folder = el('small', [p.directory, p.id].filter(Boolean).join(' ・ '));
       item.setAttribute('aria-label', p.name);
       item.setAttribute('aria-current', String(p.id === activeProjectId));
-      return item;
+      return buttonRow(item, 'project-detail-' + index, folder);
     }),
   );
   // 自動再取得で下書きの基準を新しい設定に付け替えない。保存後の明示的な再描画は除く。
