@@ -1,4 +1,5 @@
 import { claudeKey, claudeTicket } from '../integrations/ai-session.mjs';
+import { gateSummary } from '../services/tasks/phase-gate.mjs';
 import { traceSummary } from '../services/review/traceability.mjs';
 import {
   enabled,
@@ -60,6 +61,7 @@ const permission = {
   仕様書: 'search_spec',
   設計書: 'search_design',
   規約: 'get_rules',
+  工程: 'check_phase_gate',
 };
 function sources(project) {
   const rows = new Map();
@@ -103,6 +105,8 @@ function sources(project) {
       rows.set(id, { id, kind: '仕様変更', title: doc.title, specId: doc.id, allowed: true });
     }
   }
+  const id = 'check_phase_gate:' + project.id;
+  if (!rows.has(id)) rows.set(id, { id, kind: '工程', allowed: enabled(project, permission.工程), title: '完了チェック（案件全体）' });
   return rows;
 }
 function validate(raw) {
@@ -238,8 +242,10 @@ export async function consult({ c, method, url, body }, storage, request, connec
         }
         requireValid(item);
         requireValid(item.allowed, 'disabled');
-        requireValid(typeof item.title === 'string' && typeof item.content === 'string');
-        return item.kind + '　' + item.title + '\n' + item.content;
+        requireValid(typeof item.title === 'string');
+        const content = item.kind === '工程' ? gateSummary(project) : item.content;
+        requireValid(typeof content === 'string');
+        return item.kind + '　' + item.title + '\n' + content;
       });
       try {
         if (targetPaths.length)

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { catalog } from '../../app/services/review/tools.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -170,8 +171,8 @@ for (const [language, replacement, target = 'note.txt', noDesign = false] of [
   };
   assert.ok((await invoke('initialize', { protocolVersion: '2025-06-18' })).capabilities.tools);
   const { tools } = await invoke('tools/list');
+  assert.deepEqual(tools.map((tool) => tool.name), catalog.map((tool) => tool.name));
   assert.ok(tools.some(t => t.name === 'analyze_spec_change'));
-  assert.ok(tools.length === 14);
   const specCall = { name:'analyze_spec_change', arguments:args };
   if (noDesign) {
     const result = await invoke('tools/call', specCall);
@@ -198,7 +199,8 @@ for (const [language, replacement, target = 'note.txt', noDesign = false] of [
   for (const tool of tools) {
     const params = { name: tool.name, arguments: args };
     const result = await invoke('tools/call', params);
-    assert.equal(result.structuredContent?.status, tool.name==='check_traceability'?'failed':'passed', tool.name);
+    const expectedStatus = { check_phase_gate: 'skipped', check_traceability: 'failed' };
+    assert.equal(result.structuredContent?.status, expectedStatus[tool.name] ?? 'passed', tool.name);
     if (tool.name === 'analyze_spec_change')
       assert.match(result.structuredContent.details.join(' '), /変更前の見出し.*設計 確定/);
     assert.deepEqual(result.structuredContent, await api(settings + '/call', params));

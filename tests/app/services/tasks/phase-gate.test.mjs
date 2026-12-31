@@ -1,0 +1,339 @@
+import { once } from 'node:events';
+import { fixture } from '../../../helpers/ai-provider.mjs';
+import { server } from '../../../../app/server/web.mjs';
+import { updateProjects, readProjects } from '../../../../app/storage/projects.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { digest } from '../../../../app/core/patch.mjs';
+import { gateSummary, gateTool, phaseGate } from '../../../../app/services/tasks/phase-gate.mjs';
+import { fingerprint, selectionConditions } from '../../../../app/services/testing/current.mjs';
+import { handle } from '../../../../app/server/tasks.mjs';
+import { handle as testing } from '../../../../app/server/testing.mjs';
+
+function sample() {
+  const specIds = ['SPEC-a'];
+  const documents = [
+    { id: 'SPEC-a', type: 'SPEC', content: '秘密の本文' },
+    { id: 'DESIGN-a', type: 'DESIGN', specIds, content: '設計本文' },
+  ];
+  const plans = [{ id: 'PLAN-a', specIds, sourceIds: ['DESIGN-a'], steps: [{ id: 'STEP-a' }] }];
+  const tasks = [
+    { id: 'TASK-a', stepId: 'STEP-a', planId: 'PLAN-a', status: 'done', dependsOn: [] },
+  ];
+  const patch = 'synthetic';
+  const change = {
+    id: 'CHANGE-a',
+    taskId: 'TASK-a',
+    specIds,
+    status: 'applied',
+    patch,
+    digest: digest(patch),
+    approvals: [{ changeId: 'CHANGE-a', digest: digest(patch) }],
+  };
+  const table = { id: 'TABLE-a', items: ['secretLog'] };
+  const item = { id: 'ITEM-a', text: '入力' };
+  const project = {
+    id: 'P',
+    documents,
+    plans,
+    tasks,
+    records: [change, ...documents, ...tasks, ...plans],
+    links: [],
+    checklists: [{ id: 'CL-a', items: [item], purpose: 'review' }],
+    inspections: [
+      {
+        id: 'INSPECTION-a',
+        targetId: change.id,
+        checklistId: 'CL-a',
+        targetHash: digest(JSON.stringify(change)),
+        purpose: 'review',
+        items: [{ ...item, status: 'pass' }],
+      },
+    ],
+    security: {
+      tables: [table],
+      results: [
+        {
+          id: 'SEC-a',
+          changeId: change.id,
+          changeDigest: change.digest,
+          specIds,
+          table,
+          findings: [],
+        },
+      ],
+    },
+  };
+  project.testCases = [
+    {
+      id: 'TEST-a',
+      changeId: change.id,
+      designId: 'DESIGN-a',
+      specIds,
+      sourceHash: fingerprint(project, change, 'DESIGN-a'),
+      runs: [{ id: 'RUN-a', status: 'passed' }],
+      status: 'passed',
+    },
+  ];
+  return project;
+}
+test('全工程の根拠を照合し案件を変更せず、集計に本文と識別子を含めない', () => {
+  const project = sample();
+  const before = structuredClone(project);
+  assert.equal(gateTool(project).status, 'passed');
+  assert.doesNotMatch(gateSummary(project), /秘密|TASK-|CHANGE-|RUN-/);
+  assert.deepEqual(project, before);
+  project.inspections[0].items[0].status = 'fail';
+  project.security.results[0].findings.push({});
+  project.testCases[0].runs.push({ id: 'RUN-b', status: 'failed' });
+  project.testCases[0].status = 'failed';
+  assert.equal(gateTool(project).status, 'failed');
+  assert.equal(phaseGate(project).filter((p) => p.counts.includes('失敗 1件')).length, 3);
+  project.records[0].status = 'proposed';
+  project.records[0].patch = 'new';
+  project.records[0].digest = digest('new');
+  assert.equal(phaseGate(project).filter((p) => p.counts.includes('古い結果 1件')).length, 3);
+  assert.match(gateTool(project).details.join(' '), /部分承認/);
+});
+test('不足、未確認、別案件、設定オフと切替を区別する', () => {
+  const project = sample();
+  project.testCases[0].runs = [];
+  project.inspections[0].projectId = 'other';
+  project.tasks[0].dependsOn = ['TASK-z'];
+  const result = gateTool(project);
+  assert.equal(result.status, 'skipped');
+  assert.match(result.details.join(' '), /テスト 未確認/);
+  assert.match(result.details.join(' '), /レビュー 不足/);
+  assert.doesNotMatch(result.details.join(' '), /INSPECTION-a/);
+  assert.match(result.details.join(' '), /先行タスク未完了/);
+  const read = () =>
+    handle(
+      { method: 'GET', url: new URL('http://localhost/api/tasks?phaseGate=1&projectId=P') },
+      { readProjects: () => db },
+    );
+  const db = { projects: [project], activeProjectId: 'P' };
+  assert.deepEqual(read().phases, phaseGate(project));
+  project.toolSettings = { disabled: ['check_phase_gate'] };
+  assert.equal(read().phases, null);
+  db.activeProjectId = 'other';
+  assert.throws(read, /作業案件/);
+});
+
+test('別案件の実行だけでは合格せず、有効な失敗を別案件の成功で消さない', () => {
+  const project = sample();
+  const row = project.testCases[0];
+  row.runs = [{ projectId: 'OTHER', id: 'RUN-other', status: 'passed' }];
+  assert.equal(gateTool(project).status, 'skipped');
+  assert.doesNotMatch(gateTool(project).details.join(' '), /RUN-other/);
+  row.runs.unshift({ id: 'RUN-local', status: 'failed' });
+  assert.equal(gateTool(project).status, 'failed');
+  assert.match(gateSummary(project), /テスト\s失敗/);
+});
+
+test('実HTTPで旧ケースと他案件の実行を除外し、選択範囲の版・設定を再照合する', async (t) => {
+  const { c } = fixture(t);
+  const projectId = 'PROJECT-a',
+    changeId = 'CHANGE-a',
+    designId = 'DESIGN-a',
+    checklistId = 'CL-test',
+    itemId = 'ITEM-test';
+  const change = {
+    id: changeId,
+    title: '変更',
+    taskId: 'TASK-a',
+    specIds: ['SPEC-a'],
+    status: 'proposed',
+    patch: 'synthetic',
+    digest: digest('synthetic'),
+    targetPaths: ['note.txt'],
+    targetVersion: 'v1',
+    resultId: 'RESULT-a',
+    approvals: [],
+  };
+  const edit = (fn) =>
+    updateProjects(c, (db) => {
+      fn(db.projects[0]);
+    });
+  edit((p) => {
+    p.documents = [
+      { id: designId, type: 'DESIGN', title: '設計', specIds: change.specIds, content: '初版' },
+    ];
+    p.records.push(
+      change,
+      ...p.documents,
+      { id: 'SPEC-a', title: '仕様', specIds: change.specIds },
+      { id: checklistId, title: '表', specIds: [] },
+    );
+    p.checklists = [{ id: checklistId, purpose: 'test', items: [{ id: itemId, text: '件数' }] }];
+  });
+  let url;
+  t.mock.method(console, 'log', (line) => {
+    if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
+  });
+  const srv = server(c, 0);
+  t.after(() => srv.close());
+  await once(srv, 'listening');
+  async function request(path, body) {
+    const response = await fetch(url.origin + '/api/' + path, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        Origin: url.origin,
+        Authorization: 'Bearer ' + url.hash.slice(1),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const phase = async (name) =>
+    (await request('tasks?phaseGate=1&projectId=' + projectId)).phases.find(
+      (p) => p.phase === name,
+    );
+  const tests = async () => (await phase('テスト')).counts;
+  const generate = async (title = '保存') =>
+    (
+      await request('testing/generate', {
+        projectId,
+        changeId,
+        designId,
+        selectedItems: [{ checklistId, itemId }],
+        scenarios: [
+          {
+            itemId,
+            title,
+            precondition: '準備',
+            steps: ['保存'],
+            input: '',
+            expected: 0,
+            kinds: ['unit', 'integration', 'regression'],
+          },
+        ],
+      })
+    ).cases;
+  const record = (row, actual) => request('testing/record', { projectId, caseId: row.id, actual });
+  for (const row of await generate()) await record(row, 0);
+  assert.deepEqual(await tests(), ['確認済み 3件']);
+  edit((p) => {
+    p.documents[0].content += ' ';
+  });
+  assert.deepEqual(await tests(), ['古い結果 3件']);
+  const rows = await generate();
+  for (const row of rows) await record(row, 0);
+  assert.deepEqual(await tests(), ['確認済み 3件']);
+  assert.equal(readProjects(c).projects[0].testCases.length, 6);
+  edit((p) => {
+    Object.assign(p.testCases.at(-1).runs[0], { projectId: 'PROJECT-b', id: 'RUN-other' });
+  });
+  assert.deepEqual(await tests(), ['未確認 1件', '確認済み 2件']);
+  assert.doesNotMatch(JSON.stringify(await phase('テスト')), /RUN-other/);
+  await record(rows[2], 1);
+  for (const row of await generate('別ケース')) await record(row, 0);
+  assert.deepEqual(await tests(), ['失敗 1件', '確認済み 5件']);
+  const selection = async () =>
+    (await phase('実装')).evidence.find((e) => e.reason.includes('選択範囲')).state;
+  const target = (p) => p.records.find((r) => r.id === changeId);
+  edit((p) => {
+    p.toolSettings = { revision: 1, disabled: [], tests: [], runner: { version: '1' } };
+    target(p).lastTest = {
+      status: 'failed',
+      patchDigest: digest('part'),
+      targets: ['next'],
+      basis: 'synthetic',
+    };
+  });
+  assert.equal(await selection(), '未確認');
+  edit((p) => {
+    const r = target(p);
+    r.lastTest.conditions = selectionConditions(p, r, r.lastTest);
+  });
+  assert.equal(await selection(), '失敗');
+  edit((p) => {
+    target(p).targetVersion = 'v2';
+  });
+  assert.equal(await selection(), '古い結果');
+  edit((p) => {
+    target(p).targetVersion = 'v1';
+    p.toolSettings.revision++;
+    p.toolSettings.runner.version = '2';
+  });
+  assert.equal(await selection(), '古い結果');
+});
+
+test('古いケースの置換後は全工程が合格でき、異なる条件と現行の失敗は残る', () => {
+  const project = sample();
+  const old = project.testCases[0];
+  project.documents[1].content += ' ';
+  assert.equal(gateTool(project).status, 'skipped');
+  const replacement = {
+    ...old,
+    id: 'TEST-new',
+    sourceHash: fingerprint(project, project.records[0], old.designId),
+    runs: [{ id: 'RUN-new', status: 'passed' }],
+  };
+  project.testCases.push(replacement);
+  assert.equal(gateTool(project).status, 'passed');
+  project.testCases.unshift({ ...old, id: 'TEST-other', itemId: 'ITEM-other' });
+  assert.equal(gateTool(project).status, 'skipped');
+  project.testCases.unshift({
+    ...replacement,
+    id: 'TEST-failed',
+    runs: [{ id: 'RUN-failed', status: 'failed' }],
+    status: 'failed',
+  });
+  assert.equal(gateTool(project).status, 'failed');
+});
+
+test('生成候補の仕様変更を検出し、再登録後は同じ試験条件の旧版だけを除外する', () => {
+  const project = sample();
+  project.testCases = [];
+  project.documents[0].content = '正常系：保存\n異常系：拒否\n境界値：保存';
+  project.documents[1].content =
+    '前提条件：表示済み\n手順：入力\n正常系入力：5\n異常系入力：11\n境界値入力：1';
+  project.checklists.push({
+    id: 'CL-test',
+    purpose: 'test',
+    items: [{ id: 'ITEM-test', text: '数量' }],
+  });
+  let seq = 0;
+  const db = { activeProjectId: project.id, projects: [project] };
+  const call = (action, body) =>
+    testing(
+      {
+        method: 'POST',
+        url: new URL('http://localhost/api/testing/' + action),
+        body: { projectId: project.id, ...body },
+      },
+      {
+        readProjects: () => db,
+        updateProjects: (_, fn) => fn(db),
+        createId: (prefix) => prefix + '-' + ++seq,
+        upsertRecord: (p, r) => p.records.push(r),
+        linkRecords: (p, l) => p.links.push(l),
+      },
+    );
+  function register() {
+    const input = {
+      changeId: 'CHANGE-a',
+      designId: 'DESIGN-a',
+      kind: 'unit',
+      specIds: ['SPEC-a'],
+      selectedItems: [{ checklistId: 'CL-test', itemId: 'ITEM-test' }],
+    };
+    const { candidates } = call('generate_test_cases', input);
+    const { cases } = call('register', {
+      ...input,
+      confirmed: true,
+      selected: candidates.map((c) => c.proposal.key),
+    });
+    for (const row of cases) call('record', { caseId: row.id, actual: row.expected });
+  }
+  register();
+  assert.equal(gateTool(project).status, 'passed');
+  project.documents[0].content += ' ';
+  assert.match(gateSummary(project), /テスト\s古い結果 3件/);
+  register();
+  assert.equal(project.testCases.length, 6);
+  assert.equal(gateTool(project).status, 'passed');
+  assert.match(gateSummary(project), /テスト\s確認済み 3件/);
+});

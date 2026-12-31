@@ -1,4 +1,5 @@
 import { claudeKey, claudeTicket } from '../../integrations/ai-session.mjs';
+import { gateTool } from '../tasks/phase-gate.mjs';
 import { traceSummary } from '../review/traceability.mjs';
 import { analyze, summary } from '../review/spec-change.mjs';
 import {
@@ -337,6 +338,11 @@ export function callTool(db, name, args, scope) {
     return details.length
       ? { name, status: 'passed', details }
       : { name, status: 'skipped', details: ['比較できる旧版なし'] };
+  }
+  if (name === 'check_phase_gate') {
+    const output = gateTool(project);
+    for (const line of output.details) checkPublic(line);
+    return output;
   }
   if (name === 'check_traceability') {
     for (const key of traceSources) requireTool(project, key);
