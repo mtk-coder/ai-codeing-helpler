@@ -2,6 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze, difference, summary } from '../../../../app/services/review/spec-change.mjs';
 
+test('参照オフなら証跡の収集前に拒否する', () => {
+  for (const name of [
+    'get_task',
+    'get_files',
+    'search_spec',
+    'search_design',
+    'analyze_spec_change',
+  ]) {
+    const project = {
+      toolSettings: { disabled: [name] },
+      get records() {
+        return assert.fail('権限検査前に参照');
+      },
+    };
+    assert.throws(() => analyze(project, 'SPEC-a'), new RegExp(name));
+  }
+});
+
 test('挿入・削除・重複行・改行コードと長い行の省略', () => {
   assert.deepEqual(
     difference('a\nb\nb\nc', 'a\r\nx\nb\nc').changes.map((c) => [c.side, c.text]),
@@ -71,7 +89,16 @@ test('出典・承認位置・試験の共通仕様と手動対応。削除、�
   };
   assert.match(summary(analyze(project, specId, { local: true })).join(' '), /local-only.js/);
   assert.doesNotMatch(summary(run()).join(' '), /local-only.js/);
+  change.status = 'superseded';
+  change.blocks = [{ file: 'pending.js', range: '@@ -10' }];
+  const past = run();
+  assert.match(summary(past).join(' '), /a.js @@ -1.*再提案前の反映記録/);
+  assert.doesNotMatch(summary(past).join(' '), /pending.js/);
+  assert.equal(past.targets.find((t) => t.id === testCase.id).certainty, '未確認');
   change.approvals = [];
+  assert.ok(!run().targets.some((t) => t.id === change.id));
+  change.status = 'proposed';
+  change.blocks = [];
   assert.equal(run().targets.find((t) => t.id === change.id).certainty, '未確認');
   spec.projectId = 'q';
   assert.equal(run(), null);

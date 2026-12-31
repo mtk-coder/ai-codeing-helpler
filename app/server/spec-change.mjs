@@ -2,8 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readProjects, updateProjects } from '../storage/projects.mjs';
 import * as trace from '../core/trace.mjs';
 import { changeTasks, indexTask } from '../services/tasks/plan.mjs';
-import { analyze, specTool } from '../services/review/spec-change.mjs';
-import { requireTool } from '../services/review/tools.mjs';
+import { analyze } from '../services/review/spec-change.mjs';
 
 const pending = new Map();
 function check(ok) {
@@ -22,7 +21,6 @@ export function handle({ c, method, url, body }) {
         typeof specId === 'string' &&
         specId.startsWith('SPEC-'),
     );
-    requireTool(project, specTool);
     const result = analyze(project, specId, { local: true });
     if (!result) throw new Error('比較できる旧版がありません。仕様本文の改訂後に分析できます。');
     if (action === 'analyze') return { ...result, selectionRevision: db.selectionRevision };

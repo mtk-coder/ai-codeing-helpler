@@ -12,14 +12,15 @@ import { server } from '../../app/server/web.mjs';
 import { git, setup } from '../helpers/review.mjs';
 
 const implementation = '+export function diff(x: number, y: number): number { return x - y; }';
-for (const [language, replacement, target = 'note.txt'] of [
+for (const [language, replacement, target = 'note.txt', noDesign = false] of [
   ...(process.env.ACH_TEST_PYTHON_IMAGE ? [['docker', '+class Price: pass', 'price.py']] : []),
   ['typescript', implementation, 'math.ts'],
+  ['typescript', implementation, 'math.ts', true],
   ['typescript', implementation, 'math.d.ts'],
   ['javascript', '+export function updated(x) { return x * 2; }'],
   ['typescript', '+export function updated(x: number, y: number): number { return x - y; }'],
   ['python', '+def updated(x, y):\n+    return x - y'],
-]) test(language + ' ' + target + ' SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限分離まで確認する', async (t) => {
+]) test(language + ' ' + target + (noDesign ? ' 設計オフ' : '') + ' SQLite、実 HTTP、MCP stdio で照合から検査・無効化・権限分離まで確認する', async (t) => {
   const { aux: home } = setup(t);
   const declaration = target === 'math.d.ts';
   const original = declaration ? 'export declare function diff(x: number, y: number): number;'
@@ -37,6 +38,10 @@ for (const [language, replacement, target = 'note.txt'] of [
     specIds: ['SPEC-a'],
     content: '先頭行を更新',
   };
+  if (noDesign) {
+    project.specRevisions['SPEC-a'].content = 'OrderQuantity';
+    Object.assign(design, { title: 'other-design', specIds: [], content: 'OrderQuantity' });
+  }
   project.documents.push(design);
   project.plans = [plan];
   project.records.push(plan, design);
@@ -63,7 +68,8 @@ for (const [language, replacement, target = 'note.txt'] of [
   t.after(() => srv.close());
   await once(srv, 'listening');
   const compare = structuredClone(clear);
-  for (const candidate of compare.candidates) candidate.evidenceIds = ['E1', 'E2', 'E3', 'E4'];
+  for (const candidate of compare.candidates)
+    candidate.evidenceIds = noDesign ? ['E1','E2','E3'] : ['E1', 'E2', 'E3', 'E4'];
   for (const candidate of compare.candidates) candidate.targets[0].path = target;
   const generation = answer(
     patch.patch.replaceAll('note.txt',target).replace('-initial','-'+original).replace('+updated',replacement).replace('@@ -1 +1 @@',language==='python'?'@@ -1 +1,2 @@':'@@ -1 +1 @@'),
@@ -71,7 +77,7 @@ for (const [language, replacement, target = 'note.txt'] of [
   );
   generation.blocks[0].path = target;
   generation.blocks[0].evidenceIds = [...compare.candidates[0].evidenceIds];
-  generation.blocks[0].checks.push({ ok: true, difference: '一致', fix: '不要' });
+  if (!noDesign) generation.blocks[0].checks.push({ ok: true, difference: '一致', fix: '不要' });
   const http = fetch;
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async (_, options) => {
@@ -79,7 +85,8 @@ for (const [language, replacement, target = 'note.txt'] of [
       calls++;
       return reply(patch);
     }
-    assert.match(options.body, /先頭行を更新/);
+    if (noDesign) assert.doesNotMatch(options.body, /other-design|DESIGN-a|OrderQuantity/);
+    else assert.match(options.body, /先頭行を更新/);
     assert.doesNotMatch(options.body, /updated/);
     return reply(++calls === 1 ? compare : generation);
   });
@@ -120,7 +127,7 @@ for (const [language, replacement, target = 'note.txt'] of [
     language:'Python',version:'3.11',manager:'pip',cwd:'.',files:[],build:[],analysis:[],
     test:['python3','price.py'],approved:true,timeout:15
   }}:{tests};
-  const ready = declaration ? await api(settings) : await api(settings, { ...config, ...permission });
+  const ready = declaration ? await api(settings) : await api(settings, { ...config, ...permission, disabled: noDesign ? ['search_design'] : [] });
   delete ready.tools;
   delete ready.sourceSwitches;
   await api(settings, { ...config, disabled: ['get_task'] }, 409);
@@ -157,6 +164,17 @@ for (const [language, replacement, target = 'note.txt'] of [
   const { tools } = await invoke('tools/list');
   assert.ok(tools.some(t => t.name === 'analyze_spec_change'));
   assert.ok(tools.length >= 13);
+  const specCall = { name:'analyze_spec_change', arguments:args };
+  if (noDesign) {
+    const result = await invoke('tools/call', specCall);
+    const response = await api(settings + '/call', specCall, 409);
+    assert.equal(result.isError, true);
+    assert.doesNotMatch(JSON.stringify([result,response]), /other-design|DESIGN-a|OrderQuantity/);
+    const row = readProjects(c).projects[0].aiResults.at(-1);
+    const proposed = await api('implementation/propose', {...args,instructionId:row.instructionId,checklistId:'CL-a',itemId:'IT-a'});
+    assert.doesNotMatch(JSON.stringify(proposed), /other-design|DESIGN-a|OrderQuantity/);
+    return;
+  }
   if (declaration) {
     const call = {name:'run_tests',arguments:args};
     const result = (await invoke('tools/call',call)).structuredContent;
@@ -218,6 +236,10 @@ for (const [language, replacement, target = 'note.txt'] of [
     return;
   }
   if (target === 'math.ts') {
+    const off = await api(settings, {...ready,disabled:['analyze_spec_change']});
+    assert.equal((await invoke('tools/call', specCall)).isError, true);
+    await api(settings + '/call', specCall, 409);
+    await api(settings, {...off,disabled:[]});
     const applied = await api('implementation/apply',apply);
     assert.equal(applied.approvals[0].testReceipt.status,'passed');
     assert.equal(readFileSync(file,'utf8'),implementation.slice(1)+'\n');

@@ -1,5 +1,7 @@
-import { analyze, specTool, summary } from '../review/spec-change.mjs';
+import { analyze, summary } from '../review/spec-change.mjs';
 import {
+  specTool,
+  specSources,
   catalog,
   report,
   requiredTools,
@@ -297,6 +299,7 @@ export function callTool(db, name, args, scope) {
   const project = db.projects.find((p) => p.id === projectId && p.id === db.activeProjectId);
   ensure(project);
   requireTool(project, name);
+  if (name === specTool) for (const source of specSources) requireTool(project, source);
   const row = project.aiResults?.find((r) => r.resultId === resultId);
   ensure(
     row?.projectId === projectId &&

@@ -3,6 +3,7 @@ import { digest } from '../core/patch.mjs';
 import { generateSpec, registerOnce } from '../services/tasks/materials.mjs';
 import { createRequire } from 'node:module';
 import { createPlan, editDocument } from '../services/design/catalog.mjs';
+import { normalizeSpec } from '../services/review/spec-change.mjs';
 
 const require = createRequire(import.meta.url);
 function select(db, projectId) {
@@ -136,10 +137,10 @@ export function handle({ c, method, url, body, registrationId }, dependencies = 
     function save() {
       const previous = project.documents?.find((row) => row.id === body.id);
       const doc = editDocument(project, body, trace);
-      if (previous?.type === 'SPEC' && previous.content !== doc.content) {
+      if (previous?.type === 'SPEC') {
         if (body.action === 'delete') {
           if (project.specRevisions) delete project.specRevisions[doc.id];
-        } else {
+        } else if (normalizeSpec(previous.content) !== normalizeSpec(doc.content)) {
           (project.specRevisions ??= {})[doc.id] = {
             projectId: project.id,
             id: doc.id,

@@ -1,13 +1,25 @@
 import { digest } from '../../core/patch.mjs';
+import { requireTool, specTool, specSources, settingsRevision } from './tools.mjs';
 
-export const specTool = 'analyze_spec_change';
+export const normalizeSpec = (text) => text.replace(/\r\n?/g, '\n');
+export function hasRevision(project, doc) {
+  const old = project.specRevisions?.[doc.id];
+  return (
+    doc.type === 'SPEC' &&
+    old?.revision &&
+    old.projectId === project.id &&
+    old.id === doc.id &&
+    typeof old.content === 'string' &&
+    normalizeSpec(old.content) !== normalizeSpec(doc.content)
+  );
+}
 const hash = (value) => digest(JSON.stringify(value));
 const excerpt = (text) => (text.length <= 240 ? text : text.slice(0, 240).toWellFormed() + '…');
 
 // 行の挿入で後続全部が変更扱いにならないよう共通部分を除外する。
 // 大きな差分では二次メモリを使わず、変更区間全体を示す。
 export function difference(before, after) {
-  const lines = (s) => s.replace(/\r\n?/g, '\n').split('\n');
+  const lines = (s) => normalizeSpec(s).split('\n');
   const a = lines(before),
     b = lines(after);
   let i = 0,
@@ -62,13 +74,14 @@ function live(project, row) {
 }
 
 export function analyze(project, specId, { local = false } = {}) {
+  // ID、タイトルや語句一致も参照情報。索引を走査する前に全経路で照合する。
+  for (const name of [specTool, ...specSources]) requireTool(project, name);
   const records = new Map(project.records.filter((r) => live(project, r)).map((r) => [r.id, r]));
   const valid = (row) => live(project, row) && records.has(row.id);
   const docs = (project.documents ?? []).filter(valid);
   const spec = docs.find((d) => d.id === specId && d.type === 'SPEC');
   const previous = project.specRevisions?.[specId];
-  if (!spec || !previous?.revision || previous.projectId !== project.id || previous.id !== specId)
-    return null;
+  if (!spec || !hasRevision(project, spec)) return null;
   const diff = difference(previous.content, spec.content);
   if (!diff.changes.length) return null;
   const plans = (project.plans ?? []).filter(valid);
@@ -134,15 +147,18 @@ export function analyze(project, specId, { local = false } = {}) {
   const designs = new Set(targets.map((t) => t.id));
   const changes = new Map();
   for (const change of records.values()) {
-    if (!change.id.startsWith('CHANGE-') || change.status === 'superseded') continue;
+    if (!change.id.startsWith('CHANGE-')) continue;
     const task = byTask.get(change.taskId);
     const planId = task?.planId ?? change.planId ?? '';
     if (task && change.planId && change.planId !== task.planId) continue;
-    changes.set(change.id, { change, planId });
     const approved = (change.approvals ?? [])
-      .filter((a) => a.changeId === change.id)
+      .filter((a) => a.changeId === change.id && live(project, a))
       .flatMap((a) => a.blocks ?? []);
-    const blocks = [...approved, ...(change.blocks ?? [])];
+    const replaced = change.status === 'superseded';
+    if (replaced && !approved.length) continue;
+    if (!replaced) changes.set(change.id, { change, planId });
+    // 再提案で失効した残差分は参照せず、既に反映した部分だけを履歴に残す。
+    const blocks = replaced ? approved : [...approved, ...(change.blocks ?? [])];
     const locations = [
       ...new Set(
         blocks.filter((b) => b.file).map((b) => [b.file, b.range].filter(Boolean).join(' ')),
@@ -161,7 +177,9 @@ export function analyze(project, specId, { local = false } = {}) {
       add(
         change,
         'コード',
-        reason + ' ・ ' + (change.status === 'applied' ? '反映記録' : '変更案'),
+        reason +
+          ' ・ ' +
+          (replaced ? '再提案前の反映記録' : change.status === 'applied' ? '反映記録' : '変更案'),
         !locations.length ? '未確認' : direct(change) ? '確定' : '推定',
         locations.join('、') || '位置情報なし',
         [task],
@@ -234,7 +252,7 @@ export function analyze(project, specId, { local = false } = {}) {
     targets,
     [...evidence],
     project.traceLinks,
-    project.toolSettings?.revision,
+    settingsRevision(project),
   ]);
   return {
     ...diff,

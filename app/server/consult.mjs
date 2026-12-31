@@ -1,5 +1,11 @@
-import { enabled } from '../services/review/tools.mjs';
-import { analyze, specTool, summary } from '../services/review/spec-change.mjs';
+import {
+  enabled,
+  settingsRevision,
+  specAllowed,
+  specTool,
+  taskSourcesAllowed,
+} from '../services/review/tools.mjs';
+import { analyze, hasRevision, summary } from '../services/review/spec-change.mjs';
 import { inspectReply } from '../core/chat-response.mjs';
 import { randomUUID } from 'node:crypto';
 import { trackedFiles } from '../core/ai-results.mjs';
@@ -53,7 +59,7 @@ const permission = {
 function sources(project) {
   const rows = new Map();
   const indexed = new Set(project.records.map((r) => r.id));
-  function add(row, kind, content) {
+  function add(row, kind, field) {
     if (
       !indexed.has(row.id) ||
       row.deleted ||
@@ -61,23 +67,35 @@ function sources(project) {
       (row.projectId !== undefined && row.projectId !== project.id)
     )
       return;
-    rows.set(row.id, rows.has(row.id) ? null : { id: row.id, kind, title: row.title, content });
+    const allowed =
+      enabled(project, permission[kind]) &&
+      (kind !== 'タスク' || !row.specChange || taskSourcesAllowed(project, row.id));
+    // 質問だけの送信には現在のタスクの存在確認が必要。オフ時は本文・名称を読まない。
+    rows.set(
+      row.id,
+      rows.has(row.id)
+        ? null
+        : {
+            id: row.id,
+            kind,
+            allowed,
+            ...(allowed
+              ? { title: row.title, content: row[field] ?? (kind === 'タスク' ? '' : undefined) }
+              : {}),
+          },
+    );
   }
-  for (const row of project.tasks ?? []) add(row, 'タスク', row.description ?? '');
+  for (const row of project.tasks ?? []) add(row, 'タスク', 'description');
   for (const row of project.documents ?? [])
     if (['SPEC', 'DESIGN'].includes(row.type))
-      add(row, row.type === 'SPEC' ? '仕様書' : '設計書', row.content);
-  for (const row of project.aiRules?.rules ?? []) add(row, '規約', row.text);
+      add(row, row.type === 'SPEC' ? '仕様書' : '設計書', 'content');
+  for (const row of project.aiRules?.rules ?? []) add(row, '規約', 'text');
   // 新旧の仕様本文、設計名とコード位置をまとめて添付するため各参照許可も確認する。
-  if (
-    [specTool, 'search_spec', 'search_design', 'get_files', 'get_task'].every((name) =>
-      enabled(project, name),
-    )
-  ) {
+  if (specAllowed(project)) {
     for (const doc of project.documents ?? []) {
-      if (doc.type !== 'SPEC' || !rows.get(doc.id) || !project.specRevisions?.[doc.id]) continue;
+      if (!rows.get(doc.id) || !hasRevision(project, doc)) continue;
       const id = 'spec-change:' + doc.id;
-      rows.set(id, { id, kind: '仕様変更', title: doc.title, specId: doc.id });
+      rows.set(id, { id, kind: '仕様変更', title: doc.title, specId: doc.id, allowed: true });
     }
   }
   return rows;
@@ -114,10 +132,10 @@ export async function consult({ c, method, url, body }, storage, request, connec
       return {
         projectId: project.id,
         selectionRevision: revision,
-        toolRevision: project.toolSettings?.revision ?? 0,
+        toolRevision: settingsRevision(project),
         paths,
         choices: [...rows.values()]
-          .filter((item) => item && enabled(project, permission[item.kind]))
+          .filter((item) => item?.allowed)
           .map(({ id, kind, title }) => ({ id, kind, title })),
       };
     }
@@ -182,16 +200,16 @@ export async function consult({ c, method, url, body }, storage, request, connec
           rows.get(taskId)?.kind === 'タスク',
       );
       if ((targetPaths.length || sourceIds.length) && body.toolRevision !== undefined)
-        requireValid(body.toolRevision === (project.toolSettings?.revision ?? 0), 'disabled');
+        requireValid(body.toolRevision === settingsRevision(project), 'disabled');
       requireValid(!targetPaths.length || enabled(project, 'get_files'), 'disabled');
       const versions = [];
       const texts = sourceIds.map((id) => {
         const item = rows.get(id);
         if (item?.kind === '仕様変更') {
           requireValid(
-            body.toolRevision === (project.toolSettings?.revision ?? 0) &&
+            body.toolRevision === settingsRevision(project) &&
               selectionRevision === revision &&
-              enabled(project, specTool),
+              specAllowed(project),
             'disabled',
           );
           const result = analyze(project, item.specId);
@@ -199,8 +217,9 @@ export async function consult({ c, method, url, body }, storage, request, connec
           versions.push(result.version);
           return [item.kind + '　' + item.title, item.specId, ...summary(result)].join('\n');
         }
-        requireValid(item && typeof item.title === 'string' && typeof item.content === 'string');
-        requireValid(enabled(project, permission[item.kind]), 'disabled');
+        requireValid(item);
+        requireValid(item.allowed, 'disabled');
+        requireValid(typeof item.title === 'string' && typeof item.content === 'string');
         return item.kind + '　' + item.title + '\n' + item.content;
       });
       try {
@@ -234,7 +253,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
         taskId,
         revision,
         project.directory,
-        project.toolSettings?.revision,
+        settingsRevision(project),
         sourceIds,
         versions,
         targetPaths,

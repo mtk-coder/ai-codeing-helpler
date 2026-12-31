@@ -92,6 +92,28 @@ test('仕様変更は選択・確認時だけ模擬AIに送り、設定変更後
   await assert.rejects(run({ ...body, toolRevision: 2 }));
   assert.equal(calls.length, 1);
 });
+test('改行だけの比較元と参照不可の修正タスクを相談に使わない', async (t) => {
+  const { run, input, c, calls } = setup(t);
+  updateProjects(c, (db) => {
+    const p = db.projects[0];
+    p.documents[0].content = '数量\n必須';
+    p.specRevisions = {
+      'SPEC-a': { id: 'SPEC-a', projectId: p.id, revision: 'rev', content: '数量\r\n必須' },
+    };
+    p.tasks[0].specChange = { targetId: 'DESIGN-z' };
+    p.tasks[0].title = 'other-design';
+  });
+  assert.ok(!(await run(undefined, 'tracked')).choices.some((row) => row.kind === '仕様変更'));
+  updateProjects(c, (db) => {
+    db.projects[0].specRevisions['SPEC-a'].content = 'OrderQuantity';
+    settings(db, { ...settings(db), disabled: ['search_design'] });
+  });
+  const { choices, toolRevision, selectionRevision } = await run(undefined, 'tracked');
+  assert.doesNotMatch(JSON.stringify(choices), /仕様変更|other-design|DESIGN-z/);
+  for (const id of ['spec-change:SPEC-a', input.taskId])
+    await assert.rejects(run({ ...input, toolRevision, selectionRevision, sourceIds: [id] }));
+  assert.equal(calls.length, 0);
+});
 
 test('相談は確認したタスク・関連仕様だけを送信し、変更用の指示と結果を発行しない', async (t) => {
   const { run, input, c, calls } = setup(t);

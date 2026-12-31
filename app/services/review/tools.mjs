@@ -123,12 +123,16 @@ export const catalog = definitions.map(([name, description, steps, example, cond
     details: { type: 'array', items: string },
   }),
 }));
+export const specTool = 'analyze_spec_change';
+export const specSources = ['get_task', 'search_spec', 'search_design', 'get_files'];
+// 任意の照会は設定・相談の版だけを進め、実装検査の証跡を維持する。
+export const settingsRevision = (p) => (p.toolSettings?.revision ?? 0) + (p.specToolRevision ?? 0);
 catalog.push({
-  name: 'analyze_spec_change',
+  name: specTool,
   description: '仕様改訂の影響を分析',
   requirement: '任意',
   detail:
-    '直前と現行の保存本文を比較し、案件の設計・変更位置・試験記録を照合します。例　変更行と関連設計のID。プログラムで処理し、ファイル変更・テスト実行なし。相談では仕様・設計・タスク・ファイルの参照がオンで、選択と送信確認後だけ差分と根拠をAIへ送ります。オフ時は分析・修正タスク作成・分析の添付を停止します。',
+    '直前と現行の保存本文を比較し、案件の設計・変更位置・試験記録を照合します。例　変更行と関連設計のID。プログラムで処理し、ファイル変更・テスト実行なし。仕様・設計・タスク・ファイルの参照が必要です。相談では選択と送信確認後だけ差分と根拠をAIへ送ります。オフ時は分析・修正タスク作成・分析の添付を停止します。',
   inputSchema: schema({ projectId: string, taskId: string, resultId: string }),
   outputSchema: schema({
     name: { const: 'analyze_spec_change', type: 'string' },
@@ -168,7 +172,18 @@ export const sourceSwitches = [
     (name === 'get_history' ? '前案を使う追加指示を停止します。' : '実装依頼を停止します。') +
     (name === 'get_files' ? '相談でファイルを添付できません。' : ''),
 }));
-export const enabled = (project, name) => !project.toolSettings?.disabled.includes(name);
+export const enabled = (project, name) =>
+  !(name === specTool && project.specToolDisabled) &&
+  !project.toolSettings?.disabled.includes(name);
+export const specAllowed = (project) =>
+  [specTool, ...specSources].every((name) => enabled(project, name));
+// 修正タスクは対象名と ID を含むので、タスク経由でも出典の許可を守る。
+export function taskSourcesAllowed(project, taskId) {
+  return (
+    !project.tasks?.find((t) => t.id === taskId)?.specChange ||
+    specSources.every((name) => enabled(project, name))
+  );
+}
 export function requireTool(project, name) {
   if (!enabled(project, name))
     throw new Error(name + ' がオフです。設定 → Tool設定で有効にしてください。');
@@ -176,6 +191,8 @@ export function requireTool(project, name) {
 export const testsFor = (project, id) =>
   (project.toolSettings?.tests ?? []).filter((t) => t.taskId === id);
 export function requireAvailable(project, task) {
+  if (!taskSourcesAllowed(project, task.id))
+    throw new Error('修正タスクの出典をTool設定で許可してください。');
   const design = project.documents?.some(
     (d) =>
       d.type === 'DESIGN' &&
@@ -187,7 +204,7 @@ export function requiredTools(project, snapshot) {
   for (const key of ['get_files', 'get_template', 'get_viewpoints']) requireTool(project, key);
   return catalog
     .filter(({ name }) => {
-      if (name === 'analyze_spec_change') return false;
+      if (name === specTool) return false;
       if (name === 'run_tests')
         return project.toolSettings?.runner || testsFor(project, snapshot.taskId).length;
       if (name.endsWith('_design')) return snapshot.evidence.some((e) => e.kind === 'design');
@@ -209,7 +226,7 @@ export function settings(db, body) {
     if (
       project.id !== projectId ||
       selectionRevision !== db.selectionRevision ||
-      revision !== current.revision
+      revision !== settingsRevision(project)
     )
       throw new Error('案件または設定が変更されました。再読込してください。');
     if (
@@ -251,13 +268,18 @@ export function settings(db, body) {
           throw new Error('再検出して内容を確認し、実行を明示許可してください。');
       }
     }
+    const checks = disabled.filter((name) => name !== specTool);
+    if (disabled.includes(specTool) !== Boolean(project.specToolDisabled)) {
+      project.specToolDisabled = disabled.includes(specTool);
+      project.specToolRevision = (project.specToolRevision ?? 0) + 1;
+    }
     if (
-      fingerprint([disabled, tests, runner]) !==
+      fingerprint([checks, tests, runner]) !==
       fingerprint([current.disabled, current.tests, current.runner])
     )
       project.toolSettings = {
-        revision: revision + 1,
-        disabled,
+        revision: current.revision + 1,
+        disabled: checks,
         tests,
         ...(runner ? { runner } : {}),
       };
@@ -270,6 +292,11 @@ export function settings(db, body) {
     detection,
     sourceSwitches,
     ...(project.toolSettings ?? current),
+    revision: settingsRevision(project),
+    disabled: [
+      ...(project.toolSettings ?? current).disabled,
+      ...(project.specToolDisabled ? [specTool] : []),
+    ],
   };
 }
 

@@ -22,7 +22,7 @@ test('実HTTPで旧版、選択確認、版・案件・設定・対象照合、�
     action: 'create',
     type: 'SPEC',
     title: '受付',
-    content: '空欄を許可',
+    content: '入力\n空欄を許可',
   });
   const input = { projectId, specId: spec.id };
   const run = (action, data = {}, status) =>
@@ -36,7 +36,18 @@ test('実HTTPで旧版、選択確認、版・案件・設定・対象照合、�
     content: '入力欄',
     sourceIds: [spec.id],
   });
-  await post('design', { projectId, action: 'update', id: spec.id, content: '空欄を拒否' });
+  await post('design', { projectId, action: 'update', id: spec.id, content: '入力\n空欄を拒否' });
+  const revision = (await run('analyze')).revision;
+  await post('design', { projectId, action: 'update', id: spec.id, title: '変更後の受付' });
+  for (const newline of ['\r\n', '\r', '\n']) {
+    await post('design', {
+      projectId,
+      action: 'update',
+      id: spec.id,
+      content: '入力' + newline + '空欄を拒否',
+    });
+    assert.equal((await run('analyze')).revision, revision);
+  }
   const alter = (fn) => updateProjects(registry, (db) => fn(db.projects[0], db));
   const unrelated = { id: 'CHANGE-z', title: '無関係', approvals: [{ id: 'ok' }], specIds: [] };
   const otherTest = {
@@ -108,14 +119,21 @@ test('実HTTPで旧版、選択確認、版・案件・設定・対象照合、�
   });
   await run('create', pending, 409);
   pending = await prepare();
-  alter((p) => {
-    p.toolSettings = { disabled: ['analyze_spec_change'], revision: 1, tests: [] };
-  });
+  const changeSettings = async (disabled) => {
+    const path = 'implementation/tools';
+    const { revision, selectionRevision } = await post(path);
+    await post(path, { projectId, revision, selectionRevision, disabled });
+  };
+  await changeSettings(['analyze_spec_change']);
   await run('analyze', {}, 409);
   await run('create', pending, 409);
-  alter((p) => {
-    p.toolSettings = { disabled: [], revision: 2, tests: [] };
-  });
+  await changeSettings([]);
+  await run('create', pending, 409);
+  pending = await prepare();
+  await changeSettings(['search_design']);
+  await run('analyze', {}, 409);
+  await run('create', pending, 409);
+  await changeSettings([]);
   await run('create', pending, 409);
   pending = await prepare();
   await post('design', { projectId, action: 'update', id: spec.id, content: '空欄を禁止' });
