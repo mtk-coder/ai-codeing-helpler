@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { chromium } from 'playwright';
+import { fixture } from '../helpers/ai-provider.mjs';
+import { git } from '../helpers/review.mjs';
+import { attachSpec } from '../helpers/chat-candidates.mjs';
+import { browserTest } from '../helpers/browser-test.mjs';
+import { updateProjects } from '../../app/storage/projects.mjs';
+import { server } from '../../app/server/web.mjs';
+
+browserTest('両モードのチャット欄の操作と画面復帰で、再読み込みや作り直しをしない', async (t) => {
+  const { c } = fixture(t);
+  mkdirSync(join(c.root, 'src'));
+  writeFileSync(join(c.root, 'src/name.js'), 'sample');
+  git(c.root, 'add', 'src/name.js');
+  updateProjects(c, (db) => {
+    const [project] = db.projects;
+    attachSpec(project);
+    project.impacts['TASK-a'].direct = [{ file: 'note.txt' }];
+    project.aiRules.instructions = Array.from({ length: 12 }, (_, i) => ({
+      id: 'INSTRUCTION-' + i,
+      taskId: 'TASK-a',
+      ai: 'Claude',
+      instruction: '以前の依頼 ' + i,
+      ruleIds: ['RULE-a'],
+      templateId: 'TEMPLATE-a',
+      policy: { allowedPaths: ['note.txt'], deniedPaths: [], maxFiles: 1, maxLines: 9 },
+      createdAt: '2026-12-31T00:00:00.000Z',
+    }));
+  });
+  const old = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'synthetic-only';
+  t.after(() => {
+    if (old === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = old;
+  });
+  let sent = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    sent++;
+    throw new Error('送信しない');
+  });
+  let url;
+  t.mock.method(console, 'log', (line) => {
+    if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
+  });
+  const srv = server(c, 0);
+  t.after(() => srv.close());
+  await once(srv, 'listening');
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1000, height: 600 } });
+  let navigations = 0;
+  page.on('request', (request) => {
+    if (request.isNavigationRequest()) navigations++;
+  });
+  await page.goto(url.origin + '/implementation-chat' + url.hash);
+  const $ = (id) => page.locator('#' + id);
+  await $('workspace').waitFor();
+  await $('ai').selectOption('Claude');
+  const text = '入力中の文章です';
+  const state = () =>
+    page.evaluate(() => {
+      const { document, scrollY } = globalThis;
+      const field = document.getElementById('request');
+      return {
+        value: field.value,
+        caret: [field.selectionStart, field.selectionEnd],
+        focused: document.activeElement === field,
+        task: document.getElementById('task').value,
+        checked: [...document.querySelectorAll('#workspace input:checked')].map((i) => i.value),
+        scroll: [scrollY, document.getElementById('history').scrollTop],
+        rebuilt: globalThis.rebuilt,
+      };
+    });
+  for (const mode of ['consult', 'implement']) {
+    await $(mode).click();
+    if (mode === 'consult') {
+      await $('extras').locator('summary').first().click();
+      await $('tracked').getByText('src/', { exact: true }).click();
+      await $('tracked').locator('input[value="src/name.js"]').check();
+      await $('sources').locator('input[value="SPEC-a"]').check();
+      await $('materials').filter({ hasText: 'sample' }).waitFor();
+    } else {
+      await $('targets').locator('input').first().check();
+      await $('rules').locator('input').first().check();
+    }
+    await $('request').fill(text);
+    await page.evaluate(() => {
+      const { document } = globalThis;
+      const field = document.getElementById('request');
+      field.focus();
+      field.setSelectionRange(2, 5);
+      document.getElementById('history').scrollTop = 20;
+      globalThis.scrollTo(0, 60);
+      globalThis.rebuilt = 0;
+      globalThis.watcher?.disconnect();
+      globalThis.watcher = new globalThis.MutationObserver((rows) => {
+        globalThis.rebuilt += rows.length;
+      });
+      globalThis.watcher.observe(document.getElementById('workspace'), {
+        attributes: true,
+        attributeFilter: ['hidden'],
+      });
+      globalThis.watcher.observe(document.getElementById('history'), { childList: true });
+    });
+    const before = await state();
+    assert.ok(before.focused && before.checked.length);
+    assert.ok(before.scroll.every((y) => y > 0));
+    assert.ok(await $('preview').isEnabled());
+    const loaded = navigations;
+    for (const kind of ['focus', 'visibilitychange', '両方']) {
+      const pending = Promise.withResolvers();
+      const hold = async (route) => {
+        await pending.promise;
+        await route.continue();
+      };
+      await page.route('**/api/projects', hold);
+      await page.evaluate((kind) => {
+        const { Event, document } = globalThis;
+        if (kind !== 'visibilitychange') globalThis.dispatchEvent(new Event('focus'));
+        if (kind !== 'focus') document.dispatchEvent(new Event('visibilitychange'));
+      }, kind);
+      try {
+        await page.locator('#app-nav[data-project-state=loading]').waitFor();
+        assert.ok(await $('preview').isDisabled());
+        assert.deepEqual(await state(), before, mode + kind);
+      } finally {
+        pending.resolve();
+      }
+      await page.locator('#preview:enabled').waitFor();
+      await page.unroute('**/api/projects', hold);
+      assert.deepEqual(await state(), before, mode + kind);
+    }
+    // 変換中を含む Enter とクリックは、送信・遷移・再描画を起こさない。
+    await page.evaluate(() => {
+      const field = globalThis.document.getElementById('request');
+      field.dispatchEvent(
+        new globalThis.KeyboardEvent('keydown', {
+          key: 'Enter',
+          keyCode: 229,
+          isComposing: true,
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await $('request').click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('続き');
+    const after = await state();
+    assert.equal(after.value, text + '\n続き');
+    assert.equal(after.rebuilt, 0);
+    assert.equal(navigations, loaded);
+    assert.ok(await $('confirmation').isHidden());
+  }
+  assert.equal(sent, 0);
+});

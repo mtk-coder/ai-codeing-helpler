@@ -47,7 +47,12 @@ let lastFailure;
 const checked = (id) => [...$(id).querySelectorAll('input:checked')].map((i) => i.value);
 const notice = (text) => ($('status').textContent = text);
 const node = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
-const scope = () => ({ projectId: nav.dataset.activeProjectId, taskId: $('task').value });
+// 画面復帰の再確認中は共通ナビの案件 ID が空になる。表示中の案件を対象として扱う。
+let hold;
+const scope = () => ({
+  projectId: nav.dataset.activeProjectId || (hold ? active?.projectId : ''),
+  taskId: $('task').value,
+});
 const sending = new Map();
 const deliveryKey = () => JSON.stringify([scope(), consulting]);
 let generation = 0,
@@ -68,6 +73,9 @@ let view = document.body.dataset.view;
 let transcript = [];
 let analyzed = [];
 let historyData;
+let recheckId = 0;
+let interrupted = false;
+let shown = {};
 const modes = node('div', '');
 modes.className = 'bar';
 const ask = node('button', '質問・相談');
@@ -513,8 +521,26 @@ function clearFollow() {
   $('mode').textContent = '新しい依頼';
   invalidate();
 }
+// 表示と入力を残し、案件を照合できるまで送信と通信結果の反映だけを止める。
+function pause() {
+  recheckId++;
+  if (!hold) {
+    let done;
+    const promise = new Promise((resolve) => (done = resolve));
+    hold = { promise, done };
+  }
+  invalidate();
+  requirements();
+}
+function release() {
+  recheckId++;
+  interrupted = false;
+  hold?.done();
+  hold = undefined;
+}
 function stop() {
   generation++;
+  release();
   clearComparison();
   resetApproval();
   invalidate();
@@ -580,8 +606,8 @@ function requirements() {
     if (!$('limit').value || !$('limit').validity.valid) missing.push('行数の上限');
   }
   $('missing').textContent = missing.length ? '必要な項目　' + missing.join('・') : '';
-  $('preview').disabled = !!missing.length || $('draft').disabled;
-  return !missing.length;
+  $('preview').disabled = !!missing.length || $('draft').disabled || !!hold;
+  return !missing.length && !hold;
 }
 function choices(id, items, values) {
   $(id).replaceChildren(
@@ -663,7 +689,8 @@ async function approval(row) {
       resultId: row.resultId,
       analysisId: row.analysisId,
       api,
-      onChange: ({ resultId }) => {
+      onChange: async ({ resultId }) => {
+        if (hold) await hold.promise;
         if (revision === selection && resultId === row.resultId) refresh(resultId);
       },
     });
@@ -830,6 +857,7 @@ function renderHistory(history, wanted) {
 }
 
 async function verify(version, projectId, revision = active?.revision, status = '') {
+  if (hold) await hold.promise;
   if (version !== generation) return false;
   const data = await api('/api/implementation');
   if (version !== generation) return false;
@@ -847,12 +875,119 @@ async function verify(version, projectId, revision = active?.revision, status = 
   return true;
 }
 
+const taskRows = (data, impl) =>
+  data.tasks.filter((t) => impl.tasks.some((i) => i.id === t.id));
+function listTasks(data, impl) {
+  $('task').replaceChildren(
+    ...taskRows(data, impl).map((t) => {
+      const option = new Option(t.title + ' · ' + t.id, t.id);
+      const plan = impl.tasks.find((item) => item.id === t.id)?.planId;
+      if (plan) option.dataset.planId = plan;
+      return option;
+    }),
+  );
+  $('project').textContent = data.name;
+}
+const signatures = (data, impl, listing, history) => ({
+  config: JSON.stringify([data, impl, listing]),
+  history: JSON.stringify(history),
+});
+
+// 画面復帰時の照合。同じ案件・タスク・選択世代なら、変わった部分だけをその場で更新する。
+async function recheck() {
+  pause();
+  const id = recheckId;
+  const { projectId, taskId, revision } = active;
+  const query = new URLSearchParams(location.search);
+  if (
+    (query.get('projectId') ?? projectId) !== projectId ||
+    (query.get('taskId') ?? taskId) !== taskId
+  ) {
+    refresh();
+    return;
+  }
+  try {
+    const [data, impl, connection, history, listing] = await Promise.all([
+      api('/api/ai-rules'),
+      api('/api/implementation'),
+      api('/api/ai-settings'),
+      api(endpoint + '?taskId=' + encodeURIComponent(taskId)),
+      api(endpoint + '?tracked').catch(() => null),
+    ]);
+    if (id !== recheckId) return;
+    const task = taskRows(data, impl).find((t) => t.id === taskId);
+    if (
+      [data, impl, history].some((item) => item.projectId !== projectId) ||
+      impl.selectionRevision !== revision ||
+      !task
+    ) {
+      refresh();
+      return;
+    }
+    settings = connection;
+    const next = signatures(data, impl, listing, history);
+    if (next.config !== shown.config) {
+      clearComparison();
+      listTasks(data, impl);
+      $('task').value = taskId;
+      const tracked =
+        listing?.projectId === projectId && listing.selectionRevision === revision ? listing : null;
+      configure(data, task, impl.impacts[taskId], true, tracked, revision);
+    }
+    // 承認欄は分析・資料の版にも依存するため、どちらが変わっても組み立て直す。
+    if (next.config !== shown.config || next.history !== shown.history) {
+      const list = $('history');
+      const top = list.scrollTop;
+      const latest = top + list.clientHeight >= list.scrollHeight - 1;
+      list.replaceChildren();
+      renderHistory(history, selectedId);
+      if (!latest) list.scrollTop = top;
+    }
+    shown = next;
+    if (interrupted)
+      notice(
+        sending.has(deliveryKey())
+          ? '送信中です。再送しないでください。'
+          : '案件を再確認しました。',
+      );
+    release();
+    requirements();
+  } catch {
+    if (id !== recheckId) return;
+    interrupted = true;
+    notice('履歴・設定を取得できません。入力は保持しています。更新してください。');
+  }
+}
+function projectChanged() {
+  const { projectState, activeProjectId } = nav.dataset;
+  if (active && !$('workspace').hidden) {
+    if (projectState === 'loading') {
+      pause();
+      return;
+    }
+    if (projectState === 'error') {
+      pause();
+      interrupted = true;
+      // 承認欄は確認できない間に閉じるため、復旧時に履歴から組み立て直す。
+      shown.history = undefined;
+      notice('案件を確認できるまで送信を停止します。入力は保持しています。更新してください。');
+      return;
+    }
+    if (projectState === 'ready' && activeProjectId === active.projectId) {
+      recheck();
+      return;
+    }
+  }
+  refresh();
+}
+
 async function refresh(wanted = selectedId, message = '') {
   stop();
   const version = generation;
   const { projectId } = scope();
   if (nav.dataset.projectState !== 'ready' || !projectId) {
-    if (nav.dataset.projectState !== 'loading') resetDraft();
+    // 一時的な取得失敗では下書きを捨てず、復旧後に案件と世代を照合する。
+    if (!['loading', 'error'].includes(nav.dataset.projectState)) resetDraft();
     notice(
       nav.dataset.projectState === 'ready'
         ? '案件管理で案件を選んでください。'
@@ -872,7 +1007,7 @@ async function refresh(wanted = selectedId, message = '') {
     ]);
     if (version !== generation) return;
     if (data.projectId !== projectId || impl.projectId !== projectId) throw new Error();
-    const tasks = data.tasks.filter((t) => impl.tasks.some((i) => i.id === t.id));
+    const tasks = taskRows(data, impl);
     const query = new URLSearchParams(location.search);
     const requested = query.getAll('taskId');
     if (
@@ -894,15 +1029,7 @@ async function refresh(wanted = selectedId, message = '') {
       active.taskId === task?.id &&
       active.revision === impl.selectionRevision;
     if (!same) resetDraft();
-    $('task').replaceChildren(
-      ...tasks.map((t) => {
-        const option = new Option(t.title + ' · ' + t.id, t.id);
-        const plan = impl.tasks.find((item) => item.id === t.id)?.planId;
-        if (plan) option.dataset.planId = plan;
-        return option;
-      }),
-    );
-    $('project').textContent = data.name;
+    listTasks(data, impl);
     if (!task) {
       if (tasks.length) {
         $('task').selectedIndex = -1;
@@ -929,6 +1056,7 @@ async function refresh(wanted = selectedId, message = '') {
     configure(data, task, impl.impacts[task.id], same, tracked, impl.selectionRevision);
     $('workspace').hidden = false;
     renderHistory(history, same ? wanted : undefined);
+    shown = signatures(data, impl, listing, history);
     const pending = sending.has(deliveryKey());
     busy(pending);
     notice(pending ? '送信中です。再送しないでください。' : message || '履歴を確認しました。');
@@ -1008,6 +1136,10 @@ function showComparison({ comparisonId, comparison, references }, panel = $('com
 
 async function run(kind, choice) {
   if ($('workspace').hidden || $('draft').disabled) return;
+  if (hold) {
+    notice('案件の確認後に、もう一度操作してください。');
+    return;
+  }
   const version = generation;
   const ids = scope();
   const key = deliveryKey();
@@ -1036,6 +1168,7 @@ async function run(kind, choice) {
       const targets = analysisPaths.map((file) => ({ file }));
       if (!targets.length || (consulting && view !== 'impact')) return;
       await post('/api/implementation/impact', { ...ids, targets });
+      if (hold) await hold.promise;
       if (version === generation)
         refresh(selectedId, '分析しました。対象ファイルを選択してください。');
       return;
@@ -1088,6 +1221,7 @@ async function run(kind, choice) {
     }
     if (sendingNow) {
       const result = await post(chatEndpoint, { ...body, action: 'send', approved: true });
+      if (hold) await hold.promise;
       if (version !== generation) return;
       if (result.status === 'success' && result.checksPassed !== false) {
         document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'approve' }));
@@ -1266,6 +1400,10 @@ $('task').onchange = () => {
   refresh();
 };
 $('connect').addEventListener('click', invalidate);
-$('reload').onclick = () => refresh();
-document.addEventListener('ach:project-state', () => refresh());
+$('reload').onclick = () => {
+  if (nav.dataset.projectState === 'error')
+    document.dispatchEvent(new CustomEvent('ach:project-resync'));
+  else refresh();
+};
+document.addEventListener('ach:project-state', projectChanged);
 refresh();

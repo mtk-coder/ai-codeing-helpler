@@ -345,3 +345,139 @@ test('任意の対応表・テスト候補は実装依頼を妨げず、必須�
     assert.equal(calls.length, 0);
   }
 });
+
+test('両モードで復帰時の再確認中も画面・入力・選択を残し、変更がなければ履歴を作り直さない', async (t) => {
+  for (const mode of ['consult', 'implement']) {
+    const { $, w, handlers } = setup(t);
+    const publish = (projectState, activeProjectId = '') => {
+      Object.assign($('app-nav').dataset, { projectState, activeProjectId });
+      w.document.dispatchEvent(new w.Event('ach:project-state'));
+    };
+    await flush();
+    $(mode).click();
+    await flush();
+    const request = $('request');
+    request.value = '入力中の文章';
+    request.dispatchEvent(new w.Event('input', { bubbles: true }));
+    if (mode === 'implement') $('targets').querySelector('input').click();
+    request.focus();
+    request.setSelectionRange(2, 4);
+    const entry = $('history').firstElementChild;
+    const unchanged = (state) => {
+      assert.ok(!$('workspace').hidden, mode + state);
+      assert.equal(w.document.activeElement, request, mode + state);
+      assert.deepEqual([request.selectionStart, request.selectionEnd], [2, 4]);
+      assert.equal(request.value, '入力中の文章');
+      assert.equal($('history').firstElementChild, entry, mode + state);
+    };
+    assert.ok(!$('preview').disabled);
+    // focus と visibilitychange が続いても、最後の確認が終わるまで送信できない。
+    for (const state of ['loading', 'loading', 'ready']) {
+      publish(state, state === 'ready' ? 'p' : '');
+      unchanged(state);
+      assert.ok($('preview').disabled);
+    }
+    await flush();
+    unchanged('確認後');
+    assert.ok(!$('preview').disabled);
+    if (mode === 'implement') assert.ok($('targets').querySelector('input').checked);
+
+    // 取得失敗でも下書きを残して送信を止め、復旧後に再開する。
+    publish('loading');
+    publish('error');
+    unchanged('error');
+    assert.ok($('preview').disabled);
+    assert.match($('status').textContent, /入力は保持/);
+    let resync = 0;
+    w.document.addEventListener('ach:project-resync', () => resync++);
+    $('reload').click();
+    assert.equal(resync, 1);
+    publish('loading');
+    publish('ready', 'p');
+    await flush();
+    assert.equal(request.value, '入力中の文章');
+    assert.ok(!$('preview').disabled);
+
+    // 規約が変わった場合は、入力を残して表示だけを更新する。
+    handlers['/api/ai-rules'].rules[0].title = '改訂した規約';
+    publish('loading');
+    publish('ready', 'p');
+    await flush();
+    assert.match($('rules').textContent, /改訂した規約/);
+    assert.equal(w.document.activeElement, request);
+    assert.equal(request.value, '入力中の文章');
+  }
+});
+
+test('回答待ちに画面へ復帰しても会話を失わず、案件の確認後に回答を表示する', async (t) => {
+  const answer = Promise.withResolvers();
+  const { $, w, calls } = setup(t, (_, body) => {
+    if (body?.action === 'preview') return { materials: '', confirmation: 'once', traceId: 'x' };
+    if (body?.action === 'send') return answer.promise;
+  });
+  const publish = (projectState, activeProjectId = '') => {
+    Object.assign($('app-nav').dataset, { projectState, activeProjectId });
+    w.document.dispatchEvent(new w.Event('ach:project-state'));
+  };
+  await flush();
+  $('request').value = '質問';
+  $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
+  $('preview').click();
+  await flush();
+  publish('loading');
+  answer.resolve({ status: 'answered', delivery: 'received', answer: '待っていた回答' });
+  await flush();
+  assert.doesNotMatch($('history').textContent, /待っていた回答/);
+  publish('ready', 'p');
+  await flush();
+  assert.match($('history').textContent, /待っていた回答/);
+  assert.deepEqual(
+    calls.map((c) => c.action),
+    ['preview', 'send'],
+  );
+});
+
+test('実装依頼の結果が再確認中に届いても画面を閉じず、確認後に結果を案内する', async (t) => {
+  const result = Promise.withResolvers();
+  const { $, w } = setup(t, (_, body) => {
+    if (body?.action === 'preview') return { previewId: 'v' };
+    if (body?.action === 'providerPreview')
+      return {
+        confirmation: 'ok',
+        analysisId: 'current',
+        payload: { model: 'mock' },
+        targetPaths: ['a'],
+      };
+    if (body?.action === 'send') return result.promise;
+  });
+  const publish = (projectState, activeProjectId = '') => {
+    Object.assign($('app-nav').dataset, { projectState, activeProjectId });
+    w.document.dispatchEvent(new w.Event('ach:project-state'));
+  };
+  await flush();
+  $('implement').click();
+  $('request').value = '依頼';
+  $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
+  $('targets').querySelector('input').click();
+  $('preview').click();
+  await flush();
+  assert.ok(!$('confirmation').hidden);
+  // 送信前の確認は、画面へ復帰したらやり直す。
+  publish('loading');
+  assert.ok($('confirmation').hidden);
+  assert.ok($('send').disabled);
+  publish('ready', 'p');
+  await flush();
+  $('preview').click();
+  await flush();
+  $('send').click();
+  await flush();
+  publish('loading');
+  result.resolve({ status: 'success', resultId: 'result-a' });
+  await flush();
+  assert.ok(!$('workspace').hidden);
+  publish('ready', 'p');
+  await flush();
+  assert.match($('status').textContent, /成功 · result-a/);
+  assert.equal($('request').value, '');
+});

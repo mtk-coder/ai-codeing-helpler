@@ -37,6 +37,29 @@ test('A→B→A の切替開始時に送信中の承認と選択を破棄し、�
   assert.ok(f.button().disabled);
 });
 
+test('同じ案件の再確認では選択を残し、別案件・切替・取得失敗では破棄する', async () => {
+  for (const [state, id, kept] of [
+    ['loading', '', true],
+    ['ready', 'p', true],
+    ['ready', 'other', false],
+    ['switching', '', false],
+    ['error', '', false],
+  ]) {
+    const f = fixture();
+    const doc = f.container.ownerDocument;
+    const nav = doc.createElement('header');
+    nav.id = 'app-nav';
+    Object.assign(nav.dataset, { projectState: state, activeProjectId: id });
+    doc.body.append(nav);
+    f.mount();
+    await f.wait(f.button);
+    f.inputs()[0].click();
+    doc.dispatchEvent(new doc.defaultView.CustomEvent('ach:project-state'));
+    assert.equal(f.inputs().filter((input) => input.checked).length, kept ? 1 : 0, state + id);
+    if (!kept) assert.equal(f.container.textContent, '');
+  }
+});
+
 const ids = { projectId: 'p', taskId: 't', instructionId: 'i', resultId: 'r', analysisId: 'a' };
 test('候補の関数・前後行・根拠と分岐をブロック別に安全に描画する', async () => {
   const f = fixture();
