@@ -65,7 +65,7 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
       '3px',
     );
     await first.evaluate((input) => (input.disabled = true));
-    await label.click();
+    await label.evaluate((element) => element.click());
     assert.ok(!(await first.isChecked()));
     assert.equal(
       await first.evaluate((input) => globalThis.getComputedStyle(input).borderStyle),
