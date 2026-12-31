@@ -29,10 +29,14 @@ test('次の作業と対応表の許可を個別に検査し、オフの資料�
   const { run, input, c, calls } = setupPlan(t);
   const next = 'suggest_next_task';
   const trace = 'check_traceability';
-  for (const disabled of [[], [next], [trace], [next, trace]]) {
+  const local = 'generate_test_cases';
+  const combinations = [[], [next], [trace], [next, trace]];
+  for (const disabled of [...combinations, ...combinations.map((off) => [...off, local])]) {
     updateProjects(c, (db) => settings(db, { ...settings(db), disabled }));
     const { choices, selectionRevision, toolRevision } = await run(undefined, 'tracked');
     const draft = { ...input, toolRevision, selectionRevision, sourceIds: [] };
+    assert.ok(!choices.some((row) => row.id === local));
+    await assert.rejects(run({ ...draft, sourceIds: [local] }));
     for (const [name, id] of [[next, next + ':TASK-a'], [trace, trace]]) {
       assert.equal(choices.some((row) => row.id === id), !disabled.includes(name));
       if (disabled.includes(name)) await assert.rejects(run({ ...draft, sourceIds: [id] }));
@@ -41,11 +45,12 @@ test('次の作業と対応表の許可を個別に検査し、オフの資料�
     const { confirmation } = await run(draft);
     await run({ ...draft, action: 'send', approved: true, confirmation });
     const { text } = calls.at(-1);
+    assert.ok(!text.includes(local));
     assert.equal(text.includes('先行タスクなし'), !disabled.includes(next));
     assert.equal(text.includes('対応表'), !disabled.includes(trace));
     assert.equal(text.includes('要件 1件'), !disabled.includes(trace));
   }
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 8);
 });
 
 test('対応表は現在の計画について件数だけを明示添付し、許可変更後の送信を拒否', async (t) => {
@@ -67,6 +72,41 @@ test('対応表は現在の計画について件数だけを明示添付し、�
   await assert.rejects(run(draft));
   assert.equal(calls.length, 1);
   assert.ok(!(await run(undefined, 'tracked')).choices.some((r) => r.id === id));
+});
+
+test('対応表と候補生成の許可を独立させ、各変更で古い送信確認を拒否する', async (t) => {
+  const { run, input, c, calls } = setup(t);
+  const trace = 'check_traceability';
+  const local = 'generate_test_cases';
+  updateProjects(c, (db) => {
+    const p = db.projects[0];
+    const plan = { id: 'PLAN-a', title: '計画', specIds: ['SPEC-a'], steps: [] };
+    p.plans = [plan];
+    p.records.push(plan);
+    p.tasks[0].planId = plan.id;
+  });
+  let stale;
+  for (const disabled of [[], [local], [trace, local], [trace], []]) {
+    updateProjects(c, (db) => settings(db, { ...settings(db), disabled }));
+    if (stale) await assert.rejects(run(stale));
+    const { choices, selectionRevision, toolRevision } = await run(undefined, 'tracked');
+    const attach = !disabled.includes(trace);
+    assert.equal(
+      choices.some((item) => item.id === trace),
+      attach,
+    );
+    assert.ok(!choices.some((item) => item.id === local));
+    const draft = { ...input, selectionRevision, toolRevision, sourceIds: attach ? [trace] : [] };
+    await assert.rejects(run({ ...draft, sourceIds: [local] }));
+    if (!attach) await assert.rejects(run({ ...draft, sourceIds: [trace] }));
+    const preview = await run(draft);
+    assert.equal(preview.materials.includes('対応表'), attach);
+    assert.doesNotMatch(preview.payload.text, /generate_test_cases|SPEC-a|見出し/);
+    const send = { ...draft, action: 'send', approved: true, confirmation: preview.confirmation };
+    await run(send);
+    stale = { ...send, confirmation: (await run(draft)).confirmation };
+  }
+  assert.equal(calls.length, 5);
 });
 
 function setup(t) {

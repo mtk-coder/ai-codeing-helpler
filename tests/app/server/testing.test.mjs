@@ -445,3 +445,89 @@ test('共通基盤での保存・再読込と双方向検索', { skip: !existsSy
     { ...(await import(storage)), ...(await import('../../../app/core/trace.mjs')) },
   );
 });
+
+test('候補は他案件の観点と改変した選択を拒み、未確認を実測値と比較しない', () => {
+  const { project, request } = fixture();
+  project.documents = [
+    { id: specId, type: 'SPEC', title: '仕様', content: '氏名を保存する' },
+    { id: designId, type: 'DESIGN', title: '設計', content: '手順：保存' },
+  ];
+  const input = { ...body, kind: 'regression', specIds: [specId] };
+  const preview = () => request('/generate_test_cases', input);
+  project.checklists[0].projectId = '別案件';
+  assert.throws(preview, /所属/);
+  project.checklists[0].projectId = projectId;
+  const { candidates } = preview();
+  const selected = candidates.map((r) => r.proposal.key);
+  const save = (patch = {}) =>
+    request('/register', { ...input, confirmed: true, selected, ...patch });
+  assert.throws(() => save({ selected: [selected[0], 'unknown'] }), /変更/);
+  assert.throws(() => save({ kind: 'unit' }), /変更/);
+  assert.equal(project.testCases, undefined);
+  const { cases } = save();
+  assert.equal(cases.length, 3);
+  assert.throws(
+    () => request('/record', { projectId, caseId: cases[0].id, actual: '未確認' }),
+    /未確認/,
+  );
+  assert.ok(cases.every((r) => r.status === 'pending' && !r.runs.length));
+  assert.equal(project.links.length, 9);
+  assert.equal(dashboard(project).tests.unknown.length, 3);
+});
+
+test('矛盾した整数範囲は全分類で記録と実行を拒否し、範囲指定なしなら明示入力で照合する', async () => {
+  for (const range of ['整数範囲：20〜30\n', '整数範囲：1〜10\n', '']) {
+    const { project, request, services } = fixture();
+    project.documents = [
+      {
+        id: specId,
+        type: 'SPEC',
+        title: '数量',
+        content: (range ? '整数範囲：1〜10\n' : '') + '正常系：保存\n異常系：拒否\n境界値：保存',
+      },
+      {
+        id: designId,
+        type: 'DESIGN',
+        title: '編集',
+        content:
+          range + '前提条件：表示済み\n手順：入力\n正常系入力：5\n異常系入力：11\n境界値入力：1',
+      },
+    ];
+    const input = { ...body, kind: 'unit', specIds: [specId] };
+    const { candidates } = request('/generate_test_cases', input);
+    const { cases } = request('/register', {
+      ...input,
+      confirmed: true,
+      selected: candidates.map((r) => r.proposal.key),
+    });
+    for (const row of cases) {
+      const target = { projectId, caseId: row.id };
+      const record = () => request('/record', { ...target, actual: row.expected });
+      if (range.startsWith('整数範囲：20')) {
+        assert.throws(record, /整数範囲.*矛盾/);
+        let calls = 0;
+        await assert.rejects(
+          runLocal(
+            {},
+            target,
+            () => {
+              calls++;
+              return row.expected;
+            },
+            services,
+          ),
+          /整数範囲.*矛盾/,
+        );
+        assert.equal(calls, 0);
+        assert.deepEqual(row.runs, []);
+      } else {
+        assert.equal(record().status, 'passed');
+      }
+    }
+    if (!range) {
+      assert.equal(dashboard(project).tests.passed, cases.length);
+      project.documents[0].content += '\n仕様改訂';
+      assert.equal(dashboard(project).tests.unknown.length, cases.length);
+    }
+  }
+});

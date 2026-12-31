@@ -54,7 +54,7 @@ export function dashboard(source) {
   const tests = { pending: [], mismatch: [], failed: [], unknown: [], passed: 0 };
   for (const { row, valid } of cases) {
     const target = { id: row.id, title: row.title };
-    if (!valid || !Array.isArray(row.runs)) {
+    if (!valid || row.proposal?.incomplete || !Array.isArray(row.runs)) {
       tests.unknown.push(target);
       continue;
     }
