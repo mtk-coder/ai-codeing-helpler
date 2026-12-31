@@ -557,7 +557,7 @@ function requirements() {
   guide.hidden = consulting || (active?.analysisId && files.matches() && analyzed.length);
   if (!consulting) {
     const off = disabledTools.filter(
-      (n) => !['get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
+      (n) => !['generate_test_cases', 'get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
     );
     if (off.length) missing.push('Tool設定で有効にしてください　' + off.join('、'));
     if (!guide.hidden) missing.push('影響分析で追跡ファイルを選んで分析を保存');

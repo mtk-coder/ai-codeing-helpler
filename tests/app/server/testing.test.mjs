@@ -376,3 +376,31 @@ test('共通基盤での保存・再読込と双方向検索', { skip: !existsSy
     { ...(await import(storage)), ...(await import('../../../app/core/trace.mjs')) },
   );
 });
+
+test('候補は他案件の観点と改変した選択を拒み、未確認を実測値と比較しない', () => {
+  const { project, request } = fixture();
+  project.documents = [
+    { id: specId, type: 'SPEC', title: '仕様', content: '氏名を保存する' },
+    { id: designId, type: 'DESIGN', title: '設計', content: '手順：保存' },
+  ];
+  const input = { ...body, kind: 'regression', specIds: [specId] };
+  const preview = () => request('/generate_test_cases', input);
+  project.checklists[0].projectId = '別案件';
+  assert.throws(preview, /所属/);
+  project.checklists[0].projectId = projectId;
+  const { candidates } = preview();
+  const selected = candidates.map((r) => r.proposal.key);
+  const save = (patch = {}) =>
+    request('/register', { ...input, confirmed: true, selected, ...patch });
+  assert.throws(() => save({ selected: [selected[0], 'unknown'] }), /変更/);
+  assert.throws(() => save({ kind: 'unit' }), /変更/);
+  assert.equal(project.testCases, undefined);
+  const { cases } = save();
+  assert.equal(cases.length, 3);
+  assert.throws(
+    () => request('/record', { projectId, caseId: cases[0].id, actual: '未確認' }),
+    /未確認/,
+  );
+  assert.ok(cases.every((r) => r.status === 'pending' && !r.runs.length));
+  assert.equal(project.links.length, 9);
+});

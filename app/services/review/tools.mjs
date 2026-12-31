@@ -1,3 +1,4 @@
+import { proposalTool } from '../testing/proposals.mjs';
 import { fingerprint, ensure } from '../../core/chat-plan.mjs';
 import { checkChanges } from '../../core/ai-rules.mjs';
 import { detect } from '../testing/detect.mjs';
@@ -155,6 +156,7 @@ export const sourceSwitches = [
     (name === 'get_history' ? '前案を使う追加指示を停止します。' : '実装依頼を停止します。') +
     (name === 'get_files' ? '相談でファイルを添付できません。' : ''),
 }));
+sourceSwitches.push(proposalTool);
 export const enabled = (project, name) => !project.toolSettings?.disabled.includes(name);
 export function requireTool(project, name) {
   if (!enabled(project, name))

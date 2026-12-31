@@ -19,6 +19,7 @@ for(const name of ['security','inspection','tasks','design','implementation','kn
 const front = new URL('../../front/', import.meta.url);
 // 公開するファイルだけを登録し、画面の URL と保存場所を分ける。
 const pages = new Map([
+  ['/static/pages/testing/proposals.js', ['pages/testing/proposals.js','text/javascript']],
   ['/static/shared/draft-undo.js', ['shared/draft-undo.js','text/javascript']],
   ['/static/shared/draft-check.js', ['shared/draft-check.js','text/javascript']],
   ['/shared/chat-approval.js', ['shared/chat-approval.js','text/javascript']],
