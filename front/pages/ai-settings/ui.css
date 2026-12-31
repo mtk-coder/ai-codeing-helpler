@@ -10,3 +10,21 @@ main a {
 .actions {
   margin-top: 16px;
 }
+
+#credentials {
+  margin-block: 1rem;
+  overflow-wrap: anywhere;
+}
+#credentials summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 700;
+}
+#key {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.65rem;
+}
+#key-error, #state {
+  overflow-wrap: anywhere;
+}

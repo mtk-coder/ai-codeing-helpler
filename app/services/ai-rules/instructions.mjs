@@ -1,3 +1,4 @@
+import { claudeKey, claudeTicket } from '../../integrations/ai-session.mjs';
 import { requireTool, requireAvailable } from '../review/tools.mjs';
 import { createHmac, randomBytes } from 'node:crypto';
 import { validatePolicy } from '../../core/ai-rules.mjs';
@@ -147,7 +148,7 @@ export function instruct(project, data, task, input, trace, client) {
         target,
         endpoint,
         payload,
-        ...(client ? [client.ticket()] : []),
+        client ? client.ticket() : claudeTicket(),
       ]),
     );
     // 確認は規約全体に結び付ける。予約は未選択パスなど送信されない入力に依存させない。
@@ -181,7 +182,7 @@ export function instruct(project, data, task, input, trace, client) {
     }
     if (input.approved !== true || input.confirmation !== confirmation)
       throw new Error('送信内容を再確認してください。');
-    if (!client && !process.env.ANTHROPIC_API_KEY?.trim())
+    if (!client && !claudeKey()?.trim())
       throw new Error('サーバーの Claude API キーが未設定です。');
     const record = saveInstruction(project, data, task, resolved, trace, policy, actual);
     // 直接送信は参照用。結果の削除後も手動差分への転用を許さない。
