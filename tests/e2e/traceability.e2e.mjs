@@ -1,9 +1,16 @@
+import { updateProjects, readProjects } from '../../app/storage/projects.mjs';
 import { browserTest as test } from '../helpers/browser-test.mjs';
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { setup } from '../helpers/review.mjs';
 import { isolated, serve } from '../helpers/sqlite.mjs';
-import { seed, traceApi, reviewWriter, reviewSequence } from '../helpers/traceability.mjs';
+import {
+  caseHistory,
+  seed,
+  traceApi,
+  reviewWriter,
+  reviewSequence,
+} from '../helpers/traceability.mjs';
 import { join } from 'node:path';
 
 test('ナビから要件対応表を開き、狭幅・キーボード・絞り込み・対応編集・再起動を確認', async (t) => {
@@ -77,7 +84,7 @@ test('ナビから要件対応表を開き、狭幅・キーボード・絞り�
 
 test('計画直リンクのレビュー根拠を確認し、全計画への切替を再読込後も維持する', async (t) => {
   const { repo, aux } = isolated(t, setup);
-  const { projectId, plan, another, project } = seed(repo, aux);
+  const { projectId, plan, another, project, c } = seed(repo, aux);
   const server = await serve(t, aux);
   const write = await reviewWriter(traceApi(server), projectId);
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
@@ -125,4 +132,65 @@ test('計画直リンクのレビュー根拠を確認し、全計画への切�
   await page.reload();
   await review.filter({ hasText: '失敗 · 1' }).waitFor();
   assert.equal(await picker.inputValue(), another.id);
+  const api = traceApi(server);
+  const table = readProjects(c).projects[0].checklists.find((r) => r.purpose === 'review');
+  await picker.selectOption(plan.id);
+  await review.filter({ hasText: '合格 · 3' }).waitFor();
+  for (const action of ['update', 'delete']) {
+    await api('inspection', {
+      projectId,
+      action,
+      checklistId: table.id,
+      purpose: 'review',
+      title: table.title,
+      items: [...table.items, { text: '追加観点' }],
+    });
+    const data = await api('traceability?' + new URLSearchParams({ projectId, planId: plan.id }));
+    assert.equal(data.rows[0].cells.review.state, '古い結果');
+    await page.reload();
+    await review.filter({ hasText: '古い結果 · 3' }).waitFor();
+  }
+});
+
+test('再生成後のテストは旧履歴を表示し、別案件の実行を検索・判定から外す', async (t) => {
+  const { repo, aux } = isolated(t, setup);
+  const { projectId, c } = seed(repo, aux);
+  let foreignId;
+  updateProjects(c, (db) => {
+    const p = db.projects[0];
+    foreignId = caseHistory(
+      p,
+      p.documents.find((d) => d.type === 'DESIGN'),
+    ).run.id;
+  });
+  const server = await serve(t, aux);
+  const api = traceApi(server);
+  const data = await api('traceability?projectId=' + projectId);
+  assert.ok(!JSON.stringify(data).includes(foreignId));
+  assert.doesNotMatch(JSON.stringify(data), /foreign-only|wrong-case|PROJECT-other/);
+  const items = data.rows[0].cells.test.items;
+  assert.deepEqual(
+    items.slice(-3).map((i) => i.state),
+    ['合格', '未実施', '未実施'],
+  );
+  const wrongId = readProjects(c).projects[0].testCases.at(-2).runs[0].id;
+  assert.ok(!JSON.stringify(data).includes(wrongId));
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  await page.goto(server.url.origin + '/traceability' + server.url.hash);
+  const button = page.locator('#rows tr').first().locator('td button').nth(3);
+  await button.waitFor();
+  assert.match(await button.textContent(), /部分 · 6/);
+  await button.click();
+  const history = page.locator('#proof summary').filter({ hasText: '古い結果' });
+  await history.first().waitFor();
+  assert.equal(await history.count(), 3);
+  const proof = await page.locator('#proof').textContent();
+  assert.ok(!proof.includes(foreignId));
+  await page.locator('#close').click();
+  await page.locator('#search').fill(foreignId);
+  assert.equal(await page.locator('#rows tr').count(), 0);
+  assert.equal(readProjects(c).projects[0].testCases.at(-1).runs[0].id, foreignId);
 });

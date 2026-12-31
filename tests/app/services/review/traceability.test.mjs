@@ -6,7 +6,7 @@ import { handle } from '../../../../app/server/testing.mjs';
 import { applyInspection } from '../../../../app/services/inspection/checklists.mjs';
 import * as trace from '../../../../app/core/trace.mjs';
 import { setup } from '../../../helpers/review.mjs';
-import { seed } from '../../../helpers/traceability.mjs';
+import { seed, caseHistory } from '../../../helpers/traceability.mjs';
 
 test('変更単位で判定し、承認・検証範囲・履歴を混同しない', (t) => {
   const { repo, aux } = setup(t);
@@ -199,4 +199,133 @@ test('工程の所属と確認記録の ID を照合し、別案件・孤立・�
   assert.equal(cell().state, '古い結果');
   plan.steps = [];
   assert.equal(cell('').state, '未紐付け');
+});
+
+test('再生成済みの旧版は履歴に残し、同条件の現行失敗は後続の成功で隠さない', (t) => {
+  const { repo, aux } = setup(t);
+  const { project: p, plan, design } = seed(repo, aux);
+  const { old, generate } = caseHistory(p, design, false);
+  const cell = () => matrix(p, plan.id).rows[0].cells.test;
+  assert.equal(cell().items.length, 6);
+  assert.equal(cell().items.find((i) => i.id === old[0].id).state, '古い結果');
+  assert.equal(cell().state, '合格');
+  generate(0);
+  generate();
+  assert.equal(cell().state, '失敗');
+  p.testCases[0].input = 7;
+  p.testCases.splice(6);
+  assert.equal(cell().state, '古い結果');
+});
+
+test('所属の違う実行を根拠から除外し、有効な直近の失敗を残す', (t) => {
+  const { repo, aux } = setup(t);
+  const { project: p, plan, design } = seed(repo, aux);
+  const { run } = caseHistory(p, design);
+  const view = () => matrix(p, plan.id);
+  assert.ok(!JSON.stringify(view()).includes(run.id));
+  const row = p.testCases.at(-1);
+  row.runs.unshift({ id: 'RUN-local', status: 'failed' });
+  for (const invalid of [
+    { projectId: null },
+    { caseId: 'TEST-other' },
+    { changeId: 'CHANGE-other' },
+    { deleted: true },
+    { deletedAt: 'today' },
+  ]) {
+    row.runs[1] = { id: run.id, status: 'passed', ...invalid };
+    assert.equal(view().rows[0].cells.test.state, '失敗');
+    assert.ok(!JSON.stringify(view()).includes(run.id));
+  }
+});
+
+test('選択差分の失敗は照合値なしなら未実施、対象版や設定が変われば古い結果', (t) => {
+  const { repo, aux } = setup(t);
+  const { project: p, plan, spec } = seed(repo, aux);
+  p.toolSettings = { runner: { image: 'initial' } };
+  const change = trace.upsertRecord(p, {
+    id: 'CHANGE-selection',
+    title: '変更',
+    specIds: [spec.id],
+    taskId: p.tasks[0].id,
+    status: 'proposed',
+    resultId: 'RESULT-1',
+    patch: 'diff',
+    digest: digest('diff'),
+    targetVersion: 'v1',
+    approvals: [],
+    lastTest: { status: 'failed', basis: 'runner', targets: ['next'], patchDigest: digest('part') },
+  });
+  const state = () => matrix(p, plan.id).rows[0].cells.test.state;
+  assert.equal(state(), '未実施');
+  const r = change.lastTest;
+  r.conditions = digest(
+    JSON.stringify([
+      p.id,
+      p.toolSettings,
+      change.id,
+      change.taskId,
+      change.resultId,
+      change.status,
+      change.digest,
+      change.targetVersion,
+      change.targetPaths,
+      change.expectedTargets,
+      change.approvals,
+      r.patchDigest,
+      r.targets,
+      r.basis,
+      r.status,
+    ]),
+  );
+  assert.equal(state(), '失敗');
+  change.targetVersion = 'v2';
+  assert.equal(state(), '古い結果');
+  change.targetVersion = 'v1';
+  p.toolSettings.runner.image = 'changed';
+  assert.equal(state(), '古い結果');
+});
+
+test('観点の追加・変更・削除と再確認を区別し、旧合格を履歴に残す', (t) => {
+  const { repo, aux } = setup(t);
+  const { project: p, plan } = seed(repo, aux);
+  const edit = (body) => applyInspection(p, body, trace);
+  const info = { title: '設計確認', purpose: 'review' };
+  const table = edit({ action: 'create', ...info, items: [{ text: '保存' }] });
+  const update = (items) => edit({ action: 'update', ...info, checklistId: table.id, items });
+  const target = p.records.find((r) => r.id === plan.id);
+  const check = () => {
+    const run = edit({
+      action: 'select',
+      purpose: 'review',
+      checklistId: table.id,
+      targetId: plan.id,
+      targetHash: digest(JSON.stringify(target)),
+    });
+    for (const item of run.items)
+      edit({
+        action: 'record',
+        inspectionId: run.id,
+        itemId: item.id,
+        status: 'pass',
+        reason: '確認済み',
+        location: '計画',
+      });
+  };
+  const cell = () => matrix(p, plan.id).rows[0].cells.review;
+  check();
+  assert.equal(cell().state, '合格');
+  update([...table.items, { text: '取消' }]);
+  assert.equal(cell().state, '古い結果');
+  check();
+  assert.equal(cell().state, '合格');
+  assert.equal(cell().items.length, 2);
+  update([{ ...table.items[0], text: '更新' }, table.items[1]]);
+  assert.equal(cell().state, '古い結果');
+  update([table.items[0]]);
+  assert.equal(cell().state, '古い結果');
+  check();
+  assert.equal(cell().state, '合格');
+  edit({ action: 'delete', checklistId: table.id });
+  assert.equal(cell().state, '古い結果');
+  assert.equal(cell().items.length, 3);
 });

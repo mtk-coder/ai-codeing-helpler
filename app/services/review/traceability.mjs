@@ -1,6 +1,6 @@
 import { trackedFiles } from '../../core/ai-results.mjs';
-import { reviewCase } from '../testing/current.mjs';
 import { needsReview } from '../inspection/checklists.mjs';
+import { reviewCase, replacementKey, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
 
 export const columns = {
@@ -46,9 +46,27 @@ function outdated(project, r, docs) {
   }
   return false;
 }
-function receipt(project, r, state) {
+function selection(project, change, last) {
+  if (
+    !last.conditions ||
+    !last.patchDigest ||
+    !last.targets?.length ||
+    !change.targetVersion ||
+    !change.resultId ||
+    !change.taskId ||
+    typeof change.patch !== 'string'
+  )
+    return '未実施';
+  if (
+    digest(change.patch) !== change.digest ||
+    last.conditions !== selectionConditions(project, change, last)
+  )
+    return '古い結果';
+  return last.status === 'failed' && last.basis && project.toolSettings?.runner ? '失敗' : '未実施';
+}
+function receipt(project, r, state, lastTest) {
   if (state === '古い結果') return state;
-  if (r.lastTest) return r.lastTest.status === 'failed' ? '失敗' : '未実施';
+  if (lastTest) return selection(project, r, lastTest);
   const last = r.approvals.at(-1).testReceipt;
   if (!last || !r.expectedTargets?.length) return '部分';
   if (
@@ -91,15 +109,25 @@ function implementation(change) {
 }
 function review(project, run) {
   if (needsReview(project, run)) return '古い結果';
+  if (run.checklistId) {
+    const table = project.checklists?.find(
+      (t) => t.id === run.checklistId && t.purpose === 'review',
+    );
+    if (
+      project.retiredChecklistIds?.includes(run.checklistId) ||
+      !table?.items?.length ||
+      table.items.length !== run.items.length ||
+      run.items.some((i) => !table.items.some((t) => t.id === i.id && t.text === i.text))
+    )
+      return '古い結果';
+  }
   if (run.items.some((i) => i.status === 'fail')) return '失敗';
+  if (!run.checklistId) return '未実施';
   const passed = run.items.filter((i) => i.status === 'pass' && i.reason && i.location).length;
   return !passed ? '未実施' : passed === run.items.length ? '合格' : '部分';
 }
-function test(row) {
-  if (row.needsReview) return '古い結果';
-  const last = row.runs?.at(-1);
-  if (!last) return '未実施';
-  if (last.status !== row.status) return '古い結果';
+function test(row, last) {
+  if (!last?.id || (last.status !== row.status && last.status !== 'failed')) return '未実施';
   return last.status === 'passed' ? '合格' : last.status === 'failed' ? '失敗' : '未実施';
 }
 function evidenceForChange(r) {
@@ -123,7 +151,7 @@ export function matrix(project, planId = '') {
     r &&
     !r.deleted &&
     !r.deletedAt &&
-    (!r.projectId || r.projectId === project.id) &&
+    (!Object.hasOwn(r, 'projectId') || r.projectId === project.id) &&
     !project.retiredIds?.includes(r.id);
   const records = list(project.records.filter(valid));
   const local = (rows) => (rows ?? []).filter((r) => valid(r) && records.has(r.id));
@@ -174,15 +202,16 @@ export function matrix(project, planId = '') {
     const { taskId, approvals } = r;
     const state = outdated(project, r, docs) ? '古い結果' : implementation(r);
     if (state === '古い結果') stale.add(r.id);
-    if (r.lastTest || approvals?.some((a) => a.testReceipt)) {
+    const lastTest = valid(r.lastTest) ? r.lastTest : undefined;
+    if (lastTest || approvals?.some((a) => a.testReceipt)) {
       add(
         'test',
         r,
-        receipt(project, r, state),
+        receipt(project, r, state, lastTest),
         describe({
           changeId: r.id,
           receipts: approvals?.map((a) => a.testReceipt),
-          lastTest: r.lastTest,
+          lastTest,
         }),
         scope,
         { targetId: r.id },
@@ -199,15 +228,47 @@ export function matrix(project, planId = '') {
       t.planId,
       { task: true },
     );
-  for (const r of local(project.testCases)) {
-    if (!changes.has(r.changeId) || !docs.has(r.designId)) continue;
-    const reviewed = reviewCase(project, r);
-    const { changeId, designId, point, input, expected, runs, steps, precondition, proposal } =
-      reviewed;
+  const basis = {
+    ...project,
+    records: [...records.values()],
+    documents: [...docs.values()],
+    links: project.links.filter(valid),
+    checklists: project.checklists?.filter(valid),
+  };
+  // 旧版だけを集計から外す。履歴の順序と、同条件で現行のまま残る失敗は維持する。
+  const cases = local(project.testCases)
+    .filter((r) => changes.has(r.changeId) && docs.has(r.designId))
+    .map((r) => {
+      const runs = (r.runs ?? []).filter(
+        (run) =>
+          valid(run) &&
+          (!Object.hasOwn(run, 'caseId') || run.caseId === r.id) &&
+          (!Object.hasOwn(run, 'changeId') || run.changeId === r.changeId),
+      );
+      const row = { ...r, runs };
+      return r.sourceHash && Array.isArray(r.specIds) ? reviewCase(basis, row) : row;
+    });
+  const replaced = new Set();
+  const replacements = new Set();
+  const states = new Map();
+  for (const r of cases.toReversed()) {
+    if (!r.sourceHash || !Array.isArray(r.specIds)) {
+      states.set(r, '未実施');
+      continue;
+    }
+    const key = replacementKey(r);
+    if (!r.needsReview) replacements.add(key);
+    else {
+      states.set(r, '古い結果');
+      if (replacements.has(key)) replaced.add(r.id);
+    }
+  }
+  for (const r of cases) {
+    const { changeId, designId, point, input, expected, runs, steps, precondition, proposal } = r;
     add(
       'test',
       r,
-      stale.has(changeId) ? '古い結果' : test(reviewed),
+      stale.has(changeId) ? '古い結果' : (states.get(r) ?? test(r, runs.at(-1))),
       [
         '変更案　' + changeId,
         '設計　' + designId,
@@ -224,7 +285,7 @@ export function matrix(project, planId = '') {
             ]
           : []),
         '期待値　' + describe(expected),
-        '実行履歴　' + (runs?.length ?? 0) + '件',
+        '実行履歴　' + runs.length + '件',
         describe({ precondition, steps, input, runs }),
       ].join('\n'),
       changes.get(changeId),
@@ -249,6 +310,7 @@ export function matrix(project, planId = '') {
       else owners.set(step.id, p.id);
     }
   }
+  const reviewKeys = new Map();
   for (const r of list(local(project.inspections)).values()) {
     if (r.purpose !== 'review') continue;
     const target = records.get(r.targetId);
@@ -265,10 +327,12 @@ export function matrix(project, planId = '') {
       (plan && !scope && !target.specIds?.some((s) => plan.specIds.includes(s)))
     )
       continue;
+    const state = stale.has(r.targetId) ? '古い結果' : review(basis, r);
+    if (r.checklistId) reviewKeys.set(r.id, JSON.stringify([r.targetId, r.checklistId]));
     add(
       'review',
       r,
-      stale.has(r.targetId) ? '古い結果' : review(project, r),
+      state,
       [
         '確認対象　' + r.targetTitle + ' ・ ' + r.targetId,
         ...r.items.map((i) =>
@@ -333,7 +397,19 @@ export function matrix(project, planId = '') {
           task: t.task,
         });
       }
-      let counted = items;
+      let counted =
+        column === 'test' ? items.filter((i) => !i.automatic || !replaced.has(i.id)) : items;
+      if (column === 'review') {
+        // 同じ要件・対象・観点表を再確認した場合だけ旧版を履歴に戻す。
+        const checked = new Set();
+        counted = items.toReversed().filter((i) => {
+          const key = reviewKeys.get(i.id);
+          if (!i.automatic || !key) return true;
+          if (i.state === '古い結果') return !checked.has(key);
+          checked.add(key);
+          return true;
+        });
+      }
       if (column === 'implementation') {
         active = items.filter((i) => !i.task && records.get(i.id).status !== 'superseded');
         counted = items.filter((i) =>
