@@ -417,3 +417,24 @@ test('全オフなら入力だけ、個別オンでも選択した本文だけ�
   await assert.rejects(send(draft, stale));
   assert.equal(calls.length, 11);
 });
+
+test('工程の添付は明示選択時の集計だけ。状態変更とオフで旧確認を拒否する', async (t) => {
+  const { run, input, c, calls } = setup(t);
+  const draft = { ...input, sourceIds: ['check_phase_gate:PROJECT-a'] };
+  const preview = await run(draft);
+  assert.match(preview.materials, /工程.*案件全体/);
+  assert.doesNotMatch(preview.materials, /TASK-|SPEC-|編集/);
+  const send = { ...draft, action: 'send', approved: true, confirmation: preview.confirmation };
+  updateProjects(c, (db) => {
+    db.projects[0].documents = [];
+  });
+  await assert.rejects(run(send));
+  const again = await run(draft);
+  updateProjects(c, (db) => {
+    db.projects[0].toolSettings = { revision: 1, disabled: ['check_phase_gate'], tests: [] };
+  });
+  await assert.rejects(run({ ...send, confirmation: again.confirmation }), /オフ/);
+  await assert.rejects(run(draft), /オフ/);
+  await assert.rejects(run({ ...draft, sourceIds: ['check_phase_gate:PROJECT-b'] }));
+  assert.equal(calls.length, 0);
+});

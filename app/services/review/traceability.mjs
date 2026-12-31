@@ -1,5 +1,5 @@
 import { trackedFiles } from '../../core/ai-results.mjs';
-import { reviewCase } from '../../server/testing.mjs';
+import { reviewCase } from '../testing/current.mjs';
 import { needsReview } from '../inspection/checklists.mjs';
 import { digest } from '../../core/patch.mjs';
 
