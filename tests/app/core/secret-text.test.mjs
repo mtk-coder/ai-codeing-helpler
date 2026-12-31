@@ -110,5 +110,10 @@ test('大きな入力でも検査を終える', () => {
   hasCredentialValue('password '.repeat(14000));
   hasCredentialValue('password' + ' '.repeat(128 * 1024));
   hasCredentialValue('token' + '"'.repeat(128 * 1024));
+  hasCredentialValue('token = "' + 'a!'.repeat(64 * 1024));
+  hasCredentialValue('token,'.repeat(20000));
+  hasCredentialValue('token: | a_-'.repeat(10000));
+  hasCredentialValue('トークン　\n'.repeat(20000));
+  hasCredentialValue('login(' + '"a",'.repeat(30000));
   assert.ok(Date.now() - start < 5000);
 });

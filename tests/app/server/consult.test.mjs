@@ -651,3 +651,61 @@ test('Claude へのセキュリティ相談は思考付きの回答を表示し�
     await assert.rejects(run({ ...input, request, action: 'preview' }), /値を伏せ字に.*追跡ID/);
   assert.equal(calls.length, count);
 });
+
+test('相談は機密の値を質問・資料・ファイルのどこからも送らず、判断できない値は確認した場合だけ送る', async (t) => {
+  const { run, input, c, calls } = setup(t);
+  const logs = [];
+  t.mock.method(console, 'info', (...args) => logs.push(args.join(' ')));
+  const put = (text, file = '本文') => {
+    updateProjects(c, (db) => {
+      db.projects[0].tasks[0].description = text;
+    });
+    writeFileSync(join(c.root, 'note.txt'), file);
+    git(c.root, 'add', 'note.txt');
+  };
+  const draft = (request, extra = {}) => ({ ...input, request, sourceIds: [], ...extra });
+  for (const text of [
+    'Password for admin: hunter2x9',
+    'パスワード\nhunter2x9',
+    'password: |\n  hunter2x9',
+    'Server=db;Password=MySecretPassword;User=app',
+    'DB_PASSWORD=Secure@2024',
+    'user,password\nadmin,hunter2x9',
+  ]) {
+    put('説明');
+    await assert.rejects(run(draft(text)), /伏せ字/);
+    put(text);
+    await assert.rejects(run(draft('質問', { sourceIds: ['TASK-a'] })), /伏せ字/);
+    put('説明', text);
+    await assert.rejects(run(draft('質問', { targetPaths: ['note.txt'] })));
+  }
+  assert.equal(calls.length, 0);
+
+  put('説明\npassword foobarbaz');
+  const doubtful = draft('パスワード abcdefgh', { sourceIds: ['TASK-a'] });
+  const send = async (more) => {
+    const preview = await run(doubtful);
+    assert.deepEqual(preview.cautions, [
+      { place: '質問', line: 1, name: 'パスワード' },
+      { place: 'タスク　編集', line: 2, name: 'password' },
+    ]);
+    return run({
+      ...doubtful,
+      action: 'send',
+      approved: true,
+      confirmation: preview.confirmation,
+      ...more,
+    });
+  };
+  for (const more of [{}, { acknowledged: false }, { acknowledged: 'true' }])
+    await assert.rejects(send(more), /今回は未送信.*判断できない/);
+  assert.equal(calls.length, 0);
+  await send({ acknowledged: true });
+  assert.equal(calls.length, 1);
+  assert.doesNotMatch(logs.join('\n'), /abcdefgh|foobarbaz/);
+
+  // 疑わしい値がなければ、確認の手数は増えない。
+  put('説明');
+  const plain = await run(draft('パスワード検証の抜けを直したい'));
+  assert.ok(!('cautions' in plain));
+});

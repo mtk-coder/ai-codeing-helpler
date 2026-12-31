@@ -15,6 +15,7 @@ import { inspectReply } from '../core/chat-response.mjs';
 import { randomUUID } from 'node:crypto';
 import { trackedFiles } from '../core/ai-results.mjs';
 import { fingerprint, securityScope } from '../core/chat-plan.mjs';
+import { reviewCautions } from '../core/secret-text.mjs';
 
 import { codex, codexMessage, endpoint as codexEndpoint } from '../integrations/codex.mjs';
 import {
@@ -40,6 +41,8 @@ const labels = {
   changed: '応答後の再照合に失敗したため、本文を表示しません。',
   secret:
     '質問・資料にパスワードやキーの値、または非表示文字の疑いがあります。値を伏せ字にするか、該当する資料の選択を外してください。',
+  caution:
+    '機密かどうかを判断できない記述があります。示された箇所を確かめ、機密でなければ確認して送信してください。',
   unsafe: '資料・ファイルの内容、機密情報、容量（128 KiB）を確認してください。',
   unexpected: '予期しないエラーが発生しました。',
 };
@@ -190,7 +193,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
       'targetPaths',
     ];
     if (!inspect) allowed.push('ai', 'request');
-    if (send) allowed.push('confirmation', 'approved');
+    if (send) allowed.push('confirmation', 'approved', 'acknowledged');
     requireValid(
       Object.keys(body).every((k) => allowed.includes(k)) &&
         (send ? body.approved === true : inspect || action === 'preview') &&
@@ -304,20 +307,33 @@ export async function consult({ c, method, url, body }, storage, request, connec
         payload,
         ticket,
       ]);
-      return { binding, payload, materials };
+      // 資料の1行目は種類と名称なので、行番号からは除く。
+      const { rows: cautions } = reviewCautions([
+        ['質問', question],
+        ...texts.map((text) => [text.split('\n', 1)[0], text, 1]),
+      ]);
+      return { binding, payload, materials, cautions };
     }
 
     if (inspect) return prepare();
     stage = send ? 'beforeSend' : 'preview';
-    const { binding, payload, materials } = prepare();
+    const { binding, payload, materials, cautions } = prepare();
     if (!send) {
       const id = randomUUID();
       if (confirmations.size >= 256) confirmations.delete(confirmations.keys().next().value);
       confirmations.set(id, { binding, traceId, expires: Date.now() + 600000 });
       record('ready');
-      return { endpoint, payload, materials, confirmation: id, traceId };
+      return {
+        endpoint,
+        payload,
+        materials,
+        confirmation: id,
+        traceId,
+        ...(cautions.length ? { cautions } : {}),
+      };
     }
     requireValid(pending.binding === binding);
+    requireValid(!cautions.length || body.acknowledged === true, 'caution');
     function reserve() {
       requireValid(pending.expires > Date.now(), 'expired');
       requireValid(prepare().binding === binding);

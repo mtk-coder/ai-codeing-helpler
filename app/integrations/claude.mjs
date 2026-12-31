@@ -35,7 +35,7 @@ export function checkPublic(text, key = claudeKey()) {
 
 // 依頼・資料・コード・回答の検査。脆弱性修正の説明に必要な語だけでは拒否しない。
 const shaped =
-  /(?![\t\n\r])\p{Cc}|[\p{Cf}\ufffd]|bearer\s+(?!(?:tokens?|auth|authentication|authorization|scheme)\b)[\w.~+/=-]|BEGIN .*KEY|sk-[\w-]{8}|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|ASIA[A-Z0-9]{16}|AIza[\w-]{30}|xox[baprs]-|eyJ[\w-]{10,}\.[\w-]{5,}|:\/\/[^/\s]+:[^/\s]+@|[a-zA-Z0-9+/=_-]{48,}/iu;
+  /(?![\t\n\r])\p{Cc}|[\p{Cf}\ufffd]|bearer\s+(?!(?:tokens?|auth|authentication|authorization|scheme)(?:[^\w.~+/=-]|\.?(?:\s|$)))[\w.~+/=-]|BEGIN .*(?:KEY|CERTIFICATE)|(?<![a-z])sk-[\w-]{8}|sk-(?=[\w-]{0,60}\d)[\w-]{8}|[prs]k_(?:live|test)_\w{8}|glpat-[\w-]{8}|npm_(?=[a-z]*\d)[a-z0-9]{10}|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|ASIA[A-Z0-9]{16}|AIza[\w-]{30}|xox[baprs]-|eyJ[\w-]{10,}\.[\w-]{5,}|:\/\/[^/\s]+:[^/\s]+@|:\/\/:[^/\s$<{][^/\s]*@|[a-zA-Z0-9+/=_-]{48,}/iu;
 export function checkText(text, key = claudeKey()) {
   if ((key && text.includes(key)) || shaped.test(text) || hasCredentialValue(text))
     throw new Error(
@@ -67,12 +67,7 @@ async function resultText(response, key, validate) {
     chunks.push(chunk);
   }
   const { type, role, content, stop_reason } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  if (
-    type !== 'message' ||
-    role !== 'assistant' ||
-    !Array.isArray(content)
-  )
-    throw new Error();
+  if (type !== 'message' || role !== 'assistant' || !Array.isArray(content)) throw new Error();
   // 拒否と上限到達は HTTP 200 で届く。途中までの本文は使わない。
   if (stop_reason === 'refusal') return { failure: 'refused' };
   if (stop_reason === 'max_tokens') return { failure: 'truncated' };

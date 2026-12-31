@@ -76,7 +76,24 @@ browserTest('相談と実装依頼の両方でセキュリティのタスクを�
   assert.equal(calls.length, 1);
   assert.ok(await task.isChecked());
 
+  // 以前の検査をすり抜けた形も、相談では送信前に止まる。
+  for (const secret of ['Password for admin: hunter2x9', 'user,password\nadmin,hunter2x9']) {
+    await $('request').fill(secret);
+    await $('preview').click();
+    await status(/値を伏せ字/);
+    await $('preview').and(page.locator(':enabled')).waitFor();
+  }
+  assert.equal(calls.length, 1);
+
+  // 英字だけの値は判断できないため、箇所を示して確認を求める。
+  await $('request').fill('password foobarbaz');
+  await $('preview').click();
+  await $('doubts').getByText(/質問\s1行目/).waitFor();
+  assert.doesNotMatch(await $('doubts').innerText(), /foobarbaz/);
+  assert.equal(calls.length, 1);
+
   await $('request').fill(request);
+  assert.ok(await $('doubts').isHidden());
   const text = '認証の前にトークンの期限を検証し、error の詳細は表示しません。';
   respond = () => envelope([thinking, { type: 'text', text }]);
   await $('preview').click();
@@ -104,5 +121,19 @@ browserTest('相談と実装依頼の両方でセキュリティのタスクを�
   await $('comparison').getByRole('button', { name: '差分生成を確認 C1', exact: true }).waitFor();
   assert.equal(calls.length, 4);
   assert.match(calls[3].messages[0].content, /const token = req\.headers\.token/);
+
+  await $('request').fill('Password for admin: hunter2x9');
+  await $('preview').click();
+  await status(/値を伏せ字|伏せ字にして/);
+  await $('request').fill('見出しを直す\npassword foobarbaz');
+  await $('preview').click();
+  await $('doubts').getByText(/依頼文\s2行目/).waitFor();
+  assert.doesNotMatch(await $('payload').textContent(), /foobarbaz/);
+  assert.ok(await $('send').isDisabled());
+  assert.equal(calls.length, 4);
+  await $('doubts').getByRole('checkbox').check();
+  await $('send').click();
+  await $('comparison').getByRole('button', { name: '差分生成を確認 C1', exact: true }).waitFor();
+  assert.equal(calls.length, 5);
   assert.deepEqual(errors, []);
 });

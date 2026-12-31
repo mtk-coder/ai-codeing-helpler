@@ -38,6 +38,9 @@ test('セキュリティの説明は表示し、値・ログ・認証URL・利�
     'jwt.verify の stack や debug のログに秘密を残さないでください。',
     '参考 https://owasp.org/www-project-top-ten/',
     '| 項目 | 対策 |\n|----------------------------------------|---|',
+    'error: 入力が不足した場合に表示する文言です。',
+    'Error の詳細は記録し、画面には出しません。',
+    '期限は 2026-01-01 です。INFO などの水準を使い分けます。',
   ]) {
     assert.deepEqual(inspectReply(text, 'consult'), { answer: text });
     assert.deepEqual(inspectReply(text, 'compare'), { failure: 'format', unverified: text });
@@ -52,6 +55,15 @@ test('セキュリティの説明は表示し、値・ログ・認証URL・利�
     'C:\\Users\\sample\\a.txt',
     '/home/sample/a.txt',
     'session_id=abcdef12',
+    'ERROR: db failed',
+    'CRITICAL - disk full',
+    'Exception in thread "main" java.lang.IllegalStateException',
+    '説明\nCaused by: java.sql.SQLException: closed',
+    '2026-01-01 00:00:00,123 - app - ERROR - x',
+    '[2026-01-01 00:00:00] app.INFO started',
+    '{"level":"error","msg":"x"}',
+    '  File "/srv/app/x.py", line 3',
+    '/root/.ssh/id_rsa',
     'a1'.repeat(16),
   ])
     assert.deepEqual(inspectReply(text, 'consult'), { failure: 'hidden' }, text);

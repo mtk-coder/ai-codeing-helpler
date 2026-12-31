@@ -351,3 +351,32 @@ test('セキュリティの実装依頼を思考付き応答で照合・生成�
   assert.throws(() => preview('password=hidden を直す'), /秘密情報/);
   assert.equal(calls.length, 5);
 });
+
+test('実装依頼は機密の値を送らず、判断できない値は確認した場合だけ送る', async (t) => {
+  const { post, preview, calls } = prepare(t);
+  for (const text of [
+    'Password for admin: hunter2x9',
+    'パスワード\nhunter2x9',
+    'password: |\n  hunter2x9',
+    'Server=db;Password=MySecretPassword;User=app',
+    'DB_PASSWORD=Secure@2024',
+    'user,password\nadmin,hunter2x9',
+  ])
+    assert.throws(() => preview(text), /伏せ字/);
+  const body = preview('初期値を直す\npassword foobarbaz');
+  const shown = post({ ...body, action: 'providerPreview' });
+  assert.deepEqual(shown.cautions, [{ place: '依頼文', line: 2, name: 'password' }]);
+  assert.doesNotMatch(JSON.stringify(shown), /foobarbaz/);
+  assert.match(JSON.stringify(shown.payload), /password ●●●●/);
+  assert.throws(() => post(body), /判断できない/);
+  assert.equal(calls.length, 0);
+  await post({ ...body, acknowledged: true }, () => clear);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].messages[0].content, /password foobarbaz/);
+});
+
+test('実装依頼は選択ファイルにある機密の値も送らない', async (t) => {
+  const { preview, calls } = prepare(t, handle, 'user,password\nadmin,hunter2x9\n');
+  assert.throws(() => preview('見出しを直す'));
+  assert.equal(calls.length, 0);
+});

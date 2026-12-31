@@ -7,6 +7,7 @@ import {
   callClaude,
   checkPublic,
   endpoint as claudeEndpoint,
+  maxTokens,
   model,
 } from '../integrations/claude.mjs';
 import { codex, codexMessage, endpoint as codexEndpoint } from '../integrations/codex.mjs';
@@ -104,7 +105,7 @@ export async function handle({ c, method, url, body, session = c }, { connection
     const editable = ['SPEC', 'DESIGN'].includes(input.kind);
     const message = {
       model,
-      max_tokens: 8192,
+      max_tokens: maxTokens,
       system: editable
         ? system +
           ' 各指摘に必ず before と after の文字列も追加。before は下書き本文で一意に特定できる原文を改行も含め正確に抜粋。after はその範囲を置き換える完成本文のみ。追記は原文を残して追加し、理由や説明を入れない。各1200字以内で範囲は重ねない。'

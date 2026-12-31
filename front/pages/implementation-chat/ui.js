@@ -124,6 +124,29 @@ $('missing').after(guide);
 
 const extras = node('details', '');
 extras.id = 'extras';
+// 機密か判断できない記述があるときだけ表示する。値は受け取らず、場所と語だけを示す。
+const doubts = node('section', '');
+doubts.id = 'doubts';
+doubts.tabIndex = -1;
+doubts.hidden = true;
+let doubtful = false;
+$('confirmation').before(doubts);
+function showDoubts(rows, action) {
+  const list = node('ul', '');
+  for (const { place, line, name } of rows)
+    list.append(node('li', place + '　' + line + '行目　「' + name + '」の近く ●●●●'));
+  doubts.replaceChildren(
+    node('h3', '送信前に確認してください'),
+    node(
+      'p',
+      'パスワードやキーの値かどうかを判断できない記述があります。機密であれば伏せ字にするか、資料の選択を外してください。',
+    ),
+    list,
+    action,
+  );
+  doubts.hidden = false;
+}
+
 const count = node('summary', '');
 const badge = node('span', '');
 const included = node('small', '');
@@ -527,6 +550,9 @@ function resetApproval() {
 }
 function invalidate() {
   outgoing = undefined;
+  doubtful = false;
+  doubts.hidden = true;
+  doubts.replaceChildren();
   $('confirmation').hidden = true;
   $('send').disabled = true;
   $('payload').textContent = $('destination').textContent = '';
@@ -575,7 +601,7 @@ function resetDraft() {
 function busy(value) {
   for (const id of ['ai', 'draft', 'scope', 'send', 'preview']) $(id).disabled = value;
   if (!value) {
-    $('send').disabled = !outgoing;
+    $('send').disabled = !outgoing || doubtful;
     requirements();
   }
 }
@@ -1091,6 +1117,16 @@ async function run(kind, choice) {
         resetExtras();
         return;
       }
+      const cautions = JSON.stringify(review.cautions ?? []);
+      if (review.cautions?.length && choice?.acknowledged !== cautions) {
+        const confirm = node('button', '機密ではないことを確認して送信');
+        confirm.className = 'primary';
+        confirm.onclick = () => run('preview', { acknowledged: cautions });
+        showDoubts(review.cautions, confirm);
+        doubts.focus();
+        notice('まだ送信していません。示した箇所を確認してください。');
+        return;
+      }
       attached = { sources: checked('sources'), paths: files.attachments() };
       const opened = extras.open;
       resetExtras();
@@ -1101,6 +1137,7 @@ async function run(kind, choice) {
         action: 'send',
         approved: true,
         confirmation: review.confirmation,
+        ...(review.cautions?.length ? { acknowledged: true } : {}),
       });
       evidence =
         result.delivery === 'received'
@@ -1206,6 +1243,18 @@ async function run(kind, choice) {
       '抜粋の参照先（照合用のIDと位置はローカル表示のみ）\n' +
       referenceText(review.references ?? []);
     $('send').textContent = draft.ai + ' に送信';
+    if (review.cautions?.length) {
+      doubtful = true;
+      const label = node('label', '');
+      const box = Object.assign(document.createElement('input'), { type: 'checkbox' });
+      box.oninput = () => {
+        doubtful = !box.checked;
+        outgoing.acknowledged = box.checked;
+        $('send').disabled = doubtful;
+      };
+      label.append(box, ' 示された箇所を確認し、機密ではないと判断しました');
+      showDoubts(review.cautions, label);
+    }
     $('confirmation').hidden = false;
     $('payload').focus();
     notice('まだ送信していません。');

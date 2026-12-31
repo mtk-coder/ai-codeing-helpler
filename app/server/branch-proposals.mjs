@@ -8,6 +8,7 @@ import {
   callClaude,
   checkPublic,
   endpoint as claudeEndpoint,
+  maxTokens,
   model,
 } from '../integrations/claude.mjs';
 import { codex, codexMessage, endpoint as codexEndpoint } from '../integrations/codex.mjs';
@@ -153,7 +154,7 @@ export async function handle({ c, method, url, body, session = c }, { connection
     const tasks = selected(project, planId, taskIds);
     const message = {
       model,
-      max_tokens: 8192,
+      max_tokens: maxTokens,
       system,
       messages: [{ role: 'user', content: JSON.stringify({ tasks }) }],
     };

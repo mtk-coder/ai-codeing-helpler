@@ -37,7 +37,16 @@ import {
 } from '../../core/ai-results.mjs';
 import { codexMessage, endpoint as codexEndpoint } from '../../integrations/codex.mjs';
 import { endpoint as claudeEndpoint, message, checkPublic } from '../../integrations/claude.mjs';
-import { find, instruct, instructionLimit, proof, saveInstruction } from './instructions.mjs';
+import {
+  filePart,
+  find,
+  instruct,
+  instructionLimit,
+  proof,
+  requireAcknowledged,
+  reviewInstruction,
+  saveInstruction,
+} from './instructions.mjs';
 
 // 過去の判断は表示専用。登録簿の内部スナップショットや切替世代は公開しない。
 export function publicComparison({ comparison: decision, binding, snapshot, comparisonHash }) {
@@ -180,15 +189,29 @@ export function chat(db, project, data, task, input, trace, client) {
     }
     throw new Error('同じ依頼は送信手続き済みです。履歴を確認してください。');
   }
+  const evidence = snapshot.evidence.map((e, i) => ['根拠 E' + (i + 1), e.excerpt]);
+  const caution = reviewInstruction(data, task, input, ruleIds, [
+    ...files.map(filePart),
+    ...evidence,
+    ...(candidate ? [['選択案', JSON.stringify(candidate, null, 1)]] : []),
+  ]);
   if (input.action === 'providerPreview') {
     ensure(
       Buffer.byteLength(
         JSON.stringify({ ...input, action: 'send', confirmation, approved: true }),
       ) <= instructionLimit,
     );
-    return { endpoint, payload, confirmation, ...target, references: sourceIndex(snapshot) };
+    return {
+      endpoint,
+      payload: caution.hidden(payload),
+      confirmation,
+      ...target,
+      references: sourceIndex(snapshot),
+      ...(caution.rows.length ? { cautions: caution.rows } : {}),
+    };
   }
   ensure(input.action === 'send' && input.approved === true && input.confirmation === confirmation);
+  requireAcknowledged(caution.rows, input);
   if (!client && !claudeKey()?.trim())
     throw new Error('Claude 接続設定を確認してください。');
   const record = saveInstruction(

@@ -428,3 +428,36 @@ test('復帰時は別タブの明示解除を反映し、手動選択と下書�
   $('resetRules').click();
   assert.ok(box().checked);
 });
+
+test('直接送信は判断できない記述を示し、確認欄を選ぶまで送信できない', async (t) => {
+  const { $, posts } = await setup(t, 'ready', {
+    targets: { 'TASK-a': ['a.js'] },
+    confirmation: 'ok',
+    endpoint: 'mock',
+    payload: { model: 'mock' },
+    targetPaths: ['a.js'],
+    cautions: [{ place: '依頼文', line: 2, name: 'password' }],
+  });
+  $('ai').value = 'Claude';
+  $('rules').querySelector('input').click();
+  $('request').value = '依頼';
+  $('allowed').value = 'a.js';
+  $('compose').requestSubmit();
+  await setImmediate();
+  assert.match($('feedback').textContent, /依頼文\s2行目/);
+  $('targets').querySelector('input').click();
+  $('prepare').click();
+  await setImmediate();
+  assert.equal($('doubts').hidden, false);
+  assert.match($('doubts').textContent, /依頼文\s2行目\s「password」の近く ●●●●/);
+  assert.ok($('deliver').disabled);
+  const box = $('doubts').querySelector('input');
+  box.click();
+  assert.equal($('deliver').disabled, false);
+  $('deliver').click();
+  await setImmediate();
+  const sent = posts.filter((body) => body.action === 'send');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].acknowledged, true);
+  assert.ok($('doubts').hidden);
+});

@@ -422,3 +422,88 @@ test('実装依頼の履歴は拒否・利用制限・時間切れの理由と�
     assert.match(text, expected);
   assert.doesNotMatch(text, /internal/);
 });
+
+test('判断できない記述がある相談だけ、箇所を示して確認するまで送信しない', async (t) => {
+  let cautions = [{ place: '質問', line: 1, name: 'password' }];
+  const { $, w, calls } = setup(t, (_, body) => {
+    if (body?.action === 'preview')
+      return { materials: '', confirmation: 'once', traceId: 'local-id', ...(cautions ? { cautions } : {}) };
+    if (body?.action === 'send') return { status: 'answered', answer: '回答', delivery: 'received' };
+  });
+  const sent = () => calls.filter((body) => body.action === 'send');
+  const type = (value) => {
+    $('request').value = value;
+    $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
+  };
+  await flush();
+  type('password foobarbaz');
+  $('preview').click();
+  await flush();
+  assert.equal(sent().length, 0);
+  assert.equal($('doubts').hidden, false);
+  assert.match($('doubts').textContent, /質問\s1行目\s「password」の近く ●●●●/);
+  assert.doesNotMatch($('doubts').textContent, /foobarbaz/);
+  assert.match($('status').textContent, /まだ送信していません/);
+
+  // 入力を変えたら確認をやり直す。
+  type('password foobarbaz を直す');
+  assert.ok($('doubts').hidden);
+  $('preview').click();
+  await flush();
+  // 確認した後に別の箇所が増えた場合も送らない。
+  cautions = [...cautions, { place: '質問', line: 2, name: 'token' }];
+  $('doubts').querySelector('button').click();
+  await flush();
+  await flush();
+  assert.equal(sent().length, 0);
+  assert.match($('doubts').textContent, /2行目\s「token」/);
+  $('doubts').querySelector('button').click();
+  await flush();
+  await flush();
+  assert.equal(sent().length, 1);
+  assert.equal(sent()[0].acknowledged, true);
+
+  cautions = undefined;
+  type('パスワード検証を直す');
+  $('preview').click();
+  await flush();
+  await flush();
+  assert.equal(sent().length, 2);
+  assert.ok(!('acknowledged' in sent()[1]));
+  assert.ok($('doubts').hidden);
+});
+
+test('実装依頼は判断できない記述を確認するまで送信ボタンを使えない', async (t) => {
+  const { $, w, calls } = setup(t, (_, body) => {
+    if (body?.action === 'preview') return { previewId: 'v' };
+    if (body?.action === 'providerPreview')
+      return {
+        confirmation: 'ok',
+        analysisId: 'current',
+        payload: { model: 'mock' },
+        targetPaths: ['a'],
+        cautions: [{ place: 'ファイル a', line: 3, name: 'token' }],
+      };
+    if (body?.action === 'send') return { status: 'failed', failure: 'rate', resultId: 'r' };
+  });
+  await flush();
+  $('implement').click();
+  $('request').value = '依頼';
+  $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
+  $('targets').querySelector('input').click();
+  $('preview').click();
+  await flush();
+  await flush();
+  assert.match($('doubts').textContent, /ファイル a\s3行目/);
+  assert.ok($('send').disabled);
+  $('doubts').querySelector('input').click();
+  assert.equal($('send').disabled, false);
+  $('doubts').querySelector('input').click();
+  assert.ok($('send').disabled);
+  $('doubts').querySelector('input').click();
+  $('send').click();
+  await flush();
+  const sent = calls.filter((body) => body.action === 'send');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].acknowledged, true);
+});
