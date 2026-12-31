@@ -21,7 +21,10 @@ function mixed(raw) {
 
 // 伏せ字、差込記法、英数字を含まない説明文。
 function placeholder(value) {
-  const rest = value.replace(/\$\{[^}]*\}|<[^<>]*>|\{\{[^}]*\}\}/g, '').trim();
+  const rest = value
+    .split(/\$\{[^}]*\}|<[^<>]*>|\{\{[^}]*\}\}/)
+    .join('')
+    .trim();
   return /^(?:bearer|basic|[*x.…]*)$/i.test(rest) || !/[A-Za-z0-9]{3}|\d/.test(rest);
 }
 
@@ -37,7 +40,9 @@ function quoted(text) {
 function embedded(text) {
   for (const [, value] of text.matchAll(/["'`]([^"'`\n]*)["'`]/g))
     if (mixed(value) && !placeholder(value)) return true;
-  const environment = /^(?:os\.|process\.)?(?:getenv|env\w*(?:\.get)?|environ\.get)\s*\(/i.test(text);
+  const environment = /^(?:os\.|process\.)?(?:getenv|env\w*(?:\.get)?|environ\.get)\s*\(/i.test(
+    text,
+  );
   const fallback = environment
     ? /(?:\|\||\?\?|\bor\b|,)\s*["'`]([^"'`\n]*)["'`]/g
     : /(?:\|\||\?\?|\bor\b)\s*["'`]([^"'`\n]*)["'`]/g;
