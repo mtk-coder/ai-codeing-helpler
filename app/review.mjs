@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * 変更レビューの処理フロー
+ * Waterfall Dev Assistant の処理フロー
  *
  * このファイルは Node.js で動く。実行の入口は末尾の try ブロック。
  * node app/review.mjs <コマンド> <対象フォルダ> ... の引数を読み、
@@ -32,7 +32,7 @@ import { repositorySummary } from './services/review/summary.mjs';
 import { openRegistry } from './storage/projects.mjs';
 function serve(repo,port){
   const c=openRegistry(repo);
-  console.error('データ保存先 '+c.sqlite);
+  console.error('Waterfall Dev Assistant — データ保存先 '+c.sqlite);
   server(c,port);
 }
 import { start } from './services/review/start.mjs';
@@ -46,7 +46,7 @@ try {
   if(command==='serve' && repo===undefined){
     serve(null,0);
   }else if(!repo||!['start','propose','summary','serve','archive'].includes(command)){
-    console.log('Usage: node review.mjs <start|propose|summary|serve|archive> <repo> [plan.json | step-id patch.diff | port | --unfinished]');
+    console.log('Waterfall Dev Assistant — ウォーターフォール開発支援\nUsage: node app/review.mjs <start|propose|summary|serve|archive> <repo> [plan.json | step-id patch.diff | port | --unfinished]');
     if(command&&command!=='--help')process.exitCode=1;
   }else{
     const c=context(repo);

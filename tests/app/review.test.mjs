@@ -13,6 +13,7 @@ test('CLI shows usage and returns the correct exit status before opening a repos
   for(const [args,expected] of [[['--help'],0],[['start'],1],[['unknown','.'],1]]) {
     const result=spawnSync(process.execPath,[script,...args],{encoding:'utf8'});
     assert.equal(result.status,expected);
+    assert.match(result.stdout,/Waterfall Dev Assistant/);
     assert.match(result.stdout,/start\|propose\|summary\|serve\|archive/);
   }
 });

@@ -1,6 +1,7 @@
 {
-  "name": "ai-codeing-helpler",
+  "name": "waterfall-dev-assistant",
   "version": "0.1.0",
+  "description": "Waterfall Dev Assistant は設計から実装・レビュー・テストまでのウォーターフォール開発を支援します。",
   "private": true,
   "type": "module",
   "engines": {

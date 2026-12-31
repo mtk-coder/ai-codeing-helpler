@@ -51,6 +51,9 @@ test('共通ナビで切替・再読込・画面遷移を行い、認証情報�
   const picker = nav.getByRole('combobox');
   await page.goto(url.origin + '/projects' + url.hash);
   await nav.getByText(/登録または選択/).waitFor();
+  assert.match(await page.title(), /Waterfall Dev Assistant$/);
+  assert.equal(await nav.locator('.mobile-brand').innerText(), 'Waterfall Dev Assistant');
+  assert.equal(await nav.locator('.brand').textContent(), 'Waterfall Dev Assistant');
   assert.ok(await picker.isDisabled());
   assert.deepEqual(await states(), [
     ['loading', ''],
