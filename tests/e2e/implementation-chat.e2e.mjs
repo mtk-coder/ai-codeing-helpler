@@ -111,7 +111,7 @@ async function implementationChat(t, gateOff) {
     new URL(route.request().url()).origin === url.origin ? route.continue() : route.abort(),
   );
   // 任意Toolだけをオフにした状態で実装依頼から差分生成まで進める。
-  const optional = gateOff ? [] : ['suggest_next_task', 'check_traceability', 'generate_test_cases'];
+  const optional = gateOff ? [] : ['suggest_next_task', 'check_traceability', 'generate_test_cases', 'analyze_spec_change'];
   if (!gateOff) {
     await page.goto(url.origin + '/settings' + url.hash);
     for (const name of optional) await page.locator(':is(#tool-list, #tool-sources) input[value="' + name + '"]').uncheck();
@@ -381,7 +381,7 @@ async function implementationChat(t, gateOff) {
   assert.doesNotMatch(JSON.stringify(calls),/math\.ts|math\.js|exportName/);
   assert.notDeepEqual(calls[0], expected);
   assert.deepEqual(calls[0], confirmed);
-  assert.doesNotMatch(JSON.stringify(calls), /suggest_next_task|check_traceability|generate_test_cases|先行タスクなし|対応表/);
+  assert.doesNotMatch(JSON.stringify(calls), /suggest_next_task|check_traceability|generate_test_cases|analyze_spec_change|先行タスクなし|対応表/);
   assert.ok(calls[0].messages[0].content.includes(initial));
   assert.ok(JSON.stringify(calls[0]).includes('99'));
   assert.deepEqual(state(), before);

@@ -528,6 +528,16 @@ test('矛盾した整数範囲は全分類で記録と実行を拒否し、範�
       assert.equal(dashboard(project).tests.passed, cases.length);
       project.documents[0].content += '\n仕様改訂';
       assert.equal(dashboard(project).tests.unknown.length, cases.length);
+      const revised = request('/generate_test_cases', input).candidates;
+      request('/register', {
+        ...input,
+        confirmed: true,
+        selected: revised.map((r) => r.proposal.key),
+      });
+      const overview = dashboard(project);
+      assert.equal(overview.total, cases.length);
+      assert.equal(overview.tests.pending.length, cases.length);
+      assert.equal(overview.tests.passed, 0);
     }
   }
 });

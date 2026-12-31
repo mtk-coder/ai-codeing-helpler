@@ -1,6 +1,7 @@
 import { mountAttachments, renderMarkdown } from '/shared/attachments.js';
 import { buttonRow, showGeneration } from '/static/utils/dom.js';
 import { api } from '/static/api/client.js';
+import { mountImpact } from '/static/pages/design/spec-change.js';
 
 const $ = (id) => document.getElementById(id);
 const types = new Map([...$('type').options].map((o) => [o.value, o.text]));
@@ -223,6 +224,7 @@ $('content').oninput = () => {
 
 function openItem(item, focus = true) {
   editing = item;
+  mountImpact($('spec-change'), planning ? null : item, target, api, matchesNav);
   $('error').textContent = $('status').textContent = '';
   $('heading').textContent = planning
     ? (item?.title ?? '実装計画の作成')

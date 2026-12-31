@@ -174,14 +174,6 @@ body[data-view]:not([data-view='']) main :is(.layout, .columns):has(> .outside-r
   color: var(--accent);
   padding: 0.4rem 0;
 }
-#tool-settings label {
-  cursor: pointer;
-}
-#tool-settings input {
-  width: 1.15rem;
-  height: 1.15rem;
-  vertical-align: middle;
-}
 #tool-settings button {
   padding: 0.6rem;
   margin-top: 0.5rem;
@@ -279,6 +271,77 @@ body .screen-links {
 body :focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 3px;
+}
+/* 静的・動的な選択欄とも、入力とラベルはネイティブのまま使う。 */
+body:has(#app-nav) label:has(> input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 2rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  cursor: pointer;
+}
+body:has(#app-nav) label:has(> input[type='checkbox']:disabled) {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+body:has(#app-nav) label > input[type='checkbox'] {
+  order: -1;
+  flex: none;
+  box-sizing: border-box;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  padding: 0;
+  cursor: inherit;
+}
+@media (any-pointer: coarse) {
+  body:has(#app-nav) label:has(> input[type='checkbox']) {
+    min-height: 2.75rem;
+  }
+}
+/* 強制カラーでは OS が枠と記号を描画する。 */
+@media (forced-colors: none) {
+  body:has(#app-nav) label > input[type='checkbox'] {
+    appearance: none;
+    display: grid;
+    place-items: center;
+    border: 2px solid var(--muted);
+    border-radius: 5px;
+    background: #0e1925;
+    color: var(--accent);
+
+    &:is(:checked, :indeterminate):enabled {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: #10241d;
+    }
+    &:disabled {
+      border-style: dashed;
+      color: var(--muted);
+      background: var(--surface);
+    }
+    &:checked:not(:indeterminate)::before {
+      content: '';
+      width: 0.32rem;
+      height: 0.62rem;
+      border: solid currentColor;
+      border-width: 0 3px 3px 0;
+      transform: translateY(-1px) rotate(45deg);
+      box-sizing: content-box;
+    }
+    &:indeterminate::before {
+      content: '';
+      width: 0.75rem;
+      border-top: 3px solid currentColor;
+    }
+  }
+  body:has(#app-nav) label:hover > input[type='checkbox']:enabled {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px #a3f1da33;
+  }
 }
 #app-nav {
   border: 0;

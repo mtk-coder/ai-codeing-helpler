@@ -1,6 +1,6 @@
 import { needsReview } from '../inspection/checklists.mjs';
 import { needsRecheck } from '../security/recheck.mjs';
-import { current, conditions, selectionConditions } from '../testing/current.mjs';
+import { current, replacementKey, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
 
 const labels = ['失敗', '古い結果', '不足', '未確認', '確認済み'];
@@ -49,13 +49,7 @@ function activeCases(project, tests) {
   const replacements = new Set();
   const active = [];
   for (const test of tests.toReversed()) {
-    // 生成候補のキーには出典の版も含まれるため、置換時は実際の試験条件で比較する。
-    const key = JSON.stringify([
-      test.designId,
-      test.title,
-      test.proposal?.category,
-      conditions({ ...test, proposal: undefined }),
-    ]);
+    const key = replacementKey(test);
     const state =
       !test.sourceHash || !Array.isArray(test.specIds)
         ? unknown

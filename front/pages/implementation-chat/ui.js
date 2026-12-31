@@ -123,6 +123,7 @@ extras.append(
 
 function groupHeading(kind) {
   const paths = {
+    仕様変更: 'M4 7h16M4 17h16M15 2l5 5-5 5M9 12l-5 5 5 5',
     対応表: 'M3 4h18v16H3z M9 4v16 M3 10h18',
     次の作業: 'M3 12h18m-7-7 7 7-7 7',
     タスク: 'M5 3h14v18H5z M8 11l3 3 5-6',
@@ -146,6 +147,7 @@ function renderSources(items, task, same) {
   const selected = same ? checked('sources') : [];
   sources.replaceChildren();
   const tools = {
+    仕様変更: 'analyze_spec_change',
     対応表: 'check_traceability',
     次の作業: 'suggest_next_task',
     タスク: 'get_task',
@@ -599,7 +601,7 @@ function choices(id, items, values) {
 }
 function configure(data, task, impact, same, tracked, revision) {
   disabledTools = data.disabledTools ?? [];
-  optionalTools = data.optionalTools ?? ['check_traceability', 'check_phase_gate', 'suggest_next_task'];
+  optionalTools = data.optionalTools ?? ['analyze_spec_change', 'check_traceability', 'check_phase_gate', 'suggest_next_task'];
   const unavailable = disabledTools.filter((n) =>
     optionalTools.includes(n) || ['get_task', 'search_spec', 'search_design', 'get_rules', 'get_files'].includes(n),
   );

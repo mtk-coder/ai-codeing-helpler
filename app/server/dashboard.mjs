@@ -1,4 +1,4 @@
-import { conditions, current } from '../services/testing/current.mjs';
+import { replacementKey, current } from '../services/testing/current.mjs';
 import { needsReview } from '../services/inspection/checklists.mjs';
 import { enabled } from '../services/review/tools.mjs';
 import { localRows, suggestNextTask } from '../services/review/next-task.mjs';
@@ -37,7 +37,7 @@ function activeCases(project) {
     const known = row.sourceHash && Array.isArray(row.specIds);
     const valid = known && current(project, row);
     if (known) {
-      const key = JSON.stringify([row.changeId, row.designId, row.title, conditions(row)]);
+      const key = replacementKey(row);
       if (!valid && replacements.has(key)) continue;
       if (valid) replacements.add(key);
     }

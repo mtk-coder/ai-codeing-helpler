@@ -26,6 +26,18 @@ export function conditions(row) {
   );
 }
 
+// 旧版の置換だけは出典の版を含む候補キーを除き、分類と実際の試験条件で比較する。
+// 登録・実行時の照合には引き続き候補全体を含む conditions を使う。
+export function replacementKey(row) {
+  return JSON.stringify([
+    row.changeId,
+    row.designId,
+    row.title,
+    row.proposal?.category,
+    conditions({ ...row, proposal: undefined }),
+  ]);
+}
+
 // 部分承認で残る hunk は旧側の行番号と index 行だけが補正される。
 export function fragments(patch) {
   return patch.split(/(?=^diff --git )/m).flatMap((file) => {

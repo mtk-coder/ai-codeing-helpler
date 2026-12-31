@@ -280,3 +280,59 @@ test('矛盾した範囲を明示入力で回避できず、旧版の成功は�
   assert.match(await page.locator('.runs').innerText(), /成功/);
   assert.equal(await page.locator('.case [name=actual]').count(), 0);
 });
+
+test('設計の補足後も同条件の再登録は工程と対応表で一致し、実質変更は旧版を残す', async (t) => {
+  const { url, request, registry, projectId } = await workspace(t);
+  const input = {
+    projectId,
+    changeId: 'CHANGE-a',
+    designId: 'DESIGN-a',
+    kind: 'unit',
+    specIds: ['SPEC-a'],
+    selectedItems: [{ checklistId: 'CHECKLIST-a', itemId: 'ITEM-a' }],
+  };
+  const api = async (path, body) => {
+    const response = await request('/api/' + path, body);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const matrix = async () => (await api('traceability?projectId=' + projectId)).rows[0].cells.test;
+  const counts = async () =>
+    (await api('tasks?phaseGate=1&projectId=' + projectId)).phases.find((p) => p.phase === 'テスト')
+      .counts;
+  const register = async () => {
+    const { candidates } = await api('testing/generate_test_cases', input);
+    const selected = [0, 1, 3].map((i) => candidates[i].proposal.key);
+    const body = { ...input, confirmed: true, selected };
+    const { cases } = await api('testing/register', body);
+    assert.equal(cases.length, 3);
+    for (const row of cases)
+      await api('testing/record', { projectId, caseId: row.id, actual: row.expected });
+    return body;
+  };
+  const edit = (fn) =>
+    updateProjects(registry, (db) => {
+      const d = db.projects[0].documents[1];
+      d.content = fn(d.content);
+    });
+  const old = await register();
+  assert.equal((await matrix()).state, '合格');
+  edit((text) => text + '\n補足：操作画面の説明');
+  assert.equal((await request('/api/testing/register', old)).status, 409);
+  assert.equal((await matrix()).state, '古い結果');
+  const fresh = await register();
+  assert.notDeepEqual(fresh.selected, old.selected);
+  assert.deepEqual(await counts(), ['確認済み 3件']);
+  const cell = await matrix();
+  assert.equal(cell.state, '合格');
+  assert.equal(cell.items.length, 6);
+  assert.equal(cell.items.filter((i) => i.state === '古い結果').length, 3);
+  const page = await reviewPage(t);
+  await page.goto(url.origin + '/traceability' + url.hash);
+  await page.locator('#rows td button').nth(3).filter({ hasText: '合格 · 6' }).click();
+  await page.locator('#proof summary').filter({ hasText: '古い結果' }).first().waitFor();
+  edit((text) => text.replace('数量を保存', '数量を確認して保存'));
+  await register();
+  assert.equal((await matrix()).state, '古い結果');
+  assert.ok((await counts()).includes('古い結果 6件'));
+});

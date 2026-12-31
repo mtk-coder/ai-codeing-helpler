@@ -2,7 +2,10 @@ import { suggestNextTask } from '../review/next-task.mjs';
 import { claudeKey, claudeTicket } from '../../integrations/ai-session.mjs';
 import { gateTool } from '../tasks/phase-gate.mjs';
 import { traceSummary } from '../review/traceability.mjs';
+import { analyze, summary } from '../review/spec-change.mjs';
 import {
+  specTool,
+  specSources,
   traceSources,
   catalog,
   report,
@@ -301,6 +304,7 @@ export function callTool(db, name, args, scope) {
   const project = db.projects.find((p) => p.id === projectId && p.id === db.activeProjectId);
   ensure(project);
   requireTool(project, name);
+  if (name === specTool) for (const source of specSources) requireTool(project, source);
   const row = project.aiResults?.find((r) => r.resultId === resultId);
   ensure(
     row?.projectId === projectId &&
@@ -338,6 +342,17 @@ export function callTool(db, name, args, scope) {
     return next?.taskId === taskId
       ? { name, status: 'passed', details: [taskId, next.reason] }
       : { name, status: 'skipped', details: ['対象タスクは候補外です。'] };
+  }
+  if (name === specTool) {
+    const task = project.tasks.find((t) => t.id === taskId);
+    const details = (task.specIds ?? []).flatMap((id) => {
+      const result = analyze(project, id);
+      return result ? [id, ...summary(result)] : [];
+    });
+    for (const line of details) checkPublic(line);
+    return details.length
+      ? { name, status: 'passed', details }
+      : { name, status: 'skipped', details: ['比較できる旧版なし'] };
   }
   if (name === 'check_phase_gate') {
     const output = gateTool(project);

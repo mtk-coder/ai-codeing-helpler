@@ -147,6 +147,8 @@ test('タスク画面の実リンクから開いた手動指定の表と項目�
   await $('assign').click();
   assert.ok((await saved).ok());
   await $('message').filter({hasText:'保存しました。'}).waitFor();
+  // 保存後に再取得する添付一覧も、下の試験データ更新と同じ登録簿ロックを使う。
+  await page.locator('#attachments fieldset:enabled').waitFor({ state: 'attached' });
   updateProjects(c, (db) => {
     db.projects[0].aiRules = {
       instructions: [

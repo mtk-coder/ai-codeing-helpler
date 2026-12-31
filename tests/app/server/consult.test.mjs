@@ -1,3 +1,4 @@
+import { caseHistory } from '../../helpers/traceability.mjs';
 import test from 'node:test';
 import { once } from 'node:events';
 import { setImmediate as settle } from 'node:timers/promises';
@@ -13,25 +14,43 @@ import { fixture } from '../../helpers/ai-provider.mjs';
 import { attachSpec } from '../../helpers/chat-candidates.mjs';
 import { git, setup as temporary } from '../../helpers/review.mjs';
 
-function setupPlan(t) {
+function setupPlan(t, withHistory = false) {
   const { run, input, c, calls } = setup(t);
+  let foreignId;
   updateProjects(c, (db) => {
     const p = db.projects[0],
       plan = { id: 'PLAN-a', title: '計画', specIds: ['SPEC-a'], steps: [] };
     p.plans = [plan];
     p.records.push(plan);
     Object.assign(p.tasks[0], { planId: plan.id, status: 'pending' });
+    const design = {
+      id: 'DESIGN-a',
+      title: '設計',
+      type: 'DESIGN',
+      specIds: plan.specIds,
+      content: '保存',
+    };
+    p.documents.push(design);
+    p.records.push(design);
+    // 試験履歴には承認待ちの変更案があり、次の作業の候補から外れる。
+    if (withHistory) foreignId = caseHistory(p, design).run.id;
   });
-  return { run, input, c, calls };
+  return { run, input, c, calls, foreignId };
 }
 
-test('次の作業・対応表・工程確認・候補生成の全16設定で相談の添付と送信を検査する', async (t) => {
+test('次の作業・対応表・工程確認・候補生成・仕様変更の全32設定で相談の添付と送信を検査する', async (t) => {
   const { run, input, c, calls } = setupPlan(t);
   const next = 'suggest_next_task';
   const trace = 'check_traceability';
   const local = 'generate_test_cases';
   const gate = 'check_phase_gate';
-  const combinations = [next, trace, local, gate].reduce(
+  const spec = 'analyze_spec_change';
+  updateProjects(c, (db) => {
+    db.projects[0].specRevisions = {
+      'SPEC-a': { id: 'SPEC-a', projectId: input.projectId, revision: 'rev', content: '旧版の条件' },
+    };
+  });
+  const combinations = [next, trace, local, gate, spec].reduce(
     (sets, name) => [...sets, ...sets.map((off) => [...off, name])],
     [[]],
   );
@@ -41,7 +60,7 @@ test('次の作業・対応表・工程確認・候補生成の全16設定で相
     const draft = { ...input, toolRevision, selectionRevision, sourceIds: [] };
     assert.ok(!choices.some((row) => row.id === local));
     await assert.rejects(run({ ...draft, sourceIds: [local] }));
-    for (const [name, id] of [[next, next + ':TASK-a'], [trace, trace], [gate, gate + ':PROJECT-a']]) {
+    for (const [name, id] of [[next, next + ':TASK-a'], [trace, trace], [gate, gate + ':PROJECT-a'], [spec, 'spec-change:SPEC-a']]) {
       assert.equal(choices.some((row) => row.id === id), !disabled.includes(name));
       if (disabled.includes(name)) await assert.rejects(run({ ...draft, sourceIds: [id] }));
       else draft.sourceIds.push(id);
@@ -50,16 +69,17 @@ test('次の作業・対応表・工程確認・候補生成の全16設定で相
     await run({ ...draft, action: 'send', approved: true, confirmation });
     const { text } = calls.at(-1);
     assert.ok(!text.includes(local));
+    assert.equal(text.includes('旧版の条件'), !disabled.includes(spec));
     assert.equal(text.includes('完了チェック（案件全体）'), !disabled.includes(gate));
     assert.equal(text.includes('先行タスクなし'), !disabled.includes(next));
     assert.equal(text.includes('対応表'), !disabled.includes(trace));
     assert.equal(text.includes('要件 1件'), !disabled.includes(trace));
   }
-  assert.equal(calls.length, 16);
+  assert.equal(calls.length, 32);
 });
 
 test('対応表は現在の計画について件数だけを明示添付し、許可変更後の送信を拒否', async (t) => {
-  const { run, input, c, calls } = setupPlan(t);
+  const { run, input, c, calls, foreignId } = setupPlan(t, true);
   const { toolRevision, selectionRevision, choices } = await run(undefined, 'tracked');
   const id = 'check_traceability';
   assert.ok(choices.some((r) => r.id === id));
@@ -71,6 +91,11 @@ test('対応表は現在の計画について件数だけを明示添付し、�
   const send = { ...draft, action: 'send', approved: true, confirmation: preview.confirmation };
   await run(send);
   assert.equal(calls.length, 1);
+  for (const text of [preview.materials, JSON.stringify(calls[0])]) {
+    assert.ok(text.includes('テスト　部分1件'));
+    assert.doesNotMatch(text, /foreign-only|PROJECT-other/);
+    assert.ok(!text.includes(foreignId));
+  }
   const next = await run(draft);
   updateProjects(c, (db) => settings(db, { ...settings(db), disabled: [id] }));
   await assert.rejects(run({ ...send, confirmation: next.confirmation }));
@@ -188,6 +213,67 @@ test('次の作業は明示選択時だけ送信し、設定変更・候補変�
     await assert.rejects(send(stale));
   }
   assert.equal(calls.length, 1);
+});
+
+test('仕様変更は選択・確認時だけ模擬AIに送り、設定変更後に旧確認を拒否する', async (t) => {
+  const { run, input, c, calls } = setup(t);
+  updateProjects(c, (db) => {
+    db.projects[0].specRevisions = {
+      'SPEC-a': {
+        id: 'SPEC-a',
+        projectId: input.projectId,
+        revision: 'rev',
+        content: '旧版の条件',
+      },
+    };
+  });
+  const { choices, selectionRevision, toolRevision } = await run(undefined, 'tracked');
+  const id = choices.find((r) => r.kind === '仕様変更').id;
+  const body = { ...input, selectionRevision, toolRevision, sourceIds: [id] };
+  const send = (confirmation) => run({ ...body, confirmation, approved: true, action: 'send' });
+  assert.doesNotMatch((await run(input)).payload.text, /旧版の条件/);
+  const preview = await run(body);
+  assert.match(preview.payload.text, /旧版の条件/);
+  assert.equal(calls.length, 0);
+  await send(preview.confirmation);
+  assert.deepEqual(calls, [preview.payload]);
+  const stale = await run(body);
+  updateProjects(c, (db) => {
+    db.projects[0].specRevisions['SPEC-a'].revision = 'next';
+  });
+  await assert.rejects(send(stale.confirmation));
+  const next = await run(body);
+  updateProjects(c, (db) => settings(db, { ...settings(db), disabled: ['analyze_spec_change'] }));
+  await assert.rejects(send(next.confirmation));
+  await assert.rejects(run({ ...body, toolRevision: 1 }));
+  assert.ok(!(await run(undefined, 'tracked')).choices.some((row) => row.id === id));
+  updateProjects(c, (db) => settings(db, { ...settings(db), disabled: ['search_spec'] }));
+  await assert.rejects(run({ ...body, toolRevision: 2 }));
+  assert.equal(calls.length, 1);
+});
+test('改行だけの比較元と参照不可の修正タスクを相談に使わない', async (t) => {
+  const { run, input, c, calls } = setup(t);
+  updateProjects(c, (db) => {
+    const p = db.projects[0];
+    p.documents[0].content = '数量\n必須';
+    p.specRevisions = {
+      'SPEC-a': { id: 'SPEC-a', projectId: p.id, revision: 'rev', content: '数量\r\n必須' },
+    };
+    p.plans = [{ id: 'PLAN-a' }];
+    Object.assign(p.tasks[0], { planId: 'PLAN-a', status: 'pending' });
+    p.tasks[0].specChange = { targetId: 'DESIGN-z' };
+    p.tasks[0].title = 'other-design';
+  });
+  assert.ok(!(await run(undefined, 'tracked')).choices.some((row) => row.kind === '仕様変更'));
+  updateProjects(c, (db) => {
+    db.projects[0].specRevisions['SPEC-a'].content = 'OrderQuantity';
+    settings(db, { ...settings(db), disabled: ['search_design'] });
+  });
+  const { choices, toolRevision, selectionRevision } = await run(undefined, 'tracked');
+  assert.doesNotMatch(JSON.stringify(choices), /仕様変更|other-design|DESIGN-z/);
+  for (const id of ['spec-change:SPEC-a', input.taskId, 'suggest_next_task:' + input.taskId])
+    await assert.rejects(run({ ...input, toolRevision, selectionRevision, sourceIds: [id] }));
+  assert.equal(calls.length, 0);
 });
 
 test('相談は確認したタスク・関連仕様だけを送信し、変更用の指示と結果を発行しない', async (t) => {
