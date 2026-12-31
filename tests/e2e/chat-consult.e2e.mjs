@@ -261,6 +261,19 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   assert.ok(!(await source('TASK-a').isChecked()));
   await $('request').fill('別の質問');
   await submit('別の質問\n\nタスク　検索\n検索条件を確認');
+  const gate = source('check_phase_gate:PROJECT-a');
+  assert.equal(await gate.isChecked(), false);
+  if (!(await $('sources').isVisible())) await summary.click();
+  await gate.check();
+  await $('request').fill('工程は？');
+  await summary.filter({ hasText: '完了チェック' }).waitFor();
+  const gateIndex = calls.length;
+  const priorAnswers = await $('history').getByText(/変更案 <img>/).count();
+  await $('preview').click();
+  await $('history').getByText(/変更案 <img>/).nth(priorAnswers).waitFor();
+  const sent = calls[gateIndex].messages[0].content;
+  assert.match(sent, /工程は？[\s\S]*完了チェック[\s\S]*テスト\s未確認/);
+  assert.doesNotMatch(sent, /TASK-|SPEC-|検索条件を確認/);
   for (const allOff of [false, true]) {
     const config = await (
       await page.request.get(url.origin + '/api/implementation/tools', {

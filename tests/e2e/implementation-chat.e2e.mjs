@@ -11,7 +11,10 @@ import { context } from '../../app/integrations/git.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { server } from '../../app/server/web.mjs';
 
-test('実装チャットは確認した範囲だけ送信し、同じ結果の部分承認・追加指示と案件切替を分離する', async (t) => {
+test('実装チャットは確認した範囲だけ送信し、同じ結果の部分承認・追加指示と案件切替を分離する', (t) => implementationChat(t, false));
+test('工程確認だけをオフにしたまま実装依頼から全ブロックの承認まで進める', (t) => implementationChat(t, true));
+
+async function implementationChat(t, gateOff) {
   const original = 'def price(x, y):\n    return (x +' + '\n'.repeat(12) + '        y)\n';
   const { repo, file } = setup(t, 'note.txt', original);
   const second = setup(t);
@@ -108,11 +111,13 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
     new URL(route.request().url()).origin === url.origin ? route.continue() : route.abort(),
   );
   // 任意Toolだけをオフにした状態で実装依頼から差分生成まで進める。
-  const optional = ['suggest_next_task', 'check_traceability', 'generate_test_cases'];
-  await page.goto(url.origin + '/settings' + url.hash);
-  for (const name of optional) await page.locator(':is(#tool-list, #tool-sources) input[value="' + name + '"]').uncheck();
-  await page.locator('#save-tools').click();
-  await page.locator('#tool-status').getByText(/保存しました/).waitFor();
+  const optional = gateOff ? [] : ['suggest_next_task', 'check_traceability', 'generate_test_cases'];
+  if (!gateOff) {
+    await page.goto(url.origin + '/settings' + url.hash);
+    for (const name of optional) await page.locator(':is(#tool-list, #tool-sources) input[value="' + name + '"]').uncheck();
+    await page.locator('#save-tools').click();
+    await page.locator('#tool-status').getByText(/保存しました/).waitFor();
+  }
   const path = '/implementation-chat';
   await page.goto(url.origin + '/ai-settings' + url.hash);
   await page.locator('.menu-toggle').click();
@@ -160,6 +165,8 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   assert.deepEqual(JSON.parse(await controls.locator('#tool-tests').inputValue()),[]);
   await controls.getByText('候補のテスト実行許可').click();
   await controls.locator('#tool-tests').fill(JSON.stringify(definitions));
+  const gate = controls.locator('#tool-list input[value="check_phase_gate"]');
+  if (gateOff) await gate.uncheck();
   for(const enabled of [false,true]){
     await toggle.setChecked(enabled);
     const saved=controls.waitForResponse(r=>r.url().endsWith('/api/implementation/tools')&&r.request().method()==='POST');
@@ -175,6 +182,58 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   await controls.reload();
   await toggle.waitFor();
   assert.deepEqual(JSON.parse(await controls.locator('#tool-tests').inputValue()),definitions);
+  if (gateOff) {
+    assert.equal(await gate.isChecked(), false);
+    await controls.close();
+    const listing = page.waitForResponse(r => r.url().endsWith('/api/ai-rules'));
+    await page.reload();
+    const config = await (await listing).json();
+    assert.deepEqual(config.disabledTools, ['check_phase_gate']);
+    assert.ok(config.optionalTools.includes('check_phase_gate'));
+    await $('workspace').waitFor();
+    assert.equal(await $('sources').locator('input[value="check_phase_gate:PROJECT-a"]').count(), 0);
+    const rejected = await page.request.post(url.origin + '/api/ai-rules/instructions?consult', {
+      headers: { Authorization: 'Bearer ' + url.hash.slice(1), Origin: url.origin },
+      data: {
+        projectId: 'PROJECT-a', taskId: 'TASK-a', ai: 'Claude', action: 'preview',
+        request: '添付の確認', sourceIds: ['check_phase_gate:PROJECT-a'],
+      },
+    });
+    assert.equal(rejected.status(), 409);
+    assert.equal((await rejected.json()).consultation.reason, 'disabled');
+    assert.equal(calls.length, 0);
+    await $('implement').click();
+    await input.fill('価格の計算を変更');
+    await $('ai').selectOption('Claude');
+    await $('targets').locator('input').check();
+    await $('rules').locator('input').check();
+    assert.equal(await $('missing').innerText(), '');
+    assert.ok(await $('preview').isEnabled());
+    await $('preview').click();
+    await $('payload').waitFor();
+    await $('send').click();
+    await $('comparison').getByRole('button', { name: '差分生成を確認 C1', exact: true }).click();
+    await $('payload').waitFor();
+    await $('send').click();
+    const approval = $('approval');
+    await approval.getByRole('button', { name: /取り込む/ }).click();
+    await approval.getByText(/保留 2 ブロック/).waitFor();
+    for (const box of await approval.locator('input[type=checkbox]').all()) await box.check();
+    await approval.getByRole('button', { name: /選択分を承認/ }).click();
+    await approval.getByText('すべて適用済み').waitFor();
+    const project = readProjects(c).projects[0];
+    const change = project.records.find(row => row.id.startsWith('CHANGE-'));
+    assert.equal(change.status, 'applied');
+    assert.equal(change.approvals[0].blocks.length, 2);
+    assert.equal(change.approvals[0].testReceipt.status, 'passed');
+    assert.deepEqual(project.toolSettings.disabled, ['check_phase_gate']);
+    assert.equal(calls.length, 2);
+    assert.doesNotMatch(JSON.stringify(calls), /check_phase_gate|完了チェック/);
+    const applied = original.replace('x +', 'x *').replace('        y)', '        2)');
+    assert.deepEqual(state(), [before[0], applied, applied]);
+    assert.deepEqual(errors, []);
+    return;
+  }
   await controls.close();
   // 履歴のある検証環境では旧画面の2ファイルだけを差し替える。共通JSは現行版。
   const previousCommit = 'f7a23ffa0eeb9b7a43e71c083c54227fefacc7d6';
@@ -490,4 +549,4 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   assert.equal(await $('approval').textContent(), '');
   assert.equal(calls.length, 3);
   assert.deepEqual(errors, []);
-});
+}

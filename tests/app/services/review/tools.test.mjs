@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   catalog,
+  optionalTools,
   settings,
   requireAvailable,
   requireTool,
@@ -12,9 +13,9 @@ test('全 Tool の独立した設定と実行条件を検査し、任意コマ�
   const db = { activeProjectId: 'A', projects: [project], selectionRevision: 0 };
   assert.equal(new Set(catalog.map((t) => t.name)).size, catalog.length);
   assert.equal(catalog.filter(t => t.requirement !== '任意').length, 12);
-  assert.equal(catalog.find(t => t.name === 'suggest_next_task').requirement, '任意');
-  assert.equal(catalog.find(t => t.name === 'check_traceability').requirement, '任意');
-  assert.equal(catalog.length, 14);
+  const optional = ['check_traceability', 'check_phase_gate', 'suggest_next_task'];
+  assert.deepEqual(new Set(optionalTools), new Set(optional));
+  assert.equal(catalog.length, 15);
   for (const tool of catalog) {
     const initial = settings(db);
     assert.deepEqual(initial.disabled, []);
@@ -30,6 +31,10 @@ test('全 Tool の独立した設定と実行条件を検査し、任意コマ�
     settings(db, { ...off, disabled: [] });
     requireAvailable(project, task);
   }
+  const allOptionalOff = settings(db, { ...settings(db), disabled: optional });
+  requireAvailable(project, task);
+  for (const name of optional) assert.throws(() => requireTool(project, name));
+  settings(db, { ...allOptionalOff, disabled: [] });
   for (const testCase of [
     { command: 'npm test' },
     { exportName: 'f', input: 1, expected: 1, path: '../x' },

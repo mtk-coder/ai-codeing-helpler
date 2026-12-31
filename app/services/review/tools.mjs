@@ -148,6 +148,19 @@ catalog.push({
 // 任意の照会と候補生成の変更で実装検査の証跡を失効させない。
 export const settingsRevision = (p) =>
   (p.toolSettings?.revision ?? 0) + (p.traceToolRevision ?? 0) + (p.proposalToolRevision ?? 0);
+catalog.push({
+  name: 'check_phase_gate',
+  description: '工程完了を確認',
+  requirement: '任意',
+  detail:
+    '作業案件の保存済み資料・タスク・変更案・検査履歴から工程別の状態と確認先を表示。例　古い結果は再検査。承認・変更・検査実行なし。相談で選び送信したときだけ状態と件数をAIに渡します。オフ時は確認と添付を停止。実装の必須検査には影響しません。',
+  ...toolSchemas('check_phase_gate'),
+});
+// 実装の必須判定と画面の送信可否で同じ任意 Tool 一覧を使う。
+export const optionalTools = catalog
+  .filter((tool) => tool.requirement === '任意')
+  .map((tool) => tool.name);
+// 情報源の許可を検査 Tool の実行権限と分ける。
 export const sourceSwitches = [
   [
     'get_files',
@@ -210,8 +223,8 @@ export function requireAvailable(project, task) {
 export function requiredTools(project, snapshot) {
   for (const key of ['get_files', 'get_template', 'get_viewpoints']) requireTool(project, key);
   return catalog
-    .filter(({ name, requirement }) => {
-      if (requirement === '任意') return false;
+    .filter(({ name }) => {
+      if (optionalTools.includes(name)) return false;
       if (name === 'run_tests')
         return project.toolSettings?.runner || testsFor(project, snapshot.taskId).length;
       if (name.endsWith('_design')) return snapshot.evidence.some((e) => e.kind === 'design');

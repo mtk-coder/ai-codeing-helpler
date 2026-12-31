@@ -1,5 +1,6 @@
 import { suggestNextTask } from '../services/review/next-task.mjs';
 import { claudeKey, claudeTicket } from '../integrations/ai-session.mjs';
+import { gateSummary } from '../services/tasks/phase-gate.mjs';
 import { traceSummary } from '../services/review/traceability.mjs';
 import { enabled, settingsRevision, traceSources } from '../services/review/tools.mjs';
 import { inspectReply } from '../core/chat-response.mjs';
@@ -53,6 +54,7 @@ const permission = {
   仕様書: 'search_spec',
   設計書: 'search_design',
   規約: 'get_rules',
+  工程: 'check_phase_gate',
 };
 function sources(project) {
   const rows = new Map();
@@ -80,6 +82,8 @@ function sources(project) {
       rows.set(id, { id, kind: '次の作業', title: task.title, content: next.reason });
     }
   }
+  const id = 'check_phase_gate:' + project.id;
+  if (!rows.has(id)) rows.set(id, { id, kind: '工程', title: '完了チェック（案件全体）' });
   return rows;
 }
 function validate(raw) {
@@ -200,9 +204,11 @@ export async function consult({ c, method, url, body }, storage, request, connec
           return '対応表　' + traceSummary(project, taskId).details.join('\n');
         }
         const item = rows.get(id);
-        requireValid(item && typeof item.title === 'string' && typeof item.content === 'string');
+        requireValid(item && typeof item.title === 'string');
         requireValid(enabled(project, permission[item.kind]), 'disabled');
-        return item.kind + '　' + item.title + '\n' + item.content;
+        const content = item.kind === '工程' ? gateSummary(project) : item.content;
+        requireValid(typeof content === 'string');
+        return item.kind + '　' + item.title + '\n' + content;
       });
       try {
         if (targetPaths.length)

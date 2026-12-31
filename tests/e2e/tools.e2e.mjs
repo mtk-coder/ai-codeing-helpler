@@ -55,6 +55,8 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
   }
   assert.equal(writes, 0);
   const trace = page.locator('#tool-list input[value="check_traceability"]');
+  const gate = page.locator('#tool-list input[value="check_phase_gate"]');
+  await gate.uncheck();
   await boxes.nth(4).uncheck();
   await proposals.uncheck();
   await trace.uncheck();
@@ -71,7 +73,8 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
   assert.equal(await boxes.nth(4).isChecked(), false);
   assert.equal(await proposals.isChecked(), false);
   assert.equal(await trace.isChecked(), false);
-  assert.equal(await page.locator('#tool-list input:checked').count(), catalog.length - 2);
+  assert.equal(await gate.isChecked(), false);
+  assert.equal(await page.locator('#tool-list input:checked').count(), catalog.length - 3);
   await create(second.repo, '次');
   await save.click();
   await page.getByText(/保存を確認できません/).waitFor();

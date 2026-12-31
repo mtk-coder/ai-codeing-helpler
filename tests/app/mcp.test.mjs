@@ -164,9 +164,9 @@ for (const [language, replacement, target = 'note.txt'] of [
   };
   assert.ok((await invoke('initialize', { protocolVersion: '2025-06-18' })).capabilities.tools);
   const { tools } = await invoke('tools/list');
-  assert.deepEqual(tools.map(t => t.name), catalog.map(t => t.name));
+  assert.deepEqual(tools.map((tool) => tool.name), catalog.map((tool) => tool.name));
   assert.ok(tools.some(t => t.name === 'suggest_next_task'));
-  assert.equal(tools.length, 14);
+  assert.equal(tools.length, 15);
   if (declaration) {
     const call = {name:'run_tests',arguments:args};
     const result = (await invoke('tools/call',call)).structuredContent;
@@ -182,7 +182,8 @@ for (const [language, replacement, target = 'note.txt'] of [
   for (const tool of tools) {
     const params = { name: tool.name, arguments: args };
     const result = await invoke('tools/call', params);
-    assert.equal(result.structuredContent?.status, tool.name==='check_traceability'?'failed':'passed', tool.name);
+    const expectedStatus = { check_phase_gate: 'skipped', check_traceability: 'failed' };
+    assert.equal(result.structuredContent?.status, expectedStatus[tool.name] ?? 'passed', tool.name);
     if (tool.name === 'suggest_next_task')
       assert.deepEqual(result.structuredContent.details, [taskId, '未着手・先行タスクなし']);
     assert.deepEqual(result.structuredContent, await api(settings + '/call', params));

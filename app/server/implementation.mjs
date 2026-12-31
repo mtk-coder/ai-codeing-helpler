@@ -1,6 +1,7 @@
 import { localRows } from '../services/review/next-task.mjs';
 import { dashboard } from './dashboard.mjs';
 import { claudeKey } from '../integrations/ai-session.mjs';
+import { selectionConditions } from '../services/testing/current.mjs';
 import { callTool } from '../services/ai-rules/chat.mjs';
 import { runChecks, runnerCurrent } from '../services/testing/runner.mjs';
 import { settings, requireTool, requireAvailable, testsFor } from '../services/review/tools.mjs';
@@ -415,7 +416,8 @@ function approve(c, project, task, body, tools) {
         const blockedReason =
           '選択範囲の動作試験で反映を停止しました。' + outcome.details.join(' / ');
         if (!project.toolSettings?.runner) throw new Error(blockedReason);
-        record.lastTest = { ...outcome, patchDigest: digest(accepted), targets: nextTargets };
+        record.lastTest = { ...outcome, basis, patchDigest: digest(accepted), targets: nextTargets };
+        record.lastTest.conditions = selectionConditions(project, record, record.lastTest);
         return { blockedReason };
       }
       if (project.toolSettings?.runner) {

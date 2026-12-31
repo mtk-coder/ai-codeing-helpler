@@ -1,5 +1,5 @@
 import { claudeKey } from '../integrations/ai-session.mjs';
-import { disabledTools, requireTool } from '../services/review/tools.mjs';
+import { disabledTools, optionalTools, requireTool } from '../services/review/tools.mjs';
 import { generationResult, registerOnce } from '../services/tasks/materials.mjs';
 import { createRequire } from 'node:module';
 import { codex } from '../integrations/codex.mjs';
@@ -160,6 +160,7 @@ export function handle(
           projectId: project.id,
           name: project.name,
           disabledTools: disabledTools(project),
+          optionalTools,
           tasks: tasks.map((task) => ({
             ...task,
             ...selection(project, task.id),

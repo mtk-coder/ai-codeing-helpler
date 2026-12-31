@@ -25,19 +25,23 @@ function setupPlan(t) {
   return { run, input, c, calls };
 }
 
-test('次の作業と対応表の許可を個別に検査し、オフの資料を相談に送らない', async (t) => {
+test('次の作業・対応表・工程確認・候補生成の全16設定で相談の添付と送信を検査する', async (t) => {
   const { run, input, c, calls } = setupPlan(t);
   const next = 'suggest_next_task';
   const trace = 'check_traceability';
   const local = 'generate_test_cases';
-  const combinations = [[], [next], [trace], [next, trace]];
-  for (const disabled of [...combinations, ...combinations.map((off) => [...off, local])]) {
+  const gate = 'check_phase_gate';
+  const combinations = [next, trace, local, gate].reduce(
+    (sets, name) => [...sets, ...sets.map((off) => [...off, name])],
+    [[]],
+  );
+  for (const disabled of combinations) {
     updateProjects(c, (db) => settings(db, { ...settings(db), disabled }));
     const { choices, selectionRevision, toolRevision } = await run(undefined, 'tracked');
     const draft = { ...input, toolRevision, selectionRevision, sourceIds: [] };
     assert.ok(!choices.some((row) => row.id === local));
     await assert.rejects(run({ ...draft, sourceIds: [local] }));
-    for (const [name, id] of [[next, next + ':TASK-a'], [trace, trace]]) {
+    for (const [name, id] of [[next, next + ':TASK-a'], [trace, trace], [gate, gate + ':PROJECT-a']]) {
       assert.equal(choices.some((row) => row.id === id), !disabled.includes(name));
       if (disabled.includes(name)) await assert.rejects(run({ ...draft, sourceIds: [id] }));
       else draft.sourceIds.push(id);
@@ -46,11 +50,12 @@ test('次の作業と対応表の許可を個別に検査し、オフの資料�
     await run({ ...draft, action: 'send', approved: true, confirmation });
     const { text } = calls.at(-1);
     assert.ok(!text.includes(local));
+    assert.equal(text.includes('完了チェック（案件全体）'), !disabled.includes(gate));
     assert.equal(text.includes('先行タスクなし'), !disabled.includes(next));
     assert.equal(text.includes('対応表'), !disabled.includes(trace));
     assert.equal(text.includes('要件 1件'), !disabled.includes(trace));
   }
-  assert.equal(calls.length, 8);
+  assert.equal(calls.length, 16);
 });
 
 test('対応表は現在の計画について件数だけを明示添付し、許可変更後の送信を拒否', async (t) => {
@@ -482,4 +487,25 @@ test('全オフなら入力だけ、個別オンでも選択した本文だけ�
   });
   await assert.rejects(send(draft, stale));
   assert.equal(calls.length, 11);
+});
+
+test('工程の添付は明示選択時の集計だけ。状態変更とオフで旧確認を拒否する', async (t) => {
+  const { run, input, c, calls } = setup(t);
+  const draft = { ...input, sourceIds: ['check_phase_gate:PROJECT-a'] };
+  const preview = await run(draft);
+  assert.match(preview.materials, /工程.*案件全体/);
+  assert.doesNotMatch(preview.materials, /TASK-|SPEC-|編集/);
+  const send = { ...draft, action: 'send', approved: true, confirmation: preview.confirmation };
+  updateProjects(c, (db) => {
+    db.projects[0].documents = [];
+  });
+  await assert.rejects(run(send));
+  const again = await run(draft);
+  updateProjects(c, (db) => {
+    db.projects[0].toolSettings = { revision: 1, disabled: ['check_phase_gate'], tests: [] };
+  });
+  await assert.rejects(run({ ...send, confirmation: again.confirmation }), /オフ/);
+  await assert.rejects(run(draft), /オフ/);
+  await assert.rejects(run({ ...draft, sourceIds: ['check_phase_gate:PROJECT-b'] }));
+  assert.equal(calls.length, 0);
 });
