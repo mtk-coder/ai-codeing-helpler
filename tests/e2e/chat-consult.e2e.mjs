@@ -31,6 +31,14 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
     delete project.impacts;
     attachSpec(project);
     project.tasks[0].description = '保存画面を調べる';
+    const other = {
+      ...project.tasks[0],
+      id: 'TASK-b',
+      title: '検索',
+      description: '検索条件を確認',
+    };
+    project.tasks.push(other);
+    project.records.push(other);
   });
   const old = process.env.ANTHROPIC_API_KEY;
   process.env.ANTHROPIC_API_KEY = 'synthetic-only';
@@ -65,25 +73,49 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   await $('request').fill(question);
   await $('ai').selectOption('Claude');
   const before = readProjects(c);
-  assert.equal(
-    await $('extras').locator('summary').first().textContent(),
-    '一緒に送信する内容（0件）',
-  );
-  await $('extras').locator('summary').first().click();
+  assert.match(await $('draft').locator(':scope > small').innerText(), /利用料金/);
+  const summary = $('extras').locator('summary').first();
   const source = (id) => $('sources').locator('input[value="' + id + '"]');
+  const submit = async (expected) => {
+    const index = calls.length;
+    const answers = $('history').getByText(/変更案 <img>/);
+    const previous = await answers.count();
+    await $('preview').click();
+    await answers.nth(previous).waitFor();
+    assert.equal(calls.length, index + 1);
+    assert.equal(calls[index].messages[0].content, expected);
+    assert.equal(await $('extras').locator('input:checked').count(), 0);
+    assert.match(await summary.textContent(), /0件質問のみ/);
+  };
+  await summary.filter({ hasText: '保存画面を調べる' }).waitFor();
+  assert.match(await summary.textContent(), /1件タスク「編集」/);
+  assert.equal(await $('extras').locator('input:checked').count(), 1);
+  assert.ok(await source('TASK-a').isChecked());
+  await submit(question + '\n\nタスク　編集\n保存画面を調べる');
+  await $('reload').click();
+  await $('workspace').waitFor();
+  assert.match(await summary.textContent(), /0件質問のみ/);
+  await summary.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Space');
+  assert.ok(await source('TASK-a').isChecked());
+  await source('TASK-a').uncheck();
+  await summary.press('Space');
+  assert.ok(await $('sources').isHidden());
+  await $('reload').click();
+  await $('workspace').waitFor();
+  await submit(question);
+  await summary.click();
   await source('TASK-a').check();
   await source('SPEC-a').check();
   await $('materials').filter({ hasText: '見出しを短くする' }).waitFor();
   assert.match(await $('materials').textContent(), /保存画面を調べる/);
   const sentMaterials = await $('materials').textContent();
-  assert.equal(calls.length, 0);
-  await $('preview').click();
-  await $('history')
-    .getByText(/変更案 <img>/)
-    .waitFor();
+  assert.equal(calls.length, 2);
+  await submit(question + '\n\n' + sentMaterials);
   assert.equal(await $('history').locator('img,button').count(), 0);
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].messages[0].content, question + '\n\n' + sentMaterials);
+  assert.equal(calls.length, 3);
   assert.equal(await $('extras').locator('input:checked').count(), 0);
   assert.doesNotMatch(JSON.stringify(calls), /name.js|原本|synthetic-only/);
   assert.deepEqual(readProjects(c), before);
@@ -121,7 +153,7 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
       assert.equal(refused.status(), 409);
     }
   }
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 3);
   await $('tracked').getByText('client/', { exact: true }).click();
   await $('tracked').locator('input[value="client/name.js"]').check();
   await $('files').fill('name.js');
@@ -133,7 +165,7 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
     assert.ok((await $('materials').innerText()).includes(path + ' content'));
   await boxes.first().uncheck();
   assert.ok(await $('confirmation').isHidden());
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 3);
   await $('implement').click();
   assert.ok(await $('confirmation').isHidden());
   assert.ok(await $('preview').isDisabled());
@@ -183,31 +215,42 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   await $('consult').click();
   assert.match(await $('selected-files').textContent(), /選択 0/);
   assert.doesNotMatch(await $('selected-files').innerText(), /client\/name.js/);
-  assert.equal(calls.length, 1);
-  const config = await (
-    await page.request.get(url.origin + '/api/implementation/tools', {
-      headers: { Authorization: 'Bearer ' + url.hash.slice(1) },
-    })
-  ).json();
-  const disabled = [...config.tools, ...config.sourceSwitches].map((t) => t.name);
-  const saved = await post('/api/implementation/tools', {
-    disabled,
-    projectId: config.projectId,
-    selectionRevision: config.selectionRevision,
-    revision: config.revision,
-    tests: [],
-  });
-  assert.equal(saved.status(), 200);
-  await page.reload();
-  await $('ai').selectOption('Claude');
-  await $('request').fill('全オフの質問');
-  await $('preview').click();
-  await $('history')
-    .getByText(/変更案 <img>/)
-    .waitFor();
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1].messages[0].content, '全オフの質問');
-  assert.deepEqual(calls[1].system, calls[0].system);
+  assert.equal(calls.length, 3);
+  page.once('dialog', (dialog) => dialog.accept());
+  await $('task').selectOption('TASK-b');
+  await summary.filter({ hasText: '検索条件を確認' }).waitFor();
+  assert.equal(await $('request').inputValue(), '');
+  assert.ok(await source('TASK-b').isChecked());
+  assert.ok(!(await source('TASK-a').isChecked()));
+  await $('request').fill('別の質問');
+  await submit('別の質問\n\nタスク　検索\n検索条件を確認');
+  for (const allOff of [false, true]) {
+    const config = await (
+      await page.request.get(url.origin + '/api/implementation/tools', {
+        headers: { Authorization: 'Bearer ' + url.hash.slice(1) },
+      })
+    ).json();
+    const disabled = allOff
+      ? [...config.tools, ...config.sourceSwitches].map((t) => t.name)
+      : ['get_task'];
+    const saved = await post('/api/implementation/tools', {
+      disabled,
+      projectId: config.projectId,
+      selectionRevision: config.selectionRevision,
+      revision: config.revision,
+      tests: [],
+    });
+    assert.equal(saved.status(), 200);
+    await page.reload();
+    await $('ai').selectOption('Claude');
+    const text = allOff ? '全オフの質問' : 'タスクなしの質問';
+    await $('request').fill(text);
+    assert.match(await summary.textContent(), /0件質問のみ/);
+    assert.equal(await source('TASK-b').count(), 0);
+    assert.equal(await source('SPEC-a').count(), allOff ? 0 : 1);
+    await submit(text);
+    assert.deepEqual(calls.at(-1).system, calls[0].system);
+  }
   assert.equal(await $('extras').locator('input[type=checkbox]').count(), 0);
   assert.deepEqual(errors, []);
 });
@@ -261,7 +304,7 @@ test('模擬Codexの自由回答と検証失敗を一回ずつ受信し、閲覧
   await page.goto(url.origin + '/implementation-chat' + url.hash);
   await $('request').fill('いま設定されているタスク読めている？');
   await $('extras').locator('summary').first().click();
-  assert.equal(await $('extras').locator('input:checked').count(), 0);
+  assert.equal(await $('extras').locator('input:checked').count(), 1);
   await $('sources').locator('[value="DESIGN-a"]').check();
   await $('sources').locator('[value="RULE-a"]').check();
   await $('materials').filter({ hasText: '短くする' }).waitFor();

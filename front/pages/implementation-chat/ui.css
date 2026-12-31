@@ -213,9 +213,115 @@ button[aria-pressed='true'] {
   grid-template-columns: minmax(0, 1fr);
 }
 #extras {
-  margin: .75rem 0;
+  margin: 0.85rem 0;
+  border: 1px solid #425674;
+  border-radius: 0.65rem;
+  background: #0d1724;
+  padding: 0 1rem;
+}
+#extras > summary {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 0.3rem 0.75rem;
+  align-items: center;
+  padding: 0.85rem 1rem;
+  margin: 0 -1rem;
+  color: #edf6ff;
+  border-radius: inherit;
+}
+#extras > summary:hover {
+  background: #17283a;
+}
+#extras > summary::after {
+  content: '';
+  width: 0.5rem;
+  height: 0.5rem;
+  border: solid #93caff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+#extras[open] > summary::after {
+  transform: rotate(225deg);
+}
+#extras > summary span {
+  padding: 0.05rem 0.6rem;
+  background: #203449;
+  border-radius: 1rem;
+  font-weight: bold;
+  font-size: 0.85rem;
+}
+#extras > summary .included {
+  color: #78e8c1;
+  background: #143934;
+}
+#extras > summary small {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  font-size: 0.93rem;
+}
+#extras h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.8rem 0 0.5rem;
+  color: #a7c9ed;
+  font-size: 0.95rem;
+}
+#extras svg {
+  width: 1.2rem;
+  height: 1.2rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+#sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 0 1rem;
+  border-top: 1px solid #34475e;
+}
+#extras input[type='checkbox'] {
+  accent-color: #78e8c1;
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: none;
+}
+#sources label {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  background: #152336;
+  border: 1px solid #354960;
+  padding: 0.65rem;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+#sources small {
+  display: block;
+}
+#sources label:hover {
+  border-color: #93caff;
+}
+#sources label:has(:checked) {
+  border-color: #78e8c1;
+  background: #12302f;
+  color: #97f4d3;
+}
+#extras #tracked {
+  max-height: 12rem;
+  margin: 0.65rem 0;
+  padding: 0 0.7rem;
+  background: #111c2b;
+  border: 1px solid #354960;
+  border-radius: 0.5rem;
+}
+#extras #tracked label:has(:checked) {
+  color: #97f4d3;
+  background: #12302f;
 }
 #materials {
-  padding: .75rem;
+  padding: 0.75rem;
   overflow-wrap: anywhere;
 }
