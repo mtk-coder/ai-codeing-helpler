@@ -110,6 +110,7 @@ def diff(a: int, b: int) -> int:
 
 | 情報 | 設定 | 相談 | 実装依頼 |
 | --- | --- | --- | --- |
+| 次の作業の名称・理由 | suggest_next_task と get_task | 個別選択。初期選択なし | 送信しない |
 | タスク名・説明 | get_task | 現在のタスクのみ初期選択、解除可 | 必須。IDも含む |
 | 設計書 | search_design | 個別選択 | 関連設計があれば必須 |
 | 仕様書 | search_spec | 個別選択 | 必須 |
@@ -144,6 +145,7 @@ get_files、get_viewpoints、get_template、get_history は情報源専用の設
 
 | Tool | 目的・参照元 | 担当と必須条件 | 出力例・失敗時 |
 | --- | --- | --- | --- |
+| suggest_next_task | [次の作業](features/dashboard.md)を依存と状態から選ぶ | プログラム・任意。MCP と HTTP の Tool 呼出は get_task も必要 | 登録範囲内の候補 ID と理由。対象外は skipped。着手なし |
 | get_task | 作業案件のタスクを特定 | プログラム・必須 | 保存処理を追加。対象不一致は拒否 |
 | get_scope | 選択パス、禁止数と上限を取得 | プログラム・必須 | note.txt、上限1件 / 10行。不正パスは停止 |
 | search_design | 仕様に紐づく設計を検索 | プログラム・関連設計あり | 保存設計 / 入力 / 3行目。本文不明なら停止 |

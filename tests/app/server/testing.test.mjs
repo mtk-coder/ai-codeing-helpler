@@ -1,3 +1,4 @@
+import { dashboard } from '../../../app/server/dashboard.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
@@ -58,6 +59,35 @@ function fixture(c = {}, api) {
   }
   return { request, project, services };
 }
+
+test('ダッシュボードは実測の差、例外、未実施、旧版、最新再試験を区別', async () => {
+  const { request, project, services } = fixture();
+  const [a, b] = request('/generate', body).cases;
+  request('/record', { projectId, caseId: a.id, actual: 1 });
+  await runLocal(
+    {},
+    { projectId, caseId: b.id },
+    () => {
+      throw new Error('失敗');
+    },
+    services,
+  );
+  const { tests } = dashboard(project);
+  assert.equal(tests.pending.length, 1);
+  assert.deepEqual(
+    tests.mismatch.map((t) => t.id),
+    [a.id],
+  );
+  assert.deepEqual(
+    tests.failed.map((t) => t.id),
+    [b.id],
+  );
+  request('/record', { projectId, caseId: a.id, actual: 0 });
+  assert.equal(dashboard(project).tests.mismatch.length, 0);
+  assert.equal(dashboard(project).tests.passed, 1);
+  project.documents[0].content = '改訂';
+  assert.equal(dashboard(project).tests.unknown.length, 3);
+});
 
 test('生成版とローカル実行は省略可能な第2引数を渡さない', async () => {
   const { request, services } = fixture();

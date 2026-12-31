@@ -198,7 +198,7 @@ body main.home {
   border-radius: 14px;
   padding: 1.08em 0;
   text-align: center;
-  margin-bottom: 1.95em;
+  margin-bottom: 1em;
 }
 .metrics > div + div {
   border-left: 1px solid #566577;
@@ -223,6 +223,54 @@ body main.home {
 }
 .completion canvas {
   width: 6.75em;
+}
+.home .stages {
+  margin: 0 0 1.4em;
+  padding: 1em 1.2em;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.stage-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12em), 1fr));
+  gap: 0.6em;
+}
+.stage-counts > div, .next-work, .test-gaps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.45em 1em;
+}
+.stage-counts > div {
+  justify-content: space-between;
+  background: var(--panel);
+  padding: 0.6em;
+  border-radius: 8px;
+  font-size: 0.9em;
+}
+.next-work {
+  margin: 0.9em 0;
+  padding-bottom: 0.8em;
+  border-bottom: 1px solid var(--border);
+}
+.next-work h2 {
+  margin: 0;
+  font-size: 1em;
+}
+.stages a, .test-gaps summary {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.test-gaps a {
+  display: block;
+  padding-block: 0.4em;
+}
+.stages small, .next-work span {
+  color: #c0cfdf;
+  font-size: 0.85em;
 }
 .home-grid {
   display: grid;

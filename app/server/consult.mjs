@@ -1,3 +1,4 @@
+import { suggestNextTask } from '../services/review/next-task.mjs';
 import { enabled } from '../services/review/tools.mjs';
 import { inspectReply } from '../core/chat-response.mjs';
 import { randomUUID } from 'node:crypto';
@@ -43,6 +44,7 @@ export class ConsultationError extends Error {
 
 // 候補と本文を分離し、索引外・別案件・重複した行を除く。
 const permission = {
+  次の作業: 'suggest_next_task',
   タスク: 'get_task',
   仕様書: 'search_spec',
   設計書: 'search_design',
@@ -66,6 +68,14 @@ function sources(project) {
     if (['SPEC', 'DESIGN'].includes(row.type))
       add(row, row.type === 'SPEC' ? '仕様書' : '設計書', row.content);
   for (const row of project.aiRules?.rules ?? []) add(row, '規約', row.text);
+  if (enabled(project, 'suggest_next_task') && enabled(project, 'get_task')) {
+    const next = suggestNextTask(project);
+    const task = rows.get(next?.taskId);
+    if (task?.kind === 'タスク') {
+      const id = 'suggest_next_task:' + task.id;
+      rows.set(id, { id, kind: '次の作業', title: task.title, content: next.reason });
+    }
+  }
   return rows;
 }
 function validate(raw) {

@@ -677,6 +677,7 @@ if (root) {
       const url = new URL(location.href);
       url.pathname = path;
       url.searchParams.delete('taskId');
+      url.searchParams.delete('caseId');
       url.searchParams.delete('projectId');
       url.searchParams.delete('planId');
       view.history.replaceState(null, '', url);

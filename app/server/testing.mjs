@@ -99,7 +99,7 @@ function scope(project, changeId, designId) {
   return linked ? [] : null;
 }
 
-function current(project, row, shared = scope(project, row.changeId, row.designId)) {
+export function current(project, row, shared = scope(project, row.changeId, row.designId)) {
   if (shared === null || !row.specIds.every((id) => shared.includes(id))) return false;
   const change = project.records.find((r) => r.id === row.changeId);
   if (change.status === 'superseded') return false;

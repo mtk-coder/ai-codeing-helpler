@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { catalog } from '../../app/services/review/tools.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -39,6 +40,7 @@ for (const [language, replacement, target = 'note.txt'] of [
   project.documents.push(design);
   project.plans = [plan];
   project.records.push(plan, design);
+  project.tasks[0].status = 'pending';
   project.tasks[0].planId = project.records[0].planId = plan.id;
   project.links.push({ fromId: plan.id, toId: taskId, relation: 'hasTask' });
   project.checklists = [
@@ -154,7 +156,8 @@ for (const [language, replacement, target = 'note.txt'] of [
   };
   assert.ok((await invoke('initialize', { protocolVersion: '2025-06-18' })).capabilities.tools);
   const { tools } = await invoke('tools/list');
-  assert.equal(tools.length, 12);
+  assert.deepEqual(tools.map(t => t.name), catalog.map(t => t.name));
+  assert.ok(tools.some(t => t.name === 'suggest_next_task'));
   if (declaration) {
     const call = {name:'run_tests',arguments:args};
     const result = (await invoke('tools/call',call)).structuredContent;
@@ -171,6 +174,8 @@ for (const [language, replacement, target = 'note.txt'] of [
     const params = { name: tool.name, arguments: args };
     const result = await invoke('tools/call', params);
     assert.equal(result.structuredContent?.status, 'passed', tool.name);
+    if (tool.name === 'suggest_next_task')
+      assert.deepEqual(result.structuredContent.details, [taskId, '未着手・先行タスクなし']);
     assert.deepEqual(result.structuredContent, await api(settings + '/call', params));
     assert.doesNotMatch(
       JSON.stringify(result),

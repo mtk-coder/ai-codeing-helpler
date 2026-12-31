@@ -56,6 +56,39 @@ function setup(t) {
   return { run, input, c, calls };
 }
 
+test('次の作業は明示選択時だけ送信し、設定変更・候補変更で古い確認を拒否', async (t) => {
+  const { run, input, c, calls } = setup(t);
+  updateProjects(c, (db) => {
+    const p = db.projects[0];
+    p.plans = [{ id: 'PLAN-a' }];
+    Object.assign(p.tasks[0], { planId: 'PLAN-a', status: 'pending' });
+  });
+  const tracked = () => run(undefined, 'tracked');
+  const choice = (await tracked()).choices.find((r) => r.kind === '次の作業');
+  const body = { ...input, sourceIds: [choice.id] };
+  const send = async (preview) =>
+    run({ ...body, action: 'send', approved: true, confirmation: preview.confirmation });
+  assert.doesNotMatch((await run(input)).payload.text, /先行タスクなし/);
+  await send(await run(body));
+  assert.match(calls[0].text, /次の作業\s編集\n未着手・先行タスクなし/);
+  const before = await run(body);
+  updateProjects(c, (db) => {
+    db.projects[0].tasks[0].status = 'in_progress';
+  });
+  await assert.rejects(send(before));
+  for (const key of ['suggest_next_task', 'get_task']) {
+    const preview = await run(body);
+    const stale = await run(body);
+    updateProjects(c, (db) => settings(db, { ...settings(db), disabled: [key] }));
+    assert.ok(!(await tracked()).choices.some((r) => r.kind === '次の作業'));
+    await assert.rejects(run(body));
+    await assert.rejects(send(preview));
+    updateProjects(c, (db) => settings(db, { ...settings(db), disabled: [] }));
+    await assert.rejects(send(stale));
+  }
+  assert.equal(calls.length, 1);
+});
+
 test('相談は確認したタスク・関連仕様だけを送信し、変更用の指示と結果を発行しない', async (t) => {
   const { run, input, c, calls } = setup(t);
   const before = readProjects(c);

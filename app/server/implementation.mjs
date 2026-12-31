@@ -1,3 +1,4 @@
+import { dashboard } from './dashboard.mjs';
 import { callTool } from '../services/ai-rules/chat.mjs';
 import { runChecks, runnerCurrent } from '../services/testing/runner.mjs';
 import { settings, requireTool, requireAvailable, testsFor } from '../services/review/tools.mjs';
@@ -508,6 +509,7 @@ export async function handle({ c, method, url, body }, injected) {
       selectionRevision: db.selectionRevision,
       gitRoot: selection(c, db).gitRoot,
       name: project.name,
+      ...(url.search === '?dashboard' ? { dashboard: dashboard(project) } : {}),
       tasks: tasks.map((task) => ({ ...task, blockedBy: blockedBy(task) })),
       aiResults: tasks.flatMap((task) =>
         (tools.listAiResults?.(project, task.id) ?? [])

@@ -165,13 +165,14 @@ function render() {
 }
 const labels = {
   pending: ['未着手', Circle],
+  unknown: ['未確認', Circle],
   in_progress: ['作業中', Play],
   awaiting_approval: ['承認待ち', Clock],
   done: ['完了', Check],
   paused: ['中断中', Pause],
 };
 function Status({ status }) {
-  const [name, Icon] = labels[status] ?? ['状態不明', Circle];
+  const [name, Icon] = labels[status] ?? ['未確認', Circle];
   return (
     <span className={'task-badge ' + status}>
       <Icon aria-hidden="true" size="1.1em" />
@@ -204,6 +205,75 @@ function Ring({ value }) {
     </div>
   );
 }
+function Progress({ state, done, link }) {
+  const { design, review, tests, total, next } = state.dashboard;
+  const candidate = state.tasks.find((t) => t.id === next?.taskId && t.planId === next.planId);
+  const stages = [
+    ['設計ありの仕様', ...design],
+    ['実装完了', done, state.tasks.length],
+    ['レビュー判定済み', ...review],
+    ['試験成功', tests.passed, total],
+  ];
+  return (
+    <section className="stages" aria-label="工程別進捗">
+      <div className="stage-counts">
+        {stages.map(([label, count, size]) => (
+          <div key={label}>
+            {label} <strong>{size ? count + ' / ' + size : '未確認'}</strong>
+          </div>
+        ))}
+      </div>
+      <div className="next-work">
+        <h2>次の作業</h2>
+        {candidate ? (
+          <>
+            <a href={link(candidate)}>{candidate.title}</a>
+            <span>{next.reason}</span>
+          </>
+        ) : (
+          <span>
+            {next?.disabled ? '提案はオフです' : '候補なし（状態・依存を確認できる作業のみ）'}
+          </span>
+        )}
+      </div>
+      <div className="test-gaps">
+        {Object.entries({
+          pending: '未試験',
+          mismatch: '試験結果の不一致',
+          failed: '実行エラー',
+          unknown: '未確認',
+        }).map(([kind, label]) => {
+          const rows = tests[kind];
+          const text = label + ' ' + rows.length + '件';
+          if (!rows.length) return <span key={kind}>{text}</span>;
+          return (
+            <details key={kind}>
+              <summary>{text}</summary>
+              {rows.map((row) => (
+                <a
+                  key={row.id}
+                  href={
+                    '/testing?' +
+                    new URLSearchParams({
+                      step: kind === 'pending' ? 'record' : 'results',
+                      projectId: state.projectId,
+                      caseId: row.id,
+                    }) +
+                    location.hash
+                  }
+                >
+                  {row.title}
+                </a>
+              ))}
+            </details>
+          );
+        })}
+      </div>
+      <small>{!total && '試験ケース未登録。'}文書照合は未確認（結果の保存なし）</small>
+    </section>
+  );
+}
+
 function Home({ state }) {
   const [all, showAll] = React.useState(false);
   const [query, search] = React.useState('');
@@ -247,6 +317,7 @@ function Home({ state }) {
               </div>
             ))}
           </div>
+          {state.dashboard && <Progress state={state} done={done} link={link} />}
           <div className="home-grid">
             <div>
               <div className="task-tools dash:flex dash:items-center dash:flex-wrap">
@@ -347,7 +418,7 @@ function publish(state) {
       detail: state.tasks?.filter((t) => t.status === 'awaiting_approval').length ?? 0,
     }),
   );
-  root.render(<Home state={state} />);
+  root.render(<Home key={state.projectId} state={state} />);
 }
 async function overview() {
   const version = ++revision;
@@ -360,7 +431,7 @@ async function overview() {
   try {
     const [state, project] = await Promise.all([
       api('/api/state', { cache: 'no-store' }),
-      projectId && api('/api/implementation', { cache: 'no-store' }),
+      projectId && api('/api/implementation?dashboard', { cache: 'no-store' }),
     ]);
     if (version !== revision) return;
     if (
@@ -393,11 +464,12 @@ async function overview() {
           ? 'paused'
           : review
             ? 'awaiting_approval'
-            : (task.status ?? 'pending'),
+            : (task.status ?? 'unknown'),
       };
     });
     publish({
       tasks,
+      dashboard: project?.dashboard,
       projectId,
       pending: state.plan?.steps.find((s) => s.status === 'proposed')?.title,
       message: projectId ? '' : '案件管理からプロジェクトを登録・選択してください。',

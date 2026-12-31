@@ -30,6 +30,8 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
     const project = db.projects[0];
     delete project.impacts;
     attachSpec(project);
+    project.plans = [{id:'PLAN-next',title:'計画',steps:[]}];
+    Object.assign(project.tasks[0], {planId:'PLAN-next',status:'pending'});
     project.tasks[0].description = '保存画面を調べる';
     const other = {
       ...project.tasks[0],
@@ -135,10 +137,14 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   await submit(question);
   await summary.click();
   await source('TASK-a').check();
+  const suggestion = source('suggest_next_task:TASK-a');
+  assert.equal(await suggestion.isChecked(), false);
+  await suggestion.check();
   await source('SPEC-a').check();
   await $('materials').filter({ hasText: '見出しを短くする' }).waitFor();
   assert.match(await $('materials').textContent(), /保存画面を調べる/);
   const sentMaterials = await $('materials').textContent();
+  assert.match(sentMaterials, /次の作業\s編集\n未着手・先行タスクなし/);
   assert.equal(calls.length, 2);
   await submit(question + '\n\n' + sentMaterials);
   assert.equal(await $('history').locator('img,button').count(), 0);
@@ -278,6 +284,7 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
     await $('request').fill(text);
     assert.match(await summary.textContent(), /0件質問のみ/);
     assert.equal(await source('TASK-b').count(), 0);
+    assert.equal(await suggestion.count(), 0);
     assert.equal(await source('SPEC-a').count(), allOff ? 0 : 1);
     await submit(text);
     assert.deepEqual(calls.at(-1).system, calls[0].system);

@@ -96,6 +96,16 @@ const schema = (properties) => ({
   additionalProperties: false,
   required: Object.keys(properties),
 });
+function toolSchemas(name) {
+  return {
+    inputSchema: schema({ projectId: string, taskId: string, resultId: string }),
+    outputSchema: schema({
+      name: { const: name, type: 'string' },
+      status: { type: 'string', enum: ['passed', 'failed', 'skipped'] },
+      details: { type: 'array', items: string },
+    }),
+  };
+}
 export const catalog = definitions.map(([name, description, steps, example, condition, ai]) => ({
   name,
   description,
@@ -116,14 +126,17 @@ export const catalog = definitions.map(([name, description, steps, example, cond
     'オフ時は' +
     (condition ? condition + 'のときだけ' : '') +
     '実装依頼と反映を停止。',
-  inputSchema: schema({ projectId: string, taskId: string, resultId: string }),
-  outputSchema: schema({
-    name: { const: name, type: 'string' },
-    status: { type: 'string', enum: ['passed', 'failed', 'skipped'] },
-    details: { type: 'array', items: string },
-  }),
+  ...toolSchemas(name),
 }));
-// 情報源の許可を検査 Tool の実行権限と分ける。MCP の呼出対象は catalog の12件だけ。
+catalog.push({
+  name: 'suggest_next_task',
+  description: '次の作業を提案',
+  requirement: '任意',
+  detail:
+    '同一計画内の依存が完了した作業中・未着手の順に候補と理由を表示。例　作業中・先行タスクなし。自動着手・変更・テスト実行なし。質問・相談でタスク取得もオンのとき、選択・確認した場合だけ AI に送信します。オフ時は提案と添付を停止します。実装の必須検査には影響しません。',
+  ...toolSchemas('suggest_next_task'),
+});
+// 情報源の許可を検査 Tool の実行権限と分ける。
 export const sourceSwitches = [
   [
     'get_files',
@@ -173,7 +186,8 @@ export function requireAvailable(project, task) {
 export function requiredTools(project, snapshot) {
   for (const key of ['get_files', 'get_template', 'get_viewpoints']) requireTool(project, key);
   return catalog
-    .filter(({ name }) => {
+    .filter(({ name, requirement }) => {
+      if (requirement === '任意') return false;
       if (name === 'run_tests')
         return project.toolSettings?.runner || testsFor(project, snapshot.taskId).length;
       if (name.endsWith('_design')) return snapshot.evidence.some((e) => e.kind === 'design');
