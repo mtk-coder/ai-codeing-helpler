@@ -1,3 +1,4 @@
+import { setupProposals, resetProposals, evidence } from './proposals.js';
 import { api } from '../../api/client.js';
 
 const kinds = { unit: '単体', integration: '結合', regression: '回帰' };
@@ -23,7 +24,7 @@ function generation(form) {
     selectedItems: [{ checklistId: fields.checklistId.value, itemId }],
   };
   if (fields.importDesign.checked) return data;
-  const selected = Array.from(form.querySelectorAll('[name=kind]:checked'), (box) => box.value);
+  const selected = Array.from(form.ownerDocument.querySelectorAll('[name=kind]:checked'), (box) => box.value);
   if (!selected.length) throw new Error('テスト種別を選んでください。');
   const title = fields.title.value.trim();
   const precondition = fields.precondition.value.trim();
@@ -85,6 +86,7 @@ function configure(doc, records, lists) {
   if (!f.designId.value) missing.push('設計資料');
   if (!tables.length) missing.push('確認項目のあるテスト観点表（観点表管理）');
   form.hidden = missing.length > 0;
+  doc.getElementById('direct').parentElement.hidden = form.hidden;
   doc.querySelector('#missing').textContent = missing.length
     ? missing.join('・') + 'を登録してから再読み込みしてください。'
     : '';
@@ -151,7 +153,20 @@ function renderCase(doc, row, bind) {
   put('.input', json(row.input));
   put('.expected', json(row.expected));
   const form = card.querySelector('form');
-  if (row.needsReview) {
+  if (row.proposal) {
+    const source = doc.createElement('pre');
+    source.textContent = '出典\n' + evidence(row);
+    form.before(source);
+    if (row.proposal.reason) {
+      const reason = doc.createElement('p');
+      reason.className = 'review';
+      reason.textContent = '未確認：' + row.proposal.reason;
+      form.before(reason);
+    }
+  }
+  if (row.proposal?.incomplete && !row.needsReview) {
+    form.replaceWith('未確認の条件があります。資料を補って候補を再作成してください。');
+  } else if (row.needsReview) {
     const warning = doc.createElement('p');
     warning.className = 'review';
     warning.textContent =
@@ -211,6 +226,7 @@ export async function start(doc, request) {
     get('project').textContent = '';
     get('cases').replaceChildren();
     get('counts').replaceChildren();
+    resetProposals(doc);
     configure(doc, [], []);
     get('projects').hidden = true;
     reload.disabled = false;
@@ -341,7 +357,7 @@ export async function start(doc, request) {
               projectId,
               id: result.cases?.[0].id ?? payload.caseId,
               message: result.cases
-                ? result.cases.length + '件生成しました。'
+                ? result.cases.length + (action === 'register' ? '件を確認しました（登録済みを含む）。' : '件生成しました。')
                 : '実測値を記録しました。判定：' + labels[result.status],
             });
           } catch (error) {
@@ -358,6 +374,7 @@ export async function start(doc, request) {
       bind(configure(doc, project.records, inspection.checklists), 'generate', () =>
         generation(get('generate')),
       );
+      setupProposals(doc, project.records, testing.proposalsEnabled, request, projectId, () => version === revision, bind);
       get('builder').open = doc.body.dataset.view === 'test' || !rows.length;
       for (const [key, label] of Object.entries(labels)) {
         const count = doc.createElement('span');

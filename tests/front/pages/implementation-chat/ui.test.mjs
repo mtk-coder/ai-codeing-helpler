@@ -327,3 +327,20 @@ test('案件の再同期中は送信を止め、同じ世代だけ下書きと�
   assert.equal($('sources').childElementCount, 0);
   assert.ok($('workspace').hidden);
 });
+
+test('任意の対応表・テスト候補は実装依頼を妨げず、必須のオフは停止する', async (t) => {
+  const trace = 'check_traceability', local = 'generate_test_cases';
+  for (const disabled of [[], [trace], [local], [trace, local], [trace, local, 'get_task']]) {
+    const { $, w, handlers, calls } = setup(t);
+    handlers['/api/ai-rules'].disabledTools = disabled;
+    await flush();
+    $('implement').click();
+    $('request').value = '依頼';
+    $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
+    $('targets').querySelector('input').click();
+    await flush();
+    assert.equal($('preview').disabled, disabled.includes('get_task'));
+    assert.doesNotMatch($('missing').textContent, /check_traceability|generate_test_cases/);
+    assert.equal(calls.length, 0);
+  }
+});

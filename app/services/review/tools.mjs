@@ -1,3 +1,4 @@
+import { proposalTool } from '../testing/proposals.mjs';
 import { fingerprint, ensure } from '../../core/chat-plan.mjs';
 import { checkChanges } from '../../core/ai-rules.mjs';
 import { detect } from '../testing/detect.mjs';
@@ -129,7 +130,6 @@ export const catalog = definitions.map(([name, description, steps, example, cond
 export const specTool = 'analyze_spec_change';
 export const specSources = ['get_task', 'search_spec', 'search_design', 'get_files'];
 // 任意の照会は設定・相談の版だけを進め、実装検査の証跡を維持する。
-export const settingsRevision = (p) => (p.toolSettings?.revision ?? 0) + (p.specToolRevision ?? 0) + (p.traceToolRevision ?? 0);
 catalog.push({
   name: specTool,
   description: '仕様改訂の影響を分析',
@@ -154,7 +154,9 @@ catalog.push({
   detail:
     '作業タスクの計画と仕様について工程別の状態を集計。例　テスト 未実施1件。読取専用でテスト実行なし。相談で明示選択・確認した場合だけ件数を送信。タスク・仕様・設計・ファイルの許可も必要。オフ時は相談への添付と MCP・HTTP 呼出を停止。',
 });
-// 任意の照会権限の変更で実装検査の証跡を失効させない。
+// 任意の照会と候補生成の変更で実装検査の証跡を失効させない。
+export const settingsRevision = (p) =>
+  (p.toolSettings?.revision ?? 0) + (p.specToolRevision ?? 0) + (p.traceToolRevision ?? 0) + (p.proposalToolRevision ?? 0);
 export const sourceSwitches = [
   [
     'get_files',
@@ -186,10 +188,22 @@ export const sourceSwitches = [
     (name === 'get_history' ? '前案を使う追加指示を停止します。' : '実装依頼を停止します。') +
     (name === 'get_files' ? '相談でファイルを添付できません。' : ''),
 }));
+sourceSwitches.push(proposalTool);
 export const enabled = (project, name) =>
   !(name === traceTool && project.traceToolDisabled) &&
   !(name === specTool && project.specToolDisabled) &&
+  !(name === proposalTool.name && project.proposalToolDisabled) &&
   !project.toolSettings?.disabled.includes(name);
+export function disabledTools(project) {
+  return [
+    ...new Set([
+      ...(project.toolSettings?.disabled ?? []),
+      ...(project.specToolDisabled ? [specTool] : []),
+      ...(project.traceToolDisabled ? [traceTool] : []),
+      ...(project.proposalToolDisabled ? [proposalTool.name] : []),
+    ]),
+  ];
+}
 export const specAllowed = (project) =>
   [specTool, ...specSources].every((name) => enabled(project, name));
 // 修正タスクは対象名と ID を含むので、タスク経由でも出典の許可を守る。
@@ -284,10 +298,14 @@ export function settings(db, body) {
           throw new Error('再検出して内容を確認し、実行を明示許可してください。');
       }
     }
-    const checks = disabled.filter((name) => name !== specTool && name !== traceTool);
+    const checks = disabled.filter((name) => name !== specTool && name !== traceTool && name !== proposalTool.name);
     if (disabled.includes(specTool) !== Boolean(project.specToolDisabled)) {
       project.specToolDisabled = disabled.includes(specTool);
       project.specToolRevision = (project.specToolRevision ?? 0) + 1;
+    }
+    if (disabled.includes(proposalTool.name) !== Boolean(project.proposalToolDisabled)) {
+      project.proposalToolDisabled = disabled.includes(proposalTool.name);
+      project.proposalToolRevision = (project.proposalToolRevision ?? 0) + 1;
     }
     if (disabled.includes(traceTool) !== Boolean(project.traceToolDisabled)) {
       project.traceToolDisabled = disabled.includes(traceTool);
@@ -313,11 +331,7 @@ export function settings(db, body) {
     sourceSwitches,
     ...(project.toolSettings ?? current),
     revision: settingsRevision(project),
-    disabled: [
-      ...(project.toolSettings ?? current).disabled,
-      ...(project.specToolDisabled ? [specTool] : []),
-      ...(project.traceToolDisabled ? [traceTool] : []),
-    ],
+    disabled: disabledTools(project),
   };
 }
 
