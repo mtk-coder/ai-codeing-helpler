@@ -1,3 +1,5 @@
+import { phaseGate } from '../services/tasks/phase-gate.mjs';
+import { enabled } from '../services/review/tools.mjs';
 import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
 import { changeTasks, progress, indexTask } from '../services/tasks/plan.mjs';
@@ -56,6 +58,16 @@ export function handle(args, services) {
   }
   if (method === 'GET') {
     const db = store.readProjects(c);
+    if (input.phaseGate === '1') {
+      const project = db.projects.find(
+        (p) => p.id === input.projectId && p.id === db.activeProjectId,
+      );
+      if (!project) throw new Error('作業案件を確認してください。');
+      return {
+        projectId: project.id,
+        phases: enabled(project, 'check_phase_gate') ? phaseGate(project) : null,
+      };
+    }
     const { project, current } = select(db);
     return resultFor(db, project, current);
   }

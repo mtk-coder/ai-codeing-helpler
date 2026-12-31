@@ -147,6 +147,7 @@ function renderSources(items, task, same) {
     仕様書: 'search_spec',
     設計書: 'search_design',
     規約: 'get_rules',
+    工程: 'check_phase_gate',
   };
   const groups = new Map();
   for (const { id, kind, title } of items) {
@@ -590,7 +591,7 @@ function choices(id, items, values) {
 function configure(data, task, impact, same, tracked, revision) {
   disabledTools = data.disabledTools ?? [];
   const unavailable = disabledTools.filter((n) =>
-    ['get_task', 'search_spec', 'search_design', 'get_rules', 'get_files'].includes(n),
+    ['get_task', 'search_spec', 'search_design', 'get_rules', 'get_files', 'check_phase_gate'].includes(n),
   );
   sourceNotice.textContent = unavailable.length
     ? 'Tool設定でオフ　' + unavailable.join('、') + '。質問だけでも送信できます。'

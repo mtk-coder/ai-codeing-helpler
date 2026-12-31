@@ -154,7 +154,7 @@ for (const [language, replacement, target = 'note.txt'] of [
   };
   assert.ok((await invoke('initialize', { protocolVersion: '2025-06-18' })).capabilities.tools);
   const { tools } = await invoke('tools/list');
-  assert.equal(tools.length, 12);
+  assert.equal(tools.length, 13);
   if (declaration) {
     const call = {name:'run_tests',arguments:args};
     const result = (await invoke('tools/call',call)).structuredContent;
@@ -170,7 +170,7 @@ for (const [language, replacement, target = 'note.txt'] of [
   for (const tool of tools) {
     const params = { name: tool.name, arguments: args };
     const result = await invoke('tools/call', params);
-    assert.equal(result.structuredContent?.status, 'passed', tool.name);
+    assert.equal(result.structuredContent?.status, tool.name === 'check_phase_gate' ? 'skipped' : 'passed', tool.name);
     assert.deepEqual(result.structuredContent, await api(settings + '/call', params));
     assert.doesNotMatch(
       JSON.stringify(result),

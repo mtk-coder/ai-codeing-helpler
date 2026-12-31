@@ -114,6 +114,7 @@ def diff(a: int, b: int) -> int:
 | 設計書 | search_design | 個別選択 | 関連設計があれば必須 |
 | 仕様書 | search_spec | 個別選択 | 必須 |
 | 規約 | get_rules | 個別選択 | 選択した規約が必須 |
+| 工程完了チェック | check_phase_gate | 案件全体の工程別集計を個別選択 | 送信しない |
 | 追跡ファイルとパス | get_files | 個別選択 | 選択した許可ファイルが必須 |
 | 実装観点 | get_viewpoints | 送信しない | 解決した実装観点が必須 |
 | 雛形 | get_template | 送信しない | 選択した雛形が必須 |
@@ -155,6 +156,7 @@ get_files、get_viewpoints、get_template、get_history は情報源専用の設
 | check_scope | 送信対象、許可・禁止パス、Git ステージ・作業ファイル、元の行と指定関数の本文範囲を照合 | プログラム・必須 | note.txt +1 -1。重複や範囲外を拒否 |
 | check_rules | 文章規約と行数・件数制限を検査 | AI とプログラム・必須 | 上限10行に対し12行なら縮小 |
 | check_consistency | 依頼と資料、資料間の矛盾を検出 | AI とプログラム・必須 | 空欄許可が仕様と矛盾。確認まで停止 |
+| check_phase_gate | [工程別の根拠と確認先](features/phase-gate.md) | プログラム・任意 | テストが古い場合は再生成 |
 | run_tests | Docker の案件ツールまたは旧関数試験 | プログラム・Docker 選択中または当該タスクに旧定義あり | テスト1 一致。不一致なら修正 |
 
 ## ローカル MCP と HTTP

@@ -23,6 +23,14 @@
         <a hidden id="projects" href="/projects">プロジェクトを選択する</a>
         <a hidden id="design" href="/design">設計資料から実装計画を作成する</a>
       </header>
+      <section id="phase-gate" hidden data-panel="list" aria-label="工程完了チェック">
+        <div class="row">
+          <h2>工程完了チェック</h2>
+          <button id="check-phase" type="button">工程確認</button>
+        </div>
+        <p class="hint">案件全体の保存時点の記録を確認します。承認や工程変更は行いません。</p>
+        <div id="phase-results" aria-live="polite"></div>
+      </section>
       <section id="recovery" hidden>
         <h2>保存結果の確認</h2>
         <p id="target"></p>

@@ -36,6 +36,8 @@ function matches() {
 }
 const branches = branchPanel();
 function stop(message) {
+  $('phase-gate').hidden = true;
+  $('phase-results').replaceChildren();
   branches.reset();
   // 切替前の非同期処理が finally まで進んでも操作を再開させない。
   revision++;
@@ -73,6 +75,8 @@ async function run(operation) {
   if (!$('recovery').hidden && ![recover, confirmResult, recheck].includes(operation)) return;
   const version = revision;
   busy = true;
+  $('phase-gate').inert = true;
+  if (operation !== recheck) $('phase-results').replaceChildren();
   $('workspace').inert = true;
   $('recovery').inert = true;
   $('refresh').disabled = true;
@@ -86,6 +90,7 @@ async function run(operation) {
   } finally {
     if (version === revision) {
       busy = false;
+      $('phase-gate').inert = !verified;
       $('workspace').inert = !verified || !$('recovery').hidden;
       $('recovery').inert = false;
       $('refresh').disabled = false;
@@ -462,6 +467,7 @@ async function load(version) {
     $('projects').hidden = false;
     return;
   }
+  $('phase-gate').hidden = false;
   if (!plans.length) {
     if (target.has('planId') || target.has('taskId') || target.getAll('projectId').length > 1) {
       stop('リンク先の案件・計画・タスクを確認してください。');
@@ -664,6 +670,28 @@ $('pause').onsubmit = (event) => {
 $('resume').onclick = () => {
   if (discard()) save('resume', { taskId: selected.id }, '作業を再開しました。');
 };
+$('check-phase').onclick = () => run(async (version) => {
+  const query = new URLSearchParams({ projectId, phaseGate: '1' });
+  const data = await api('/api/tasks?' + query, { cache: 'no-store' });
+  if (!(await current(version)) || data.projectId !== projectId) return;
+  notify('');
+  const results = $('phase-results');
+  if (!data.phases) {
+    results.append('工程確認はオフです。', Object.assign(el('a', 'Tool設定'), {
+      href: '/settings?view=tools' + location.hash,
+    }));
+    return;
+  }
+  for (const { phase, counts, evidence, href, action } of data.phases) {
+    const group = el('details');
+    const summary = el('summary', phase + '　' + counts.join('、'));
+    const list = el('ul');
+    for (const { state, reason, ids } of evidence)
+      list.append(el('li', [state, reason, ...ids].join('　')));
+    group.append(summary, list, Object.assign(el('a', action), { href: href + location.hash }));
+    results.append(group);
+  }
+});
 async function recheck(version) {
   await current(version);
 }

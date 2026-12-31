@@ -96,6 +96,16 @@ const schema = (properties) => ({
   additionalProperties: false,
   required: Object.keys(properties),
 });
+function toolSchemas(name) {
+  return {
+    inputSchema: schema({ projectId: string, taskId: string, resultId: string }),
+    outputSchema: schema({
+      name: { const: name, type: 'string' },
+      status: { type: 'string', enum: ['passed', 'failed', 'skipped'] },
+      details: { type: 'array', items: string },
+    }),
+  };
+}
 export const catalog = definitions.map(([name, description, steps, example, condition, ai]) => ({
   name,
   description,
@@ -116,14 +126,17 @@ export const catalog = definitions.map(([name, description, steps, example, cond
     'オフ時は' +
     (condition ? condition + 'のときだけ' : '') +
     '実装依頼と反映を停止。',
-  inputSchema: schema({ projectId: string, taskId: string, resultId: string }),
-  outputSchema: schema({
-    name: { const: name, type: 'string' },
-    status: { type: 'string', enum: ['passed', 'failed', 'skipped'] },
-    details: { type: 'array', items: string },
-  }),
+  ...toolSchemas(name),
 }));
-// 情報源の許可を検査 Tool の実行権限と分ける。MCP の呼出対象は catalog の12件だけ。
+catalog.push({
+  name: 'check_phase_gate',
+  description: '工程完了を確認',
+  requirement: '任意',
+  detail:
+    '作業案件の保存済み資料・タスク・変更案・検査履歴から工程別の状態と確認先を表示。例　古い結果は再検査。承認・変更・検査実行なし。相談で選び送信したときだけ状態と件数をAIに渡します。オフ時は確認と添付を停止。実装の必須検査には影響しません。',
+  ...toolSchemas('check_phase_gate'),
+});
+// 情報源の許可を検査 Tool の実行権限と分ける。
 export const sourceSwitches = [
   [
     'get_files',
@@ -174,6 +187,7 @@ export function requiredTools(project, snapshot) {
   for (const key of ['get_files', 'get_template', 'get_viewpoints']) requireTool(project, key);
   return catalog
     .filter(({ name }) => {
+      if (name === 'check_phase_gate') return false;
       if (name === 'run_tests')
         return project.toolSettings?.runner || testsFor(project, snapshot.taskId).length;
       if (name.endsWith('_design')) return snapshot.evidence.some((e) => e.kind === 'design');

@@ -1,3 +1,4 @@
+import { gateTool } from '../tasks/phase-gate.mjs';
 import {
   catalog,
   report,
@@ -320,6 +321,11 @@ export function callTool(db, name, args, scope) {
   }
   verifyReport(project, review, row, false);
   const files = checkedFiles(project, row);
+  if (name === 'check_phase_gate') {
+    const output = gateTool(project);
+    for (const line of output.details) checkPublic(line);
+    return output;
+  }
   // MCP と HTTP の読取で Docker の起動権限を与えない。
   const result =
     name === 'run_tests' && project.toolSettings?.runner
