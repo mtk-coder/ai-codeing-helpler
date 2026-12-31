@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { catalog } from '../../app/services/review/tools.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -163,7 +164,7 @@ for (const [language, replacement, target = 'note.txt'] of [
   };
   assert.ok((await invoke('initialize', { protocolVersion: '2025-06-18' })).capabilities.tools);
   const { tools } = await invoke('tools/list');
-  assert.equal(tools.length, 13);
+  assert.deepEqual(tools.map((tool) => tool.name), catalog.map((tool) => tool.name));
   if (declaration) {
     const call = {name:'run_tests',arguments:args};
     const result = (await invoke('tools/call',call)).structuredContent;
@@ -179,7 +180,8 @@ for (const [language, replacement, target = 'note.txt'] of [
   for (const tool of tools) {
     const params = { name: tool.name, arguments: args };
     const result = await invoke('tools/call', params);
-    assert.equal(result.structuredContent?.status, tool.name==='check_traceability'?'failed':'passed', tool.name);
+    const expectedStatus = { check_phase_gate: 'skipped', check_traceability: 'failed' };
+    assert.equal(result.structuredContent?.status, expectedStatus[tool.name] ?? 'passed', tool.name);
     assert.deepEqual(result.structuredContent, await api(settings + '/call', params));
     if (foreignId && tool.name === 'check_traceability') {
       assert.ok(result.structuredContent.details.includes('テスト　部分1件'));

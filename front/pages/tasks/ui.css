@@ -324,3 +324,19 @@ main :focus-visible {
   flex: 1 1 250px;
   min-width: 0;
 }
+
+#phase-gate {
+  margin-bottom: 16px;
+}
+#phase-results details {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+#phase-results summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+#phase-results ul {
+  padding-inline-start: 1.4em;
+}
