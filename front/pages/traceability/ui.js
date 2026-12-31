@@ -193,6 +193,10 @@ async function load(edit = null, inspect = false) {
     data = result;
     if (planId) url.searchParams.set('planId', planId);
     else url.searchParams.delete('planId');
+    if (url.href !== location.href) {
+      const history = document.defaultView.history;
+      history.replaceState(history.state, '', url);
+    }
     const filter = $('filter').value;
     $('filter').replaceChildren(
       option('', '全要件'),

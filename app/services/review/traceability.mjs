@@ -117,7 +117,7 @@ function evidenceForChange(r) {
 const list = (rows) => new Map(rows.map((r) => [r.id, r]));
 const describe = (value) => JSON.stringify(value, null, 2);
 
-// 対象の計画はタスクから解決する。共通の仕様や観点表を経由して別計画へは広げない。
+// 共通の仕様や観点表を経由して別計画へは広げない。
 export function matrix(project, planId = '') {
   const valid = (r) =>
     r &&
@@ -225,16 +225,30 @@ export function matrix(project, planId = '') {
       },
     );
   }
-  for (const r of local(project.inspections)) {
+  // 工程の所属は計画の正本で解決する。共通仕様やタスク数で履歴を複製しない。
+  const owners = new Map();
+  for (const p of plans) {
+    owners.set(p.id, p.id);
+    for (const step of local(p.steps)) {
+      if (!step.id.startsWith('STEP-')) continue;
+      // 別計画にも存在する曖昧な工程は、計画の絞り込み前に除外する。
+      if (owners.has(step.id) && owners.get(step.id) !== p.id) owners.set(step.id, null);
+      else owners.set(step.id, p.id);
+    }
+  }
+  for (const r of list(local(project.inspections)).values()) {
     if (r.purpose !== 'review') continue;
     const target = records.get(r.targetId);
     if (!target) continue;
     const scope =
+      owners.get(target.id) ??
       changes.get(target.id) ??
       tasks.get(target.id)?.planId ??
       (docs.has(target.id) ? '' : undefined);
     if (
       scope === undefined ||
+      (scope && !inPlan(scope)) ||
+      (target.planId && target.planId !== scope) ||
       (plan && !scope && !target.specIds?.some((s) => plan.specIds.includes(s)))
     )
       continue;
@@ -256,7 +270,10 @@ export function matrix(project, planId = '') {
         ),
       ].join('\n'),
       scope,
-      { targetId: r.targetId },
+      {
+        targetId: r.targetId,
+        specIds: (r.specIds ?? []).filter((id) => target.specIds?.includes(id)),
+      },
     );
   }
   const planSpecs = new Map(plans.map((p) => [p.id, new Set(p.specIds ?? [])]));

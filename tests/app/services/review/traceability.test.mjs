@@ -116,6 +116,41 @@ test('変更単位で判定し、承認・検証範囲・履歴を混同しな�
   record('ITEM-3', 'pass');
   assert.equal(cells().review.state, '合格');
   assert.equal(traceSummary(p, task.id).status, 'passed');
+  // 変更案以下がすべて合格していても、上位の不適合を Tool から隠さない。
+  for (const targetId of [plan.id, plan.steps[0].id, task.id]) {
+    const target = p.records.find((r) => r.id === targetId);
+    const inspection = applyInspection(
+      p,
+      {
+        action: 'select',
+        purpose: 'review',
+        checklistId: review.id,
+        targetId,
+        targetHash: digest(JSON.stringify(target)),
+      },
+      trace,
+    );
+    const mark = (itemId, status) =>
+      applyInspection(
+        p,
+        {
+          action: 'record',
+          inspectionId: inspection.id,
+          itemId,
+          status,
+          location: targetId,
+          reason: '照合',
+        },
+        trace,
+      );
+    mark('ITEM-2', 'fail');
+    mark('ITEM-3', 'pass');
+    assert.equal(traceSummary(p, task.id).status, 'failed');
+    assert.equal(cells().review.state, '失敗');
+    mark('ITEM-2', 'pass');
+    assert.equal(traceSummary(p, task.id).status, 'passed');
+  }
+  assert.equal(cells().review.items.length, 4);
   p.traceLinks = [{ column: 'test', targetId: row.id, specId: other.id, planId: plan.id }];
   assert.notEqual(matrix(p).rows[1].cells.test.state, '合格');
   trace.upsertRecord(p, { ...change, id: 'CHANGE-2', status: 'proposed', approvals: [] });
@@ -126,4 +161,42 @@ test('変更単位で判定し、承認・検証範囲・履歴を混同しな�
   change.patch = 'changed';
   assert.equal(cells().review.state, '古い結果');
   assert.equal(cells().implementation.state, '古い結果');
+});
+
+test('工程の所属と確認記録の ID を照合し、別案件・孤立・重複・古い判定を区別する', (t) => {
+  const { repo, aux } = setup(t);
+  const { project: p, plan, another, spec } = seed(repo, aux);
+  const step = plan.steps[0];
+  const index = p.records.find((r) => r.id === step.id);
+  const run = {
+    id: 'INSPECTION-check',
+    purpose: 'review',
+    title: '工程確認',
+    targetId: step.id,
+    targetTitle: step.title,
+    targetHash: digest(JSON.stringify(index)),
+    specIds: [spec.id],
+    items: [{ status: 'fail', reason: '不足', location: step.title }],
+  };
+  trace.upsertRecord(p, { id: run.id, title: run.title, specIds: run.specIds });
+  p.inspections = [run, structuredClone(run)];
+  const cell = (id = plan.id) => matrix(p, id).rows[0].cells.review;
+  assert.equal(cell().items.length, 1);
+  assert.equal(cell('').items.length, 1);
+  assert.equal(cell(another.id).state, '未紐付け');
+  assert.equal(cell().state, '失敗');
+  // 同じ仕様を使う別計画に所属を推定しない。
+  p.tasks = [];
+  assert.equal(cell().state, '失敗');
+  another.steps.push(step);
+  assert.equal(cell().state, '未紐付け');
+  assert.equal(cell(another.id).state, '未紐付け');
+  another.steps.pop();
+  step.projectId = 'PROJECT-foreign';
+  assert.equal(cell().state, '未紐付け');
+  delete step.projectId;
+  index.title += ' 改訂';
+  assert.equal(cell().state, '古い結果');
+  plan.steps = [];
+  assert.equal(cell('').state, '未紐付け');
 });

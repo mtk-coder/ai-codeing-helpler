@@ -3,7 +3,7 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { setup } from '../helpers/review.mjs';
 import { isolated, serve } from '../helpers/sqlite.mjs';
-import { seed } from '../helpers/traceability.mjs';
+import { seed, traceApi, reviewWriter, reviewSequence } from '../helpers/traceability.mjs';
 import { join } from 'node:path';
 
 test('ナビから要件対応表を開き、狭幅・キーボード・絞り込み・対応編集・再起動を確認', async (t) => {
@@ -18,7 +18,10 @@ test('ナビから要件対応表を開き、狭幅・キーボード・絞り�
   const open = (path) => page.goto(server.url.origin + path + server.url.hash);
   await open('/design');
   const nav = at('#app-nav a[href^="/traceability"]').first();
-  await at('#list').getByText(/注文の確定/).first().waitFor();
+  await at('#list')
+    .getByText(/注文の確定/)
+    .first()
+    .waitFor();
   await at('#title').fill('保存前の入力');
   let prompted = false;
   page.once('dialog', async (dialog) => {
@@ -70,4 +73,56 @@ test('ナビから要件対応表を開き、狭幅・キーボード・絞り�
     .filter({ hasText: /1 \/ 1/ })
     .waitFor();
   assert.equal(await at('#rows tr').count(), 1);
+});
+
+test('計画直リンクのレビュー根拠を確認し、全計画への切替を再読込後も維持する', async (t) => {
+  const { repo, aux } = isolated(t, setup);
+  const { projectId, plan, another, project } = seed(repo, aux);
+  const server = await serve(t, aux);
+  const write = await reviewWriter(traceApi(server), projectId);
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 840 } });
+  page.setDefaultTimeout(12000);
+  const picker = page.locator('#plan');
+  const review = page.locator('#rows tr').first().locator('td button').last();
+  await page.goto(
+    server.url.origin +
+      '/traceability?' +
+      new URLSearchParams({ projectId, planId: plan.id }) +
+      server.url.hash,
+  );
+  await review.waitFor();
+  assert.equal(await picker.inputValue(), plan.id);
+  await reviewSequence(write, plan, project.tasks[0].id, async (state, count, failed) => {
+    await page.reload();
+    await review.filter({ hasText: state + ' · ' + count }).click();
+    const entries = page.locator('#proof details');
+    await entries.first().waitFor();
+    assert.equal(await entries.count(), count);
+    for (const id of failed) {
+      const entry = entries.filter({ hasText: id });
+      assert.match(await entry.locator('summary').innerText(), /失敗/);
+      await entry.locator('summary').press('Enter');
+      assert.match(await entry.locator('pre').innerText(), /注文条件が不足/);
+    }
+    await page.keyboard.press('Escape');
+  });
+  await write(another.steps[0].id, 'fail');
+  await page.reload();
+  await review.filter({ hasText: '合格 · 3' }).waitFor();
+  await picker.selectOption('');
+  await review.filter({ hasText: '失敗 · 4' }).waitFor();
+  const url = new URL(page.url());
+  assert.equal(url.searchParams.has('planId'), false);
+  assert.equal(url.searchParams.get('projectId'), projectId);
+  assert.equal(url.hash, server.url.hash);
+  await page.reload();
+  await review.filter({ hasText: '失敗 · 4' }).waitFor();
+  assert.equal(await picker.inputValue(), '');
+  await picker.selectOption(another.id);
+  await review.filter({ hasText: '失敗 · 1' }).waitFor();
+  await page.reload();
+  await review.filter({ hasText: '失敗 · 1' }).waitFor();
+  assert.equal(await picker.inputValue(), another.id);
 });

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setup } from '../../helpers/review.mjs';
 import { isolated, serve } from '../../helpers/sqlite.mjs';
-import { seed } from '../../helpers/traceability.mjs';
+import { seed, traceApi, reviewWriter, reviewSequence } from '../../helpers/traceability.mjs';
 import { readProjects, updateProjects } from '../../../app/storage/projects.mjs';
 
 test('認証・案件と計画・版の照合、手動対応の複数保存と解除、再起動', async (t) => {
@@ -103,4 +103,44 @@ test('認証・案件と計画・版の照合、手動対応の複数保存と�
     db.projects[0].documents.find((d) => d.id === extra.id).content += '追記';
   });
   assert.equal((await post(bind(fresh))).status, 409);
+});
+
+test('計画・工程・タスクの確認記録を実 HTTP で集計し、版・別計画と重複を区別する', async (t) => {
+  const { repo, aux } = isolated(t, setup);
+  const { projectId, project, plan, another, c } = seed(repo, aux);
+  const api = traceApi(await serve(t, aux));
+  const write = await reviewWriter(api, projectId);
+  const read = async (planId = '') => {
+    const data = await api('traceability?' + new URLSearchParams({ projectId, planId }));
+    return data.rows[0].cells.review;
+  };
+  await reviewSequence(write, plan, project.tasks[0].id, async (state, count, failed) => {
+    for (const scope of ['', plan.id]) {
+      const cell = await read(scope);
+      assert.equal(cell.state, state);
+      assert.equal(cell.items.length, count);
+      assert.deepEqual(
+        cell.items.filter((i) => i.state === '失敗').map((i) => i.targetId),
+        failed,
+      );
+    }
+    assert.equal((await read(another.id)).state, '未紐付け');
+  });
+  // 同じ仕様でも計画が違えば混ぜない。工程だけの確認もタスクを経由せず数える。
+  const step = another.steps[0].id;
+  await write(step, 'fail');
+  assert.equal((await read(another.id)).state, '失敗');
+  assert.equal((await read(another.id)).items.length, 1);
+  await write(another.id, 'fail');
+  assert.equal((await read()).state, '失敗');
+  assert.equal((await read()).items.length, 5);
+  assert.equal((await read(plan.id)).state, '合格');
+  await write(another.id, 'pass');
+  updateProjects(c, (db) => {
+    const p = db.projects[0];
+    p.records.find((r) => r.id === step).title += '改訂';
+    p.plans.find((r) => r.id === another.id).steps[0].title += '改訂';
+  });
+  assert.equal((await read(another.id)).state, '古い結果');
+  assert.equal((await read(plan.id)).state, '合格');
 });
