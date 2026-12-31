@@ -57,7 +57,7 @@ async function open(t) {
   const $ = (id) => page.locator('#' + id);
   await $('workspace').waitFor();
   await $('ai').selectOption('Claude');
-  return { page, $, ai };
+  return { page, $, ai, c };
 }
 
 browserTest('両モードのチャット欄の操作と画面復帰で、再読み込みや作り直しをしない', async (t) => {
@@ -240,4 +240,53 @@ for (const scene of ['相談の資料選択後', '相談の回答受信後', '�
     }
     assert.ok(await $('workspace').isVisible());
     assert.equal(await $('request').inputValue(), '入力した本文');
+  });
+
+for (const mode of ['consult', 'implement'])
+  browserTest('送信を押した後に内容が変わって復帰したら、見ていない内容で進めない　' + mode, async (t) => {
+    const { page, $, ai, c } = await open(t);
+    ai.answer = Promise.resolve(reply({ answer: '模擬の回答' }));
+    await $(mode).click();
+    await $('request').fill('入力した本文');
+    if (mode === 'consult') {
+      await $('extras').locator('summary').first().click();
+      await $('sources').locator('input[value="SPEC-a"]').check();
+      await $('materials').filter({ hasText: '見出しを短くする' }).waitFor();
+    } else {
+      await $('targets').locator('input').first().check();
+      await $('rules').locator('input').first().check();
+    }
+    await page.locator('#preview:enabled').waitFor();
+    const verification = await gate(page, '/api/implementation');
+    await $('preview').click();
+    await verification.reached;
+    // 別の画面での編集に当たる変更。相談は本文だけ、実装依頼は規約を変える。
+    updateProjects(c, (db) => {
+      const [project] = db.projects;
+      if (mode === 'consult') {
+        for (const row of [...project.documents, ...project.records])
+          if (row.id === 'SPEC-a') row.content = '見出しを長くする';
+      } else
+        for (const row of [...project.aiRules.rules, ...project.records])
+          if (row.id === 'RULE-a') Object.assign(row, { title: '改訂した規約', text: '長くする' });
+    });
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('focus')));
+    await page.locator('#app-nav[data-project-state=ready]').waitFor();
+    verification.release();
+    await $('status').filter({ hasText: '未送信です' }).waitFor();
+    await page.locator('#preview:enabled').waitFor();
+    assert.equal(ai.calls, 0);
+    assert.ok(await $('confirmation').isHidden());
+    assert.equal(await $('request').inputValue(), '入力した本文');
+    if (mode === 'implement') {
+      assert.match(await $('rules').innerText(), /改訂した規約/);
+      assert.ok(await $('rules').locator('input').first().isChecked());
+      assert.ok(await $('targets').locator('input').first().isChecked());
+      return;
+    }
+    assert.ok(await $('sources').locator('input[value="SPEC-a"]').isChecked());
+    assert.match(await $('materials').textContent(), /見出しを長くする/);
+    await $('preview').click();
+    await $('history').getByText('模擬の回答').waitFor();
+    assert.equal(ai.calls, 1);
   });

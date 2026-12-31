@@ -688,3 +688,162 @@ test('復帰時に資料本文だけの変更を表示し、変更なしでは�
   assert.ok($('preview').disabled);
   assert.equal($('request').value, '質問');
 });
+
+test('送信や確認の準備中に内容が変わったら送らず、入力と選択を残してやり直せる', async (t) => {
+  const listingPath = '/api/ai-rules/instructions?tracked';
+  for (const mode of ['consult', 'implement'])
+    for (const at of ['準備前の照合', '内容の作成'])
+      for (const kind of ['本文', '題名と本文', '規約', '接続', '変更なし']) {
+        const name = [mode, at, kind].join('・');
+        let text = '初版';
+        let gate;
+        let armed = false;
+        const wait = (value) => {
+          gate = Promise.withResolvers();
+          return gate.promise.then(value);
+        };
+        const ui = setup(t, (path, body) => {
+          const making =
+            body?.action === (mode === 'consult' ? 'preview' : 'providerPreview');
+          const review = () => ({
+            previewId: 'v',
+            materials: mode === 'consult' ? text : '',
+            confirmation: '確認 ' + text,
+            traceId: 'x',
+            analysisId: 'current',
+            payload: { model: 'mock', text },
+            targetPaths: ['a'],
+          });
+          if (body?.action === 'inspect') return { materials: text };
+          if (making && armed && at === '内容の作成' && !gate) return wait(review);
+          if (body && body.action !== 'send') return review();
+          if (body) return { status: 'answered', delivery: 'received', answer: '回答' };
+          if (armed && at === '準備前の照合' && path === '/api/implementation' && !gate)
+            return wait(() => ui.handlers[path]);
+        });
+        const { $, handlers, calls } = ui;
+        const choices = [{ id: 'SPEC-1', kind: '仕様書', title: '仕様' }];
+        handlers[listingPath].choices = choices;
+        const publish = publisher(ui);
+        await settle();
+        $(mode).click();
+        write(ui, '入力');
+        const selected = () =>
+          $(mode === 'consult' ? 'sources' : 'targets').querySelector('input');
+        selected().click();
+        await settle();
+        armed = true;
+        $('preview').click();
+        await settle();
+        assert.ok(gate, name);
+        if (kind.includes('本文')) text = '改訂';
+        if (kind === '題名と本文')
+          handlers[listingPath] = {
+            ...handlers[listingPath],
+            choices: [{ ...choices[0], title: '改題' }],
+          };
+        if (kind === '規約')
+          handlers['/api/ai-rules'] = {
+            ...handlers['/api/ai-rules'],
+            rules: [{ id: 'r', title: '改訂した規約' }],
+          };
+        if (kind === '接続')
+          handlers['/api/ai-settings'] = {
+            ...handlers['/api/ai-settings'],
+            claudeVersion: '別の接続',
+          };
+        publish('loading');
+        publish('ready', 'p');
+        await settle();
+        gate.resolve();
+        await settle();
+        const sends = () => calls.filter((c) => c.action === 'send');
+        // 実装依頼は資料本文を確認欄に表示するため、本文だけの変更は確認欄で利用者が判断する。
+        const proceeds = kind === '変更なし' || (mode === 'implement' && kind === '本文');
+        assert.equal(sends().length, proceeds && mode === 'consult' ? 1 : 0, name);
+        assert.equal(!$('confirmation').hidden, proceeds && mode === 'implement', name);
+        assert.equal($('request').value, '入力', name);
+        if (proceeds) {
+          if (mode === 'implement')
+            assert.match($('payload').textContent, new RegExp(text), name);
+          continue;
+        }
+        assert.match($('status').textContent, /未送信です。.*もう一度押してください/, name);
+        assert.ok(selected().checked, name);
+        // 表示が最新になった後は、同じボタンでやり直せる。
+        assert.ok(!$('preview').disabled, name);
+        if (mode === 'consult') assert.equal($('materials').textContent, text, name);
+        $('preview').click();
+        await settle();
+        if (mode === 'consult') assert.equal(sends().at(-1)?.confirmation, '確認 ' + text, name);
+        else assert.ok(!$('confirmation').hidden, name);
+      }
+});
+
+test('復帰を伴わない本文の変更とサーバーの未送信の拒否でも、選択を残して最新を表示する', async (t) => {
+  for (const refused of [false, true]) {
+    let text = '初版';
+    const ui = setup(t, (_, body) => {
+      if (body?.action === 'inspect') return { materials: text };
+      if (body?.action === 'preview') {
+        const materials = text;
+        if (refused) text = '改訂';
+        return { materials, confirmation: 'once', traceId: 'x' };
+      }
+      if (body?.action === 'send')
+        return Promise.reject(
+          Object.assign(new Error('今回は未送信です。'), {
+            status: 409,
+            consultation: { reason: 'mismatch', stage: 'confirm', delivery: 'none' },
+          }),
+        );
+    });
+    const { $, handlers, calls } = ui;
+    handlers['/api/ai-rules/instructions?tracked'].choices = [
+      { id: 'SPEC-1', kind: '仕様書', title: '仕様' },
+    ];
+    await settle();
+    write(ui, '質問');
+    $('sources').querySelector('input').click();
+    $('tracked').querySelector('input').click();
+    await settle();
+    if (!refused) text = '改訂';
+    $('preview').click();
+    await settle();
+    assert.equal(calls.filter((c) => c.action === 'send').length, refused ? 1 : 0);
+    assert.match($('status').textContent, /未送信です/);
+    assert.equal($('request').value, '質問');
+    assert.ok($('sources').querySelector('input').checked);
+    assert.ok($('tracked').querySelector('input').checked);
+    assert.equal($('materials').textContent, '改訂');
+    assert.ok(!$('preview').disabled);
+  }
+});
+
+test('追跡一覧だけが取得できない間は選択を外さず送信を止める', async (t) => {
+  let fail = false;
+  const ui = setup(t, (path, body) => {
+    if (body?.action === 'inspect') return { materials: '本文' };
+    if (fail && path.endsWith('?tracked')) return Promise.reject(new Error('通信失敗'));
+  });
+  const { $, handlers } = ui;
+  handlers['/api/ai-rules/instructions?tracked'].choices = [
+    { id: 'SPEC-1', kind: '仕様書', title: '仕様' },
+  ];
+  const publish = publisher(ui);
+  await settle();
+  write(ui, '質問');
+  $('sources').querySelector('input').click();
+  await settle();
+  fail = true;
+  publish('loading');
+  publish('ready', 'p');
+  await settle();
+  assert.ok($('sources').querySelector('input').checked);
+  assert.ok($('preview').disabled);
+  fail = false;
+  $('reload').click();
+  await settle();
+  assert.ok($('sources').querySelector('input').checked);
+  assert.ok(!$('preview').disabled);
+});

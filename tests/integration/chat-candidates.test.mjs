@@ -309,3 +309,20 @@ test('関数の自己申告に依存せず、宣言外の実差分を検出す�
     if (!valid) assert.throws(() => assertChatCandidateCurrent(db, {projectId:'PROJECT-a',resultId:response.resultId}));
   }
 });
+
+test('確認後に資料・規約・接続が変わった実装依頼を送信しない', async (t) => {
+  const { post, preview, c, calls } = prepare(t);
+  const edit = (change) => () => updateProjects(c, (db) => change(db.projects[0]));
+  for (const change of [
+    edit((p) => (p.documents[0].content += '改訂')),
+    edit((p) => (p.aiRules.rules[0].text += '改訂')),
+    () => (process.env.ANTHROPIC_API_KEY = 'synthetic-chat-other'),
+  ]) {
+    const confirmed = preview('編集');
+    change();
+    assert.throws(() => post(confirmed));
+  }
+  assert.equal(calls.length, 0);
+  assert.equal((await post(preview('編集'), () => clear)).status, 'compared');
+  assert.equal(calls.length, 1);
+});
