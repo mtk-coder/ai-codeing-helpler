@@ -21,7 +21,7 @@ function fingerprint(project, change, designId) {
   return digest(JSON.stringify([change, design, content]));
 }
 
-function conditions(row) {
+export function conditions(row) {
   const { kind, checklistId, itemId, point, precondition, input, steps, expected, specIds } = row;
   return digest(
     JSON.stringify([

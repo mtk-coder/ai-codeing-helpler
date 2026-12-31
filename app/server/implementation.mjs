@@ -1,3 +1,4 @@
+import { localRows } from '../services/review/next-task.mjs';
 import { dashboard } from './dashboard.mjs';
 import { callTool } from '../services/ai-rules/chat.mjs';
 import { runChecks, runnerCurrent } from '../services/testing/runner.mjs';
@@ -498,7 +499,9 @@ export async function handle({ c, method, url, body }, injected) {
     const db = tools.readProjects(c);
     const project = db.projects.find((p) => p.id === db.activeProjectId);
     if (!project) throw new Error('プロジェクトを選択してください。');
-    const tasks = project.tasks ?? [];
+    const overview = url.search === '?dashboard';
+    const tasks = overview ? localRows(project, project.tasks) : project.tasks ?? [];
+    const records = overview ? localRows(project, project.records) : project.records;
     const blockedBy = dependencyCheck(tasks);
     const instructions = (project.aiRules?.instructions ?? [])
       .map((i) => displayInstruction(tools, i))
@@ -509,7 +512,7 @@ export async function handle({ c, method, url, body }, injected) {
       selectionRevision: db.selectionRevision,
       gitRoot: selection(c, db).gitRoot,
       name: project.name,
-      ...(url.search === '?dashboard' ? { dashboard: dashboard(project) } : {}),
+      ...(overview ? { dashboard: dashboard(project) } : {}),
       tasks: tasks.map((task) => ({ ...task, blockedBy: blockedBy(task) })),
       aiResults: tasks.flatMap((task) =>
         (tools.listAiResults?.(project, task.id) ?? [])
@@ -527,7 +530,7 @@ export async function handle({ c, method, url, body }, injected) {
       ),
       instructions,
       checklists: implementationTables(project),
-      changes: project.records.flatMap((r) => {
+      changes: records.flatMap((r) => {
         if (!r.id.startsWith('CHANGE-')) return [];
         const instruction = displayInstruction(tools, r.instruction);
         if (

@@ -32,4 +32,12 @@ test('完了した同一計画の先行作業だけを根拠にし、中断・�
   assert.equal(suggestNextTask(project).taskId, 'A');
   project.records.push({ id: 'CHANGE-a', taskId: 'A', status: 'proposed' });
   assert.equal(suggestNextTask(project), null);
+  project.id = 'PROJECT-a';
+  project.records[0].projectId = 'PROJECT-b';
+  assert.equal(suggestNextTask(project).taskId, 'A');
+  project.plans[0].projectId = 'PROJECT-b';
+  assert.equal(suggestNextTask(project), null);
+  delete project.plans[0].projectId;
+  task.projectId = 'PROJECT-b';
+  assert.equal(suggestNextTask(project), null);
 });

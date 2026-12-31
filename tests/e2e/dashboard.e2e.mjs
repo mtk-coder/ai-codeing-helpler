@@ -97,9 +97,56 @@ test('案件の工程、試験差分・未試験・次の作業へのリンク�
       assert.equal(new URL(page.url()).hash, url.hash);
     }
   }
+  const review = { projectId, purpose: 'review', title: '変更の確認' };
+  const inspect = (action, data) => api('inspection', { ...review, action, ...data });
+  const table = await inspect('create', { items: [{ text: '入力欄を確認' }] });
+  const { targets } = await api('inspection?projectId=' + projectId);
+  const run = await inspect('select', {
+    checklistId: table.id,
+    targetId: changeId,
+    targetHash: targets.find((row) => row.id === changeId).hash,
+  });
+  await inspect('record', {
+    inspectionId: run.id,
+    itemId: table.items[0].id,
+    status: 'pass',
+    location: '画面',
+    reason: '表示あり',
+  });
+  const progress = async () => (await api('implementation?dashboard')).dashboard;
+  const counts = [(await progress()).review];
+  await inspect('update', {
+    checklistId: table.id,
+    items: [...table.items, { text: '送信を確認' }],
+  });
+  counts.push((await progress()).review);
+  await inspect('delete', { checklistId: table.id });
+  counts.push((await progress()).review);
+  await api('testing/record', { projectId, caseId: cases[0].id, actual: 1 });
+  updateProjects(registry, (db) => {
+    const project = db.projects[0];
+    project.testCases[0].runs[0].projectId = 'PROJECT-b';
+    project.testCases[1].runs[0].caseId = cases[0].id;
+    project.inspections.push({ ...run, id: 'INSPECTION-other', projectId: 'PROJECT-b' });
+  });
+  const result = await progress();
+  await page.goto(url.href);
+  await page.locator('.stage-counts').waitFor();
+  assert.deepEqual(counts, [
+    [1, 1],
+    [0, 1],
+    [0, 1],
+  ]);
+  assert.deepEqual(result.review, [0, 1]);
+  assert.equal(result.tests.passed, 0);
+  assert.equal(result.tests.unknown.length, 2);
+  const stages = page.locator('.stage-counts');
+  assert.equal(await stages.getByText('0 / 1').count(), 1);
+  assert.equal(await stages.getByText('0 / 2').count(), 1);
+  assert.equal(await page.locator('.test-gaps').getByText('未確認 2件').count(), 1);
   const config = await api('implementation/tools');
   await api('implementation/tools', { ...config, disabled: ['suggest_next_task'] });
-  await page.goto(url.href);
+  await page.reload();
   await page.getByText('提案はオフです').waitFor();
   assert.equal(await page.locator('.next-work a').count(), 0);
   const hold = Promise.withResolvers();

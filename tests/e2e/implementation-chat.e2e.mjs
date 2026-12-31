@@ -107,6 +107,12 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   await browserContext.route('**/*', (route) =>
     new URL(route.request().url()).origin === url.origin ? route.continue() : route.abort(),
   );
+  // 任意Toolだけをオフにした状態で実装依頼から差分生成まで進める。
+  const optional = ['suggest_next_task'];
+  await page.goto(url.origin + '/settings' + url.hash);
+  for (const name of optional) await page.locator('#tool-list input[value="' + name + '"]').uncheck();
+  await page.locator('#save-tools').click();
+  await page.locator('#tool-status').getByText(/保存しました/).waitFor();
   const path = '/implementation-chat';
   await page.goto(url.origin + '/ai-settings' + url.hash);
   await page.locator('.menu-toggle').click();
@@ -121,7 +127,10 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   const initial = long;
   const extra = '再検討します'.repeat(300);
   await input.fill(initial);
+  for (const name of optional)
+    assert.equal(await page.locator('#sources input[value^="' + name + '"]').count(), 0);
   await $('implement').click();
+  assert.doesNotMatch(await $('missing').innerText(), /Tool設定で有効/);
   assert.ok(await $('preview').isDisabled());
   await $('ai').selectOption('Claude');
   const step = key => page.locator('.screen-links a[data-screen="' + key + '"]').click();
@@ -313,6 +322,7 @@ test('実装チャットは確認した範囲だけ送信し、同じ結果の�
   assert.doesNotMatch(JSON.stringify(calls),/math\.ts|math\.js|exportName/);
   assert.notDeepEqual(calls[0], expected);
   assert.deepEqual(calls[0], confirmed);
+  assert.doesNotMatch(JSON.stringify(calls), /suggest_next_task|先行タスクなし/);
   assert.ok(calls[0].messages[0].content.includes(initial));
   assert.ok(JSON.stringify(calls[0]).includes('99'));
   assert.deepEqual(state(), before);

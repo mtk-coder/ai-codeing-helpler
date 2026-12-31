@@ -89,6 +89,45 @@ test('ダッシュボードは実測の差、例外、未実施、旧版、最�
   assert.equal(dashboard(project).tests.unknown.length, 3);
 });
 
+test('別案件・別ケース・別変更の実測と削除済み履歴は現行の判定に含めない', () => {
+  const { request, project } = fixture();
+  const [row] = request('/generate', body).cases;
+  request('/record', { projectId, caseId: row.id, actual: 0 });
+  const testCase = project.testCases[0];
+  const original = testCase.runs[0];
+  for (const attributes of [
+    { projectId: 'other' },
+    { caseId: 'other' },
+    { changeId: 'other' },
+    { deleted: true },
+    { deletedAt: 'yesterday' },
+    { id: '' },
+  ]) {
+    testCase.runs = [{ ...original, ...attributes }];
+    const { tests } = dashboard(project);
+    assert.equal(tests.passed, 0);
+    assert.equal(tests.unknown[0].id, row.id);
+  }
+  testCase.runs = [original, { ...original, projectId: 'other', status: 'failed' }];
+  assert.equal(dashboard(project).tests.passed, 1);
+  testCase.projectId = 'other';
+  assert.equal(dashboard(project).total, 2);
+});
+
+test('再生成した同条件の現行ケースは旧版のみを置換し現行の失敗は残す', () => {
+  const { request, project } = fixture();
+  request('/generate', body);
+  project.records[0].title = '変更案の改訂';
+  const [row] = request('/generate', body).cases;
+  request('/record', { projectId, caseId: row.id, actual: 1 });
+  request('/generate', body);
+  const result = dashboard(project);
+  assert.equal(result.total, 6);
+  assert.equal(result.tests.unknown.length, 0);
+  assert.equal(result.tests.mismatch[0].id, row.id);
+  assert.equal(project.testCases.length, 9);
+});
+
 test('生成版とローカル実行は省略可能な第2引数を渡さない', async () => {
   const { request, services } = fixture();
   const row = request('/generate', {
