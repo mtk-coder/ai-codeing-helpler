@@ -165,6 +165,15 @@ export function caseHistory(p, design, mixed = true) {
   design.content += ' ';
   generate();
   const run = p.testCases.at(-1).runs[0];
-  if (mixed) Object.assign(run, { projectId: 'PROJECT-other', detail: 'foreign-only' });
+  if (mixed) {
+    Object.assign(run, { projectId: 'PROJECT-other', detail: 'foreign-only' });
+    const other = p.testCases.at(-2);
+    other.status = 'failed';
+    Object.assign(other.runs[0], {
+      caseId: p.testCases.at(-3).id,
+      status: 'failed',
+      detail: 'wrong-case',
+    });
+  }
   return { old, run, generate };
 }

@@ -110,7 +110,20 @@ function implementation(change) {
 }
 function review(project, run) {
   if (needsReview(project, run)) return '古い結果';
+  if (run.checklistId) {
+    const table = project.checklists?.find(
+      (t) => t.id === run.checklistId && t.purpose === 'review',
+    );
+    if (
+      project.retiredChecklistIds?.includes(run.checklistId) ||
+      !table?.items?.length ||
+      table.items.length !== run.items.length ||
+      run.items.some((i) => !table.items.some((t) => t.id === i.id && t.text === i.text))
+    )
+      return '古い結果';
+  }
   if (run.items.some((i) => i.status === 'fail')) return '失敗';
+  if (!run.checklistId) return '未実施';
   const passed = run.items.filter((i) => i.status === 'pass' && i.reason && i.location).length;
   return !passed ? '未実施' : passed === run.items.length ? '合格' : '部分';
 }
@@ -298,6 +311,7 @@ export function matrix(project, planId = '') {
       else owners.set(step.id, p.id);
     }
   }
+  const reviewKeys = new Map();
   for (const r of list(local(project.inspections)).values()) {
     if (r.purpose !== 'review') continue;
     const target = records.get(r.targetId);
@@ -314,10 +328,12 @@ export function matrix(project, planId = '') {
       (plan && !scope && !target.specIds?.some((s) => plan.specIds.includes(s)))
     )
       continue;
+    const state = stale.has(r.targetId) ? '古い結果' : review(basis, r);
+    if (r.checklistId) reviewKeys.set(r.id, JSON.stringify([r.targetId, r.checklistId]));
     add(
       'review',
       r,
-      stale.has(r.targetId) ? '古い結果' : review(project, r),
+      state,
       [
         '確認対象　' + r.targetTitle + ' ・ ' + r.targetId,
         ...r.items.map((i) =>
@@ -384,6 +400,17 @@ export function matrix(project, planId = '') {
       }
       let counted =
         column === 'test' ? items.filter((i) => !i.automatic || !replaced.has(i.id)) : items;
+      if (column === 'review') {
+        // 同じ要件・対象・観点表を再確認した場合だけ旧版を履歴に戻す。
+        const checked = new Set();
+        counted = items.toReversed().filter((i) => {
+          const key = reviewKeys.get(i.id);
+          if (!i.automatic || !key) return true;
+          if (i.state === '古い結果') return !checked.has(key);
+          checked.add(key);
+          return true;
+        });
+      }
       if (column === 'implementation') {
         active = items.filter((i) => !i.task && records.get(i.id).status !== 'superseded');
         counted = items.filter((i) =>

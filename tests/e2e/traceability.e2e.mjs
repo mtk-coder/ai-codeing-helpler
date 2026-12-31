@@ -84,7 +84,7 @@ test('ナビから要件対応表を開き、狭幅・キーボード・絞り�
 
 test('計画直リンクのレビュー根拠を確認し、全計画への切替を再読込後も維持する', async (t) => {
   const { repo, aux } = isolated(t, setup);
-  const { projectId, plan, another, project } = seed(repo, aux);
+  const { projectId, plan, another, project, c } = seed(repo, aux);
   const server = await serve(t, aux);
   const write = await reviewWriter(traceApi(server), projectId);
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
@@ -132,6 +132,24 @@ test('計画直リンクのレビュー根拠を確認し、全計画への切�
   await page.reload();
   await review.filter({ hasText: '失敗 · 1' }).waitFor();
   assert.equal(await picker.inputValue(), another.id);
+  const api = traceApi(server);
+  const table = readProjects(c).projects[0].checklists.find((r) => r.purpose === 'review');
+  await picker.selectOption(plan.id);
+  await review.filter({ hasText: '合格 · 3' }).waitFor();
+  for (const action of ['update', 'delete']) {
+    await api('inspection', {
+      projectId,
+      action,
+      checklistId: table.id,
+      purpose: 'review',
+      title: table.title,
+      items: [...table.items, { text: '追加観点' }],
+    });
+    const data = await api('traceability?' + new URLSearchParams({ projectId, planId: plan.id }));
+    assert.equal(data.rows[0].cells.review.state, '古い結果');
+    await page.reload();
+    await review.filter({ hasText: '古い結果 · 3' }).waitFor();
+  }
 });
 
 test('再生成後のテストは旧履歴を表示し、別案件の実行を検索・判定から外す', async (t) => {
@@ -149,8 +167,14 @@ test('再生成後のテストは旧履歴を表示し、別案件の実行を�
   const api = traceApi(server);
   const data = await api('traceability?projectId=' + projectId);
   assert.ok(!JSON.stringify(data).includes(foreignId));
-  assert.doesNotMatch(JSON.stringify(data), /foreign-only|PROJECT-other/);
-  assert.equal(data.rows[0].cells.test.items.at(-1).state, '未実施');
+  assert.doesNotMatch(JSON.stringify(data), /foreign-only|wrong-case|PROJECT-other/);
+  const items = data.rows[0].cells.test.items;
+  assert.deepEqual(
+    items.slice(-3).map((i) => i.state),
+    ['合格', '未実施', '未実施'],
+  );
+  const wrongId = readProjects(c).projects[0].testCases.at(-2).runs[0].id;
+  assert.ok(!JSON.stringify(data).includes(wrongId));
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
   const page = await browser.newPage();
