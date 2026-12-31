@@ -13,6 +13,62 @@ import { fixture } from '../../helpers/ai-provider.mjs';
 import { attachSpec } from '../../helpers/chat-candidates.mjs';
 import { git, setup as temporary } from '../../helpers/review.mjs';
 
+function setupPlan(t) {
+  const { run, input, c, calls } = setup(t);
+  updateProjects(c, (db) => {
+    const p = db.projects[0],
+      plan = { id: 'PLAN-a', title: '計画', specIds: ['SPEC-a'], steps: [] };
+    p.plans = [plan];
+    p.records.push(plan);
+    Object.assign(p.tasks[0], { planId: plan.id, status: 'pending' });
+  });
+  return { run, input, c, calls };
+}
+
+test('次の作業と対応表の許可を個別に検査し、オフの資料を相談に送らない', async (t) => {
+  const { run, input, c, calls } = setupPlan(t);
+  const next = 'suggest_next_task';
+  const trace = 'check_traceability';
+  for (const disabled of [[], [next], [trace], [next, trace]]) {
+    updateProjects(c, (db) => settings(db, { ...settings(db), disabled }));
+    const { choices, selectionRevision, toolRevision } = await run(undefined, 'tracked');
+    const draft = { ...input, toolRevision, selectionRevision, sourceIds: [] };
+    for (const [name, id] of [[next, next + ':TASK-a'], [trace, trace]]) {
+      assert.equal(choices.some((row) => row.id === id), !disabled.includes(name));
+      if (disabled.includes(name)) await assert.rejects(run({ ...draft, sourceIds: [id] }));
+      else draft.sourceIds.push(id);
+    }
+    const { confirmation } = await run(draft);
+    await run({ ...draft, action: 'send', approved: true, confirmation });
+    const { text } = calls.at(-1);
+    assert.equal(text.includes('先行タスクなし'), !disabled.includes(next));
+    assert.equal(text.includes('対応表'), !disabled.includes(trace));
+    assert.equal(text.includes('要件 1件'), !disabled.includes(trace));
+  }
+  assert.equal(calls.length, 4);
+});
+
+test('対応表は現在の計画について件数だけを明示添付し、許可変更後の送信を拒否', async (t) => {
+  const { run, input, c, calls } = setupPlan(t);
+  const { toolRevision, selectionRevision, choices } = await run(undefined, 'tracked');
+  const id = 'check_traceability';
+  assert.ok(choices.some((r) => r.id === id));
+  const draft = { ...input, toolRevision, selectionRevision, sourceIds: [id] };
+  assert.doesNotMatch((await run(input)).materials, /対応表/);
+  const preview = await run(draft);
+  assert.match(preview.materials, /要件 1件/);
+  assert.doesNotMatch(preview.materials, /SPEC-a|見出し|initial/);
+  const send = { ...draft, action: 'send', approved: true, confirmation: preview.confirmation };
+  await run(send);
+  assert.equal(calls.length, 1);
+  const next = await run(draft);
+  updateProjects(c, (db) => settings(db, { ...settings(db), disabled: [id] }));
+  await assert.rejects(run({ ...send, confirmation: next.confirmation }));
+  await assert.rejects(run(draft));
+  assert.equal(calls.length, 1);
+  assert.ok(!(await run(undefined, 'tracked')).choices.some((r) => r.id === id));
+});
+
 function setup(t) {
   const { c } = fixture(t);
   updateProjects(c, (db) => {

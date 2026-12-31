@@ -1,5 +1,7 @@
 import { suggestNextTask } from '../review/next-task.mjs';
+import { traceSummary } from '../review/traceability.mjs';
 import {
+  traceSources,
   catalog,
   report,
   requiredTools,
@@ -334,6 +336,10 @@ export function callTool(db, name, args, scope) {
     return next?.taskId === taskId
       ? { name, status: 'passed', details: [taskId, next.reason] }
       : { name, status: 'skipped', details: ['対象タスクは候補外です。'] };
+  }
+  if (name === 'check_traceability') {
+    for (const key of traceSources) requireTool(project, key);
+    return traceSummary(project, taskId);
   }
   // MCP と HTTP の読取で Docker の起動権限を与えない。
   const result =

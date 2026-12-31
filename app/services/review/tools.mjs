@@ -96,16 +96,14 @@ const schema = (properties) => ({
   additionalProperties: false,
   required: Object.keys(properties),
 });
-function toolSchemas(name) {
-  return {
-    inputSchema: schema({ projectId: string, taskId: string, resultId: string }),
-    outputSchema: schema({
-      name: { const: name, type: 'string' },
-      status: { type: 'string', enum: ['passed', 'failed', 'skipped'] },
-      details: { type: 'array', items: string },
-    }),
-  };
-}
+const toolSchemas = (name) => ({
+  inputSchema: schema({ projectId: string, taskId: string, resultId: string }),
+  outputSchema: schema({
+    name: { const: name, type: 'string' },
+    status: { type: 'string', enum: ['passed', 'failed', 'skipped'] },
+    details: { type: 'array', items: string },
+  }),
+});
 export const catalog = definitions.map(([name, description, steps, example, condition, ai]) => ({
   name,
   description,
@@ -136,7 +134,18 @@ catalog.push({
     '同一計画内の依存が完了した作業中・未着手の順に候補と理由を表示。例　作業中・先行タスクなし。自動着手・変更・テスト実行なし。質問・相談でタスク取得もオンのとき、選択・確認した場合だけ AI に送信します。オフ時は提案と添付を停止します。実装の必須検査には影響しません。',
   ...toolSchemas('suggest_next_task'),
 });
-// 情報源の許可を検査 Tool の実行権限と分ける。
+const traceTool = 'check_traceability';
+export const traceSources = ['get_task', 'search_spec', 'search_design', 'get_files'];
+catalog.push({
+  ...toolSchemas(traceTool),
+  name: traceTool,
+  description: '要件の対応を確認',
+  requirement: '任意',
+  detail:
+    '作業タスクの計画と仕様について工程別の状態を集計。例　テスト 未実施1件。読取専用でテスト実行なし。相談で明示選択・確認した場合だけ件数を送信。タスク・仕様・設計・ファイルの許可も必要。オフ時は相談への添付と MCP・HTTP 呼出を停止。',
+});
+// 任意の照会権限の変更で実装検査の証跡を失効させない。
+export const settingsRevision = (p) => (p.toolSettings?.revision ?? 0) + (p.traceToolRevision ?? 0);
 export const sourceSwitches = [
   [
     'get_files',
@@ -168,7 +177,9 @@ export const sourceSwitches = [
     (name === 'get_history' ? '前案を使う追加指示を停止します。' : '実装依頼を停止します。') +
     (name === 'get_files' ? '相談でファイルを添付できません。' : ''),
 }));
-export const enabled = (project, name) => !project.toolSettings?.disabled.includes(name);
+export const enabled = (project, name) =>
+  !(name === traceTool && project.traceToolDisabled) &&
+  !project.toolSettings?.disabled.includes(name);
 export function requireTool(project, name) {
   if (!enabled(project, name))
     throw new Error(name + ' がオフです。設定 → Tool設定で有効にしてください。');
@@ -209,7 +220,7 @@ export function settings(db, body) {
     if (
       project.id !== projectId ||
       selectionRevision !== db.selectionRevision ||
-      revision !== current.revision
+      revision !== settingsRevision(project)
     )
       throw new Error('案件または設定が変更されました。再読込してください。');
     if (
@@ -251,13 +262,18 @@ export function settings(db, body) {
           throw new Error('再検出して内容を確認し、実行を明示許可してください。');
       }
     }
+    const checks = disabled.filter((n) => n !== traceTool);
+    if (disabled.includes(traceTool) !== Boolean(project.traceToolDisabled)) {
+      project.traceToolDisabled = disabled.includes(traceTool);
+      project.traceToolRevision = (project.traceToolRevision ?? 0) + 1;
+    }
     if (
-      fingerprint([disabled, tests, runner]) !==
+      fingerprint([checks, tests, runner]) !==
       fingerprint([current.disabled, current.tests, current.runner])
     )
       project.toolSettings = {
-        revision: revision + 1,
-        disabled,
+        revision: current.revision + 1,
+        disabled: checks,
         tests,
         ...(runner ? { runner } : {}),
       };
@@ -270,6 +286,11 @@ export function settings(db, body) {
     detection,
     sourceSwitches,
     ...(project.toolSettings ?? current),
+    revision: settingsRevision(project),
+    disabled: [
+      ...(project.toolSettings ?? current).disabled,
+      ...(project.traceToolDisabled ? [traceTool] : []),
+    ],
   };
 }
 

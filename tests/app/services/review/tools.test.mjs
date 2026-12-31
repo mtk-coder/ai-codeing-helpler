@@ -13,6 +13,8 @@ test('全 Tool の独立した設定と実行条件を検査し、任意コマ�
   assert.equal(new Set(catalog.map((t) => t.name)).size, catalog.length);
   assert.equal(catalog.filter(t => t.requirement !== '任意').length, 12);
   assert.equal(catalog.find(t => t.name === 'suggest_next_task').requirement, '任意');
+  assert.equal(catalog.find(t => t.name === 'check_traceability').requirement, '任意');
+  assert.equal(catalog.length, 14);
   for (const tool of catalog) {
     const initial = settings(db);
     assert.deepEqual(initial.disabled, []);

@@ -122,6 +122,7 @@ extras.append(
 
 function groupHeading(kind) {
   const paths = {
+    対応表: 'M3 4h18v16H3z M9 4v16 M3 10h18',
     次の作業: 'M3 12h18m-7-7 7 7-7 7',
     タスク: 'M5 3h14v18H5z M8 11l3 3 5-6',
     設計書: 'M3 4h18v16H3z M10 4v16 M10 11h11',
@@ -144,6 +145,7 @@ function renderSources(items, task, same) {
   const selected = same ? checked('sources') : [];
   sources.replaceChildren();
   const tools = {
+    対応表: 'check_traceability',
     次の作業: 'suggest_next_task',
     タスク: 'get_task',
     仕様書: 'search_spec',
@@ -559,7 +561,7 @@ function requirements() {
   guide.hidden = consulting || (active?.analysisId && files.matches() && analyzed.length);
   if (!consulting) {
     const off = disabledTools.filter(
-      (n) => !['suggest_next_task', 'get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
+      (n) => !['check_traceability', 'suggest_next_task', 'get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
     );
     if (off.length) missing.push('Tool設定で有効にしてください　' + off.join('、'));
     if (!guide.hidden) missing.push('影響分析で追跡ファイルを選んで分析を保存');
@@ -592,7 +594,7 @@ function choices(id, items, values) {
 function configure(data, task, impact, same, tracked, revision) {
   disabledTools = data.disabledTools ?? [];
   const unavailable = disabledTools.filter((n) =>
-    ['suggest_next_task', 'get_task', 'search_spec', 'search_design', 'get_rules', 'get_files'].includes(n),
+    ['check_traceability', 'suggest_next_task', 'get_task', 'search_spec', 'search_design', 'get_rules', 'get_files'].includes(n),
   );
   sourceNotice.textContent = unavailable.length
     ? 'Tool設定でオフ　' + unavailable.join('、') + '。質問だけでも送信できます。'

@@ -1,7 +1,7 @@
 import { browserTest as test } from '../helpers/browser-test.mjs';
-import { catalog, sourceSwitches } from '../../app/services/review/tools.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { catalog, sourceSwitches } from '../../app/services/review/tools.mjs';
 import { setup } from '../helpers/review.mjs';
 import { isolated, serve } from '../helpers/sqlite.mjs';
 
@@ -53,7 +53,9 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
     );
   }
   assert.equal(writes, 0);
+  const trace = page.locator('#tool-list input[value="check_traceability"]');
   await boxes.nth(4).uncheck();
+  await trace.uncheck();
   const save = page.locator('#save-tools');
   await save.click();
   await page
@@ -65,7 +67,8 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
   srv = await serve(t, aux);
   await open();
   assert.equal(await boxes.nth(4).isChecked(), false);
-  assert.equal(await page.locator('#tool-list input:checked').count(), catalog.length - 1);
+  assert.equal(await trace.isChecked(), false);
+  assert.equal(await page.locator('#tool-list input:checked').count(), catalog.length - 2);
   await create(second.repo, '次');
   await save.click();
   await page.getByText(/保存を確認できません/).waitFor();
