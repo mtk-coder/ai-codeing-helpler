@@ -182,7 +182,7 @@ export const sourceSwitches = [
   [
     'get_files',
     'ファイルのパスと本文',
-    '相談で個別に選択した追跡ファイル、実装では分析後に選んだ許可ファイルだけを対象に、通常ファイル・サイズ・秘密・版を検査します。例　note.txt の本文。',
+    '相談と実装依頼で個別に添付した追跡ファイル、実装では分析後に選んだ許可ファイル（未選択なら保護対象を除く全追跡ファイル）を対象に、通常ファイル・サイズ・秘密・版を検査します。例　note.txt の本文。',
   ],
   [
     'get_template',
@@ -191,8 +191,8 @@ export const sourceSwitches = [
   ],
   [
     'get_viewpoints',
-    '実装観点表',
-    '実装依頼でタスク・工程・既定の順に解決した実装観点を仕様と併せて照合します。例　空欄を検証する。',
+    '観点表',
+    '実装依頼でタスク・工程・既定の順に解決した実装観点を仕様と併せて照合します。相談と実装依頼で個別に選んだ観点表も添付できます。例　空欄を検証する。',
   ],
   [
     'get_history',
@@ -365,7 +365,7 @@ function isolate(row, files, policy, tests) {
       section.startsWith('diff --git a/' + f.path + ' b/' + f.path + '\n'),
     );
     ensure(file && !after.has(file.path) && row.targetPaths.includes(file.path));
-    const text = edited(file.text, section, file.path);
+    const text = edited(file.text, section, file.path, file.newFile);
     ensure(text !== file.text);
     checkFunction(
       file.text,
@@ -405,7 +405,8 @@ export function report(project, review, row, files, requested) {
   const task = project.tasks.find((t) => t.id === row.taskId);
   const instruction = project.aiRules.instructions.find((i) => i.id === row.instructionId);
   const { policy } = instruction;
-  const impact = project.impacts[task.id];
+  const impact = { ...project.impacts[task.id], ...row.candidateImpact };
+  const whole = row.targetScope === 'all' && row === review;
   const data = new Map();
   let basis;
   function add(name, details, ok = true) {
@@ -413,7 +414,8 @@ export function report(project, review, row, files, requested) {
   }
   add('get_task', [task.title, task.description].filter(Boolean));
   add('get_scope', [
-    ...row.targetPaths,
+    ...(whole ? ['すべてのファイル ' + row.targetPaths.length + '件'] : row.targetPaths),
+    ...(policy.allowNewFiles ? ['新規ファイルの追加を許可'] : []),
     '上限 ' + policy.maxFiles + '件 / ' + policy.maxLines + '行',
     '禁止 ' + policy.deniedPaths.length + '件',
   ]);
@@ -429,8 +431,17 @@ export function report(project, review, row, files, requested) {
   }
   add(
     'analyze_impact',
-    ['直接 ' + impact.direct.length + '件 / ' + (impact.risk ?? 'リスク未算定')],
-    row.targetPaths.every((path) => impact.direct.some((d) => d.file === path && !d.newFile)),
+    [
+      (whole ? '全ファイル ' + row.targetPaths.length : '直接 ' + impact.direct.length) +
+        '件 / ' +
+        (impact.risk ?? 'リスク未算定'),
+    ],
+    whole ||
+      row.targetPaths.every((path) =>
+        impact.direct.some(
+          (d) => d.file === path && Boolean(d.newFile) === Boolean(row.newPaths?.includes(path)),
+        ),
+      ),
   );
   add(
     'check_consistency',
@@ -508,7 +519,11 @@ export function report(project, review, row, files, requested) {
       if (candidate && project.toolSettings?.runner) {
         try {
           checkChanges(policy, isolated.changes);
-          candidate = new Map(files.map((f) => [f.path, candidate.get(f.path) ?? f.text]));
+          candidate = new Map(
+            files
+              .filter((f) => !f.newFile || candidate.has(f.path))
+              .map((f) => [f.path, candidate.get(f.path) ?? f.text]),
+          );
         } catch {
           candidate = undefined;
         }

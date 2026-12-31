@@ -7,9 +7,8 @@ import {
   traceSources,
   settingsRevision,
   specAllowed,
-  specTool,
-  taskSourcesAllowed,
 } from '../services/review/tools.mjs';
+import { documentRows, documentText } from '../services/ai-rules/references.mjs';
 import { analyze, hasRevision, summary } from '../services/review/spec-change.mjs';
 import { inspectReply } from '../core/chat-response.mjs';
 import { randomUUID } from 'node:crypto';
@@ -53,52 +52,10 @@ export class ConsultationError extends Error {
   }
 }
 
-// 候補と本文を分離し、索引外・別案件・重複した行を除く。
 const traceIdKey = 'check_traceability';
 const traceAllowed = (p) => [traceIdKey, ...traceSources].every((n) => enabled(p, n));
-const permission = {
-  次の作業: 'suggest_next_task',
-  仕様変更: specTool,
-  タスク: 'get_task',
-  仕様書: 'search_spec',
-  設計書: 'search_design',
-  規約: 'get_rules',
-  工程: 'check_phase_gate',
-};
 function sources(project) {
-  const rows = new Map();
-  const indexed = new Set(project.records.map((r) => r.id));
-  function add(row, kind, field) {
-    if (
-      !indexed.has(row.id) ||
-      row.deleted ||
-      row.deletedAt ||
-      (row.projectId !== undefined && row.projectId !== project.id)
-    )
-      return;
-    const allowed =
-      enabled(project, permission[kind]) &&
-      (kind !== 'タスク' || !row.specChange || taskSourcesAllowed(project, row.id));
-    // 質問だけの送信には現在のタスクの存在確認が必要。オフ時は本文・名称を読まない。
-    rows.set(
-      row.id,
-      rows.has(row.id)
-        ? null
-        : {
-            id: row.id,
-            kind,
-            allowed,
-            ...(allowed
-              ? { title: row.title, content: row[field] ?? (kind === 'タスク' ? '' : undefined) }
-              : {}),
-          },
-    );
-  }
-  for (const row of project.tasks ?? []) add(row, 'タスク', 'description');
-  for (const row of project.documents ?? [])
-    if (['SPEC', 'DESIGN'].includes(row.type))
-      add(row, row.type === 'SPEC' ? '仕様書' : '設計書', 'content');
-  for (const row of project.aiRules?.rules ?? []) add(row, '規約', 'text');
+  const rows = documentRows(project);
   // 新旧の仕様本文、設計名とコード位置をまとめて添付するため各参照許可も確認する。
   if (specAllowed(project)) {
     for (const doc of project.documents ?? []) {
@@ -116,7 +73,7 @@ function sources(project) {
     }
   }
   const id = 'check_phase_gate:' + project.id;
-  if (!rows.has(id)) rows.set(id, { id, kind: '工程', allowed: enabled(project, permission.工程), title: '完了チェック（案件全体）' });
+  if (!rows.has(id)) rows.set(id, { id, kind: '工程', allowed: enabled(project, 'check_phase_gate'), title: '完了チェック（案件全体）' });
   return rows;
 }
 function validate(raw) {
@@ -255,7 +212,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
         requireValid(typeof item.title === 'string');
         const content = item.kind === '工程' ? gateSummary(project) : item.content;
         requireValid(typeof content === 'string');
-        return item.kind + '　' + item.title + '\n' + content;
+        return documentText({ ...item, content });
       });
       try {
         if (targetPaths.length)

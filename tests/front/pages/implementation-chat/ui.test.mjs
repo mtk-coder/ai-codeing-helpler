@@ -345,3 +345,87 @@ test('任意の対応表・テスト候補は実装依頼を妨げず、必須�
     assert.equal(calls.length, 0);
   }
 });
+
+test('実装依頼は資料と新規許可を送り、未選択だけを全ファイルとして扱う', async (t) => {
+  const { $, w, handlers, calls } = setup(t, (path, body) => {
+    if (body?.action === 'inspect') return { materials: '本文' };
+    if (path === '/api/implementation/impact') return { id: 'whole', scope: 'all' };
+    if (body?.action === 'preview') return { previewId: 'v' };
+    if (body?.action === 'providerPreview')
+      return {
+        confirmation: 'ok',
+        analysisId: 'whole',
+        payload: { model: 'mock' },
+        targetPaths: ['a', 'b'],
+        coverage: { total: 2, included: 1, omitted: ['b'], excluded: 3, excludedPaths: ['c'] },
+      };
+  });
+  handlers['/api/ai-rules'].targets.a = [];
+  handlers['/api/implementation'].impacts = {};
+  handlers['/api/ai-rules/instructions?tracked'].choices = [
+    { id: 'SPEC-a', kind: '仕様書', title: '仕様' },
+    { id: 'CHECKLIST-a', kind: '観点表', title: '観点（実装）' },
+    { id: 'suggest_next_task:a', kind: '次の作業', title: '次' },
+    { id: 'check_phase_gate:p', kind: '工程', title: '工程' },
+  ];
+  await flush();
+  assert.equal($('sources').querySelectorAll('input').length, 4);
+  $('sources').querySelector('[value="SPEC-a"]').click();
+  await flush();
+  $('implement').click();
+  // 相談の添付は引き継がず、実装操作で内容が変わる集計は選択肢から外す。
+  assert.deepEqual(
+    [...$('sources').querySelectorAll('input')].map((box) => [box.value, box.checked]),
+    [
+      ['SPEC-a', false],
+      ['CHECKLIST-a', false],
+    ],
+  );
+  assert.equal($('extras').hidden, false);
+  assert.match($('target-scope').textContent, /すべてのファイルが対象/);
+  assert.ok($('targets').hidden);
+  assert.equal($('allow-new').checked, false);
+  assert.ok($('allow-new').parentElement.matches('label:has(> input[type="checkbox"])'));
+  $('request').value = '依頼';
+  $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
+  $('sources').querySelector('[value="CHECKLIST-a"]').click();
+  $('tracked').querySelector('[value="b"]').click();
+  $('allow-new').click();
+  await flush();
+  assert.equal($('missing').textContent, '');
+  $('preview').click();
+  await flush();
+  await flush();
+  const [impact, preview, confirmation] = calls.filter((c) => c.action !== 'inspect');
+  assert.deepEqual(impact, { projectId: 'p', taskId: 'a', scope: 'all' });
+  assert.equal(preview.targetScope, 'all');
+  assert.deepEqual([preview.targetPaths, preview.policy.allowedPaths], [[], []]);
+  assert.deepEqual([preview.sourceIds, preview.attachedPaths], [['CHECKLIST-a'], ['b']]);
+  assert.equal(confirmation.allowNewFiles, true);
+  assert.match($('coverage').textContent, /追加\s許可.*対象 2 件.*省略 1 件.*除外 3 件/);
+  assert.match($('coverage').querySelector('pre').textContent, /^b$/);
+  assert.match($('coverage').textContent, /c\n名前を表示しないファイル 2 件/);
+  $('allow-new').click();
+  assert.ok($('confirmation').hidden);
+  assert.equal($('coverage').textContent, '');
+});
+
+test('範囲の選択・一覧の取得失敗・対象の消失では全ファイルに広げない', async (t) => {
+  for (const state of ['selected', 'failed', 'lost']) {
+    const { $, handlers } = setup(t);
+    const listing = handlers['/api/ai-rules/instructions?tracked'];
+    if (state === 'failed') listing.projectId = 'other';
+    if (state === 'lost') listing.paths = ['b'];
+    await flush();
+    $('implement').click();
+    $('request').value = '依頼';
+    $('rules').querySelector('input').checked = true;
+    assert.doesNotMatch($('target-scope').textContent, /すべてのファイル/, state);
+    assert.ok($('preview').disabled, state);
+    if (state !== 'selected') continue;
+    assert.equal($('all-files').hidden, false);
+    $('all-files').click();
+    assert.match($('target-scope').textContent, /すべてのファイルが対象/);
+    assert.ok($('all-files').hidden);
+  }
+});
