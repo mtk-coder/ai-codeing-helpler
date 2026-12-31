@@ -6,6 +6,13 @@ import { context } from '../../app/integrations/git.mjs';
 import { updateProjects, readProjects } from '../../app/storage/projects.mjs';
 import { change } from '../../app/services/projects/registry.mjs';
 
+// 添付一覧の取得も write.lock を使う。画面外から登録簿を更新する前に取得成功を確認する。
+async function attachmentsReady(page) {
+  const status = page.locator('#attachments fieldset:enabled [role="status"]');
+  await status.waitFor({ state: 'attached' });
+  assert.equal(await status.textContent(), '');
+}
+
 test('観点表の判定、変更後の再確認、別プロジェクトへの誤保存防止', async (t) => {
   const { repo, aux } = setup(t);
   const c = context(repo);
@@ -31,6 +38,7 @@ test('観点表の判定、変更後の再確認、別プロジェクトへの�
   await el('#title').waitFor();
   assert.ok(await el('#start').isDisabled());
   assert.match(await el('#hint').innerText(), /対象がありません/);
+  await attachmentsReady(page);
   updateProjects(c, (db) => db.projects[0].records.push({ id: 'TASK-A', title: '保存' }));
   await page.reload();
   await el('#title').fill('入力確認');
@@ -51,6 +59,7 @@ test('観点表の判定、変更後の再確認、別プロジェクトへの�
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
   await first.getByText(/適合 1/).waitFor();
+  await attachmentsReady(page);
   updateProjects(c, (db) => {
     db.projects[0].records[0].title = '保存の変更';
   });
@@ -73,6 +82,7 @@ test('観点表の判定、変更後の再確認、別プロジェクトへの�
     'grid',
   );
   assert.equal(await el('html').evaluate((root) => root.scrollWidth > root.clientWidth), false);
+  await attachmentsReady(page);
   updateProjects(c, (db) => change(db, { action: 'create', name: '別の作業', directory: aux }));
   await el('#start').click();
   await page.locator('#project').filter({ hasText: '別の作業' }).waitFor();
@@ -116,6 +126,7 @@ async function fixture(t) {
   page.setDefaultTimeout(6000);
   await page.goto(url.origin + '/inspection' + url.hash);
   await page.locator('#start:enabled').waitFor();
+  await attachmentsReady(page);
   return { page, c, otherId, url };
 }
 
@@ -217,6 +228,7 @@ test('タスクの設定リンクから手動指定を保持し、解除して�
   await el('resolution').filter({ hasText: '自動' }).waitFor();
   await el('assign').click();
   await el('resolution').filter({ hasText: '手動' }).waitFor();
+  await attachmentsReady(page);
   updateProjects(c, (db) => {
     db.projects[1].defaults = { checklistIds: { implementation: null } };
   });
