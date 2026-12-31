@@ -122,6 +122,7 @@ extras.append(
 
 function groupHeading(kind) {
   const paths = {
+    仕様変更: 'M4 7h16M4 17h16M15 2l5 5-5 5M9 12l-5 5 5 5',
     タスク: 'M5 3h14v18H5z M8 11l3 3 5-6',
     設計書: 'M3 4h18v16H3z M10 4v16 M10 11h11',
     仕様書: 'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4',
@@ -143,6 +144,7 @@ function renderSources(items, task, same) {
   const selected = same ? checked('sources') : [];
   sources.replaceChildren();
   const tools = {
+    仕様変更: 'analyze_spec_change',
     タスク: 'get_task',
     仕様書: 'search_spec',
     設計書: 'search_design',
@@ -557,7 +559,7 @@ function requirements() {
   guide.hidden = consulting || (active?.analysisId && files.matches() && analyzed.length);
   if (!consulting) {
     const off = disabledTools.filter(
-      (n) => !['get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
+      (n) => !['get_history', 'search_design', 'compare_design', 'run_tests', 'analyze_spec_change'].includes(n),
     );
     if (off.length) missing.push('Tool設定で有効にしてください　' + off.join('、'));
     if (!guide.hidden) missing.push('影響分析で追跡ファイルを選んで分析を保存');

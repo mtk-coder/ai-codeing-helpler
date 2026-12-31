@@ -28,6 +28,7 @@ for (const [language, replacement, target = 'note.txt'] of [
   const c = openRegistry(null, home);
   const { taskId, projectId } = input;
   attachSpec(project);
+  project.specRevisions = {'SPEC-a': {projectId, id:'SPEC-a', revision:'rev', content:'変更前の見出し'}};
   const plan = { id: 'PLAN-a', title: '計画', steps: [], specIds: ['SPEC-a'] };
   const design = {
     id: 'DESIGN-a',
@@ -154,7 +155,8 @@ for (const [language, replacement, target = 'note.txt'] of [
   };
   assert.ok((await invoke('initialize', { protocolVersion: '2025-06-18' })).capabilities.tools);
   const { tools } = await invoke('tools/list');
-  assert.equal(tools.length, 12);
+  assert.ok(tools.some(t => t.name === 'analyze_spec_change'));
+  assert.ok(tools.length >= 13);
   if (declaration) {
     const call = {name:'run_tests',arguments:args};
     const result = (await invoke('tools/call',call)).structuredContent;
@@ -171,6 +173,8 @@ for (const [language, replacement, target = 'note.txt'] of [
     const params = { name: tool.name, arguments: args };
     const result = await invoke('tools/call', params);
     assert.equal(result.structuredContent?.status, 'passed', tool.name);
+    if (tool.name === 'analyze_spec_change')
+      assert.match(result.structuredContent.details.join(' '), /変更前の見出し.*設計 確定/);
     assert.deepEqual(result.structuredContent, await api(settings + '/call', params));
     assert.doesNotMatch(
       JSON.stringify(result),

@@ -1,4 +1,5 @@
 import { enabled } from '../services/review/tools.mjs';
+import { analyze, specTool, summary } from '../services/review/spec-change.mjs';
 import { inspectReply } from '../core/chat-response.mjs';
 import { randomUUID } from 'node:crypto';
 import { trackedFiles } from '../core/ai-results.mjs';
@@ -43,6 +44,7 @@ export class ConsultationError extends Error {
 
 // 候補と本文を分離し、索引外・別案件・重複した行を除く。
 const permission = {
+  仕様変更: specTool,
   タスク: 'get_task',
   仕様書: 'search_spec',
   設計書: 'search_design',
@@ -66,6 +68,18 @@ function sources(project) {
     if (['SPEC', 'DESIGN'].includes(row.type))
       add(row, row.type === 'SPEC' ? '仕様書' : '設計書', row.content);
   for (const row of project.aiRules?.rules ?? []) add(row, '規約', row.text);
+  // 新旧の仕様本文、設計名とコード位置をまとめて添付するため各参照許可も確認する。
+  if (
+    [specTool, 'search_spec', 'search_design', 'get_files', 'get_task'].every((name) =>
+      enabled(project, name),
+    )
+  ) {
+    for (const doc of project.documents ?? []) {
+      if (doc.type !== 'SPEC' || !rows.get(doc.id) || !project.specRevisions?.[doc.id]) continue;
+      const id = 'spec-change:' + doc.id;
+      rows.set(id, { id, kind: '仕様変更', title: doc.title, specId: doc.id });
+    }
+  }
   return rows;
 }
 function validate(raw) {
@@ -170,8 +184,21 @@ export async function consult({ c, method, url, body }, storage, request, connec
       if ((targetPaths.length || sourceIds.length) && body.toolRevision !== undefined)
         requireValid(body.toolRevision === (project.toolSettings?.revision ?? 0), 'disabled');
       requireValid(!targetPaths.length || enabled(project, 'get_files'), 'disabled');
+      const versions = [];
       const texts = sourceIds.map((id) => {
         const item = rows.get(id);
+        if (item?.kind === '仕様変更') {
+          requireValid(
+            body.toolRevision === (project.toolSettings?.revision ?? 0) &&
+              selectionRevision === revision &&
+              enabled(project, specTool),
+            'disabled',
+          );
+          const result = analyze(project, item.specId);
+          requireValid(result);
+          versions.push(result.version);
+          return [item.kind + '　' + item.title, item.specId, ...summary(result)].join('\n');
+        }
         requireValid(item && typeof item.title === 'string' && typeof item.content === 'string');
         requireValid(enabled(project, permission[item.kind]), 'disabled');
         return item.kind + '　' + item.title + '\n' + item.content;
@@ -209,6 +236,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
         project.directory,
         project.toolSettings?.revision,
         sourceIds,
+        versions,
         targetPaths,
         endpoint,
         payload,

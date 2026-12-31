@@ -1,3 +1,4 @@
+import { analyze, specTool, summary } from '../review/spec-change.mjs';
 import {
   catalog,
   report,
@@ -320,6 +321,17 @@ export function callTool(db, name, args, scope) {
   }
   verifyReport(project, review, row, false);
   const files = checkedFiles(project, row);
+  if (name === specTool) {
+    const task = project.tasks.find((t) => t.id === taskId);
+    const details = (task.specIds ?? []).flatMap((id) => {
+      const result = analyze(project, id);
+      return result ? [id, ...summary(result)] : [];
+    });
+    for (const line of details) checkPublic(line);
+    return details.length
+      ? { name, status: 'passed', details }
+      : { name, status: 'skipped', details: ['比較できる旧版なし'] };
+  }
   // MCP と HTTP の読取で Docker の起動権限を与えない。
   const result =
     name === 'run_tests' && project.toolSettings?.runner

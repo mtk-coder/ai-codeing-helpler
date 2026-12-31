@@ -1,0 +1,133 @@
+function node(tag, text) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  return el;
+}
+function button(text, click) {
+  const el = node('button', text);
+  el.type = 'button';
+  el.onclick = click;
+  return el;
+}
+
+export function mountImpact(root, doc, projectId, api, current) {
+  root.replaceChildren();
+  if (doc?.type !== 'SPEC') return;
+  const panel = node('details', '');
+  panel.append(node('summary', '仕様変更の影響'));
+  const output = node('div', '');
+  output.setAttribute('aria-live', 'polite');
+  const active = () => panel.parentNode === root && current();
+  let busy = false;
+  async function send(action, data, show) {
+    if (!active() || busy) return;
+    busy = true;
+    panel.inert = true;
+    try {
+      const result = await api('/api/spec-change', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, projectId, specId: doc.id, ...data }),
+      });
+      if (active()) show(result);
+    } catch (error) {
+      if (active()) output.replaceChildren(node('p', error.message));
+    } finally {
+      busy = false;
+      panel.inert = false;
+    }
+  }
+  function render({ changes, targets, missing, plans, partial, version, selectionRevision }) {
+    const lines = node('div', '');
+    lines.className = 'revision-lines';
+    for (const c of changes) {
+      const line = node('div', c.side + ' ' + c.line + '行　' + c.text);
+      line.dataset.side = c.side;
+      lines.append(line);
+    }
+    output.replaceChildren(lines);
+    if (partial) output.append(node('p', '長い差分は変更区間で表示、または一部省略しています。'));
+    output.append(
+      node(
+        'p',
+        '確定は仕様との関連が記録されている対象です。修正の要否や試験結果の有効性は個別に確認してください。',
+      ),
+    );
+    for (const kind of missing) output.append(node('p', kind + ' ・ 未確認　対応する証跡なし'));
+    const fields = node('fieldset', '');
+    fields.append(node('legend', '見直す対象（最大50件）'));
+    const selected = new Set();
+    const confirm = node('div', '');
+    const plan = node('select', '');
+    for (const p of plans) {
+      const option = node('option', p.title + ' ・ ' + p.id);
+      option.value = p.id;
+      plan.append(option);
+    }
+    const preview = button('選択を確認', () => {
+      const data = { version, selectionRevision, planId: plan.value, targetIds: [...selected] };
+      send('preview', data, (result) => {
+        confirm.replaceChildren(
+          node('h4', '修正タスクの作成'),
+          node('p', projectId + ' ／ ' + doc.id + ' ／ ' + result.plan + ' ・ ' + data.planId),
+          ...result.targets.map((t) => node('p', t)),
+          button('作成する', () =>
+            send(
+              'create',
+              { ...data, confirmation: result.confirmation, approved: true },
+              ({ created }) =>
+                output.replaceChildren(
+                  node('p', created.length + '件を作成しました。'),
+                  ...created.map((id) => node('p', id)),
+                ),
+            ),
+          ),
+          button('戻る', () => confirm.replaceChildren()),
+        );
+      });
+    });
+    function reset() {
+      confirm.replaceChildren();
+      preview.disabled = !selected.size || selected.size > 50 || !plan.value;
+    }
+    for (const t of targets) {
+      const label = node('label', '');
+      const input = node('input', '');
+      input.type = 'checkbox';
+      input.disabled = !!t.existing || t.certainty === '未確認';
+      input.onchange = () => {
+        if (input.checked) selected.add(t.id);
+        else selected.delete(t.id);
+        reset();
+      };
+      label.append(
+        input,
+        node('strong', t.kind + ' ・ ' + t.certainty + '　' + t.title),
+        node(
+          'small',
+          [t.id, t.location, t.reason, t.existing && '作成済み ' + t.existing]
+            .filter(Boolean)
+            .join(' ／ '),
+        ),
+      );
+      fields.append(label);
+    }
+    if (!targets.length) return;
+    output.append(fields);
+    if (!plans.length) {
+      output.append(node('p', 'この仕様に関連する計画が必要です。'));
+      return;
+    }
+    const label = node('label', '作成先の計画');
+    label.append(plan);
+    plan.onchange = reset;
+    reset();
+    output.append(label, preview, confirm);
+  }
+  panel.append(
+    node('p', '直前と現在の保存本文を比較します。下書きは含みません。分析だけでは変更しません。'),
+    button('影響を分析', () => send('analyze', {}, render)),
+    output,
+  );
+  root.append(panel);
+}

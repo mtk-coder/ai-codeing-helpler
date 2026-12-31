@@ -12,13 +12,14 @@ import {streamLimit,jsonLimit} from './request-size.mjs';
 
 // ルート名は固定し、未導入の機能だけをスキップする。
 const handlers=new Map([['projects',projects],['related',projects]]);
-for(const name of ['security','inspection','tasks','design','implementation','knowledge','ai-rules','ai-settings','draft-check','consistency','testing','github']){
+for(const name of ['security','inspection','tasks','design','spec-change','implementation','knowledge','ai-rules','ai-settings','draft-check','consistency','testing','github']){
  const file=new URL('./'+name+'.mjs',import.meta.url);
  if(existsSync(file))handlers.set(name,async args=>(await import(file.href)).handle(args));
 }
 const front = new URL('../../front/', import.meta.url);
 // 公開するファイルだけを登録し、画面の URL と保存場所を分ける。
 const pages = new Map([
+  ['/static/pages/design/spec-change.js', ['pages/design/spec-change.js','text/javascript']],
   ['/static/shared/draft-undo.js', ['shared/draft-undo.js','text/javascript']],
   ['/static/shared/draft-check.js', ['shared/draft-check.js','text/javascript']],
   ['/shared/chat-approval.js', ['shared/chat-approval.js','text/javascript']],

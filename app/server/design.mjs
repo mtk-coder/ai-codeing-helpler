@@ -136,6 +136,18 @@ export function handle({ c, method, url, body, registrationId }, dependencies = 
     function save() {
       const previous = project.documents?.find((row) => row.id === body.id);
       const doc = editDocument(project, body, trace);
+      if (previous?.type === 'SPEC' && previous.content !== doc.content) {
+        if (body.action === 'delete') {
+          if (project.specRevisions) delete project.specRevisions[doc.id];
+        } else {
+          (project.specRevisions ??= {})[doc.id] = {
+            projectId: project.id,
+            id: doc.id,
+            revision: randomUUID(),
+            content: previous.content,
+          };
+        }
+      }
       remember(project, doc, previous, body);
       return doc.type === 'SPEC' ? generateSpec(project, doc, previous, trace) : doc;
     }

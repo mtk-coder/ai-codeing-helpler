@@ -123,7 +123,20 @@ export const catalog = definitions.map(([name, description, steps, example, cond
     details: { type: 'array', items: string },
   }),
 }));
-// 情報源の許可を検査 Tool の実行権限と分ける。MCP の呼出対象は catalog の12件だけ。
+catalog.push({
+  name: 'analyze_spec_change',
+  description: '仕様改訂の影響を分析',
+  requirement: '任意',
+  detail:
+    '直前と現行の保存本文を比較し、案件の設計・変更位置・試験記録を照合します。例　変更行と関連設計のID。プログラムで処理し、ファイル変更・テスト実行なし。相談では仕様・設計・タスク・ファイルの参照がオンで、選択と送信確認後だけ差分と根拠をAIへ送ります。オフ時は分析・修正タスク作成・分析の添付を停止します。',
+  inputSchema: schema({ projectId: string, taskId: string, resultId: string }),
+  outputSchema: schema({
+    name: { const: 'analyze_spec_change', type: 'string' },
+    status: { type: 'string', enum: ['passed', 'skipped'] },
+    details: { type: 'array', items: string },
+  }),
+});
+// 情報源の許可を検査 Tool の実行権限と分ける。
 export const sourceSwitches = [
   [
     'get_files',
@@ -174,6 +187,7 @@ export function requiredTools(project, snapshot) {
   for (const key of ['get_files', 'get_template', 'get_viewpoints']) requireTool(project, key);
   return catalog
     .filter(({ name }) => {
+      if (name === 'analyze_spec_change') return false;
       if (name === 'run_tests')
         return project.toolSettings?.runner || testsFor(project, snapshot.taskId).length;
       if (name.endsWith('_design')) return snapshot.evidence.some((e) => e.kind === 'design');

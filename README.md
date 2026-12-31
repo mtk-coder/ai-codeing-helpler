@@ -51,6 +51,7 @@ npm.cmd start
 - [AI 接続](docs/features/implementation-chat.md)は相談や変更案の生成に使います。Codex はログイン、Claude はサーバー側のキー設定が必要です。送信内容と利用料金を確認してください。
 - [GitHub 連携](docs/features/github.md)は Issue・PR・CI の確認に使います。配布用 App は従来の「AI Coding Helper by mtk-coder」です。ローカルの差分や履歴は未接続で確認できます。
 - [Docker と Tool設定](docs/tools.md)は案件のコンパイラやテストを隔離実行する場合に使います。信頼できるローカルイメージを用意し、案件ごとに許可します。
+- 仕様を改訂したら、設計資料から[仕様変更の影響](docs/features/spec-change.md)を確認し、選んだ対象の修正タスクを作成できます。
 
 ## 困ったとき
 

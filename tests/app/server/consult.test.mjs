@@ -56,6 +56,43 @@ function setup(t) {
   return { run, input, c, calls };
 }
 
+test('仕様変更は選択・確認時だけ模擬AIに送り、設定変更後に旧確認を拒否する', async (t) => {
+  const { run, input, c, calls } = setup(t);
+  updateProjects(c, (db) => {
+    db.projects[0].specRevisions = {
+      'SPEC-a': {
+        id: 'SPEC-a',
+        projectId: input.projectId,
+        revision: 'rev',
+        content: '旧版の条件',
+      },
+    };
+  });
+  const { choices, selectionRevision, toolRevision } = await run(undefined, 'tracked');
+  const id = choices.find((r) => r.kind === '仕様変更').id;
+  const body = { ...input, selectionRevision, toolRevision, sourceIds: [id] };
+  const send = (confirmation) => run({ ...body, confirmation, approved: true, action: 'send' });
+  assert.doesNotMatch((await run(input)).payload.text, /旧版の条件/);
+  const preview = await run(body);
+  assert.match(preview.payload.text, /旧版の条件/);
+  assert.equal(calls.length, 0);
+  await send(preview.confirmation);
+  assert.deepEqual(calls, [preview.payload]);
+  const stale = await run(body);
+  updateProjects(c, (db) => {
+    db.projects[0].specRevisions['SPEC-a'].revision = 'next';
+  });
+  await assert.rejects(send(stale.confirmation));
+  const next = await run(body);
+  updateProjects(c, (db) => settings(db, { ...settings(db), disabled: ['analyze_spec_change'] }));
+  await assert.rejects(send(next.confirmation));
+  await assert.rejects(run({ ...body, toolRevision: 1 }));
+  assert.ok(!(await run(undefined, 'tracked')).choices.some((row) => row.id === id));
+  updateProjects(c, (db) => settings(db, { ...settings(db), disabled: ['search_spec'] }));
+  await assert.rejects(run({ ...body, toolRevision: 2 }));
+  assert.equal(calls.length, 1);
+});
+
 test('相談は確認したタスク・関連仕様だけを送信し、変更用の指示と結果を発行しない', async (t) => {
   const { run, input, c, calls } = setup(t);
   const before = readProjects(c);
