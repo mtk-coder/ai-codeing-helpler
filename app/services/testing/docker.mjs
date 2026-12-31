@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { join, posix } from 'node:path';
+import { join } from 'node:path';
 import { digest } from '../../core/patch.mjs';
 import { checkPublic } from '../../integrations/claude.mjs';
 
@@ -51,16 +51,29 @@ const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 const stages = ['build', 'analysis', 'test'];
 // コンテナ内の固定スクリプトだけが stdin を読み、許可された引数配列を順に実行する。
 function script(config, files) {
-  const lines = ['set -eu', 'umask 077', 'cd /tmp', 'mkdir project', 'cd project'];
+  // BusyBox の head は後続ファイルまで先読みする。短い読み取りは指定長まで補い、
+  // EOF で短いまま成功した場合も含め、全ファイルを実行前に照合する。
+  const lines = [
+    'set -eu',
+    'umask 077',
+    'cd /tmp',
+    'mkdir project',
+    'cd project',
+    'unpack() {',
+    '  mkdir -p "${1%/*}"',
+    '  if [ "$2" -eq 0 ]; then',
+    '    : > "$1"',
+    '  else',
+    '    dd bs="$2" count=1 iflag=fullblock status=none > "$1"',
+    '  fi',
+    '  sum=$(sha256sum < "$1")',
+    '  [ "${sum%% *}" = "$3" ]',
+    '}',
+  ];
   for (const [file, body] of files) {
-    const path = quote('./' + file),
-      size = Buffer.byteLength(body);
-    lines.push(
-      'mkdir -p ' + quote('./' + posix.dirname(file)),
-      'head -c ' + size + ' > ' + path,
-      '[ "$(wc -c < ' + path + ')" -eq ' + size + ' ]',
-    );
+    lines.push(`unpack ${quote('./' + file)} ${body.length} ${digest(body)}`);
   }
+  lines.push('rest=$(sha256sum)', '[ "${rest%% *}" = "' + digest('') + '" ]');
   lines.push('cd ' + quote('./' + config.cwd));
   stages.forEach((stage, i) => {
     const args = config[stage];
@@ -74,6 +87,12 @@ function script(config, files) {
 }
 
 function execute(config, files, run = cli) {
+  const payload = new Map();
+  for (const [path, body] of files) {
+    if (path.split('/').some((part) => !part || part === '.' || part === '..'))
+      return skipped('候補のパスを確認してください。');
+    payload.set(path, Buffer.from(body));
+  }
   const name = 'ach-' + randomUUID();
   const args = [
     'create',
@@ -100,7 +119,7 @@ function execute(config, files, run = cli) {
     '--entrypoint=/bin/sh',
     config.image,
     '-c',
-    script(config, files),
+    script(config, payload),
   ];
   let cleanup;
   function start() {
@@ -109,7 +128,7 @@ function execute(config, files, run = cli) {
       return skipped('隔離環境を作成できません。イメージと資源制限を確認してください。');
     const result = run(
       ['start', '-ai', name],
-      Buffer.from([...files.values()].join('')),
+      Buffer.concat([...payload.values()]),
       config.timeout * 1000,
     );
     if (result.error?.code === 'ETIMEDOUT')
