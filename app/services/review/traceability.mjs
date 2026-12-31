@@ -1,0 +1,374 @@
+import { trackedFiles } from '../../core/ai-results.mjs';
+import { current } from '../../server/testing.mjs';
+import { needsReview } from '../inspection/checklists.mjs';
+import { digest } from '../../core/patch.mjs';
+
+export const columns = {
+  basic: '基本設計',
+  detail: '詳細設計',
+  implementation: '実装',
+  test: 'テスト',
+  review: 'レビュー',
+};
+const complete = new Set(['資料あり', '反映済み', '合格']);
+function summarize(items, missing) {
+  if (!items.length) return '未紐付け';
+  for (const state of ['失敗', '古い結果']) if (items.some((i) => i.state === state)) return state;
+  if (missing || items.some((i) => i.state !== items[0].state)) return '部分';
+  return items[0].state;
+}
+// 照合時に保存された本文の版と反映先の版を照合する。外部の検査環境は起動しない。
+function outdated(project, r, docs) {
+  if (r.chatCandidate) {
+    const review = project.aiResults?.find(
+      (a) =>
+        a.resultId === r.chatCandidate.comparisonId &&
+        a.projectId === project.id &&
+        a.taskId === r.taskId,
+    );
+    if (!review?.snapshot?.evidence || review.selectedResultId !== r.resultId) return true;
+    for (const e of review.snapshot.evidence) {
+      if (!['spec', 'design'].includes(e.kind)) continue;
+      const doc = docs.get(e.sourceId);
+      if (!doc || digest(JSON.stringify([doc.title, doc.version, doc.content])) !== e.version)
+        return true;
+    }
+  }
+  if (r.expectedTargets) {
+    try {
+      if (!r.targetPaths?.length || r.expectedTargets.length !== r.targetPaths.length) return true;
+      return trackedFiles(project, r.targetPaths).some(
+        (f, i) => digest(f.text) !== r.expectedTargets[i],
+      );
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+function receipt(project, r, state) {
+  if (state === '古い結果') return state;
+  if (r.lastTest) return r.lastTest.status === 'failed' ? '失敗' : '未実施';
+  const last = r.approvals.at(-1).testReceipt;
+  if (!last || !r.expectedTargets?.length) return '部分';
+  if (
+    last.conditions !==
+      digest(JSON.stringify([project.id, r.taskId, r.resultId, project.toolSettings])) ||
+    JSON.stringify(last.targets) !== JSON.stringify(r.expectedTargets)
+  )
+    return '古い結果';
+  if (last.status !== 'passed') return last.status === 'failed' ? '失敗' : '未実施';
+  return state === '反映済み' &&
+    !last.basis &&
+    r.approvals.every((a) => a.testReceipt?.status === 'passed')
+    ? '合格'
+    : '部分';
+}
+function implementation(change) {
+  if (change.status === 'superseded') return '古い結果';
+  if (!change.approvals?.length) return '未実施';
+  if (
+    change.approvals.some(
+      (a) =>
+        a.changeId !== change.id ||
+        a.stepId !== change.stepId ||
+        a.checklistId !== change.checklistId ||
+        !a.blocks?.length ||
+        !a.digest,
+    ) ||
+    !change.patch ||
+    digest(change.patch) !== change.digest
+  )
+    return '古い結果';
+  if (change.status === 'proposed') return '部分';
+  const last = change.approvals.at(-1);
+  return change.status === 'applied' &&
+    last.digest === change.digest &&
+    JSON.stringify(last.blocks) === JSON.stringify(change.blocks) &&
+    JSON.stringify(last.files) === JSON.stringify(change.files)
+    ? '反映済み'
+    : '古い結果';
+}
+function review(project, run) {
+  if (needsReview(project, run)) return '古い結果';
+  if (run.items.some((i) => i.status === 'fail')) return '失敗';
+  const passed = run.items.filter((i) => i.status === 'pass' && i.reason && i.location).length;
+  return !passed ? '未実施' : passed === run.items.length ? '合格' : '部分';
+}
+function test(project, row) {
+  if (!current(project, row)) return '古い結果';
+  const last = row.runs?.at(-1);
+  if (!last) return '未実施';
+  if (last.status !== row.status) return '古い結果';
+  return last.status === 'passed' ? '合格' : last.status === 'failed' ? '失敗' : '未実施';
+}
+function evidenceForChange(r) {
+  const { taskId, status, blocks, approvals, files, patch, instructionId } = r;
+  return [
+    'タスク　' + (taskId ?? 'なし'),
+    '反映履歴　' + (approvals?.length ?? 0) + '件',
+    patch,
+    '変更理由・対象範囲',
+    describe({ taskId, instructionId, status, files, blocks, approvals }),
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+const list = (rows) => new Map(rows.map((r) => [r.id, r]));
+const describe = (value) => JSON.stringify(value, null, 2);
+
+// 共通の仕様や観点表を経由して別計画へは広げない。
+export function matrix(project, planId = '') {
+  const valid = (r) =>
+    r &&
+    !r.deleted &&
+    !r.deletedAt &&
+    (!r.projectId || r.projectId === project.id) &&
+    !project.retiredIds?.includes(r.id);
+  const records = list(project.records.filter(valid));
+  const local = (rows) => (rows ?? []).filter((r) => valid(r) && records.has(r.id));
+  const plans = local(project.plans);
+  const plan = plans.find((p) => p.id === planId);
+  if (planId && !plan) throw Error('計画を再選択してください。');
+  const inPlan = (id) => (plan ? id === planId : !id || plans.some((p) => p.id === id));
+  const tasks = list(
+    local(project.tasks).filter(
+      (t) =>
+        inPlan(t.planId) && (!records.get(t.id).planId || records.get(t.id).planId === t.planId),
+    ),
+  );
+  const docs = list(local(project.documents).filter((d) => d.id.startsWith(d.type + '-')));
+  const specs = [...records.values()].filter(
+    (r) => r.id.startsWith('SPEC-') && (!plan || plan.specIds?.includes(r.id)),
+  );
+  const targets = [];
+  function add(column, r, state, evidence, scope = '', extra = {}) {
+    targets.push({
+      column,
+      id: r.id,
+      title: r.title,
+      planId: scope ?? '',
+      specIds: r.specIds ?? [],
+      state,
+      evidence,
+      ...extra,
+    });
+  }
+  for (const doc of docs.values()) {
+    if (doc.type === 'DESIGN')
+      add('basic', doc, doc.content?.trim() ? '資料あり' : '未実施', doc.content);
+    if (['DESIGN', 'FLOW', 'SEQ', 'CLASS'].includes(doc.type))
+      add('detail', doc, doc.content?.trim() ? '資料あり' : '未実施', doc.content, '', {
+        manualOnly: doc.type === 'DESIGN',
+      });
+  }
+  const changes = new Map(),
+    stale = new Set();
+  for (const r of records.values()) {
+    if (!r.id.startsWith('CHANGE-')) continue;
+    const task = tasks.get(r.taskId);
+    if (r.taskId && (!task || (r.planId && task.planId !== r.planId))) continue;
+    const scope = task?.planId ?? r.planId ?? '';
+    if (!inPlan(scope)) continue;
+    changes.set(r.id, scope);
+    const { taskId, approvals } = r;
+    const state = outdated(project, r, docs) ? '古い結果' : implementation(r);
+    if (state === '古い結果') stale.add(r.id);
+    if (r.lastTest || approvals?.some((a) => a.testReceipt)) {
+      add(
+        'test',
+        r,
+        receipt(project, r, state),
+        describe({
+          changeId: r.id,
+          receipts: approvals?.map((a) => a.testReceipt),
+          lastTest: r.lastTest,
+        }),
+        scope,
+        { targetId: r.id },
+      );
+    }
+    add('implementation', r, state, evidenceForChange(r), scope, { taskId });
+  }
+  for (const t of tasks.values())
+    add(
+      'implementation',
+      t,
+      '未実施',
+      [t.status, t.description].filter(Boolean).join('\n'),
+      t.planId,
+      { task: true },
+    );
+  for (const r of local(project.testCases)) {
+    if (!changes.has(r.changeId) || !docs.has(r.designId)) continue;
+    const { changeId, designId, point, input, expected, runs, steps, precondition } = r;
+    add(
+      'test',
+      r,
+      stale.has(changeId) ? '古い結果' : test(project, r),
+      [
+        '変更案　' + changeId,
+        '設計　' + designId,
+        '観点　' + (point ?? r.title),
+        '期待値　' + describe(expected),
+        '実行履歴　' + (runs?.length ?? 0) + '件',
+        describe({ precondition, steps, input, runs }),
+      ].join('\n'),
+      changes.get(changeId),
+      {
+        targetId: changeId,
+        specIds: (r.specIds ?? []).filter(
+          (id) =>
+            records.get(changeId).specIds?.includes(id) &&
+            records.get(designId).specIds?.includes(id),
+        ),
+      },
+    );
+  }
+  // 工程の所属は計画の正本で解決する。共通仕様やタスク数で履歴を複製しない。
+  const owners = new Map();
+  for (const p of plans) {
+    owners.set(p.id, p.id);
+    for (const step of local(p.steps)) {
+      if (!step.id.startsWith('STEP-')) continue;
+      // 別計画にも存在する曖昧な工程は、計画の絞り込み前に除外する。
+      if (owners.has(step.id) && owners.get(step.id) !== p.id) owners.set(step.id, null);
+      else owners.set(step.id, p.id);
+    }
+  }
+  for (const r of list(local(project.inspections)).values()) {
+    if (r.purpose !== 'review') continue;
+    const target = records.get(r.targetId);
+    if (!target) continue;
+    const scope =
+      owners.get(target.id) ??
+      changes.get(target.id) ??
+      tasks.get(target.id)?.planId ??
+      (docs.has(target.id) ? '' : undefined);
+    if (
+      scope === undefined ||
+      (scope && !inPlan(scope)) ||
+      (target.planId && target.planId !== scope) ||
+      (plan && !scope && !target.specIds?.some((s) => plan.specIds.includes(s)))
+    )
+      continue;
+    add(
+      'review',
+      r,
+      stale.has(r.targetId) ? '古い結果' : review(project, r),
+      [
+        '確認対象　' + r.targetTitle + ' ・ ' + r.targetId,
+        ...r.items.map((i) =>
+          [
+            i.text,
+            { pass: '適合', fail: '不適合', pending: '未確認' }[i.status],
+            i.location,
+            i.reason,
+          ]
+            .filter(Boolean)
+            .join(' ／ '),
+        ),
+      ].join('\n'),
+      scope,
+      {
+        targetId: r.targetId,
+        specIds: (r.specIds ?? []).filter((id) => target.specIds?.includes(id)),
+      },
+    );
+  }
+  const planSpecs = new Map(plans.map((p) => [p.id, new Set(p.specIds ?? [])]));
+  const bySpec = new Map(specs.map(({ id }) => [id, []]));
+  const sources = new Map();
+  for (const { fromId, toId, relation } of project.links) {
+    if (relation !== 'design-source') continue;
+    if (!sources.has(toId)) sources.set(toId, []);
+    sources.get(toId).push(fromId);
+  }
+  const manualLinks = new Map();
+  for (const { specId, column, targetId, planId } of project.traceLinks ?? []) {
+    const key = JSON.stringify([column, targetId, planId]);
+    if (!manualLinks.has(key)) manualLinks.set(key, new Set());
+    manualLinks.get(key).add(specId);
+  }
+  for (const t of targets) {
+    const manualIds = manualLinks.get(JSON.stringify([t.column, t.id, t.planId])) ?? new Set();
+    const automaticIds = new Set(t.manualOnly ? [] : t.specIds);
+    if (!t.manualOnly && ['basic', 'detail'].includes(t.column))
+      for (const id of sources.get(t.id) ?? []) automaticIds.add(id);
+    for (const id of new Set([...manualIds, ...automaticIds])) {
+      if (t.planId && !planSpecs.get(t.planId)?.has(id)) continue;
+      bySpec.get(id)?.push({ t, manual: manualIds.has(id), automatic: automaticIds.has(id) });
+    }
+  }
+  const rows = specs.map(({ id, title }) => {
+    const cells = {};
+    let active = [];
+    for (const column of Object.keys(columns)) {
+      const items = [];
+      for (const { t, manual, automatic } of bySpec.get(id)) {
+        if (t.column !== column) continue;
+        let state = t.state;
+        // 手動参照で他仕様の合格・反映済みを移さない。
+        if (!automatic && state !== '資料あり') state = '未実施';
+        items.push({
+          id: t.id,
+          state,
+          manual,
+          automatic,
+          taskId: t.taskId,
+          targetId: t.targetId,
+          task: t.task,
+        });
+      }
+      let counted = items;
+      if (column === 'implementation') {
+        active = items.filter((i) => !i.task && records.get(i.id).status !== 'superseded');
+        counted = items.filter((i) =>
+          i.task ? !active.some((c) => c.taskId === i.id) : active.includes(i),
+        );
+        if (!counted.length) counted = items;
+      }
+      const gaps = ['test', 'review'].includes(column)
+        ? active.filter((c) => !items.some((i) => i.targetId === c.id)).map((c) => c.id)
+        : [];
+      const state = summarize(counted, gaps.length);
+      cells[column] = { items, state, gaps, missing: !complete.has(state) };
+    }
+    return { id, title, content: docs.get(id)?.content ?? '', cells };
+  });
+  return {
+    planId,
+    plans: plans.map(({ id, title, specIds }) => ({ id, title, specIds })),
+    rows,
+    targets,
+  };
+}
+
+// 外部へ渡せる値は当該タスクの計画・仕様に限定した状態別の件数だけ。
+export function traceSummary(project, taskId) {
+  const task = project.tasks?.find((t) => t.id === taskId);
+  if (!task?.planId) throw Error('タスクの計画を確認してください。');
+  const data = matrix(project, task.planId);
+  const rows = data.rows.filter((r) => task.specIds?.includes(r.id));
+  if (!data.targets.some((t) => t.task && t.id === taskId))
+    throw Error('対象を再確認してください。');
+  return {
+    name: 'check_traceability',
+    status: !rows.length
+      ? 'skipped'
+      : rows.some((r) => Object.values(r.cells).some((c) => c.missing))
+        ? 'failed'
+        : 'passed',
+    details: [
+      '要件 ' + rows.length + '件',
+      ...Object.entries(columns).map(([key, label]) => {
+        const counts = new Map();
+        for (const row of rows) {
+          const { state } = row.cells[key];
+          counts.set(state, (counts.get(state) ?? 0) + 1);
+        }
+        return label + '　' + [...counts].map(([k, v]) => k + v + '件').join('、');
+      }),
+    ],
+  };
+}
