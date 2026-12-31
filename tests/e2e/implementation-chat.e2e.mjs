@@ -218,6 +218,22 @@ async function implementationChat(t, gateOff) {
     const approval = $('approval');
     await approval.getByRole('button', { name: /取り込む/ }).click();
     await approval.getByText(/保留 2 ブロック/).waitFor();
+    // 取込後に提案だけを切り替えても、再照合せず表示中の案を承認できる。
+    const switches = await browserContext.newPage();
+    for (const enabled of [false, true, false]) {
+      await switches.goto(url.origin + '/settings' + url.hash);
+      await switches.locator('#tool-list input[value="suggest_next_task"]').setChecked(enabled);
+      const saved = switches.waitForResponse(
+        (r) => r.url().endsWith('/api/implementation/tools') && r.request().method() === 'POST',
+      );
+      await switches.locator('#save-tools').click();
+      assert.equal((await saved).status(), 200);
+      await switches.reload();
+      const box = switches.locator('#tool-list input[value="suggest_next_task"]');
+      await box.waitFor();
+      assert.equal(await box.isChecked(), enabled);
+    }
+    await switches.close();
     for (const box of await approval.locator('input[type=checkbox]').all()) await box.check();
     await approval.getByRole('button', { name: /選択分を承認/ }).click();
     await approval.getByText('すべて適用済み').waitFor();
