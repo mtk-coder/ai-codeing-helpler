@@ -1,8 +1,15 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { gitRoot } from '../../app/integrations/git.mjs';
 import { join } from 'node:path';
 import { git, run, setup, launch, planFile, patch } from '../helpers/review.mjs';
+
+test('一時作業先のパスは Git の承認先とネイティブの実パスに一致する',t=>{
+  const {repo,aux}=setup(t);
+  assert.equal(repo,gitRoot(repo));
+  for(const dir of [repo,aux]) assert.equal(dir,realpathSync.native(dir));
+});
 
 test('two dependent stages via the dashboard: no write before consent; staged, not committed',async t=>{
   const {repo,aux}=setup(t);
