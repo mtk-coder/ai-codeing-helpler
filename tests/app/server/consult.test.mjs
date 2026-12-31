@@ -46,7 +46,7 @@ test('対応表は現在の計画について件数だけを明示添付し、�
   await run(send);
   assert.equal(calls.length, 1);
   for (const text of [preview.materials, JSON.stringify(calls[0])]) {
-    assert.match(text, /テスト　部分1件/);
+    assert.ok(text.includes('テスト　部分1件'));
     assert.doesNotMatch(text, /foreign-only|PROJECT-other/);
     assert.ok(!text.includes(foreignId));
   }
