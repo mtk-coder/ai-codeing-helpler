@@ -44,6 +44,43 @@ test('Tool設定は開閉・個別変更・再起動と案件切替を分離す�
       assert.equal(await box.isChecked(), false);
       await box.press('Space');
     }
+    const first = boxes.first();
+    const label = first.locator('..');
+    assert.ok((await label.boundingBox()).height >= 32);
+    await label.click();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await first.evaluate((input) => input.matches(':focus-visible')));
+    assert.notEqual(
+      await first.evaluate((input) => globalThis.getComputedStyle(input).outlineStyle),
+      'none',
+    );
+    assert.ok(!(await first.isChecked()));
+    await first.evaluate((input) => (input.indeterminate = true));
+    assert.match(await first.ariaSnapshot(), /checkbox ".+" \[checked=mixed\]/);
+    assert.equal(
+      await first.evaluate(
+        (input) => globalThis.getComputedStyle(input, '::before').borderTopWidth,
+      ),
+      '3px',
+    );
+    await first.evaluate((input) => (input.disabled = true));
+    await label.click();
+    assert.ok(!(await first.isChecked()));
+    assert.equal(
+      await first.evaluate((input) => globalThis.getComputedStyle(input).borderStyle),
+      'dashed',
+    );
+    await first.evaluate((input) => (input.disabled = false));
+    await page.emulateMedia({ forcedColors: 'active' });
+    assert.equal(
+      await first.evaluate((input) => globalThis.getComputedStyle(input).appearance),
+      'auto',
+    );
+    await first.press('Space');
+    assert.ok(await first.isChecked());
+    assert.ok(await first.evaluate((input) => !input.indeterminate));
+    await page.emulateMedia({ forcedColors: 'none' });
     assert.ok(
       await page.evaluate(
         () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
