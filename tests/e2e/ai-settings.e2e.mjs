@@ -181,9 +181,12 @@ browserTest('未接続のチャットから詳細を開き、キー設定と復�
   await detail.locator('#claude:text("設定済み")').waitFor();
   assert.equal(await detail.inputValue('#key'), '');
   assert.ok(!(await detail.content()).includes(key));
-  const closed = detail.waitForEvent('close');
-  await detail.click('#back');
-  await closed;
+  // 戻る操作でタブ自体が閉じる。遷移の完了ではなく、このタブの終了を待つ。
+  await Promise.all([
+    detail.waitForEvent('close', { timeout: 12000 }),
+    detail.getByRole('button', { name: '元のチャットに戻る' }).click({ noWaitAfter: true }),
+  ]);
+  assert.ok(detail.isClosed());
   await page.bringToFront();
   await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
   await page.locator('#connection:text("認証未確認")').waitFor();
