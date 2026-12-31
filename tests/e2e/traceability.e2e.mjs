@@ -160,8 +160,10 @@ test('再生成後のテストは旧履歴を表示し、別案件の実行を�
   await button.waitFor();
   assert.match(await button.textContent(), /部分 · 6/);
   await button.click();
+  const history = page.locator('#proof summary').filter({ hasText: '古い結果' });
+  await history.first().waitFor();
+  assert.equal(await history.count(), 3);
   const proof = await page.locator('#proof').textContent();
-  assert.match(proof, /古い結果/);
   assert.ok(!proof.includes(foreignId));
   await page.locator('#close').click();
   await page.locator('#search').fill(foreignId);
