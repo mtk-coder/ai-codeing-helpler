@@ -1,7 +1,6 @@
 import { trackedFiles } from '../../core/ai-results.mjs';
-import { reviewCase } from '../testing/current.mjs';
 import { needsReview } from '../inspection/checklists.mjs';
-import { conditions, selectionConditions } from '../testing/current.mjs';
+import { reviewCase, replacementKey, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
 
 export const columns = {
@@ -257,7 +256,7 @@ export function matrix(project, planId = '') {
       states.set(r, '未実施');
       continue;
     }
-    const key = JSON.stringify([r.changeId, r.designId, r.title, conditions(r)]);
+    const key = replacementKey(r);
     if (!r.needsReview) replacements.add(key);
     else {
       states.set(r, '古い結果');
