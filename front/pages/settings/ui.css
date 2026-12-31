@@ -21,3 +21,21 @@
   border: 1px solid var(--border);
   border-radius: 0.4rem;
 }
+
+#connections small {
+  display: block;
+  margin-top: 0.65rem;
+  color: var(--accent);
+}
+#connections p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+#connections a {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 960px) {
+  #app-settings nav #connections:not([hidden]) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

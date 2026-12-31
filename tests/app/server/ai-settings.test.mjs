@@ -1,4 +1,7 @@
 import test from 'node:test';
+import { once } from 'node:events';
+import { server } from '../../../app/server/web.mjs';
+import { reply } from '../../helpers/ai-provider.mjs';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { handle } from '../../../app/server/ai-settings.mjs';
@@ -82,3 +85,78 @@ for (const [expected, options] of [
     } else assert.equal(getAiResult(project, result.resultId), undefined);
   });
 }
+
+test('実 HTTP で Origin・再起動・キー交換時の送信確認の無効化と認証状態を検証', async (t) => {
+  const { c, input } = fixture(t);
+  const previous = process.env.ANTHROPIC_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  t.after(() => {
+    if (previous !== undefined) process.env.ANTHROPIC_API_KEY = previous;
+  });
+  let url;
+  const key = 'synthetic-credential-only';
+  const logs = [];
+  t.mock.method(console, 'log', (line) => {
+    logs.push(line);
+    if (line.startsWith('Dashboard: ')) url = new URL(line.slice(11));
+  });
+  let calls = 0;
+  const routes = new Map([
+    ['ai-settings', handle],
+    [
+      'ai-rules',
+      (args) =>
+        rules(args, undefined, undefined, async (_, init) => {
+          calls++;
+          assert.ok(init.headers.Authorization === 'Bearer ' + key);
+          return reply();
+        }),
+    ],
+  ]);
+  const start = async () => {
+    const srv = server(c, 0, routes);
+    t.after(() => srv.close());
+    await once(srv, 'listening');
+    return srv;
+  };
+  const srv = await start();
+  const settings = '/api/ai-settings';
+  const request = async (body, path = settings, origin = url.origin, status = 200) => {
+    const response = await fetch(url.origin + path, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        Authorization: 'Bearer ' + url.hash.slice(1),
+        Origin: origin,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    const data = await response.text();
+    assert.ok(!data.includes(key));
+    assert.equal(response.status, status);
+    return JSON.parse(data);
+  };
+  const set = async () => ({ action: 'setClaude', version: (await request()).claudeVersion, key });
+  const change = await set();
+  await request(change, settings, 'https://example.invalid', 403);
+  await request({ ...change, extra: key }, settings, undefined, 409);
+  assert.equal((await request(change)).claudeVerified, false);
+  await request(change, settings, undefined, 409);
+  const send = (fields, status) =>
+    request({ ...input, ...fields }, '/api/ai-rules/instructions', undefined, status);
+  const { previewId } = await send({ action: 'preview' });
+  const draft = { action: 'providerPreview', previewId, targetPaths: ['note.txt'] };
+  const deliver = (confirmation, status) =>
+    send({ ...draft, action: 'send', confirmation, approved: true }, status);
+  const first = await send(draft);
+  await request(await set());
+  await deliver(first.confirmation, 409);
+  assert.equal(calls, 0);
+  assert.equal((await deliver((await send(draft)).confirmation)).status, 'success');
+  assert.equal(calls, 1);
+  assert.equal((await request()).claudeVerified, true);
+  assert.ok(!JSON.stringify([readProjects(c), logs]).includes(key));
+  await new Promise((resolve) => srv.close(resolve));
+  await start();
+  assert.equal((await request()).claudeConfigured, false);
+});
