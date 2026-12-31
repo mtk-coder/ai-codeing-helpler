@@ -96,6 +96,14 @@ const schema = (properties) => ({
   additionalProperties: false,
   required: Object.keys(properties),
 });
+const toolSchemas = (name) => ({
+  inputSchema: schema({ projectId: string, taskId: string, resultId: string }),
+  outputSchema: schema({
+    name: { const: name, type: 'string' },
+    status: { type: 'string', enum: ['passed', 'failed', 'skipped'] },
+    details: { type: 'array', items: string },
+  }),
+});
 export const catalog = definitions.map(([name, description, steps, example, condition, ai]) => ({
   name,
   description,
@@ -116,14 +124,20 @@ export const catalog = definitions.map(([name, description, steps, example, cond
     'オフ時は' +
     (condition ? condition + 'のときだけ' : '') +
     '実装依頼と反映を停止。',
-  inputSchema: schema({ projectId: string, taskId: string, resultId: string }),
-  outputSchema: schema({
-    name: { const: name, type: 'string' },
-    status: { type: 'string', enum: ['passed', 'failed', 'skipped'] },
-    details: { type: 'array', items: string },
-  }),
+  ...toolSchemas(name),
 }));
-// 情報源の許可を検査 Tool の実行権限と分ける。MCP の呼出対象は catalog の12件だけ。
+const traceTool = 'check_traceability';
+export const traceSources = ['get_task', 'search_spec', 'search_design', 'get_files'];
+catalog.push({
+  ...toolSchemas(traceTool),
+  name: traceTool,
+  description: '要件の対応を確認',
+  requirement: '任意',
+  detail:
+    '作業タスクの計画と仕様について工程別の状態を集計。例　テスト 未実施1件。読取専用でテスト実行なし。相談で明示選択・確認した場合だけ件数を送信。タスク・仕様・設計・ファイルの許可も必要。オフ時は相談への添付と MCP・HTTP 呼出を停止。',
+});
+// 任意の照会権限の変更で実装検査の証跡を失効させない。
+export const settingsRevision = (p) => (p.toolSettings?.revision ?? 0) + (p.traceToolRevision ?? 0);
 export const sourceSwitches = [
   [
     'get_files',
@@ -155,7 +169,9 @@ export const sourceSwitches = [
     (name === 'get_history' ? '前案を使う追加指示を停止します。' : '実装依頼を停止します。') +
     (name === 'get_files' ? '相談でファイルを添付できません。' : ''),
 }));
-export const enabled = (project, name) => !project.toolSettings?.disabled.includes(name);
+export const enabled = (project, name) =>
+  !(name === traceTool && project.traceToolDisabled) &&
+  !project.toolSettings?.disabled.includes(name);
 export function requireTool(project, name) {
   if (!enabled(project, name))
     throw new Error(name + ' がオフです。設定 → Tool設定で有効にしてください。');
@@ -174,6 +190,7 @@ export function requiredTools(project, snapshot) {
   for (const key of ['get_files', 'get_template', 'get_viewpoints']) requireTool(project, key);
   return catalog
     .filter(({ name }) => {
+      if (name === traceTool) return false;
       if (name === 'run_tests')
         return project.toolSettings?.runner || testsFor(project, snapshot.taskId).length;
       if (name.endsWith('_design')) return snapshot.evidence.some((e) => e.kind === 'design');
@@ -195,7 +212,7 @@ export function settings(db, body) {
     if (
       project.id !== projectId ||
       selectionRevision !== db.selectionRevision ||
-      revision !== current.revision
+      revision !== settingsRevision(project)
     )
       throw new Error('案件または設定が変更されました。再読込してください。');
     if (
@@ -237,13 +254,18 @@ export function settings(db, body) {
           throw new Error('再検出して内容を確認し、実行を明示許可してください。');
       }
     }
+    const checks = disabled.filter((n) => n !== traceTool);
+    if (disabled.includes(traceTool) !== Boolean(project.traceToolDisabled)) {
+      project.traceToolDisabled = disabled.includes(traceTool);
+      project.traceToolRevision = (project.traceToolRevision ?? 0) + 1;
+    }
     if (
-      fingerprint([disabled, tests, runner]) !==
+      fingerprint([checks, tests, runner]) !==
       fingerprint([current.disabled, current.tests, current.runner])
     )
       project.toolSettings = {
-        revision: revision + 1,
-        disabled,
+        revision: current.revision + 1,
+        disabled: checks,
         tests,
         ...(runner ? { runner } : {}),
       };
@@ -256,6 +278,11 @@ export function settings(db, body) {
     detection,
     sourceSwitches,
     ...(project.toolSettings ?? current),
+    revision: settingsRevision(project),
+    disabled: [
+      ...(project.toolSettings ?? current).disabled,
+      ...(project.traceToolDisabled ? [traceTool] : []),
+    ],
   };
 }
 

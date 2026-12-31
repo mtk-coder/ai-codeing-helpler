@@ -138,6 +138,12 @@ get_files、get_viewpoints、get_template、get_history は情報源専用の設
 
 関数指定は1ファイルにつき最上位の JavaScript・TypeScript・Python 関数宣言1個に対応します。候補生成時と各承認時に構文を解析し、宣言や本文外の変更、入れ子の関数・クラス、解析不能は拒否します。全体を許可するときは案の対象に「ファイル全体」と明記します。自動的に範囲を広げません。
 
+## 対応表の確認
+
+`check_traceability` は MCP と認証付き HTTP で、指定した照合・生成結果を既存の手順で検証した後、対象タスクの計画内でその仕様の状態を集計します。計画自身や所属工程のレビューに有効な不適合があれば、タスクのレビューが適合でも `failed` です。別計画の判定は含めません。全工程に根拠が揃ったときだけ `passed` です。検査や承認の必須条件には含みません。実装依頼への自動添付もありません。
+
+相談では「対応表」を選択し、件数をプレビューして送信を承認します。資料名・ID・コード・試験内容はこの集計に含みません。設定の `check_traceability`、`get_task`、`search_spec`、`search_design`、`get_files` のいずれかがオフなら利用できません。送信前後に対象と権限を照合します。対応表の画面はローカルで引き続き使えます。
+
 ## 一覧と入出力
 
 すべて同じ入力形式で、作業案件の `projectId`、その `taskId`、照合 ID または生成結果 ID の `resultId` が必須の文字列です。追加引数は拒否します。出力は `name`、`status`（`passed`、`failed`、`skipped`）、`details`（文字列配列）です。対象なし・生成前の検査は `skipped` で合格には数えません。各 Tool の JSON Schema は [共通定義](../app/services/review/tools.mjs) と MCP の `tools/list` で確認できます。
@@ -154,6 +160,7 @@ get_files、get_viewpoints、get_template、get_history は情報源専用の設
 | compare_spec | 仕様・実装観点と差分を比較 | AI とプログラム・必須 | 空欄でも保存。必須判定を追加 |
 | check_scope | 送信対象、許可・禁止パス、Git ステージ・作業ファイル、元の行と指定関数の本文範囲を照合 | プログラム・必須 | note.txt +1 -1。重複や範囲外を拒否 |
 | check_rules | 文章規約と行数・件数制限を検査 | AI とプログラム・必須 | 上限10行に対し12行なら縮小 |
+| check_traceability | [要件対応表](features/traceability.md)の工程別件数 | 読取専用・任意 | テスト 未実施1件。不足は failed、対象なしは skipped |
 | check_consistency | 依頼と資料、資料間の矛盾を検出 | AI とプログラム・必須 | 空欄許可が仕様と矛盾。確認まで停止 |
 | run_tests | Docker の案件ツールまたは旧関数試験 | プログラム・Docker 選択中または当該タスクに旧定義あり | テスト1 一致。不一致なら修正 |
 
