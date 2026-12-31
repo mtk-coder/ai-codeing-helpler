@@ -1,5 +1,8 @@
+import { claudeKey, claudeTicket } from '../integrations/ai-session.mjs';
+import { traceSummary } from '../services/review/traceability.mjs';
 import {
   enabled,
+  traceSources,
   settingsRevision,
   specAllowed,
   specTool,
@@ -49,6 +52,8 @@ export class ConsultationError extends Error {
 }
 
 // 候補と本文を分離し、索引外・別案件・重複した行を除く。
+const traceIdKey = 'check_traceability';
+const traceAllowed = (p) => [traceIdKey, ...traceSources].every((n) => enabled(p, n));
 const permission = {
   仕様変更: specTool,
   タスク: 'get_task',
@@ -136,7 +141,12 @@ export async function consult({ c, method, url, body }, storage, request, connec
         paths,
         choices: [...rows.values()]
           .filter((item) => item?.allowed)
-          .map(({ id, kind, title }) => ({ id, kind, title })),
+          .map(({ id, kind, title }) => ({ id, kind, title }))
+          .concat(
+            traceAllowed(project) && project.plans?.length
+              ? [{ id: traceIdKey, kind: '対応表', title: '現在のタスクに関する工程別件数' }]
+              : [],
+          ),
       };
     }
     requireValid(method === 'POST' && url.search === '?consult' && body);
@@ -204,6 +214,15 @@ export async function consult({ c, method, url, body }, storage, request, connec
       requireValid(!targetPaths.length || enabled(project, 'get_files'), 'disabled');
       const versions = [];
       const texts = sourceIds.map((id) => {
+        if (id === traceIdKey) {
+          requireValid(
+            traceAllowed(project) &&
+              body.toolRevision === settingsRevision(project) &&
+              selectionRevision === revision,
+            'disabled',
+          );
+          return '対応表　' + traceSummary(project, taskId).details.join('\n');
+        }
         const item = rows.get(id);
         if (item?.kind === '仕様変更') {
           requireValid(
@@ -245,8 +264,8 @@ export async function consult({ c, method, url, body }, storage, request, connec
       const payload = client ? codexMessage(prompt, true) : prompt;
       validate(JSON.stringify(payload));
       if (client?.ready === false) throw new Rejected('mismatch');
-      const credential = client ? client.ticket() : process.env.ANTHROPIC_API_KEY?.trim();
-      requireValid(credential);
+      const ticket = client ? client.ticket() : claudeTicket();
+      requireValid(ticket && (client || claudeKey()));
       const binding = fingerprint([
         'consult',
         projectId,
@@ -259,7 +278,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
         targetPaths,
         endpoint,
         payload,
-        credential,
+        ticket,
       ]);
       return { binding, payload, materials };
     }
@@ -292,7 +311,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
     }
     const result = client
       ? (await client.send(reserve, true)).result
-      : await callClaude(reserve().payload, process.env.ANTHROPIC_API_KEY, request, validate);
+      : await callClaude(reserve().payload, claudeKey(), request, validate);
     stage = 'recheck';
     if (result.status === 'success' && typeof result.text === 'string' && result.text.trim())
       state = 'received';

@@ -123,6 +123,7 @@ extras.append(
 function groupHeading(kind) {
   const paths = {
     仕様変更: 'M4 7h16M4 17h16M15 2l5 5-5 5M9 12l-5 5 5 5',
+    対応表: 'M3 4h18v16H3z M9 4v16 M3 10h18',
     タスク: 'M5 3h14v18H5z M8 11l3 3 5-6',
     設計書: 'M3 4h18v16H3z M10 4v16 M10 11h11',
     仕様書: 'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4',
@@ -145,6 +146,7 @@ function renderSources(items, task, same) {
   sources.replaceChildren();
   const tools = {
     仕様変更: 'analyze_spec_change',
+    対応表: 'check_traceability',
     タスク: 'get_task',
     仕様書: 'search_spec',
     設計書: 'search_design',
@@ -545,13 +547,15 @@ function busy(value) {
 function requirements() {
   const codex = $('ai').value === 'Codex';
   const connected = codex ? settings?.state === 'ready' : settings?.claudeConfigured;
+  $('connect').href = '/ai-settings?view=' + (codex ? 'codex' : 'claude') + '&from=chat' + location.hash;
+  $('connect').textContent = connected ? 'AI接続設定' : $('ai').value + ' を接続（別タブ）';
   $('connection').textContent = connected
     ? codex
       ? 'ログイン済み'
-      : 'キー設定済み'
+      : settings.claudeVerified ? '認証済み（前回送信時）' : 'キー設定済み・認証未確認'
     : codex
       ? 'AI接続設定で Codex にログインしてください'
-      : 'サーバーで ANTHROPIC_API_KEY を設定してください';
+      : settings?.claudeRejected ? '認証失敗・Claude を再設定してください' : 'AI接続設定で Claude のキーを設定してください';
   const missing = [];
   if (consulting && materials === undefined) missing.push('添付内容の確認');
   if (!connected) missing.push('AI接続設定');
@@ -559,7 +563,7 @@ function requirements() {
   guide.hidden = consulting || (active?.analysisId && files.matches() && analyzed.length);
   if (!consulting) {
     const off = disabledTools.filter(
-      (n) => !['get_history', 'search_design', 'compare_design', 'run_tests', 'analyze_spec_change'].includes(n),
+      (n) => !['check_traceability','get_history', 'search_design', 'compare_design', 'run_tests', 'analyze_spec_change'].includes(n),
     );
     if (off.length) missing.push('Tool設定で有効にしてください　' + off.join('、'));
     if (!guide.hidden) missing.push('影響分析で追跡ファイルを選んで分析を保存');
@@ -1254,6 +1258,7 @@ $('task').onchange = () => {
   resetDraft();
   refresh();
 };
+$('connect').addEventListener('click', invalidate);
 $('reload').onclick = () => refresh();
 document.addEventListener('ach:project-state', () => refresh());
 refresh();

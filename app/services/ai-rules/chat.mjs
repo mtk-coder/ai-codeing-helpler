@@ -1,7 +1,10 @@
+import { claudeKey, claudeTicket } from '../../integrations/ai-session.mjs';
+import { traceSummary } from '../review/traceability.mjs';
 import { analyze, summary } from '../review/spec-change.mjs';
 import {
   specTool,
   specSources,
+  traceSources,
   catalog,
   report,
   requiredTools,
@@ -152,7 +155,7 @@ export function chat(db, project, data, task, input, trace, client) {
     comparisonId,
     candidateId,
     latest(project, task.id)?.resultId,
-    client?.ticket(),
+    client ? client.ticket() : claudeTicket(),
   ]);
   const previous = project.aiResults?.find((r) => r.deliveryId === deliveryId);
   if (previous) {
@@ -182,7 +185,7 @@ export function chat(db, project, data, task, input, trace, client) {
     return { endpoint, payload, confirmation, ...target, references: sourceIndex(snapshot) };
   }
   ensure(input.action === 'send' && input.approved === true && input.confirmation === confirmation);
-  if (!client && !process.env.ANTHROPIC_API_KEY?.trim())
+  if (!client && !claudeKey()?.trim())
     throw new Error('Claude 接続設定を確認してください。');
   const record = saveInstruction(
     project,
@@ -334,6 +337,10 @@ export function callTool(db, name, args, scope) {
     return details.length
       ? { name, status: 'passed', details }
       : { name, status: 'skipped', details: ['比較できる旧版なし'] };
+  }
+  if (name === 'check_traceability') {
+    for (const key of traceSources) requireTool(project, key);
+    return traceSummary(project, taskId);
   }
   // MCP と HTTP の読取で Docker の起動権限を与えない。
   const result =

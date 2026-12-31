@@ -1,8 +1,8 @@
-﻿import { spawn } from 'node:child_process';
+﻿import { sessionCodex } from './ai-session.mjs';
+import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   copyFileSync,
-  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -20,7 +20,25 @@ import { validateAnswer } from './claude.mjs';
 export const endpoint = 'OpenAI Codex · ChatGPT';
 export const model = 'gpt-6.2-sol';
 const hash = '18a9ac0a102050885511ed79ddf52617c18343a04a10887230f542ab410a4ccc';
-const binary = process.env.ACH_CODEX_APP_SERVER;
+// 初期設定の明示指定が壊れていても別の実行ファイルに切り替えない。
+export function findAppServer(env = process.env) {
+  const official = 'codex-app-server-x86_64-pc-windows-msvc.exe';
+  const roots = [env.LOCALAPPDATA, env.ProgramFiles].filter(Boolean);
+  const candidates = env.ACH_CODEX_APP_SERVER
+    ? [env.ACH_CODEX_APP_SERVER]
+    : roots.flatMap((root) => [official, 'codex-app-server.exe'].map((name) =>
+        join(root, 'Waterfall Dev Assistant', 'bin', name)));
+  return candidates.find((file) => {
+    if (!isAbsolute(file) || (process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(file))) return false;
+    try {
+      const info = lstatSync(file);
+      return info.isFile() && info.size > 0 && info.size <= 512 * 1024 * 1024 &&
+        realpathSync.native(file) === resolve(file);
+    } catch {
+      return false;
+    }
+  });
+}
 const unavailable = 'Codex の接続を確認できません。AI接続設定から再ログインしてください。';
 const disabled = [
   'apps',
@@ -90,13 +108,14 @@ export function launchOptions(home) {
   };
 }
 function installed() {
-  return process.platform === 'win32' && binary && isAbsolute(binary) && existsSync(binary);
+  return process.platform === 'win32' && process.arch === 'x64' && findAppServer();
 }
 function guard(ok) {
   if (!ok) throw new Error(unavailable);
 }
 function launch() {
-  guard(installed());
+  const binary = installed();
+  guard(binary);
   // システム設定の上書きや読み込みを避け、管理対象端末は対象外とする。
   for (const dir of new Set([process.env.ProgramData, 'C:\\ProgramData'])) {
     guard(dir && isAbsolute(dir));
@@ -452,6 +471,8 @@ export function createCodex(start = launch, checkPort = freePort) {
   }
   return {
     settings,
+    snapshot: () => ({ state }),
+    close: () => reset('expired'),
     ticket,
     send,
     get ready() {
@@ -472,6 +493,8 @@ export function codexMessage({ system, messages }, consultation = false) {
 }
 const clients = new WeakMap();
 export function codex(c) {
+  const local = sessionCodex(createCodex);
+  if (local) return local;
   if (!clients.has(c)) clients.set(c, createCodex());
   return clients.get(c);
 }

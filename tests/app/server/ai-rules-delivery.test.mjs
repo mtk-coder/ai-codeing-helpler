@@ -44,6 +44,8 @@ test('送信予約と応答は元の作業先に固定し、多重送信・古�
   const send = { ...prepare, action: 'send', approved: true, confirmation: preview.confirmation };
   assert.throws(() => api(send), /未設定/);
   process.env.ANTHROPIC_API_KEY = key;
+  assert.throws(() => api(send), /再確認/);
+  send.confirmation = api(prepare).confirmation;
   assert.throws(() => api({ ...send, approved: false }));
   assert.throws(() => api({ ...send, confirmation: 'stale' }));
   assert.throws(() => api({ ...send, projectId: 'PROJECT-b' }));

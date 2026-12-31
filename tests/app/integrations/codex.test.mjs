@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { prepareLaunch, launchOptions } from '../../../app/integrations/codex.mjs';
+import { prepareLaunch, launchOptions, findAppServer } from '../../../app/integrations/codex.mjs';
 import { mockCodex } from '../../helpers/codex.mjs';
 
 test('専用 config.toml にホストスキル無効を明記し、既存設定は上書きしない', (t) => {
@@ -152,4 +152,21 @@ test('サーバーからツール要求が届いたら応答・再送せず停�
   assert.equal(result.result.status, 'unknown');
   assert.equal(calls.at(-1).method, 'turn/start');
   assert.throws(client.ticket);
+});
+
+test('合成ホームの固定配置だけを検出し、不正な明示指定を迂回しない', (t) => {
+  const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'wda-path-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { LOCALAPPDATA: root, PATH: root };
+  const explicit = join(root, 'codex-app-server.exe');
+  writeFileSync(explicit, 'synthetic');
+  assert.equal(findAppServer(env), undefined);
+  const bin = join(root, 'Waterfall Dev Assistant', 'bin');
+  mkdirSync(bin, { recursive: true });
+  const candidate = join(bin, 'codex-app-server-x86_64-pc-windows-msvc.exe');
+  writeFileSync(candidate, 'synthetic');
+  assert.equal(findAppServer(env), candidate);
+  for (const path of ['relative.exe', bin, join(root, 'missing.exe')])
+    assert.equal(findAppServer({ ...env, ACH_CODEX_APP_SERVER: path }), undefined);
+  assert.equal(findAppServer({ ...env, ACH_CODEX_APP_SERVER: explicit }), explicit);
 });

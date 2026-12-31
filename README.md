@@ -4,6 +4,8 @@
 
 たとえば「保存ボタンの文言を変更する」場合、**仕様を登録 → タスクを確認 → 変更を依頼 → 差分を承認 → 動作をテストして記録**と進めます。まずは AI 接続なしで、デモの差分を承認してみましょう。
 
+[要件対応表](docs/features/traceability.md)では、タスクがない仕様も含め、設計から実装・テスト・レビューまでの不足と根拠を確認できます。
+
 ## 初回の準備
 
 Git、Node.js（22.13.0 以上の 22 系または 24 以上）、npm、ブラウザを用意します。開発には Node.js 24.15 以上の 24 系を推奨します。以下は Windows PowerShell の例です。
@@ -48,7 +50,7 @@ npm.cmd start
 
 ## 必要なときだけ設定するもの
 
-- [AI 接続](docs/features/implementation-chat.md)は相談や変更案の生成に使います。Codex はログイン、Claude はサーバー側のキー設定が必要です。送信内容と利用料金を確認してください。
+- [AI 接続](docs/features/implementation-chat.md)は相談や変更案の生成に使います。[設定 → 外部サービス連携](docs/features/ai-rules.md)から Codex は ChatGPT ログイン、Claude は詳細で API キーを設定できます。送信内容と利用料金を確認してください。
 - [GitHub 連携](docs/features/github.md)は Issue・PR・CI の確認に使います。配布用 App は従来の「AI Coding Helper by mtk-coder」です。ローカルの差分や履歴は未接続で確認できます。
 - [Docker と Tool設定](docs/tools.md)は案件のコンパイラやテストを隔離実行する場合に使います。信頼できるローカルイメージを用意し、案件ごとに許可します。
 - 仕様を改訂したら、設計資料から[仕様変更の影響](docs/features/spec-change.md)を確認し、選んだ対象の修正タスクを作成できます。

@@ -1,4 +1,5 @@
-﻿import { randomUUID } from 'node:crypto';
+﻿import { claudeKey, claudeTicket } from '../integrations/ai-session.mjs';
+import { randomUUID } from 'node:crypto';
 import { readProjects } from '../storage/projects.mjs';
 import { locked } from '../storage/state.mjs';
 import { digest } from '../core/patch.mjs';
@@ -94,7 +95,7 @@ export async function handle({ c, method, url, body, session = c }, { connection
       ['preview', 'providerPreview', 'send'].includes(action),
   );
   const client = provider === 'Codex' ? (connection ?? codex(c)) : null;
-  const key = process.env.ANTHROPIC_API_KEY;
+  const key = claudeKey();
   if (!client) requireValid(key?.trim(), 'AI接続設定でClaudeの設定を確認してください。');
   function prepare() {
     const state = current(c);
@@ -121,7 +122,7 @@ export async function handle({ c, method, url, body, session = c }, { connection
         project.id,
         version,
         provider,
-        client ? client.ticket() : key,
+        client ? client.ticket() : claudeTicket(),
         endpoint,
         payload,
       ]),
