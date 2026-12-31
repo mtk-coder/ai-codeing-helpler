@@ -95,9 +95,9 @@ test('テスト候補を実HTTPで照合し、選んだケースだけを未実�
   assert.deepEqual(row.runs, []);
   assert.equal((await matrix()).rows[0].cells.test.state, '未実施');
   const target = (await matrix()).targets.find((t) => t.id === row.id);
-  assert.match(target.evidence, /テスト候補から登録　異常系/);
-  assert.match(target.evidence, /出典　数量仕様（SPEC-a・1行目）/);
-  assert.match(target.evidence, /実行履歴　0件/);
+  assert.match(target.evidence, /テスト候補から登録\u3000異常系/);
+  assert.match(target.evidence, /出典\u3000数量仕様（SPEC-a・1行目）/);
+  assert.match(target.evidence, /実行履歴\u30000件/);
   assert.equal(row.input, 11);
   assert.equal(row.expected, '拒否');
   const register = (patch) => request('/api/testing/register', { ...payload, ...patch });
@@ -269,7 +269,7 @@ test('矛盾した範囲を明示入力で回避できず、旧版の成功は�
   assert.equal(matrix.rows[0].cells.test.state, '古い結果');
   const evidence = matrix.targets.find((t) => t.id === row.id).evidence;
   assert.match(evidence, /整数範囲.*矛盾/);
-  assert.match(evidence, /実行履歴　1件/);
+  assert.match(evidence, /実行履歴\u30001件/);
   const rejected = await record();
   assert.equal(rejected.status, 409);
   assert.match((await rejected.json()).error, /整数範囲.*矛盾/);
