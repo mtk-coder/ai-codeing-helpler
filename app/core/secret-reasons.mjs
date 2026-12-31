@@ -56,7 +56,7 @@ const vocabulary = new Set(
     'util utils helper helpers manager store context consent stuffing spraying bucket metadata discovery introspection exchange federation delegation impersonation lookup lifecycle blacklist blocklist allowlist whitelist denylist denied granted sent built bound shown written read seen known given taken gone held left put cut ' +
     'manager secrets sleep retry retries cleanup setup teardown mock stub fixture fixtures seed migration migrations schema schemas query queries index indexes key pair pairs map list lists array item items element elements node nodes tree root loop condition branch merge diff change changelog ' +
     'stolen forgotten broken chosen hashed salted transparent thanks ' +
-    'idea ideas caps captcha ' +
+    'idea ideas caps captcha older newer longest shortest ' +
     'risk assessment management disk employee flag meter tool tools steal restart restarts invalidate migrate complain cover covers false positive folder signup banner consent review reviewer project manager customer support document upload download import export search filter sort preview edit editor draft publish approve approval comment notify notification schedule calendar chart dashboard analytics metric metrics monitor alerting trace tracing incident outage recovery restore rollback retry queue batch stream chunk buffer thread lock unlock deadlock race memory leak performance optimize refactor cleanup rename split merge extract inline wrap unwrap mount unmount render layout style theme color icon image avatar banner menu navigation sidebar tab breadcrumb pagination scroll drag drop focus blur hover click tap swipe gesture keyboard shortcut accessibility locale translation timezone currency ' +
     'rfc cve cwe iso pci gdpr soc ' +
     'ai project projects stop mkdir src href rel null application applications system systems program software website site web portal product products team company order orders payment payments invoice purchase cart shop store ' +
@@ -71,7 +71,7 @@ const risky =
 // 認証の語の状態を表す語。
 const state = new RegExp(
   words.source +
-    '|^(?:weak|strong|long|short|stale|fresh|opaque|safe|unsafe|insecure|public|private|visible|hidden|unique|random|correct|stateless|stateful|ready|active|inactive|available|unavailable|necessary|important|dangerous|readable|plain|plaintext|static|dynamic|present|absent|revoked|rotated|leaked|exposed|compromised|not|too|input|output|include|omit|int|integer|uuid|varchar|bytea|blob|datetime|timestamp|date|float|array|list|dict|map|mixed|self|this|env|write|read|admin_only|off|on|yes|no|enabled|disabled)$',
+    '|^(?:weak|strong|long|short|stale|fresh|opaque|safe|unsafe|insecure|public|private|visible|hidden|unique|random|correct|stateless|stateful|ready|active|inactive|available|unavailable|necessary|important|dangerous|readable|plain|plaintext|static|dynamic|present|absent|revoked|rotated|leaked|exposed|compromised|not|too|input|output|include|omit|int|integer|uuid|varchar|bytea|blob|datetime|timestamp|date|float|array|list|dict|map|mixed|self|this|env|write|read|older|newer|longer|shorter|stronger|weaker|off|on|yes|no|enabled|disabled)$',
   'i',
 );
 const inflected =
@@ -83,12 +83,12 @@ export const measured = (label) => pieces(label).some((part) => measure.test(par
 const measuredJapanese =
   /(?:上限|下限|期限|期間|回数|件数|長さ|文字数|桁数|最小|最大|最低|最長|間隔|時間|費用|コスト|強度|番号|行|版|割合|率|数)[^、。]{0,6}$/u;
 export const unit =
-  /^\s*(?:[〜～~-]\s*\d+\s*)?(?:文字|桁|bits?\b|bytes?\b|chars?\b|characters?\b|digits?\b|秒|分|時間|日|週|月|年|件|個|回|行|つ|種|本|段|人|台|版|章|節|項|円|時|歳|%|％|ms\b|s\b|m\b|h\b|d\b|days?\b|hours?\b|minutes?\b|seconds?\b|min\b|sec\b|times?\b|attempts?\b|req\b|requests?\b|KiB|MiB|KB|MB|以上|以下|未満|から|まで|番|つの|を返|が返|エラー|応答|になっ)/i;
+  /^\s*(?:[〜～~-]\s*\d+\s*)?(?:文字|桁|[かヶケカ箇]所|種類|bits?\b|bytes?\b|chars?\b|characters?\b|digits?\b|秒|分|時間|日|週|月|年|件|個|回|行|つ|種|本|段|人|台|版|章|節|項|円|時|歳|%|％|ms\b|s\b|m\b|h\b|d\b|days?\b|hours?\b|minutes?\b|seconds?\b|min\b|sec\b|times?\b|attempts?\b|req\b|requests?\b|KiB|MiB|KB|MB|以上|以下|未満|から|まで|番|つの|を返|が返|エラー|応答|になっ)/i;
 export const product =
   /^(?:chrome|safari|firefox|edge|node|nodejs|windows|win|ios|android|python|py|java|jdk|php|ruby|ubuntu|macos|debian|webkit|react|vue|angular|es|ecma|oauth|utf|sha|ipv|http|tls|v|p|sp|cve|cwe|rfc|iso|pr|issue|task|spec|change|plan|rule|design|check|step|phase|owasp|asvs|a|m|l)[-_ #]?v?\d{1,4}(?:[.-]\d{1,4})*$/i;
 // 日本語の説明に現れる語と助詞。これがない短い日本語は合言葉の可能性がある。
 const japaneseProse =
-  /[をにでともへやのがは]|する|した|して|ない|ます|です|こと|必須|任意|不要|必要|なし|あり|有効|無効|文字|以上|以下|未満|保存|禁止|変更|入力|出力|設定|確認|表示|利用|使用|管理|暗号|平文|ハッシュ|検証|認証|期限|更新|発行|失効|再設定|再発行|未設定|未定|未|済|同上|空|非表示|英数字|数字|記号|英字|環境変数|テスト|画面|機能|漏|型|文|値|欄|項目|種類|説明|例|参照|省略|後述|前述|自動|手動|毎回|都度|対象|方式|形式|共通|案件|ログ|エラー|サーバー|ブラウザ|データ|ファイル|ません|キー|メール|電話|住所|氏名|名前|ユーザー|ログイン|アカウント|大事|大切|重要|安全|危険|簡単|複雑|可能|不可|同じ|共有|対応|実装|修正|追加|削除|検討|相談|登録|取得|送信|受信|通信|処理|実行|生成|作成|利用者|担当|問題|原因|影響|範囲|結果|理由|目的|方針|手順|条件|仕様|仕組|[るたいす]$/u;
+  /[をにでともへやのがは]|する|した|して|ない|ます|です|こと|必須|任意|不要|必要|なし|あり|有効|無効|文字|以上|以下|未満|保存|禁止|変更|入力|出力|設定|確認|表示|利用|使用|管理|暗号|平文|ハッシュ|検証|認証|期限|更新|発行|失効|再設定|再発行|未設定|未定|未|済|同上|空|非表示|英数字|数字|記号|英字|環境変数|テスト|画面|機能|漏|型|文|値|欄|項目|種類|説明|例|参照|省略|後述|前述|自動|手動|毎回|都度|対象|方式|形式|共通|案件|ログ|エラー|サーバー|ブラウザ|データ|ファイル|ません|よう|情報|内容|権限|端末|設計|構成|周り|比較|キー|メール|電話|住所|氏名|名前|ユーザー|ログイン|アカウント|大事|大切|重要|安全|危険|簡単|複雑|可能|不可|同じ|共有|対応|実装|修正|追加|削除|検討|相談|登録|取得|送信|受信|通信|処理|実行|生成|作成|利用者|担当|問題|原因|影響|範囲|結果|理由|目的|方針|手順|条件|仕様|仕組|[るたいす]$/u;
 
 const pieces = (value) =>
   value
@@ -290,7 +290,9 @@ function literals(line, skip) {
         before,
       );
     const single = /^\s*[)\]]/.test(after) && !/,\s*$/.test(before);
-    if (version.test(value)) found.push({ reason: 'version' });
+    // errors.push('password') のような、欄の名前だけの引数。
+    if (whole.test(value) && single && /\(\s*$/.test(before)) found.push({ reason: 'key' });
+    else if (version.test(value)) found.push({ reason: 'version' });
     else if (value.length <= 2) found.push({ reason: 'key' });
     else if (
       accessor &&
@@ -327,10 +329,10 @@ function separated(line, key, head) {
     if (found.at(-1)?.value !== undefined) break;
     const mid = line.slice(0, match.index);
     // 別の文や別の欄に移った後の区切りは、この語の値ではない。
-    if (/[;{}。]|["'`]\s*,|&&|\|\||\?\s|[:=][^(]*\)/.test(mid)) break;
+    if (/[;{}。]|["'`]\s*,|&&|\|\||\?\s|[:=][^(]*\)|\.\s+[A-Z][a-z]*\s/.test(mid + match[0])) break;
     const operator = match[0].trim();
     let rest = line.slice(match.index + match[0].length);
-    rest = rest.replace(/^[bfru]{1,2}(?=["'])/i, '');
+    rest = rest.replace(/^!!?\w+\s+(?=\S)/, '').replace(/^[bfru]{1,2}(?=["'])/i, '');
     rest = rest.replace(/^(?:(?:await|return|typeof|new|yield|not)\s+|[!&]+)+/, '');
     if (/^(?:=|>)/.test(rest)) continue;
     const label =
@@ -452,6 +454,35 @@ function inspect(text, label) {
       ? explain(value, { direct: true, label })
       : 'mask';
   return reason ? { reason } : { value };
+}
+
+// 値を決める言い回し。普通の単語でも、状態や方式を表す語でなければ候補にする。
+const settling = [
+  /^[^\n。、;{}()]{0,60}?\b(?:to|be|being|became|remains?)\s+["'`]?([A-Za-z]{3,})["'`]?\s*(?:[.,;]|$)/i,
+  /^[^\n。、;{}()]{0,20}?[にをはがで]\s*[「『"'`]?([A-Za-z]{3,}|[^\s\x21-\x7e。、「」『』をにへはがで]{2,8})[」』"'`]?\s*(?:を(?:入力|入れ|設定|使)|へ(?:変更|戻)|に(?:変更|統一|設定|固定|する|した|戻)|のまま|でした|でログイン|と(?:入力|入れ|設定|する|した))/u,
+  /^\s*[「『"'`]?([A-Za-z]{3,})[」』"'`]?\s*で(?:登録|ログイン|入|開)/u,
+];
+const settledBefore =
+  /[「『"'`]?([A-Za-z]{3,}|[^\s\x21-\x7e。、「」『』をにへはがで]{2,8})[」』"'`]?\s*(?:という|を)\s*(?:新しい|初期|仮の)?$/u;
+function decided(line, head, own) {
+  const values = settling.map((pattern) => pattern.exec(line)?.[1]);
+  // 「to」の後ろは、値を変える動詞があるときだけ値とみなす。
+  if (
+    /^[^\n]*\bto\s+["'`]?[A-Za-z]+["'`]?\s*(?:[.,;]|$)/i.test(line) &&
+    !/\b(?:set|chang\w*|reset\w*|updat\w*|switch\w*|equals?)\b/i.test(head + line)
+  )
+    values.shift();
+  // 「パスワードabcで登録」のように、語に直接続く値。
+  if (/^[にをはがで]/u.test(line)) values.push(/\P{ASCII}([A-Za-z]{3,})$/u.exec(own)?.[1]);
+  // 「pass=値 # password」。
+  if (/(?:#|\/\/)/.test(head))
+    values.push(/^\s*[\w.-]+\s*=\s*([^\s"'`(){};]{3,})\s*(?:#|\/\/)/.exec(head)?.[1]);
+  if (/^\s*(?:$|[にとへ]\s*(?:設定|する|した|変更|登録))/u.test(line))
+    values.push(settledBefore.exec(head)?.[1]);
+  return values
+    .filter((value) => value && !nameOnly.test(value) && !explain(value, { direct: true }))
+    .filter((value) => !inflected.test(value))
+    .map((value) => ({ value }));
 }
 
 // 区切りがなく、語の直後または直前に置かれた語。
@@ -679,8 +710,12 @@ function tables(head, own, line, next, previous) {
     found.push(reason ? { reason } : { value });
   };
   // 貼り付けた表では、見出しが値の下に来ることもある。
-  const upper = previous.split('\n').at(-2)?.trimStart().split('\t') ?? [];
+  const upperRow = previous.split('\n').at(-2)?.trimStart() ?? '';
+  const upper = upperRow.split('\t');
   if (size > 1 && upper.length === size && row.includes('\t')) add(upper[index]);
+  // 項目名と値が左右に並ぶ CSV。
+  const beside = !head && /^,\s*([^,\s]+)\s*$/.exec(line)?.[1];
+  if (beside && upperRow.split(',').length === 2) add(beside);
   const rows = next.split('\n').slice(0, 50);
   if (rows[0]?.trimStart().split(mark).length === size && size > 1 && !/[,;]\s*$/.test(row))
     for (const text of rows) {
@@ -780,6 +815,7 @@ export function linked({ text, index, name, strong }) {
     ...separated(line, own, head),
     ...literals(head + own + line, head.length + 1),
     ...adjacent(line, head, own),
+    ...decided(line, head, own),
     ...command(head + own + line),
     ...userinfo(head + own + line),
     ...leading(head),

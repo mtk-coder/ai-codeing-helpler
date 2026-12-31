@@ -594,8 +594,8 @@ test('語・区切り・値・構造の組み合わせは、許可した理由�
     if (!example && !ordinaryWord) unexpected.push(text);
   }
   assert.deepEqual(unexpected, []);
-  assert.deepEqual(total, { 停止: 15007, 確認: 12718, 通過: 262 });
-  assert.deepEqual(passed, { window: 84, admin: 84, 桜咲く: 52 });
+  assert.deepEqual(total, { 停止: 15007, 確認: 12761, 通過: 219 });
+  assert.deepEqual(passed, { window: 68, admin: 68, 桜咲く: 41 });
 });
 
 test('通過した語には、公開している理由が必ず付く', () => {
