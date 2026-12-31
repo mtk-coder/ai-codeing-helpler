@@ -155,7 +155,8 @@ for (const [language, replacement, target = 'note.txt'] of [
   t.after(() => child.kill());
   const reader = createInterface({ input: child.stdout });
   const invoke = async (method, params) => {
-    const next = once(reader, 'line', { signal: AbortSignal.timeout(5000) });
+    // Windows の並行試験では Git と子プロセスの起動待ちも含む。隔離サーバーと同じ上限にする。
+    const next = once(reader, 'line', { signal: AbortSignal.timeout(15000) });
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) + '\n');
     return JSON.parse((await next)[0]).result;
   };
@@ -186,6 +187,7 @@ for (const [language, replacement, target = 'note.txt'] of [
   }
   for (const params of [
     { name: 'apply', arguments: args },
+    { name: 'generate_test_cases', arguments: args },
     ...['projectId', 'taskId', 'resultId', 'command'].map((k) => ({
       name: 'get_task',
       arguments: { ...args, [k]: 'other' },
@@ -232,11 +234,26 @@ for (const [language, replacement, target = 'note.txt'] of [
   }
   if (target === 'math.ts') {
     const trace = {name:'check_traceability', arguments:args};
-    const disabled=await api(settings,{...ready,disabled:[trace.name]});
-    assert.equal((await invoke('tools/call',trace)).isError,true);
-    await api(settings+'/call',trace,409);
-    assert.equal((await invoke('tools/call',{name:'get_task',arguments:args})).structuredContent.status,'passed');
-    await api(settings,{...disabled,disabled:[]});
+    const local = 'generate_test_cases';
+    let config = ready;
+    for (const disabled of [[trace.name], [trace.name, local], [local], []]) {
+      const previous = config;
+      config = await api(settings, { ...previous, disabled });
+      delete config.tools;
+      delete config.sourceSwitches;
+      assert.deepEqual(new Set(config.disabled), new Set(disabled));
+      assert.ok(config.revision > previous.revision);
+      await api(settings, previous, 409);
+      const result = await invoke('tools/call', trace);
+      if (disabled.includes(trace.name)) {
+        assert.equal(result.isError, true);
+        await api(settings + '/call', trace, 409);
+      } else {
+        assert.deepEqual(result.structuredContent, await api(settings + '/call', trace));
+      }
+      const task = await invoke('tools/call', { name: 'get_task', arguments: args });
+      assert.equal(task.structuredContent.status, 'passed');
+    }
     const applied = await api('implementation/apply',apply);
     assert.equal(applied.approvals[0].testReceipt.status,'passed');
     assert.equal(readFileSync(file,'utf8'),implementation.slice(1)+'\n');

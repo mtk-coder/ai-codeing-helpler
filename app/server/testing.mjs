@@ -1,3 +1,11 @@
+import {
+  generateTestCases,
+  proposalIssue,
+  selectProposals,
+  sourceVersion,
+  proposalTool,
+} from '../services/testing/proposals.mjs';
+import { enabled, requireTool, settingsRevision } from '../services/review/tools.mjs';
 import { digest } from '../core/patch.mjs';
 import { createRequire } from 'node:module';
 import { buildTest, evaluate, generateCases, testSource } from '../services/testing/cases.mjs';
@@ -34,6 +42,7 @@ function conditions(row) {
       steps,
       expected,
       specIds,
+      ...(row.proposal ? [row.proposal] : []),
     ]),
   );
 }
@@ -99,15 +108,27 @@ function scope(project, changeId, designId) {
   return linked ? [] : null;
 }
 
-export function current(project, row, shared = scope(project, row.changeId, row.designId)) {
+function testTable(project, id) {
+  return project.checklists?.find(
+    (t) =>
+      t.id === id &&
+      t.purpose === 'test' &&
+      !t.deleted &&
+      !t.deletedAt &&
+      !project.retiredChecklistIds?.includes(t.id) &&
+      (!t.projectId || t.projectId === project.id),
+  );
+}
+
+function matchesSources(project, row, shared = scope(project, row.changeId, row.designId)) {
+  if (row.proposal && sourceVersion(project, row.specIds) !== row.proposal.specVersion)
+    return false;
   if (shared === null || !row.specIds.every((id) => shared.includes(id))) return false;
   const change = project.records.find((r) => r.id === row.changeId);
   if (change.status === 'superseded') return false;
   if (row.conditionsHash && conditions(row) !== row.conditionsHash) return false;
   if (row.point !== undefined || row.conditionsHash) {
-    const table = project.checklists?.find(
-      (t) => t.id === row.checklistId && !t.deleted && t.purpose === 'test',
-    );
+    const table = testTable(project, row.checklistId);
     if (table?.items.find((i) => i.id === row.itemId)?.text.trim() !== row.point) return false;
   }
   if (fingerprint(project, change, row.designId) === row.sourceHash) return true;
@@ -135,13 +156,30 @@ export function current(project, row, shared = scope(project, row.changeId, row.
   return fragments(change.patch).every((part) => original.has(part));
 }
 
-function generate(project, { selectedItems, changeId, designId, scenarios, specIds }, api) {
+// 要件対応表も、旧候補の合格を現在の実行結果から除外する。
+export function reviewCase(project, row, shared = scope(project, row.changeId, row.designId)) {
+  const valid = matchesSources(project, row, shared);
+  const reason = valid && proposalIssue(project, row);
+  const needsReview = !valid || Boolean(reason && (!row.proposal.incomplete || row.runs?.length));
+  return {
+    ...row,
+    ...(reason ? { proposal: { ...row.proposal, incomplete: true, reason } } : {}),
+    needsReview,
+    status: needsReview ? 'pending' : row.status,
+  };
+}
+
+export function current(project, row, shared) {
+  return !reviewCase(project, row, shared).needsReview;
+}
+
+function generate(project, body, api, mode = 'manual') {
+  let { selectedItems, changeId, designId, scenarios, specIds } = body;
+  if (mode !== 'manual') requireTool(project, proposalTool.name);
   if (!Array.isArray(selectedItems) || !selectedItems.length)
     throw new Error('観点を選択してください。');
   const items = selectedItems.map((pair) => {
-    const table = project.checklists?.find(
-      (t) => t.id === pair?.checklistId && t.purpose === 'test' && !t.deleted,
-    );
+    const table = testTable(project, pair?.checklistId);
     const item = table?.items.find((i) => i.id === pair?.itemId);
     if (!pair?.checklistId || !pair.itemId || !item)
       throw new Error('テスト観点の所属を確認してください。');
@@ -162,7 +200,7 @@ function generate(project, { selectedItems, changeId, designId, scenarios, specI
   )
     throw new Error('検証対象は共通仕様から選択してください。');
   specIds = [...new Set(specIds)];
-  if (scenarios === undefined) {
+  if (mode === 'manual' && scenarios === undefined) {
     const content = project.documents?.find((doc) => doc.id === designId)?.content;
     try {
       scenarios = JSON.parse(content).scenarios.filter((s) =>
@@ -172,7 +210,12 @@ function generate(project, { selectedItems, changeId, designId, scenarios, specI
       throw new Error('設計資料の scenarios を JSON で指定してください。');
     }
   }
-  const cases = generateCases(scenarios, items);
+  let cases =
+    mode === 'manual'
+      ? generateCases(scenarios, items)
+      : generateTestCases(project, body, specIds, items, settingsRevision(project));
+  if (mode === 'preview') return cases;
+  if (mode === 'register') cases = selectProposals(cases, body);
   if (items.some((item) => !cases.some((row) => row.itemId === item.id)))
     throw new Error('選択した全観点に設計条件が必要です。');
   const approvalHash = approvalContext(project, change, designId);
@@ -186,6 +229,12 @@ function generate(project, { selectedItems, changeId, designId, scenarios, specI
     : {};
   return cases.map((row) => {
     const checklistId = items.find((item) => item.id === row.itemId).checklistId;
+    if (row.proposal) {
+      const existing = project.testCases?.find(
+        (r) => r.proposal?.identity === row.proposal.identity && current(project, r),
+      );
+      if (existing) return existing;
+    }
     const id = api.createId('TEST');
     const record = {
       ...row,
@@ -213,8 +262,12 @@ function generate(project, { selectedItems, changeId, designId, scenarios, specI
 
 function findCase(project, caseId) {
   const row = project.testCases?.find((t) => t.id === caseId);
-  if (!row || !current(project, row))
+  if (!row || !matchesSources(project, row))
     throw new Error('対象が存在しないか、変更されています。再生成してください。');
+  const reason = proposalIssue(project, row);
+  if (reason) throw new Error('未確認：' + reason);
+  if (row.proposal?.incomplete)
+    throw new Error('未確認の条件があります。仕様と設計を補って再作成してください。');
   return row;
 }
 
@@ -254,16 +307,27 @@ export function handle({ c, method, url, body }, services) {
       const shared = scope(project, row.changeId, row.designId);
       const specIds = row.specIds.filter((id) => shared?.includes(id));
       if (specId && !specIds.includes(specId)) return [];
-      const needsReview = !current(project, row, shared);
-      return [{ ...row, specIds, needsReview, status: needsReview ? 'pending' : row.status }];
+      return [{ ...reviewCase(project, row, shared), specIds }];
     });
-    return { projectId: project.id, cases };
+    return { projectId: project.id, cases, proposalsEnabled: enabled(project, proposalTool.name) };
   }
-  if (method !== 'POST' || !['/api/testing/generate', '/api/testing/record'].includes(url.pathname))
+  if (method === 'POST' && url.pathname === '/api/testing/generate_test_cases') {
+    const api = services ?? dependencies();
+    const project = active(api.readProjects(c), body?.projectId);
+    return { candidates: generate(project, body, api, 'preview') };
+  }
+  if (
+    method !== 'POST' ||
+    !['/api/testing/generate', '/api/testing/record', '/api/testing/register'].includes(
+      url.pathname,
+    )
+  )
     return;
   const api = services ?? dependencies();
   return api.updateProjects(c, (db) => {
     const project = active(db, body?.projectId);
+    if (url.pathname === '/api/testing/register')
+      return { cases: generate(project, body, api, 'register') };
     if (url.pathname === '/api/testing/generate') return { cases: generate(project, body, api) };
     const row = findCase(project, body.caseId);
     return saveRun(project, row, evaluate(row, body.actual), api);
