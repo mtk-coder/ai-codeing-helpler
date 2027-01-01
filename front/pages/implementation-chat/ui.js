@@ -285,7 +285,7 @@ function rejectMaterials() {
 // 本文だけの変更は一覧に現れないため、復帰時に取り直す。変更がなければ表示に触れない。
 async function reinspect(id) {
   const input = attachments();
-  if (!consulting || !(input.sourceIds.length + input.targetPaths.length)) return;
+  if (!(input.sourceIds.length + input.targetPaths.length)) return;
   const current = inspection;
   const live = () => id === recheckId && current === inspection;
   try {
@@ -937,11 +937,15 @@ const readListing = () =>
     if (active && shown.listed) throw error;
     return null;
   });
-const signatures = (data, impl, listing, history) => ({
-  listed: !!listing,
-  config: JSON.stringify([data, impl, listing]),
-  history: JSON.stringify(history),
-});
+// 指示・結果・変更案は照合や送信そのもので増える。条件の変更とは分け、履歴の更新として扱う。
+const signatures = (data, impl, listing, history) => {
+  const { instructions, aiResults, changes, ...conditions } = impl;
+  return {
+    listed: !!listing,
+    config: JSON.stringify([data, conditions, listing]),
+    history: JSON.stringify([history, instructions, aiResults, changes]),
+  };
+};
 
 // 画面復帰時の照合。同じ案件・タスク・選択世代なら、変わった部分だけをその場で更新する。
 async function recheck() {
@@ -1215,7 +1219,7 @@ async function run(kind, choice) {
   // 押した時点の内容を控える。再確認で画面が更新されても、控えと違うものは送らない。
   const pinned = displayed();
   const pinnedMaterials = materials;
-  const intact = () => displayed() === pinned && (!asking || materials === pinnedMaterials);
+  const intact = () => displayed() === pinned && materials === pinnedMaterials;
   function changed() {
     notice(
       '未送信です。準備中に資料・設定・接続のいずれかが変わりました。入力は残しています。表示を確認し、「' +

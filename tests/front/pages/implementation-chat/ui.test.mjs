@@ -847,3 +847,75 @@ test('追跡一覧だけが取得できない間は選択を外さず送信を�
   assert.ok($('sources').querySelector('input').checked);
   assert.ok(!$('preview').disabled);
 });
+
+test('意味照合の記録が増えただけなら比較を残し、条件が変わったら閉じる', async (t) => {
+  const ui = setup(t, (path, body) => {
+    if (body?.action === 'preview') return { previewId: 'v' };
+    if (body?.action === 'providerPreview')
+      return {
+        confirmation: 'ok',
+        analysisId: 'current',
+        payload: { model: 'mock' },
+        targetPaths: ['a'],
+      };
+    if (body?.action === 'send') {
+      // サーバーと同じく、照合の指示と結果を記録してから返す。
+      const path = '/api/implementation';
+      ui.handlers[path] = {
+        ...ui.handlers[path],
+        instructions: [{ id: 'compare' }],
+        aiResults: [{ resultId: 'COMPARISON-1' }],
+      };
+      return {
+        status: 'compared',
+        comparisonId: 'COMPARISON-1',
+        references: [],
+        comparison: {
+          status: 'clear',
+          findings: [],
+          candidates: [
+            {
+              approach: '簡潔にする',
+              targets: [{ path: 'a', functionName: 'f' }],
+              evidenceIds: ['E1'],
+              reason: '理由',
+              risk: '低',
+              tests: ['確認'],
+              recommendation: '推奨',
+            },
+          ],
+        },
+      };
+    }
+  });
+  const { $, handlers, calls } = ui;
+  const publish = publisher(ui);
+  await settle();
+  $('implement').click();
+  write(ui, '依頼');
+  $('targets').querySelector('input').click();
+  $('preview').click();
+  await settle();
+  $('send').click();
+  await settle();
+  const card = $('comparison').querySelector('article');
+  assert.ok(card);
+  for (let i = 0; i < 2; i++) {
+    publish('loading');
+    publish('ready', 'p');
+    await settle();
+    assert.ok(!$('comparison').hidden);
+    assert.equal($('comparison').querySelector('article'), card);
+  }
+  // 残した候補から、そのまま差分生成の確認へ進める。
+  card.querySelector('button').click();
+  await settle();
+  assert.equal(calls.at(-1).candidateId, 'C1');
+  assert.ok(!$('confirmation').hidden);
+  handlers['/api/ai-rules'].rules[0].title = '改訂した規約';
+  publish('loading');
+  publish('ready', 'p');
+  await settle();
+  assert.ok($('comparison').hidden);
+  assert.ok($('confirmation').hidden);
+});
