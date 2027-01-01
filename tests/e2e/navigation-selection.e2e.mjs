@@ -79,12 +79,9 @@ async function fixture(t) {
     else if (path !== '/testing') assert.equal(await page.locator('#task').inputValue(), taskId);
     return target.searchParams;
   }
-  // 観点表は計画を扱わないため、案件とタスクだけを渡す。
-  async function carried(path, from) {
+  async function carried(path) {
     const query = await arrived(path);
-    const planId = from?.startsWith('/inspection') ? null : ids.planId;
-    for (const [key, value] of Object.entries({ ...ids, planId }))
-      assert.equal(query.get(key), value);
+    for (const [key, value] of Object.entries(ids)) assert.equal(query.get(key), value);
   }
   // 案件とタスクの確認が終わった後も、別の文書への移動が始まっていない。
   async function stayed(path) {
@@ -146,7 +143,7 @@ test('案件の再確認中に移動しても作業中のタスクを開く', as
     await f.state('loading');
     await f.click(link);
     await projects.release();
-    await f.carried(to, from);
+    await f.carried(to);
   }
 });
 
@@ -159,7 +156,7 @@ test('画面を開いた直後、案件の確認前に移動しても指定し�
     await f.page.locator(link).first().waitFor({ state: 'attached' });
     await f.click(link);
     await projects.release();
-    await f.carried(to, from);
+    await f.carried(to);
   }
 });
 
@@ -180,7 +177,7 @@ test('案件の確認後、タスクの読込中に移動しても指定した�
     await f.page.locator(link).first().waitFor({ state: 'attached' });
     await f.click(link);
     await data.release();
-    await f.carried(to, from);
+    await f.carried(to);
   }
 });
 
@@ -303,7 +300,7 @@ test('タスクの読込に失敗した後は先頭のタスクを開かず、�
     await f.page.waitForFunction(() => globalThis.document.querySelector('.move-notice')?.hidden);
     await f.page.locator(link).first().waitFor({ state: 'attached' });
     await f.click(link);
-    await f.carried(to, from);
+    await f.carried(to);
   }
 });
 
@@ -396,4 +393,384 @@ test('観点表の選び直しを取得失敗時も引き継ぎ、正規の選�
   await page.locator('#add').click();
   await f.click(track('chat'));
   assert.ok(!(await f.arrived(chat, tasks[0].id)).has('taskId'));
+});
+
+// 新しいタブは共通ナビの移動処理を通らない。ブラウザが実際に開いたページで確かめる。
+const ways = {
+  'Ctrl+クリック': (page, link) => opened(page, () => link.click({ modifiers: ['Control'] })),
+  中クリック: (page, link) => opened(page, () => link.click({ button: 'middle' })),
+  'Ctrl+Enter': (page, link) => opened(page, () => link.press('Control+Enter')),
+  // ブラウザのメニューは操作できないため、右クリック後にブラウザが使うリンク先を開く。
+  右クリック: async (page, link) => {
+    await link.click({ button: 'right' });
+    const href = await link.evaluate((el) => el.href);
+    return opened(page, () => page.evaluate((target) => void globalThis.open(target), href));
+  },
+};
+async function opened(page, action) {
+  const [tab] = await Promise.all([page.context().waitForEvent('page'), action()]);
+  return tab;
+}
+async function tabTask(tab, path) {
+  tab.setDefaultTimeout(10000);
+  await tab.waitForURL((target) => target.pathname === path);
+  if (path === '/tasks') {
+    const selected = tab.locator('#list button[aria-current=true]');
+    await selected.waitFor();
+    return selected.getAttribute('value');
+  }
+  await tab.locator('#workspace:visible').waitFor();
+  return path === '/testing'
+    ? tab.locator('#workspace').getAttribute('data-task-id')
+    : tab.locator('#task').inputValue();
+}
+const newTabs = [
+  ['/testing?step=results', move('chat'), chat],
+  [chat, move('test'), '/testing'],
+  [chat + '?step=impact', move('tasks'), '/tasks'],
+  ['/review?view=blocks', move('chat'), chat],
+  ['/tasks?view=list', move('impact'), chat],
+];
+
+for (const [name, way] of Object.entries(ways))
+  test('新しいタブでも作業中のタスクを開く ' + name, async (t) => {
+    const f = await fixture(t);
+    for (const [from, link, to] of newTabs) {
+      await f.page.goto('about:blank');
+      await f.open(from);
+      await f.page.locator(from.startsWith('/review') ? '#impl-work' : '#workspace').waitFor();
+      const tab = await way(f.page, f.page.locator(link));
+      assert.equal(await tabTask(tab, to), ids.taskId);
+      assert.ok(new URL(tab.url()).hash === f.url.hash);
+      await tab.close();
+      // 元の画面は移動せず、通常の移動も続けて使える。
+      await f.stayed(from.split('?')[0]);
+      await f.click(link);
+      await f.carried(to);
+    }
+  });
+
+test('確認中と使えない指定でも、新しいタブで別のタスクを黙って開かない', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  const open = ways['Ctrl+クリック'];
+
+  // 開いた直後。元の画面の確認を待たず、開いた先で照合する。
+  let projects = await f.hold('**/api/projects');
+  await f.open('/testing?step=results');
+  await projects.reached;
+  let tab = await open(page, page.locator(move('chat')));
+  assert.equal(await tabTask(tab, chat), ids.taskId);
+  await tab.close();
+  await projects.release();
+
+  // URL に出ない選択も、再確認中に失わない。
+  await f.open('/ai-rules.html?view=compose', {});
+  await page.locator('#workspace').waitFor();
+  await page.locator('#task').selectOption(tasks[2].id);
+  projects = await f.hold('**/api/projects');
+  await f.refocus();
+  await f.state('loading');
+  await page.locator('#app-nav').getByRole('button', { name: '2 実装', exact: true }).click();
+  tab = await open(page, page.locator(track('chat')));
+  assert.equal(await tabTask(tab, chat), tasks[2].id);
+  await tab.close();
+  await projects.release();
+
+  // 使えない指定は開いた先で理由と選び直しを示す。
+  for (const [from, link, to] of newTabs) {
+    await page.goto('about:blank');
+    await f.open(from, missing);
+    await f.notice.filter({ hasText: '指定されたタスク' }).waitFor();
+    tab = await open(page, page.locator(link));
+    tab.setDefaultTimeout(10000);
+    await tab.waitForURL((target) => target.pathname === to);
+    await tab.locator('.move-notice').filter({ hasText: '指定されたタスク' }).waitFor();
+    assert.ok(await tab.locator('#workspace').isHidden());
+    await tab.getByRole('button', { name: 'タスク一覧で選び直す' }).click();
+    await tab.waitForURL((target) => target.pathname === '/tasks');
+    await tab.locator('#list button[aria-current=true]').waitFor();
+    assert.ok(!new URL(tab.url()).searchParams.has('taskId'));
+    await tab.close();
+  }
+});
+
+test('新しいタブで開いた後に選び直しても、古いタスクの指定をリンクに残さない', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  const link = page.locator(move('impact'));
+  const open = ways['Ctrl+クリック'];
+  await f.open('/tasks?view=list');
+  await page.locator('#workspace').waitFor();
+  let tab = await open(page, link);
+  assert.equal(await tabTask(tab, chat), tasks[1].id);
+  await tab.close();
+  await page.locator('#list button').filter({ hasText: tasks[2].title }).click();
+  tab = await open(page, link);
+  assert.equal(await tabTask(tab, chat), tasks[2].id);
+  await tab.close();
+  // 新規タスクはタスクを選ばない正規の状態。従来どおり指定を付けない。
+  await page.locator('#add').click();
+  tab = await open(page, link);
+  await tabTask(tab, chat);
+  assert.ok(!new URL(tab.url()).searchParams.has('taskId'));
+});
+
+test('テスト画面で使えない指定の理由が出た後、タブを押しても先頭のタスクを開かない', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  await f.open('/testing?step=test', missing);
+  await page.locator('#status').filter({ hasText: 'リンク先' }).waitFor();
+  for (const key of ['record', 'results']) {
+    await page.locator('.screen-links [data-screen=' + key + ']').click();
+    await page.waitForURL((target) => target.searchParams.get('step') === key);
+    assert.match(await page.locator('#status').textContent(), /リンク先/);
+    assert.ok(await page.locator('#workspace').isHidden());
+    assert.ok(await f.notice.isVisible());
+  }
+  await f.click(move('chat'));
+  await f.refused('/testing', '移動していません');
+});
+
+test('読込が復旧したら中止の案内を消し、復旧しない間は残す', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  for (const [from, pattern, link, recover] of [
+    ['/testing?step=results', '**/api/testing?*', move('chat'), () => f.refocus()],
+    [
+      '/testing?step=results',
+      '**/api/testing?*',
+      move('chat'),
+      () => page.locator('#reload').click(),
+    ],
+    [chat, '**/api/implementation', move('test'), () => page.locator('#reload').click()],
+  ]) {
+    const fail = (route) => route.fulfill({ status: 500, json: { error: '取得失敗' } });
+    await page.route(pattern, fail);
+    await page.goto('about:blank');
+    await f.open(from);
+    await f.state('ready');
+    await f.click(link);
+    await f.refused(from.split('?')[0], '移動していません');
+    // 復旧しない再確認では案内を作り直さず、押しかけたボタンを失わない。
+    const button = await f.notice.getByRole('button', { name: '再読み込み' }).elementHandle();
+    await f.refocus();
+    await f.stayed(from.split('?')[0]);
+    assert.ok(await button.evaluate((el) => el.isConnected));
+    assert.ok(await f.notice.isVisible());
+    await page.unroute(pattern, fail);
+    await recover();
+    await page.locator('#workspace').waitFor();
+    await f.notice.waitFor({ state: 'hidden' });
+  }
+});
+
+test('案内は狭い画面と文字の拡大でも前後移動とフッターに重ならない', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  for (const [width, height, font] of [
+    [1366, 700, 16],
+    [1366, 700, 32],
+    [320, 700, 16],
+    [320, 700, 32],
+    // 1280x1024 を 400% に拡大したときの表示領域。
+    [320, 256, 16],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.goto('about:blank');
+    await f.open('/testing?step=results', missing);
+    // 画面の CSP を緩めず、要素のスタイルだけを変える。
+    await page.evaluate((size) => {
+      for (const el of globalThis.document.querySelectorAll(':root, .directions, #app-footer'))
+        el.style.setProperty('font-size', size + 'px', 'important');
+    }, font);
+    await page.locator('#status').filter({ hasText: 'リンク先' }).waitFor();
+    await f.click(move('chat'));
+    await f.refused('/testing', '移動していません');
+    // 画面の途中では下端に見え、末尾では移動欄の上に収まる。
+    await page.evaluate(() => globalThis.scrollTo(0, 0));
+    assert.ok(
+      await f.notice.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return box.top >= 0 && box.bottom <= globalThis.innerHeight;
+      }),
+    );
+    for (const link of await page.locator('.directions a, #app-footer :is(a, button)').all()) {
+      await link.scrollIntoViewIfNeeded();
+      assert.ok(
+        await link.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const note = el.ownerDocument.querySelector('.move-notice').getBoundingClientRect();
+          return note.bottom <= box.top || box.bottom <= note.top;
+        }),
+      );
+    }
+    assert.ok(
+      await f.notice.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return (
+          el.scrollWidth <= el.clientWidth && box.left >= 0 && box.right <= globalThis.innerWidth
+        );
+      }),
+    );
+  }
+});
+
+test('保存結果の確認中に別ウィンドウから戻っても、使えないタスクの案内を出さない', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  await f.open('/tasks?view=list');
+  await page.locator('#workspace').waitFor();
+  // 保存は届いたが応答を失った状態。再送せず、一覧で結果を確認する。
+  await page.route('**/api/tasks', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await route.fetch();
+    await route.abort();
+  });
+  await page.locator('#title').fill('名前を変えたタスク');
+  await page.locator('#save').click();
+  await page.locator('#confirm-result').waitFor();
+  for (let i = 0; i < 2; i++) {
+    await f.refocus();
+    await f.stayed('/tasks');
+    await page.locator('#confirm-result').waitFor();
+    assert.ok(await f.notice.isHidden());
+  }
+  await page.locator('#confirm-result').click();
+  await page.locator('#workspace').waitFor();
+  assert.ok(await f.notice.isHidden());
+  await f.click(track('test'));
+  await f.carried('/testing');
+});
+
+const pickers = ['/inspection?view=tables', '/ai-rules.html?view=compose'];
+for (const [name, query, reason] of [
+  ['削除済み', missing, '見つかりません'],
+  ['計画と不一致', { ...ids, planId: 'PLAN-other' }, '見つかりません'],
+  ['別案件', { ...ids, projectId: 'PROJECT-b' }, '指定されたタスク'],
+  ['ID の重複', [...Object.entries(ids), ['taskId', tasks[0].id]], '見つかりません'],
+])
+  test('観点表と AI指示・規約は使えないタスクの指定に理由を示す ' + name, async (t) => {
+    const f = await fixture(t);
+    const { page } = f;
+    for (const from of pickers) {
+      const path = from.split('?')[0];
+      await page.goto('about:blank');
+      await f.open(from, query);
+      await f.notice.filter({ hasText: reason }).waitFor();
+      await f.stayed(path);
+      // 別ウィンドウから戻っても、先頭のタスクを選ばず理由を残す。
+      await f.refocus();
+      await f.stayed(path);
+      assert.ok(await f.notice.isVisible());
+      for (const link of [track('tasks'), track('chat')]) {
+        await f.click(link);
+        await f.refused(path, '移動していません');
+      }
+      const tab = await ways['Ctrl+クリック'](page, page.locator(track('tasks')));
+      await tab.locator('.move-notice').filter({ hasText: '指定されたタスク' }).waitFor();
+      assert.ok(await tab.locator('#workspace').isHidden());
+      await tab.close();
+    }
+  });
+
+test('AI指示・規約で選び直したタスクを再読み込みと移動に使い、案件の切替で外す', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  await f.open('/ai-rules.html?view=compose', missing);
+  await f.notice.filter({ hasText: '見つかりません' }).waitFor();
+  assert.ok(await page.locator('#compose').isHidden());
+  await page.locator('#task').selectOption(tasks[2].id);
+  assert.ok(await f.notice.isHidden());
+  await page
+    .locator('#history')
+    .filter({ hasText: 'このタスクの記録はありません' })
+    .waitFor({ state: 'attached' });
+  await page.reload();
+  await f.state('ready');
+  await page.locator('#workspace').waitFor();
+  assert.equal(await page.locator('#task').inputValue(), tasks[2].id);
+  await f.click(track('tasks'));
+  await f.arrived('/tasks', tasks[2].id);
+  await f.open('/ai-rules.html?view=compose');
+  await page.locator('#workspace').waitFor();
+  await page.locator('#app-project').selectOption('PROJECT-b');
+  await page.waitForURL((target) => !target.searchParams.has('projectId'));
+  for (const key of Object.keys(ids)) assert.ok(!new URL(page.url()).searchParams.has(key));
+});
+
+test('計画を決められないタスクからタスク確認へは、別のタスクを開かず理由を示す', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  // 計画の情報がない応答を返す。古い記録から登録したタスクと同じ状態になる。
+  for (const [pattern, from] of [
+    ['**/api/inspection', pickers[0]],
+    ['**/api/ai-rules', pickers[1]],
+  ]) {
+    await page.route(pattern, async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      for (const row of json.taskSettings ?? json.tasks) delete row.planId;
+      await route.fulfill({ response, json });
+    });
+    await page.goto('about:blank');
+    await f.open(from, { projectId: ids.projectId, taskId: ids.taskId });
+    await page.locator('#workspace').waitFor();
+    await f.click(track('tasks'));
+    await f.notice.filter({ hasText: '計画を確認できないため、移動していません' }).waitFor();
+    await f.stayed(from.split('?')[0]);
+    const tab = await ways['Ctrl+クリック'](page, page.locator(track('tasks')));
+    await tab.locator('.move-notice').filter({ hasText: '指定されたタスク' }).waitFor();
+    assert.ok(await tab.locator('#workspace').isHidden());
+    await tab.close();
+    // 計画を必要としない移動先には、同じタスクを引き継ぐ。
+    await f.click(track('chat'));
+    await f.arrived(chat);
+    await page.unroute(pattern);
+  }
+});
+
+test('AI指示・規約の読込中に別のウィンドウへ離れても、戻った後に指定したタスクを開く', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  const data = await f.hold('**/api/ai-rules');
+  await f.open('/ai-rules.html?view=compose');
+  await data.reached;
+  await f.state('ready');
+  await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('blur')));
+  const response = page.waitForResponse('**/api/ai-rules');
+  await data.release();
+  await response;
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+  assert.ok(await f.notice.isHidden());
+  await f.refocus();
+  await page.locator('#workspace').waitFor();
+  assert.equal(await page.locator('#task').inputValue(), ids.taskId);
+  assert.ok(await f.notice.isHidden());
+});
+
+test('計画だけを指定したタスク一覧へのリンクは、選択中のタスクで上書きしない', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  for (const from of [chat, ...pickers]) {
+    await f.open(from);
+    await page.locator('#workspace').waitFor();
+    // 観点表と規約の保存後に出る「タスク一覧を開く」と同じ指定。
+    await page.evaluate(
+      (query) => {
+        const link = globalThis.document.createElement('a');
+        link.id = 'plan-link';
+        link.textContent = 'タスク一覧を開く';
+        link.href = '/tasks?' + query + globalThis.location.hash;
+        globalThis.document.querySelector('main').prepend(link);
+      },
+      new URLSearchParams({ projectId: ids.projectId, planId: plan.id }).toString(),
+    );
+    const link = page.locator('#plan-link');
+    const tab = await ways['Ctrl+クリック'](page, link);
+    assert.equal(await tabTask(tab, '/tasks'), tasks[0].id);
+    await tab.close();
+    await link.click();
+    assert.ok(!(await f.arrived('/tasks', tasks[0].id)).has('taskId'));
+  }
 });

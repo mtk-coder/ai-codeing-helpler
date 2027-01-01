@@ -185,11 +185,15 @@ export function handle(
           name: project.name,
           disabledTools: disabledTools(project),
           optionalTools,
-          tasks: tasks.map((task) => ({
-            ...task,
-            ...selection(project, task.id),
-            canSetRules: Boolean(project.tasks?.some((row) => row.id === task.id)),
-          })),
+          tasks: tasks.map((task) => {
+            const row = project.tasks?.find((item) => item.id === task.id);
+            return {
+              ...task,
+              ...selection(project, task.id),
+              planId: row?.planId,
+              canSetRules: Boolean(row),
+            };
+          }),
           targets: Object.fromEntries(
             tasks.map((t) => [
               t.id,

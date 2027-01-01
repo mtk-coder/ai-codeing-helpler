@@ -365,6 +365,7 @@ async function load(id) {
     ...(data.taskSettings ?? []).map((s) => {
       const choice = option(s.taskId, s.title + ' · ' + s.taskId);
       choice.disabled = !targetIds.has(s.taskId);
+      if (s.planId) choice.dataset.planId = s.planId;
       return choice;
     }),
   );
@@ -375,7 +376,11 @@ async function load(id) {
     (!wanted ||
       (initial && query.getAll('taskId').length !== 1) ||
       task.selectedIndex < 0 ||
-      task.selectedOptions[0].disabled);
+      task.selectedOptions[0].disabled ||
+      (initial &&
+        query.has('planId') &&
+        (query.getAll('planId').length !== 1 ||
+          query.get('planId') !== task.selectedOptions[0].dataset.planId)));
   if (invalidTask) task.selectedIndex = -1;
   // disabled な fieldset でも最初の legend 内のタスク選択は操作できる。
   workspace.disabled = invalidTask;
@@ -437,8 +442,12 @@ async function resume() {
   }
 }
 function navigationChanged() {
-  if (stopped) return;
   const { projectState, activeProjectId } = nav.dataset;
+  if (stopped) {
+    // 停止後は読み直さない。案件の再確認が終わったら、共通ナビが理由を示せるようにする。
+    if (projectState === 'ready') nav.selectionReady = Promise.resolve();
+    return;
+  }
   if (projectState === 'loading') {
     workspace.inert = true;
     workspace.hidden = true;
