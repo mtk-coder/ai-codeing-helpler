@@ -122,6 +122,25 @@ const change = (registry, edit) =>
       db,
     ),
   );
+// 応答を止め、release まで返さない。時間ではなく順序で「案件の確認中」を作る。
+async function hold(page) {
+  const gate = Promise.withResolvers();
+  const reached = Promise.withResolvers();
+  const handler = async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    reached.resolve();
+    await gate.promise;
+    await route.continue().catch(() => {});
+  };
+  await page.route('**/api/projects', handler);
+  return {
+    reached: reached.promise,
+    release: async () => {
+      await page.unroute('**/api/projects', handler);
+      gate.resolve();
+    },
+  };
+}
 const refocus = (page) =>
   page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('focus')));
 
@@ -180,6 +199,23 @@ test('続けて全画面を経由し、戻る・進む・再読み込みをし�
   assert.equal(await shown(page, '/testing'), working);
 });
 
+test('中クリックで開いた画面を経由しても作業中のタスクを開く', async (t) => {
+  const { page, open } = await fixture(t);
+  await open(chat, ids);
+  await shown(page, chat);
+  const middle = async (from, selector) => {
+    const [tab] = await Promise.all([
+      from.context().waitForEvent('page'),
+      from.locator(selector).filter({ visible: true }).first().click({ button: 'middle' }),
+    ]);
+    return tab;
+  };
+  const settings = await middle(page, 'a[href^="/settings"]');
+  await settled(settings, '/settings');
+  const tasks = await middle(settings, 'a[href^="/tasks"]');
+  assert.equal(await shown(tasks, '/tasks'), working);
+});
+
 test('選び直したタスクを引き継ぎ、別のタブの選択と混ざらない', async (t) => {
   const { page, open } = await fixture(t);
   await open(chat, ids);
@@ -221,7 +257,12 @@ test('案件を切り替えたら前の案件のタスクを持ち越さない',
     assert.ok(await notice(page).isHidden());
   };
   await start();
+  // 切り替えた直後の確認が終わる前から、前の案件の指定を外しておく。
+  const projects = await hold(page);
   await page.locator('#app-project').selectOption('PROJECT-b');
+  await projects.reached;
+  assert.equal(named(page), 0);
+  await projects.release();
   await dropped('/settings');
   // 切り替える前の履歴に戻っても、前の案件のタスクを渡さない。
   await page.goBack();
@@ -369,20 +410,19 @@ test('経由中の案件の確認が遅れても失敗しても、作業中の�
   await open(chat, ids);
   await shown(page, chat);
   await go(page, '/settings');
-  const gate = Promise.withResolvers();
-  const reached = Promise.withResolvers();
-  const hold = async (route) => {
-    reached.resolve();
-    await gate.promise;
-    await route.continue().catch(() => {});
-  };
-  await page.route('**/api/projects', hold);
+  await page.evaluate(() => {
+    globalThis.moves = 0;
+    globalThis.navigation.addEventListener('navigate', (event) => {
+      if (!event.destination.sameDocument) globalThis.moves++;
+    });
+  });
+  const projects = await hold(page);
   await refocus(page);
-  await reached.promise;
+  await projects.reached;
   await press(page, chat);
-  assert.equal(new URL(page.url()).pathname, '/settings');
-  await page.unroute('**/api/projects', hold);
-  gate.resolve();
+  // 案件が変わっている場合に備え、確認が終わるまで移動を始めない。
+  assert.equal(await page.evaluate(() => globalThis.moves), 0);
+  await projects.release();
   assert.equal(await shown(page, chat), working);
 
   // 確認中に選ばない画面へ移る場合は待たず、次に選ぶ画面で照合する。
