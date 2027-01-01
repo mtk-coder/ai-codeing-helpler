@@ -452,7 +452,7 @@ function navigationChanged() {
   if (!started) {
     started = true;
     workspace.inert = false;
-    load().catch(stop);
+    nav.selectionReady = load().catch(stop);
   } else if (data) resume();
 }
 document.addEventListener('ach:project-state', navigationChanged);

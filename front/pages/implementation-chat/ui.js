@@ -1201,7 +1201,11 @@ function projectChanged() {
   refresh();
 }
 
-async function refresh(wanted = selectedId, message = '') {
+// 共通ナビは、タスクを選び終えるまで移動を待つ。
+function refresh(...args) {
+  return (nav.selectionReady = reload(...args));
+}
+async function reload(wanted = selectedId, message = '') {
   stop();
   const version = generation;
   const { projectId } = scope();
