@@ -81,7 +81,13 @@ const commit = (sha, ...parents) => ({
   sha,
   parents: parents.map((sha) => ({ sha })),
   author: 'hidden',
+  commit: {
+    message: '件名\n\nhidden-body',
+    author: { name: 'hidden' },
+    committer: { name: 'hidden', date: '2026-01-02T03:04:05Z' },
+  },
 });
+const shown = { subject: '件名', date: '2026-01-02T03:04:05Z' };
 
 test('各先端SHAを起点にマージの全親を保持し、同一先端と共通祖先を重複させない', async () => {
   const calls = [];
@@ -99,9 +105,9 @@ test('各先端SHAを起点にマージの全親を保持し、同一先端と�
   ]);
   assert.equal(result.status, 'ok');
   assert.deepEqual(result.commits, [
-    { sha: merge, parents: [root, topic] },
-    { sha: topic, parents: [root] },
-    { sha: root, parents: [] },
+    { sha: merge, parents: [root, topic], ...shown },
+    { sha: topic, parents: [root], ...shown },
+    { sha: root, parents: [], ...shown },
   ]);
 });
 
@@ -111,7 +117,8 @@ test('空、範囲外の親、ブランチ上限と不正な応答を区別す�
   const data = await history(get([branch('a', topic)]), repo);
   assert.equal(data.status, 'partial');
   assert.equal(data.reason, 'truncated');
-  assert.deepEqual(data.commits, [{ sha: topic, parents: [root] }]);
+  assert.deepEqual(data.commits, [{ sha: topic, parents: [root], ...shown }]);
+  assert.equal(data.moreBranches, false);
   const many = await history(
     async (path) =>
       path.includes('/branches')
@@ -121,6 +128,7 @@ test('空、範囲外の親、ブランチ上限と不正な応答を区別す�
   );
   assert.equal(many.branches.length, 30);
   assert.equal(many.truncated, true);
+  assert.equal(many.moreBranches, true);
   await assert.rejects(history(get([branch('bad', '../other')]), repo), /未取得/);
   const malformed = await history(
     async (path) => (path.includes('/branches') ? [branch('main', root)] : [{ sha: root }]),
@@ -154,7 +162,7 @@ test('一部取得のエラーを秘匿し、401は履歴ごと破棄する', as
     const data = await history(get, repo);
     assert.equal(data.reason, reason);
     assert.equal(data.status, 'partial');
-    assert.deepEqual(data.commits, [{ sha: root, parents: [] }]);
+    assert.deepEqual(data.commits, [{ sha: root, parents: [], ...shown }]);
     assert.ok(!JSON.stringify(data).includes('hidden'));
   }
 });

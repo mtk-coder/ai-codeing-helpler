@@ -2,6 +2,7 @@ import { statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { digest } from '../../core/patch.mjs';
 import { git } from '../../integrations/git.mjs';
+import { branchTree } from './branch-tree.mjs';
 
 // 古い Git で --no-lazy-fetch を使えない場合も通常の取得にはフォールバックしない。
 function local(root, args, input) {
@@ -82,16 +83,21 @@ export function tips(root) {
     const rows = local(root, [
       'for-each-ref',
       '--sort=refname',
-      '--format=%(refname)%00%(objectname)%00%(symref)',
+      '--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)',
       'refs/heads/',
       'refs/remotes/',
     ]);
     const branches = [];
+    const remoteHeads = {};
     for (const line of rows.split('\n').filter(Boolean)) {
-      const [ref, sha, symbolic] = line.split('\0');
-      if (symbolic) continue;
+      const [ref, sha, symbolic, upstream] = line.split('\0');
+      if (symbolic) {
+        const remote = /^refs\/remotes\/(.+)\/HEAD$/.exec(ref)?.[1];
+        if (remote) remoteHeads[remote] = symbolic;
+        continue;
+      }
       if (ref.includes('\ufffd')) throw new Error('invalid ref');
-      branches.push({ ref, sha, generation: identity(join(common, 'logs', ref)) });
+      branches.push({ ref, sha, upstream, generation: identity(join(common, 'logs', ref)) });
     }
     let current = null;
     try {
@@ -102,7 +108,7 @@ export function tips(root) {
     const head = current
       ? (branches.find((b) => b.ref === current)?.sha ?? null)
       : local(root, ['rev-parse', '--verify', 'HEAD']).trim();
-    return { branches, current, head };
+    return { branches, current, head, remoteHeads };
   } catch (cause) {
     throw new Error(
       'Git の枝を読み取れません。Git の --no-lazy-fetch 対応と作業ツリーを確認してください。',
@@ -113,10 +119,9 @@ export function tips(root) {
   }
 }
 
-export function history(root, { branches, head }) {
+export function history(root, { branches, head }, limit = 10000) {
   const ids = new Set(branches.map((b) => b.sha));
   if (head) ids.add(head);
-  const limit = 200;
   if (!ids.size) return { commits: [], limit };
   try {
     const shallow = local(root, ['rev-parse', '--is-shallow-repository']).trim() === 'true';
@@ -127,8 +132,7 @@ export function history(root, { branches, head }) {
         '--no-show-signature',
         '--no-notes',
         '--no-patch',
-        '--topo-order',
-        '--format=%H%x00%P%x00%s',
+        '--format=%H%x00%P%x00%cI%x00%s',
         '--max-count=' + (limit + 1),
         '--stdin',
       ],
@@ -137,11 +141,68 @@ export function history(root, { branches, head }) {
       .trimEnd()
       .split('\n');
     const commits = lines.slice(0, limit).map((line) => {
-      const [sha, parents, subject] = line.split('\0');
-      return { sha, parents: parents.split(' ').filter(Boolean), subject: subject.slice(0, 180) };
+      const [sha, parents, date, subject] = line.split('\0');
+      return {
+        sha,
+        parents: parents.split(' ').filter(Boolean),
+        date,
+        subject: subject.slice(0, 180),
+      };
     });
     return { commits, limit, shallow, truncated: lines.length > limit };
   } catch {
     return { commits: [], limit, unavailable: true };
   }
+}
+
+const heads = 'refs/heads/';
+const remotes = 'refs/remotes/';
+
+// ローカルとリモートごとに分けて推定する。同名の追跡ブランチを親子や分岐元の候補にしないため。
+export function localTrees({ branches, current, head, remoteHeads }, { commits, shallow }) {
+  const byRef = new Map(branches.map((b) => [b.ref, b]));
+  const group = (rows, trunk) =>
+    branchTree({ branches: rows, commits, trunk, incomplete: shallow });
+  const pick = (refs) => byRef.get(refs.find((ref) => byRef.has(ref)));
+
+  // 既定ブランチは origin/HEAD、唯一の <remote>/HEAD、main、master の順に決める。
+  const known = Object.keys(remoteHeads);
+  const remote = known.includes('origin') ? 'origin' : known.length === 1 ? known[0] : null;
+  const named = remote && remoteHeads[remote].slice((remotes + remote + '/').length);
+  const base = pick([...(named ? [named] : []), 'main', 'master'].map((name) => heads + name));
+  const upstream = base && byRef.get(base.upstream);
+  const name = base?.ref.slice(heads.length);
+  const extra = upstream?.ref.startsWith(remotes) &&
+    upstream.ref.endsWith('/' + name) && {
+      name: upstream.ref.slice(remotes.length),
+      sha: upstream.sha,
+    };
+  const local = branches
+    .filter((b) => b.ref.startsWith(heads))
+    .map((b) => ({ id: b.ref, name: b.ref.slice(heads.length), sha: b.sha }));
+  if (!current) local.push({ id: 'HEAD', name: '(HEAD 分離)', sha: head, detached: true });
+  else if (!byRef.has(current))
+    local.push({ id: current, name: current.slice(heads.length), sha: null });
+
+  const byRemote = new Map();
+  for (const { ref, sha } of branches) {
+    if (!ref.startsWith(remotes)) continue;
+    const full = ref.slice(remotes.length);
+    const owner =
+      known.filter((r) => full.startsWith(r + '/')).sort((a, b) => b.length - a.length)[0] ??
+      full.split('/', 1)[0];
+    if (!byRemote.has(owner)) byRemote.set(owner, []);
+    byRemote.get(owner).push({ id: ref, name: full, sha });
+  }
+  return {
+    local: group(local, base && { id: base.ref, extra }),
+    remote: [...byRemote].flatMap(([owner, rows]) => {
+      const trunk = pick([
+        ...(remoteHeads[owner] ? [remoteHeads[owner]] : []),
+        remotes + owner + '/main',
+        remotes + owner + '/master',
+      ]);
+      return group(rows, trunk && { id: trunk.ref });
+    }),
+  };
 }

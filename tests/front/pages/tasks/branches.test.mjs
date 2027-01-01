@@ -5,6 +5,16 @@ import { registerHooks } from 'node:module';
 import { JSDOM } from 'jsdom';
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+const node = {
+  parent: null,
+  same: [],
+  either: [],
+  unclear: [],
+  into: null,
+  commits: [{ sha: 'c'.repeat(40), subject: '<img>', date: null }],
+  total: 1,
+  merges: false,
+};
 async function fixture(t) {
   const root = new URL('../../../../front/', import.meta.url);
   const dom = new JSDOM(readFileSync(new URL('pages/tasks/tasks.html', root), 'utf8'), {
@@ -74,13 +84,17 @@ test('親が複数でも分岐元を推測せず範囲外を明示し、実名�
     branches: [{ name: '<img>', sha: 'a' }],
     commits: [{ sha: 'a', parents: ['b', 'c'] }],
     scope: { branchLimit: 30, commitsPerTip: 100 },
+    reason: 'truncated',
+    moreBranches: false,
+    tree: [{ ...node, id: '<img>', name: '<img>', reason: 'range', cut: true }],
   };
   get('open').click();
   await tick();
   const panel = get('panel');
-  assert.match(panel.textContent, /範囲外/);
-  assert.match(panel.textContent, /分岐元のブランチは不明/);
-  assert.equal(panel.querySelectorAll('.parent').length, 2);
+  assert.match(panel.textContent, /一部のみ取得/);
+  panel.querySelector('.branch-name').click();
+  assert.match(panel.textContent, /分岐元は決められません/);
+  assert.match(get('scope').textContent, /a\/b の 1 本/);
   assert.equal(panel.querySelector('img'), null);
   assert.equal(panel.querySelector('select').value, '');
   assert.equal(panel.querySelector('.anchor'), null);
@@ -102,7 +116,10 @@ test('Gitなし、計画なし、稼働中の案件往復・再選択による�
     current: null,
     head: 'c',
     branches: [{ ref: 'refs/remotes/test/<img>', sha: 'b' }],
-    commits: [{ sha: 'c', parents: ['a'], subject: '<img>' }],
+    trees: {
+      local: [{ ...node, id: 'HEAD', name: '(HEAD 分離)', reason: 'range', cut: true }],
+      remote: [{ ...node, id: 'refs/remotes/test/<img>', name: 'test/<img>', reason: 'range' }],
+    },
     links: [],
     truncated: true,
     limit: 1,
@@ -128,8 +145,11 @@ test('Gitなし、計画なし、稼働中の案件往復・再選択による�
   bind();
   await tick();
   assert.match(get('panel').textContent, /HEAD 分離/);
-  assert.match(get('panel').textContent, /親は表示範囲外/);
-  assert.match(get('panel').textContent, /履歴範囲外/);
+  assert.match(get('panel').textContent, /履歴の一部だけを読み取りました/);
+  assert.equal(get('panel').querySelector('.branch-tree button').textContent, '* (HEAD 分離)');
+  get('panel').querySelector('.branch-tree button').click();
+  assert.match(get('panel').textContent, /これより古い履歴は取得していません/);
+  assert.match(get('panel').textContent, /このコミットを直接開いています/);
   assert.equal(get('panel').querySelector('img'), null);
   delay = Promise.withResolvers();
   bind();

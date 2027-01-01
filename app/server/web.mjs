@@ -29,6 +29,7 @@ const pages = new Map([
   ['/static/pages/projects/setup.js', ['pages/projects/setup.js','text/javascript']],
   ['/static/pages/projects/git-selection.js', ['pages/projects/git-selection.js','text/javascript']],
   ['/static/pages/tasks/branches.js', ['pages/tasks/branches.js','text/javascript']],
+  ['/static/pages/tasks/branch-tree.js', ['pages/tasks/branch-tree.js','text/javascript']],
   ['/shared/nav.js', ['layouts/nav.js', 'text/javascript']],
   ['/shared/nav.css', ['styles/nav.css', 'text/css']],
   ['/static/components/project-selector.js', ['components/project-selector.js', 'text/javascript']],
