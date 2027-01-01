@@ -89,6 +89,7 @@ test('資料付きの実装依頼で範囲未選択・新規の拒否と許可�
   const attach = async () => {
     if (!(await $('sources').isVisible())) await summary.click();
     // 選んでいないタスクは並ばないため、候補欄から加える。
+    await $('task-choice').selectOption('TASK-a');
     await $('add-task').click();
     for (const id of ['SPEC-a', 'CHECKLIST-a', 'RULE-a']) await source(id).check();
     await $('materials').filter({ hasText: '範囲を確認する' }).waitFor();

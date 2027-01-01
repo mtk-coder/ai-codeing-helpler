@@ -4,6 +4,7 @@ import { bindFold, savedFold } from '/static/shared/fold.js';
 import {
   stateOf,
   statusBadge,
+  tabListTitle,
   tabOf,
   taskStates,
   taskStatuses as statuses,
@@ -64,8 +65,7 @@ function showTab(next = tab, reveal = false) {
     $('list').append(empty);
   }
   tabs.update(tab, counts);
-  $('list-name').textContent = taskTabs[tab];
-  $('list-count').textContent = counts[tab] + '件';
+  $('list-name').replaceChildren(tabListTitle(taskTabs[tab]));
   showElsewhere();
 }
 // 編集中のタスクが隠れたタブにあるときは、どこにあるかを示す。
@@ -364,13 +364,21 @@ function edit(task, resumed) {
 }
 // 完了済みの先行タスクは候補に出さないため、保存で消さないように別に扱う。
 const finishedDependencies = () =>
-  (selected?.dependsOn ?? []).filter((id) => tasks.find((t) => t.id === id)?.status === 'done');
+  tasks.filter((task) => task.status === 'done' && selected?.dependsOn.includes(task.id));
 function countDependencies() {
-  const finished = finishedDependencies().length;
+  const rows = finishedDependencies();
+  const finished = rows.length;
   $('dependency-count').textContent =
     '選択 ' + $('dependencies').querySelectorAll(':checked').length + '件';
   $('dependency-done').textContent = finished ? '完了済みの先行タスク ' + finished + '件' : '';
   $('dependency-done').hidden = $('dependency-kept').hidden = !finished;
+  $('dependency-finished').replaceChildren(
+    ...rows.map((task) => {
+      const row = el('li');
+      row.append(el('span', task.title + ' ' + task.id), statusBadge('done'));
+      return row;
+    }),
+  );
 }
 // 保存済みの並びを保ち、追加した分だけを後ろに付ける。
 function chosenDependencies() {
@@ -378,7 +386,7 @@ function chosenDependencies() {
     $('dependencies').querySelectorAll(':checked'),
     (box) => box.value,
   );
-  const keep = new Set([...finishedDependencies(), ...checked]);
+  const keep = new Set([...finishedDependencies().map((task) => task.id), ...checked]);
   const saved = (selected?.dependsOn ?? []).filter((id) => keep.has(id));
   return [...saved, ...checked.filter((id) => !saved.includes(id))];
 }

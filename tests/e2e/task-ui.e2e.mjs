@@ -99,6 +99,11 @@ test('タスク一覧は完了を別タブに分け、保存後の移動先と�
   assert.equal(await tab(page, /^完了 1件/).getAttribute('aria-selected'), 'true');
   assert.ok(await tab(page, /^完了 1件/).evaluate((el) => el === el.ownerDocument.activeElement));
   assert.deepEqual(await visible.allTextContents(), ['完了した準備']);
+  // 見出しではタブの名前と件数を繰り返さず、読み上げにだけタブの名前を補う。
+  const heading = page.locator('#list-fold > summary');
+  assert.equal((await heading.locator('h3').evaluate((el) => el.lastChild.textContent)).trim(), '一覧');
+  await page.getByRole('heading', { name: /^完了の\s?一覧$/ }).waitFor();
+  assert.doesNotMatch(await heading.innerText(), /1件/);
   await page.getByRole('button', { name: '「未着手・作業中・承認待ち」タブを表示' }).click();
   assert.equal(
     await page.evaluate(() => globalThis.document.activeElement.getAttribute('aria-current')),
@@ -129,6 +134,9 @@ test('先行タスクは閉じて始まり、完了済みを候補に出さず�
   assert.equal(await box.getAttribute('open'), null);
   assert.match(await summary.innerText(), /選択 1件[\s\S]*完了済みの先行タスク 1件/);
   await summary.press('Enter');
+  const kept = page.locator('#dependency-kept');
+  assert.match(await kept.innerText(), /完了した準備 TASK-a0/);
+  assert.match(await kept.innerText(), /外すには.*「未着手」に戻して保存/);
   const candidates = page.locator('#dependencies input');
   assert.deepEqual(
     await candidates.evaluateAll((items) => items.map((item) => item.value)),
@@ -148,6 +156,19 @@ test('先行タスクは閉じて始まり、完了済みを候補に出さず�
   await page.locator('#dependency-count').filter({ hasText: '選択 0件' }).waitFor();
   await page.locator('#message').filter({ hasText: '保存しました' }).waitFor();
   assert.deepEqual(stored()[1].dependsOn, ['TASK-a0']);
+  // 欄内の案内どおりに操作すると、完了済みの先行タスクを外せる。
+  await tab(page, /^完了/).click();
+  await page.locator('#list button', { hasText: '完了した準備' }).click();
+  await page.locator('#status').selectOption('pending');
+  await page.locator('#save').click();
+  await page.locator('#message').filter({ hasText: 'タブに移りました' }).waitFor();
+  await tab(page, active).click();
+  await page.locator('#list button', { hasText: '未着手の作業' }).click();
+  assert.ok(await kept.isHidden());
+  await page.locator('#dependencies input[value=TASK-a0]').uncheck();
+  await page.locator('#save').click();
+  await page.locator('#message').filter({ hasText: '保存しました' }).waitFor();
+  assert.deepEqual(stored()[1].dependsOn, []);
 });
 
 test('一覧の開閉は再読込でも保ち、URLで完了タスクを開くとタブと一覧を開く', async (t) => {
@@ -158,7 +179,7 @@ test('一覧の開閉は再読込でも保ち、URLで完了タスクを開く�
   await summary.waitFor();
   assert.notEqual(await fold.getAttribute('open'), null);
   await summary.press('Enter');
-  assert.match(await summary.innerText(), /5件[\s\S]*編集中 1件・承認待ち 1件[\s\S]*完了待ち 1件/);
+  assert.match(await summary.innerText(), /一覧[\s\S]*編集中 1件・承認待ち 1件[\s\S]*完了待ち 1件/);
   await page.locator('#title').fill('閉じても残る入力');
   await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('focus')));
   await page.locator('#workspace:not([inert])').waitFor();
@@ -216,9 +237,12 @@ test('ダッシュボードは検索・状態・開閉・案件の切り替え�
   const summary = page.locator('#home-tasks > .fold > summary');
   await summary.press('Enter');
   assert.equal(await names.first().isVisible(), false);
-  assert.match(await summary.innerText(), /5件[\s\S]*承認待ち 1件/);
+  assert.match(await summary.innerText(), /一覧[\s\S]*承認待ち 1件/);
+  assert.doesNotMatch(await summary.innerText(), /5件/);
+  await page.getByRole('heading', { name: /^未着手・作業中・承認待ちの\s?一覧$/ }).waitFor();
   await page.getByLabel('タスクを検索').fill('完了した');
   await page.getByText('条件に一致するタスクはありません。').waitFor();
+  assert.match(await summary.innerText(), /条件に一致 0件/);
   await page.getByText(/「完了」タブに条件に一致するタスクが1件あります/).waitFor();
   await page.getByRole('button', { name: '「完了」タブを表示' }).click();
   assert.deepEqual(await names.allTextContents(), ['完了した準備']);
@@ -239,8 +263,10 @@ test('ダッシュボードは検索・状態・開閉・案件の切り替え�
   await names.first().waitFor();
   assert.deepEqual(await names.allTextContents(), ['完了した準備']);
   await page.locator('#app-project').selectOption('PROJECT-b');
-  // 閉じた状態は案件に関係なく保つ。件数は見出しで分かる。
-  await summary.filter({ hasText: '1件' }).click();
+  // 閉じた状態は案件に関係なく保つ。件数はタブで分かる。
+  await tab(page, /^完了 1件/).waitFor();
+  await page.getByRole('heading', { name: /^未着手.*の\s?一覧$/ }).waitFor();
+  await summary.click();
   await names.filter({ hasText: '別案件の作業' }).waitFor();
   assert.equal(await tab(page, active).getAttribute('aria-selected'), 'true');
   assert.equal(await tab(page, /^完了/).innerText(), '完了 1件');
@@ -264,12 +290,19 @@ test('送信内容には選んだタスクだけを並べ、完了後も選択�
     if (mode === 'implement') {
       assert.equal(await chosen.count(), 0);
       await $('task-note').getByText(/追加で送るタスクは選択していません/).waitFor();
+      assert.ok(await $('add-task').isDisabled());
+      await $('task-choice').selectOption('TASK-a1');
       await $('add-task').press('Enter');
     }
     assert.deepEqual(await chosen.locator('b').allTextContents(), ['未着手の作業']);
     assert.ok((await options('task-choice')).every((text) => !/完了した準備|未着手の作業/.test(text)));
+    // 最初は空の項目で、選んでも「追加」を押すまでは送信内容に入らない。
+    assert.equal(await page.getByLabel('追加するタスク').inputValue(), '');
+    assert.equal((await options('task-choice'))[0], '選んでください');
+    assert.ok(await $('add-task').isDisabled());
     await $('task-choice').selectOption('TASK-a2');
     assert.equal(await chosen.count(), 1);
+    await $('task-hint').getByText(/まだ追加していません/).waitFor();
     await $('add-task').click();
     assert.deepEqual(await chosen.locator('b').allTextContents(), ['未着手の作業', '作業中の作業']);
     await summary.filter({ hasText: '2件' }).waitFor();
@@ -281,16 +314,27 @@ test('送信内容には選んだタスクだけを並べ、完了後も選択�
     await chosen.filter({ hasText: '作業中の作業' }).locator('input').press('Space');
     assert.equal(await chosen.count(), 1);
     assert.ok(await $('task-choice').evaluate((el) => el === el.ownerDocument.activeElement));
-    assert.equal(await $('task-choice').inputValue(), 'TASK-a2');
+    assert.equal(await $('task-choice').inputValue(), '');
+    assert.ok(await $('add-task').isDisabled());
   }
   await $('request').fill('残す依頼');
+  await $('task-choice').selectOption('TASK-a2');
+  await $('add-task').click();
   finish('TASK-a1');
+  finish('TASK-a2');
   await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('focus')));
   await $('task-state').getByText(/このタスクは完了しています/).waitFor();
   assert.equal(await $('task').inputValue(), 'TASK-a1');
   assert.equal(await $('request').inputValue(), '残す依頼');
-  assert.deepEqual(await chosen.locator('b').allTextContents(), ['未着手の作業']);
-  assert.match(await chosen.innerText(), /完了/);
+  assert.deepEqual(await chosen.locator('b').allTextContents(), ['未着手の作業', '作業中の作業']);
+  for (const text of await chosen.allInnerTexts()) assert.match(text, /完了/);
+  // 追加したタスクが完了した後に外しても、候補欄は空白にならない。
+  await chosen.filter({ hasText: '作業中の作業' }).locator('input').press('Space');
+  assert.equal(
+    await $('task-choice').evaluate((el) => el.selectedOptions[0]?.textContent),
+    '選んでください',
+  );
+  assert.ok((await options('task-choice')).every((text) => !text.includes('作業中の作業')));
   await readable(page, ['#extras'], ['#target-bar']);
   for (const width of [1366, 320]) {
     await page.setViewportSize({ width, height: 800 });
@@ -303,10 +347,12 @@ test('送信内容には選んだタスクだけを並べ、完了後も選択�
   assert.ok(await fits(page));
 });
 
-test('案件の切り替え後に届いた前の案件のタスクを、送信内容と候補に混ぜない', async (t) => {
+test('前のタスクの遅い応答と、切り替え前の案件のタスクを、送信内容と候補に混ぜない', async (t) => {
   const { page, open } = await workspace(t);
   await open('/implementation-chat');
   const $ = (id) => page.locator('#' + id);
+  const chosen = page.locator('#sources input:checked');
+  const values = () => chosen.evaluateAll((items) => items.map((item) => item.value));
   await $('workspace').waitFor();
   const held = Promise.withResolvers();
   await page.route(
@@ -317,14 +363,51 @@ test('案件の切り替え後に届いた前の案件のタスクを、送信�
     },
     { times: 1 },
   );
+  // 同じページのままタスクを替え、替えた後に前のタスクの応答を届ける。
   await $('reload').click();
   const release = await held.promise;
+  await $('task').selectOption('TASK-a2');
+  await $('workspace').waitFor();
+  const late = page.waitForEvent('requestfinished', (request) => request.url().endsWith('?tracked'));
+  await release();
+  await late;
+  // 混ざる場合に描画が終わるまで待つ。届いた応答を捨てたことは、画面に変化として出ない。
+  await page.waitForTimeout(300);
+  assert.equal(await $('task').inputValue(), 'TASK-a2');
+  assert.deepEqual(await values(), ['TASK-a2']);
+  const row = page.locator('#sources label', { has: page.locator('input[value="TASK-a2"]') });
+  assert.match(await row.textContent(), /現在のタスク · TASK-a2/);
+  assert.equal(await page.locator('#sources label').getByText('現在のタスク · TASK-').count(), 1);
+  assert.match(await page.locator('#extras > summary').innerText(), /作業中の作業/);
+  // 案件の切り替えはページを読み直す。遅い応答との重なりは単体試験で確かめる。
   await page.locator('#app-project').selectOption('PROJECT-b');
   await $('task').locator('option', { hasText: '別案件の作業' }).waitFor({ state: 'attached' });
   await $('workspace').waitFor();
-  await release();
-  await page.waitForLoadState('networkidle');
   const text = await page.locator('main').evaluate((el) => el.textContent);
   assert.match(text, /別案件の作業/);
   assert.doesNotMatch(text, /未着手の作業|作業中の作業|中断した作業/);
+});
+
+test('完了率は画面間で一致し、円と棒を完了の色で示す', async (t) => {
+  const eight = make('a', Array.from({ length: 8 }, (_, i) => ['項目' + i, i < 3 ? 'done' : 'pending']));
+  const { page, open } = await workspace(t, eight);
+  await open('/');
+  const ring = page.getByRole('progressbar', { name: 'タスク完了率' });
+  await ring.waitFor();
+  assert.equal(await ring.getAttribute('aria-valuenow'), '37');
+  const [drawn, done] = await ring.locator('canvas').evaluate((canvas) => {
+    // 円の右端は 25% の位置にあり、37% なら塗られている。
+    const pixel = canvas.getContext('2d').getImageData(285, 150, 1, 1).data;
+    const hex = '#' + [...pixel.slice(0, 3)].map((v) => v.toString(16).padStart(2, '0')).join('');
+    return [hex, globalThis.getComputedStyle(canvas).getPropertyValue('--task-done-line').trim()];
+  });
+  assert.equal(drawn, done);
+  await open('/tasks');
+  await page.locator('#summary').getByText('完了 3 / 8 件（37%）').waitFor();
+  const bar = page.getByRole('progressbar', { name: '完了率' });
+  const rgb = [1, 3, 5].map((i) => parseInt(done.slice(i, i + 2), 16)).join(', ');
+  assert.equal(
+    await bar.evaluate((el) => globalThis.getComputedStyle(el).accentColor),
+    'rgb(' + rgb + ')',
+  );
 });

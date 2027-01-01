@@ -42,6 +42,21 @@ export function statusBadge(state, text = taskStates[state] ?? taskStates.unknow
   return badge;
 }
 
+// 完了率。切り捨てるため、100% は全件が完了したときだけになる。1件でも完了していれば 1% 以上にする。
+// 保存側の app/services/tasks/plan.mjs と同じ決め方にする。
+export const completionRate = (done, total) =>
+  done ? Math.max(1, Math.floor((100 * done) / total)) : 0;
+
+// タブの直下では名前と件数を繰り返さない。読み上げでは、どのタブの一覧かを補う。
+export function tabListTitle(label) {
+  const title = document.createDocumentFragment();
+  const hidden = document.createElement('span');
+  hidden.className = 'assist';
+  hidden.textContent = label + 'の';
+  title.append(hidden, '一覧');
+  return title;
+}
+
 // 一覧は1つのパネルを使い、表示する側だけを切り替える。選択や入力には触れない。
 export function taskTabBar(bar, panel, onSelect, labels = taskTabs) {
   const buttons = new Map();

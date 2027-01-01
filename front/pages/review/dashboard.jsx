@@ -1,7 +1,7 @@
 import React from 'react';
 import { api } from '../../api/client.js';
 import { saveFold, savedFold } from '../../shared/fold.js';
-import { nextTab, stateOf, tabOf, taskStates, taskTabs } from '../../shared/task-status.js';
+import { completionRate, nextTab, stateOf, tabOf, taskStates, taskTabs } from '../../shared/task-status.js';
 import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
 import {
@@ -186,10 +186,11 @@ function Ring({ value }) {
   const ref = React.useRef(null);
   React.useEffect(() => {
     const ctx = ref.current.getContext('2d');
+    const done = getComputedStyle(ref.current).getPropertyValue('--task-done-line');
     ctx.lineWidth = 30;
     for (const [percent, color] of [
       [100, '#435262'],
-      [value, '#a3f1da'],
+      [value, done],
     ]) {
       ctx.beginPath();
       ctx.strokeStyle = color;
@@ -342,6 +343,12 @@ function Home({ state }) {
   const elsewhere = matches.length - visible.length;
   const counts = { active: tasks.filter((t) => tabOf(t.status) === 'active').length };
   counts.done = tasks.length - counts.active;
+  const notes = [
+    searching && '条件に一致 ' + visible.length + '件',
+    tab === 'active' && approvals.length > 0 && '承認待ち ' + approvals.length + '件',
+  ]
+    .filter(Boolean)
+    .join('・');
   const selectTab = (next) => {
     if (next === tab) return;
     setTab(next);
@@ -374,7 +381,7 @@ function Home({ state }) {
       ) : (
         <>
           <div className="metrics">
-            <Ring value={tasks.length ? Math.round((done * 100) / tasks.length) : 0} />
+            <Ring value={completionRate(done, tasks.length)} />
             {Object.entries({
               all: tasks.length,
               in_progress: tasks.filter((t) => t.status === 'in_progress').length,
@@ -426,14 +433,10 @@ function Home({ state }) {
               <div id="home-tasks" role="tabpanel" aria-labelledby={'home-tab-' + tab}>
                 <details className="fold" open={open[tab]}>
                   <summary onClick={toggle}>
-                    <h3 className="fold-title">{taskTabs[tab]}</h3>
-                    <span className="fold-count">
-                      {searching ? visible.length + ' / ' : ''}
-                      {counts[tab]}件
-                    </span>
-                    {tab === 'active' && approvals.length > 0 && (
-                      <span className="fold-note">承認待ち {approvals.length}件</span>
-                    )}
+                    <h3 className="fold-title">
+                      <span className="assist">{taskTabs[tab]}の</span>一覧
+                    </h3>
+                    <span className="fold-note">{notes}</span>
                   </summary>
                   <table>
                     <thead>

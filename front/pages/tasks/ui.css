@@ -51,7 +51,7 @@ main a,
 }
 main progress {
   width: 100%;
-  accent-color: var(--accent);
+  accent-color: var(--task-done-line);
 }
 main :is(input:not([type='checkbox']), select, textarea) {
   display: block;
@@ -79,6 +79,25 @@ main textarea {
 }
 #dependency-box > :not(summary) {
   margin-inline: 12px;
+}
+#dependency-kept > p {
+  margin-block: 8px 4px;
+}
+#dependency-finished {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#dependency-finished li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+#dependency-finished li > span:first-child {
+  min-width: 0;
 }
 #dependencies {
   max-height: 22rem;

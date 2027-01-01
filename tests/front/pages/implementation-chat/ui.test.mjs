@@ -220,6 +220,50 @@ test('タスク変更後の一覧に旧応答・添付選択を混ぜない', as
   assert.equal($('tracked').querySelectorAll('input:checked').length, 0);
 });
 
+test('ページを読み直さずに案件が替わっても、前の案件の遅い応答を混ぜない', async (t) => {
+  const late = Promise.withResolvers();
+  let delay = false;
+  const { $, w, handlers } = setup(t, (path) =>
+    delay && path.endsWith('?tracked') ? late.promise : undefined,
+  );
+  const before = structuredClone(taskChoices(handlers));
+  await flush();
+  assert.match($('sources').textContent, /TASK-a/);
+  delay = true;
+  $('reload').click();
+  await flush();
+  delay = false;
+  const tasks = [{ id: 'TASK-q', title: '別案件の作業', ruleIds: [], ruleSource: 'none' }];
+  Object.assign(handlers['/api/ai-rules'], { projectId: 'q', tasks, targets: {} });
+  Object.assign(handlers['/api/implementation'], { projectId: 'q', tasks, impacts: {} });
+  Object.assign(handlers['/api/ai-rules/instructions?tracked'], {
+    projectId: 'q',
+    paths: ['q.txt'],
+    choices: [{ id: 'TASK-q', title: '別案件の作業', kind: 'タスク' }],
+  });
+  handlers['/api/ai-rules/instructions?taskId=TASK-q'] = {
+    projectId: 'q',
+    instructions: [],
+    results: [],
+  };
+  $('app-nav').dataset.activeProjectId = 'q';
+  w.document.dispatchEvent(new w.Event('ach:project-state'));
+  await flush();
+  const shown = () =>
+    [$('task'), $('sources'), $('tracked'), $('extras').querySelector('summary')]
+      .map((item) => item.textContent)
+      .join();
+  assert.equal($('workspace').hidden, false, $('status').textContent);
+  assert.match(shown(), /別案件の作業/);
+  const settled = shown();
+  late.resolve(before);
+  await flush();
+  assert.equal($('task').value, 'TASK-q');
+  assert.equal(shown(), settled);
+  assert.doesNotMatch(shown(), /TASK-a|TASK-b/);
+  assert.equal($('workspace').hidden, false);
+});
+
 test('応答後に案件が往復していれば本文を捨て、受信した事実だけを表示する', async (t) => {
   const { $, w, handlers, calls } = setup(t, (_, body) => {
     if (body?.action === 'preview')
