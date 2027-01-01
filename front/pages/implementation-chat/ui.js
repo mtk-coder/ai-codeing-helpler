@@ -78,10 +78,12 @@ let lastFailure;
 const checked = (id) => [...$(id).querySelectorAll('input:checked')].map((i) => i.value);
 const notice = (text) => ($('status').textContent = text);
 // 案内は操作したボタンから離れた位置に出るため、見える位置へ移す。
+// フォーカスだけでは、一部が見えている長い案内の続きが画面の外に残る。
 function showUnsettled(text) {
   notice(text);
   $('status').tabIndex = -1;
   $('status').focus();
+  $('status').scrollIntoView?.({ block: 'nearest' });
 }
 const node = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
 // 画面復帰の再確認中は共通ナビの案件 ID が空になる。表示中の案件を対象として扱う。

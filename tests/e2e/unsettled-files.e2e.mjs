@@ -54,7 +54,7 @@ async function open(t, width) {
       const { innerHeight } = doc.defaultView;
       return {
         top,
-        whole: bottom <= innerHeight || bottom - top > innerHeight - 96,
+        whole: bottom < innerHeight + 1 || bottom - top > innerHeight - 96,
         hit: node.contains(hit),
         focused: doc.activeElement === node,
       };
@@ -147,6 +147,16 @@ test('影響分析は保存し、実装チャットと実装支援の両方で�
   assert.notEqual(project().impacts['TASK-a'].id, before);
   await seen($('status'));
   await shot('impact-caution');
+  // 案内の先頭だけが画面の下端に見えている状態でも、全体が見える位置へ移す。
+  await page.locator('#analyze:enabled').waitFor();
+  await $('status').evaluate((node) => {
+    const view = node.ownerDocument.defaultView;
+    view.scrollBy(0, node.getBoundingClientRect().top - view.innerHeight + 120);
+    node.ownerDocument.getElementById('analyze').click();
+  });
+  await $('status').getByText('確認中…').waitFor();
+  await $('status').getByText('分析は保存しました。ただし', { exact: false }).waitFor();
+  await seen($('status'));
 
   await page.goto(url.origin + '/review?view=impact' + url.hash);
   await $('targets').fill('note.txt');

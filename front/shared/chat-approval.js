@@ -279,6 +279,7 @@ export function mountChatApproval(
             container.replaceChildren(panel);
             stop.tabIndex = -1;
             stop.focus();
+            stop.scrollIntoView?.({ block: 'nearest' });
             return;
           }
           if (

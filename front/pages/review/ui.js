@@ -11,6 +11,12 @@ function note(message,error=false){$('message').textContent=message;$('message')
 // 止まった案内は、窓を移っても残す。再確認のたびに原因だけを今の状態に置き換える。
 const kept={};
 let remaining='';
+// フォーカスだけでは、一部が見えている長い案内の続きが画面の外に残る。
+function showNotice(id){
+  $(id).tabIndex=-1;
+  $(id).focus();
+  $(id).scrollIntoView?.({block:'nearest'});
+}
 function keepNotice(id,text,files,target,plan){
   const at=text.indexOf(files);
   kept[id]={...target,plan,before:text.slice(0,at),after:text.slice(at+files.length)};
@@ -150,8 +156,7 @@ $('apply').addEventListener('click',async()=>{
     if(error.files)keepNotice('message',error.message,error.files,displayed,plan);
     note(error.message,true);
     await refresh(false);
-    $('message').tabIndex=-1;
-    $('message').focus();
+    showNotice('message');
   };
   delete kept.message;
   busy=true;
@@ -368,7 +373,8 @@ async function execute(action,focus){
     else if(version!==selectionVersion)message.textContent=switchMessage;
     else if(focus){
       if(focus==='blocks-title')document.dispatchEvent(new document.defaultView.CustomEvent('ach:workflow',{detail:'blocks'}));
-      $(focus).focus();
+      if(focus==='impl-message')showNotice(focus);
+      else $(focus).focus();
     }
   }
 }
