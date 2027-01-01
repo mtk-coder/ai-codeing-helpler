@@ -11,6 +11,7 @@ import { openRegistry, readProjects, updateProjects } from '../../app/storage/pr
 import { setImmediate as settle } from 'node:timers/promises';
 import { mockCodex } from '../helpers/codex.mjs';
 import { handle as rules } from '../../app/server/ai-rules.mjs';
+import { handle as aiSettings } from '../../app/server/ai-settings.mjs';
 import { handle as projects } from '../../app/server/projects.mjs';
 import { handle as implementation } from '../../app/server/implementation.mjs';
 import { server } from '../../app/server/web.mjs';
@@ -336,7 +337,7 @@ test('模擬Codexの自由回答と検証失敗を一回ずつ受信し、閲覧
   const routes = new Map([
     ['projects', projects],
     ['implementation', implementation],
-    ['ai-settings', () => ({ state: 'ready' })],
+    ['ai-settings', (args) => aiSettings(args, client)],
     ['ai-rules', (args) => rules(args, undefined, undefined, undefined, client)],
   ]);
   let url;

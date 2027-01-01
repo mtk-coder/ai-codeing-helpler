@@ -137,6 +137,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
       sourceIds = [],
       targetPaths = [],
       confirmation,
+      codexVersion,
     } = body;
     const send = action === 'send',
       inspect = action === 'inspect';
@@ -149,7 +150,7 @@ export async function consult({ c, method, url, body }, storage, request, connec
       'sourceIds',
       'targetPaths',
     ];
-    if (!inspect) allowed.push('ai', 'request');
+    if (!inspect) allowed.push('ai', 'request', 'codexVersion');
     if (send) allowed.push('confirmation', 'approved', 'acknowledged');
     requireValid(
       Object.keys(body).every((k) => allowed.includes(k)) &&
@@ -250,6 +251,8 @@ export async function consult({ c, method, url, body }, storage, request, connec
       if (client?.ready === false) throw new Rejected('mismatch');
       const ticket = client ? client.ticket() : claudeTicket();
       requireValid(ticket && (client || claudeKey()));
+      // 画面が確認したときのログインと違う接続には、確認を取り直した送信でも進めない。
+      requireValid(codexVersion === client?.version);
       const binding = fingerprint([
         'consult',
         projectId,

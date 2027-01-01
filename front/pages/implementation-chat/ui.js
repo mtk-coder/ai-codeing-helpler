@@ -1454,7 +1454,15 @@ async function run(kind, choice) {
     evidence = '',
     trace = '';
   const reference = attachments();
-  const question = asking ? { ...reference, ai: $('ai').value, request: $('request').value } : null;
+  const question = asking
+    ? {
+        ...reference,
+        ai: $('ai').value,
+        request: $('request').value,
+        // 画面を開いた後に Codex へログインし直していたら、サーバーが送信を拒否する。
+        ...($('ai').value === 'Codex' ? { codexVersion: settings?.codexVersion } : {}),
+      }
+    : null;
   // 押した時点の内容を控える。再確認で画面が更新されても、控えと違うものは送らない。
   const pinned = displayed();
   const pinnedMaterials = materials;

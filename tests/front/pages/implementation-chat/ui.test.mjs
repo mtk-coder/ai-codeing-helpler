@@ -1412,6 +1412,10 @@ test('機密の確認に同意した後に本文・資料・設定が変わっ�
       replace(ui, '/api/ai-rules/instructions?tracked', { toolRevision: 5 });
       return ui.resume();
     },
+    復帰でCodexの再ログイン: (ui) => {
+      replace(ui, '/api/ai-settings', { codexVersion: '別のログイン' });
+      return ui.resume();
+    },
     復帰で接続: (ui) => {
       replace(ui, '/api/ai-settings', { claudeVersion: '別の接続' });
       return ui.resume();

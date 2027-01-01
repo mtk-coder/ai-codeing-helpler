@@ -49,7 +49,7 @@ Claude のキーはローカルサーバーのメモリにだけ保持し、画�
 2. 起動時の URL から「AI接続設定」(`/ai-settings`) を開き、ChatGPT でログインします。ポップアップを許可し、公式ページで認証を完了して戻ります。他の CLI で同時にログインしないでください。127.0.0.1 の 1455 番が使用中なら開始しません。待機中は取消可能で、5 分後に終了します。失効時は再ログインします。ログアウトまたはサーバー終了でこの接続は終了します。
 3. 実装支援で影響分析を済ませ、「AI指示・規約」で Codex を選びます。以下の Claude 手順 2〜4 と同様に指示と選択ファイルを確認します。OpenAI Codex・ChatGPT、モデル、パス、本文と固定指示を読み、利用枠や料金を確認し「Codex に送信」を押します。認証を変更したら確認し直してください。成功結果は履歴と実装支援から resultId で参照します。処理中・結果不明のままでも同じ送信を繰り返さないでください。
 
-認証済みのローカル API `GET /api/ai-settings` は state と claudeConfigured を返します。同じ URL へ同一オリジンから JSON で `{"action":"login"}`、`cancel`、`logout` を POST します。login 開始時だけ公式ブラウザー遷移用 authUrl を返し、画面への表示や保存はしません。メールアドレス・認証トークン・ログイン ID・接続先の生エラーは返しません。公式サイトとブラウザーでの認証処理は OpenAI が管理します。
+認証済みのローカル API `GET /api/ai-settings` は state と claudeConfigured、ログイン中は codexVersion を返します。codexVersion はログインごとに変わる乱数で、認証情報や利用者とは関係しません。相談の送信時に接続が変わっていないかを照合するためだけに使い、ログや登録簿には残しません。同じ URL へ同一オリジンから JSON で `{"action":"login"}`、`cancel`、`logout` を POST します。login 開始時だけ公式ブラウザー遷移用 authUrl を返し、画面への表示や保存はしません。メールアドレス・認証トークン・ログイン ID・接続先の生エラーは返しません。公式サイトとブラウザーでの認証処理は OpenAI が管理します。
 
 2026-12-29 確認。[App Server](https://developers.openai.com/codex/app-server/) の stdio JSONL で initialize / initialized、account/login/start・completed・cancel、account/read、account/logout を使用します。[構成リファレンス](https://developers.openai.com/codex/config-reference/) に沿って毎回新しい一時 CODEX_HOME と作業ディレクトリ、メモリ専用の ephemeral 認証を使用し、親環境の鍵や通常の CLI 設定を渡しません。強制終了時には一時ファイルが残る場合があります。
 

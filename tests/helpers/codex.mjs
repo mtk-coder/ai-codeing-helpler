@@ -70,7 +70,7 @@ export function mockCodex(options = {}) {
           'account/read': {
             account:
               ready && !options.expired
-                ? { type: 'chatgpt', email: 'private@example.invalid' }
+                ? { type: 'chatgpt', email: options.email ?? 'private@example.invalid' }
                 : null,
           },
           'account/login/start': {

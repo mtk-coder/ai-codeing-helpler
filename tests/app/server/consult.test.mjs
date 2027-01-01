@@ -784,3 +784,55 @@ test('確認後に資料の本文・題名、選択した規約、接続が変�
   await run({ ...body, action: 'send', approved: true, confirmation });
   assert.equal(calls.length, 1);
 });
+
+test('Codex へログインし直したら、確認を取り直しても前の接続の同意では相談を送信しない', async (t) => {
+  const { c, input } = setup(t);
+  const logs = [];
+  t.mock.method(console, 'info', (...args) => logs.push(args.join(' ')));
+  const options = { raw: '回答' };
+  const { client, calls } = mockCodex(options);
+  const login = async () => {
+    await client.settings('login');
+    await settle();
+    return (await client.settings()).codexVersion;
+  };
+  const run = async (body) =>
+    handle(
+      {
+        c,
+        method: 'POST',
+        url: new URL('http://localhost/api/ai-rules/instructions?consult'),
+        body: { ...input, sourceIds: [], request: 'password foobarbaz', ...body },
+      },
+      undefined,
+      undefined,
+      undefined,
+      client,
+    );
+  const send = (codexVersion, confirmation) =>
+    run({ codexVersion, confirmation, action: 'send', approved: true, acknowledged: true });
+  const sent = () => calls.filter((call) => call.method === 'turn/start').length;
+  const versions = [await login()];
+  for (const email of ['private@example.invalid', 'other@example.invalid']) {
+    const old = versions.at(-1);
+    const { confirmation, cautions } = await run({ codexVersion: old, action: 'preview' });
+    assert.equal(cautions.length, 1);
+    await client.settings('logout');
+    options.email = email;
+    versions.push(await login());
+    await assert.rejects(send(old, confirmation), /今回は未送信です/);
+    for (const codexVersion of [old, undefined, null])
+      await assert.rejects(run({ codexVersion, action: 'preview' }), /今回は未送信です/);
+    const fresh = await run({ codexVersion: versions.at(-1), action: 'preview' });
+    await assert.rejects(send(old, fresh.confirmation), /今回は未送信です/);
+    assert.equal(sent(), 0);
+  }
+  // 状態を取得し直しただけなら、そのまま送信できる。
+  const current = versions.at(-1);
+  const { confirmation } = await run({ codexVersion: current, action: 'preview' });
+  await client.settings();
+  assert.equal((await send(current, confirmation)).status, 'answered');
+  assert.equal(sent(), 1);
+  const kept = logs.join('\n') + JSON.stringify(readProjects(c)) + JSON.stringify(calls);
+  for (const version of versions) assert.ok(!kept.includes(version));
+});

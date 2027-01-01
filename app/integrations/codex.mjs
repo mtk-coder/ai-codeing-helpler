@@ -301,13 +301,15 @@ export function createCodex(start = launch, checkPort = freePort) {
     state = start === launch && !installed() ? 'missing' : 'signedOut',
     loginId,
     session,
+    // ログインごとの乱数。送信の照合に使う session とは別の値にし、画面へ渡す。
+    version,
     busy = false,
     timer,
     turn;
   function reset(next) {
     clearTimeout(timer);
     const old = rpc;
-    rpc = loginId = session = undefined;
+    rpc = loginId = session = version = undefined;
     state = next;
     old?.close();
     turn?.finish({ status: 'unknown' });
@@ -355,7 +357,7 @@ export function createCodex(start = launch, checkPort = freePort) {
     state = 'ready';
   }
   async function settings(action) {
-    if (busy) return { state, busy: true };
+    if (busy) return { state, codexVersion: version, busy: true };
     busy = true;
     let authUrl;
     try {
@@ -377,6 +379,7 @@ export function createCodex(start = launch, checkPort = freePort) {
         authUrl = browserUrl(result.authUrl);
         loginId = result.loginId;
         session = randomUUID();
+        version = randomUUID();
         state = 'waiting';
         timer = setTimeout(() => reset('expired'), 300000);
         timer.unref();
@@ -392,7 +395,7 @@ export function createCodex(start = launch, checkPort = freePort) {
     } finally {
       busy = false;
     }
-    return { state, authUrl };
+    return { state, codexVersion: version, authUrl };
   }
   function ticket() {
     guard(state === 'ready' && session);
@@ -475,6 +478,9 @@ export function createCodex(start = launch, checkPort = freePort) {
     close: () => reset('expired'),
     ticket,
     send,
+    get version() {
+      return version;
+    },
     get ready() {
       return state === 'ready';
     },
