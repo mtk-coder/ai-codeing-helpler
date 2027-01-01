@@ -54,8 +54,8 @@ flowchart TD
 ## 引数・履歴・互換性
 
 - `view` または `step` は一覧の値を一つ指定します。既存の引数なしの画面も開けます。従来の複合画面は引数省略時にまとめて表示でき、作業リンクから個別表示に切り替えられます。移動だけで進捗・承認・外部送信は発生しません。
-- 例として `/tasks?view=list&projectId=PROJECT-a&planId=PLAN-b&taskId=TASK-c` は案件・計画・タスクの所属を照合します。タスク確認で taskId を指定する場合は他の二つも必要です。チャット・変更レビュー・テスト・観点表・AI指示・規約の間の移動でも選択情報を渡します。引き継ぐ画面と、引き継がない画面の理由は `tests/e2e/navigation-matrix.e2e.mjs` の表で管理します。案件切替時にこれらを解除します。URL による案件の自動切替は行いません。
-- 旧 `/?taskId=TASK-…` は発行済み形式（小文字 UUID v4）の単独指定で実装支援を開きます。`/inspection?taskId=TASK-a&purpose=implementation` の purpose は implementation、review、security、test です。旧リンクに案件指定がない場合は現在の案件内で解決します。`/ai-rules.html` も projectId・planId・taskId を受け取り、所属が一致しなければ先頭のタスクを選ばず理由を示します。
+- 例として `/tasks?view=list&projectId=PROJECT-a&planId=PLAN-b&taskId=TASK-c` は案件・計画・タスクの所属を照合します。タスク確認で taskId を指定する場合は他の二つも必要です。チャット・変更レビュー・テスト・観点表・AI指示・規約の間の移動でも選択情報を渡します。タスクを選ばない画面では、画面自身の引数と区別するため `workProjectId`・`workPlanId`・`workTaskId` で持ち運び、次にタスクを選ぶ画面で上の名前に戻して照合します。画面の分類と、タスクを選ばない理由は `tests/e2e/navigation-matrix.e2e.mjs` の表で管理します。案件切替時にこれらをすべて解除します。URL による案件の自動切替は行いません。
+- 旧 `/?taskId=TASK-…` は発行済み形式（小文字 UUID v4）の単独指定で実装支援を開きます。`/` がほかに受け取るのは、持ち運び用の3つの引数（この順序、`workTaskId` は必須）だけで、ダッシュボードを開きます。`/inspection?taskId=TASK-a&purpose=implementation` の purpose は implementation、review、security、test です。旧リンクに案件指定がない場合は現在の案件内で解決します。`/ai-rules.html` も projectId・planId・taskId を受け取り、所属が一致しなければ先頭のタスクを選ばず理由を示します。
 - 本文リンクも共通ナビと同様に未保存入力の破棄を確認します。取消時は表示、選択、入力、URL を保持します。テスト画面は案件・計画・タスクの存在と所属を確認し、不一致なら作業欄を閉じ、通常の移動では次の画面に ID を渡しません。同じ画面のタブを押しても指定と理由を残します。新しいタブで開いた場合だけ、開いた先で照合して理由を示すために指定を渡します。同一文書の切替は History API と popstate で表示を復元し、入力欄を保持します。文書を離れる場合や再読込では未保存入力が失われるため、保存してから移動してください。認証値はフラグメントと同一オリジンの API 認証ヘッダーだけで扱い、クエリ、ログ、保存領域に書きません。
 - 未登録パスや許可外のルート直下クエリは HTML を返しません（認証なしは 403、認証済みの未登録経路は 404）。未知・重複・別ページ用の view / step は画面でエラーを表示し、作業を停止します。
 
@@ -63,5 +63,5 @@ flowchart TD
 
 1. 新規ページの場合は HTML と静的ファイルを `app/server/web.mjs` の固定表に登録します。API や任意のファイルを画面として配信しません。`GET /api/pages` で導入済みページを確認します。
 2. `front/layouts/routes.js` の screens にキーと表示名を登録し、HTML の対象欄に `data-panel` でキーを空白区切りで指定します。複数の工程で使う対象選択欄は共有します。動的な要素には画面側の表示条件も追加してください。
-3. `front/layouts/nav.js` の工程・共通操作・設定・ダッシュボードのうち必要な入口を追加し、選択情報と未保存入力の扱いを確認します。`tests/e2e/navigation-matrix.e2e.mjs` の表に、タスクを引き継ぐ画面か、引き継がない理由を登録します。
+3. `front/layouts/nav.js` の工程・共通操作・設定・ダッシュボードのうち必要な入口を追加し、選択情報と未保存入力の扱いを確認します。`tests/e2e/navigation-matrix.e2e.mjs` の表に、タスクを選ぶ画面か、選ばない理由を登録します。選ばない画面は、`nav.js` の工程・共通操作・設定に加えると作業中のタスクを持ち運びます。
 4. この表と [画面の使い方](screens/README.md) を更新し、`npm run ci` と `npm run test:e2e` で HTTP、直接アクセス、再読込、リンク、履歴、PC・狭幅の表示を確認します。

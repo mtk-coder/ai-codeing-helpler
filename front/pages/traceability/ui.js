@@ -3,7 +3,7 @@ import { bindFold, createFold, entryFolds } from '/static/shared/fold.js';
 import { el } from '/static/utils/dom.js';
 const $ = (id) => document.getElementById(id);
 const nav = $('app-nav').dataset;
-const url = new URL(location.href);
+let url = new URL(location.href);
 const dialog = $('detail');
 const table = $('rows').closest('table');
 bindFold($('table-fold'), 'trace-table');
@@ -204,6 +204,8 @@ async function load(edit = null, inspect = false) {
     )
       throw Error('表示内容が変わりました。再読込してください。');
     data = result;
+    // 共通ナビが URL を更新している場合があるため、表示中の URL に反映する。
+    url = new URL(location.href);
     if (planId) url.searchParams.set('planId', planId);
     else url.searchParams.delete('planId');
     if (url.href !== location.href) {

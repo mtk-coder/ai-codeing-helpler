@@ -16,6 +16,7 @@ const tasks = ['先頭の別タスク', '作業中のタスク'].map((title, i) 
 }));
 const [first, working] = tasks.map((task) => task.id);
 const ids = { projectId: 'PROJECT-a', planId: plan.id, taskId: working };
+const work = { workProjectId: ids.projectId, workPlanId: ids.planId, workTaskId: ids.taskId };
 
 // タスクを選ぶ画面。この中の組み合わせは、どれも表示中のタスクを引き継ぐ。
 // initial は、タスクを指定せずに開いたときの従来の初期選択。
@@ -27,7 +28,7 @@ const holders = {
   '/inspection': { key: 'view=tables', ready: '#workspace', initial: '' },
   '/ai-rules.html': { key: 'view=compose', ready: '#workspace', initial: first },
 };
-// タスクを引き継がない画面と理由。出発側・移動先のどちらになる組み合わせも、この理由で管理する。
+// タスクを選ばない画面と理由。作業中のタスクは work で始まる名前で URL に持ち、次にタスクを選ぶ画面へ渡す。
 const without = {
   '/': '案件の概要と入口。タスクを選ぶ欄がない',
   '/projects': '案件の登録と選択。タスクは案件を決めた後に選ぶ',
@@ -64,7 +65,7 @@ async function fixture(t) {
     await settled(page);
   };
   const origin = async (path) => {
-    await open(holders[path] ? path + '?' + holders[path].key : path, holders[path] ? ids : {});
+    await open(holders[path] ? path + '?' + holders[path].key : path, holders[path] ? ids : work);
     if (!holders[path] || (await selected(page, path)) === working) return;
     // 出発側の準備だけを行う。URL の指定を使うかは、移動先としての確認で見る。
     await page.locator('#task').selectOption(working);
@@ -106,7 +107,7 @@ function carries(page, pair) {
     assert.deepEqual(query.getAll(key), [value], pair + ' ' + key);
 }
 
-test('すべての画面を、タスクを引き継ぐ画面か理由付きの対象外に分類する', () => {
+test('すべての画面を、タスクを選ぶ画面か、理由付きの選ばない画面に分類する', () => {
   assert.deepEqual(
     availablePages().toSorted(),
     [...Object.keys(holders), ...Object.keys(without)].toSorted(),
@@ -150,37 +151,52 @@ for (const from of Object.keys(holders))
     assert.deepEqual(failures, []);
   });
 
-test('対象外の画面が関わる組み合わせは、どの開き方でもタスクの指定を付けない', async (t) => {
-  const { page, origin } = await fixture(t);
-  const all = [...Object.keys(holders), ...Object.keys(without)];
-  for (const from of all) {
-    await origin(from);
-    // 移動先だけを記録し、同じ画面から全移動先を確かめる。
-    await page.evaluate(() => {
-      globalThis.navigation.addEventListener('navigate', (event) => {
-        if (event.destination.sameDocument) return;
-        globalThis.moved = event.destination.url;
-        event.preventDefault();
-      });
-    });
-    for (const to of all) {
-      if (to === from || (holders[from] && holders[to])) continue;
-      const pair = from + ' → ' + to;
-      const item = await find(page, to);
-      const [href, moved] = await item.evaluate((el) => {
-        el.dispatchEvent(new globalThis.PointerEvent('pointerdown', { bubbles: true }));
-        const prepared = el.href;
-        globalThis.moved = undefined;
-        el.click();
-        return [prepared, globalThis.moved];
-      });
-      for (const target of [href, moved]) {
-        assert.equal(new URL(target).pathname, to, pair);
-        assert.ok(!new URL(target).searchParams.has('taskId'), pair);
+// 1回ごとの受け渡しをすべて確かめるため、経由する画面の数と順序によらず同じタスクが残る。
+for (const chosen of [true, false])
+  test(
+    chosen
+      ? 'タスクを選ばない画面が関わる全組み合わせで、どの開き方でも作業中のタスクを渡す'
+      : 'タスクを選んでいなければ、選ばない画面からの移動に指定を付けない',
+    async (t) => {
+      const { page, open, origin } = await fixture(t);
+      const all = [...Object.keys(holders), ...Object.keys(without)];
+      const failures = [];
+      for (const from of chosen ? all : Object.keys(without)) {
+        if (chosen) await origin(from);
+        else await open(from, {});
+        // 移動先だけを記録し、同じ画面から全移動先を確かめる。
+        await page.evaluate(() => {
+          globalThis.navigation.addEventListener('navigate', (event) => {
+            if (event.destination.sameDocument) return;
+            globalThis.moved = event.destination.url;
+            event.preventDefault();
+          });
+        });
+        for (const to of all) {
+          if (to === from || (holders[from] && holders[to])) continue;
+          const item = await find(page, to);
+          const urls = await item.evaluate((el) => {
+            el.dispatchEvent(new globalThis.PointerEvent('pointerdown', { bubbles: true }));
+            const prepared = el.href;
+            globalThis.moved = undefined;
+            el.click();
+            return [prepared, globalThis.moved];
+          });
+          const expected = chosen ? Object.entries(holders[to] ? ids : work) : [];
+          const names = Object.keys({ ...ids, ...work });
+          for (const [i, way] of ['新しいタブ', 'クリック'].entries()) {
+            const target = urls[i] && new URL(urls[i]);
+            const given = [...(target?.searchParams ?? [])].filter(([key]) => names.includes(key));
+            if (target?.pathname === to && JSON.stringify(given) === JSON.stringify(expected))
+              continue;
+            failures.push(from + ' → ' + to + ' ' + way);
+            t.diagnostic('指定が異なる: ' + failures.at(-1));
+          }
+        }
       }
-    }
-  }
-});
+      assert.deepEqual(failures, []);
+    },
+  );
 
 test('タスクを指定せずに開いた画面は、従来の初期選択のままにする', async (t) => {
   const { page, open } = await fixture(t);

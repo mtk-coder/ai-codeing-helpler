@@ -48,8 +48,13 @@ function jump(target) {
   if (nav.dataset.projectState === 'switching') return;
   const view = views[target];
   if (home) {
-    const query = new URLSearchParams({ view });
-    location.assign('/review?' + query + location.hash);
+    // 共通ナビの移動処理を通し、作業中のタスクを引き継ぐ。
+    const link = document.createElement('a');
+    link.href = '/review?' + new URLSearchParams({ view }) + location.hash;
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
     return;
   }
   if (document.body.dataset.view !== view)

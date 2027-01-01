@@ -206,6 +206,8 @@ for (const width of [1366, 320])
     const picker = nav.locator('#app-project');
     const go = async (path) => page.goto(url.origin + path + url.hash);
     const step = async (key) => {
+      // 画面一覧の取得でメニューが作り直されると、開いた段階が閉じる。完成してから操作する。
+      await nav.locator('a[href^="/settings"]').first().waitFor({ state: 'attached' });
       if (width <= 960) await nav.locator('.menu-toggle').click();
       const link = nav.locator('.track [data-step=' + key + ']');
       if (await link.isHidden()) await link.locator('..').locator('.expand').press('Enter');

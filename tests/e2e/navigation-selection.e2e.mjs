@@ -38,10 +38,15 @@ async function fixture(t) {
   const nav = page.locator('#app-nav');
   const notice = page.locator('.move-notice');
   const state = (name) => page.locator('#app-nav[data-project-state=' + name + ']').waitFor();
-  const open = (path, query = ids) =>
-    page.goto(
+  // 画面一覧を取得するまでは暫定のメニューで、リンクの移動先と数が違う。完成してから操作する。
+  const listed = () =>
+    page.locator('#app-nav a[href^="/settings"]').first().waitFor({ state: 'attached' });
+  const open = async (path, query = ids) => {
+    await page.goto(
       url.origin + path + (path.includes('?') ? '&' : '?') + new URLSearchParams(query) + url.hash,
     );
+    await listed();
+  };
   // 応答を止め、release まで返さない。時間ではなく順序で「確認中の移動」を作る。
   async function hold(pattern) {
     const gate = Promise.withResolvers();
@@ -61,7 +66,10 @@ async function fixture(t) {
     };
   }
   // 別の段階のリンクは畳まれているため、表示位置に依存しないクリックを送る。
-  const click = (selector) => page.locator(selector).first().dispatchEvent('click');
+  const click = async (selector) => {
+    await listed();
+    await page.locator(selector).first().dispatchEvent('click');
+  };
   const refocus = () =>
     page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('focus')));
   async function arrived(path, taskId = ids.taskId) {
