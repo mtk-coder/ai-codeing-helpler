@@ -194,8 +194,25 @@ test('登録画面だけクエリ付きで開き、専用JSは導入時だけ公
     'x=1&taskId=' + task,
     'taskId=' + task + '&x=1',
     'taskId=' + task + '%0a',
+    'workProjectId=PROJECT-a',
+    'workTaskId=' + task + '&workTaskId=' + task,
+    'workTaskId=' + task + '&x=1',
+    'x=1&workTaskId=' + task,
+    'workTaskId=' + task + '&taskId=' + task,
+    'taskId=' + task + '&workTaskId=' + task,
   ])
     assert.equal((await get('/?' + query)).status, 403);
+  // 作業中のタスクを持ち運ぶ指定では、実装支援ではなくダッシュボードを開く。
+  const home = await (await get('/')).text();
+  for (const query of [
+    'workProjectId=PROJECT-a&workPlanId=PLAN-a&workTaskId=' + task,
+    'workProjectId=PROJECT-a&workTaskId=' + task,
+    'workTaskId=' + task,
+  ]) {
+    const res = await get('/?' + query);
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), home);
+  }
   const res = await get('/inspection?taskId=TASK-A&purpose=test');
   assert.equal(res.status, 200);
   assert.equal(await res.text(), await (await get('/inspection')).text());

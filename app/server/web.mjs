@@ -17,6 +17,8 @@ for(const name of ['security','inspection','tasks','design','uml','spec-change',
  const file=new URL('./'+name+'.mjs',import.meta.url);
  if(existsSync(file))handlers.set(name,async args=>(await import(file.href)).handle(args));
 }
+// ダッシュボードは作業中のタスクの識別子だけを受け取る。値は移動先の画面が API で照合する。
+const workQuery=/^\/\?(?:workProjectId=[^&]*&)?(?:workPlanId=[^&]*&)?workTaskId=[^&]*$/;
 const front = new URL('../../front/', import.meta.url);
 // 公開するファイルだけを登録し、画面の URL と保存場所を分ける。
 const pages = new Map([
@@ -94,11 +96,12 @@ export function server(c,port,routes=handlers,apply=applyStep) {
       // URLの正規化で未登録の経路を公開しない。クエリはHTML画面だけで許可。
       const pathname=req.url.split('?',1)[0];
       const page=pages.get(pathname);
+      const legacyTask=pathname==='/'&&req.url.startsWith('/?taskId=')&&taskUuid.test(req.url.slice('/?taskId='.length));
       const allowQuery=pathname==='/'
-        ? req.url.startsWith('/?taskId=')&&taskUuid.test(req.url.slice('/?taskId='.length))
+        ? legacyTask||workQuery.test(req.url)
         : page?.[1]==='text/html';
       if(req.method==='GET' && page && (allowQuery||pathname===req.url)){
-        const [file,type]=pathname==='/' && allowQuery ? pages.get('/review') : page;
+        const [file,type]=legacyTask ? pages.get('/review') : page;
         if(!existsSync(new URL(file,front)))return json(404,{error:'見つかりません。'});
         const content=readFileSync(new URL(file,front));
         // ビルド前は従来の画面を利用できる。
