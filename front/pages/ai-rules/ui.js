@@ -16,6 +16,8 @@ const nav = $('app-nav').dataset;
 let revision = 0;
 let stopped = false;
 let suspended = true;
+// URL で指定されたタスクを使えない状態。先頭の別タスクを選ばず、選び直しを待つ。
+let invalidTask = false;
 let instruction = '';
 // コピー済みの入力と照合用IDだけを保持し、復帰時に本文を再生成する。
 let copied;
@@ -292,6 +294,34 @@ async function saveRules(inherit) {
   }
 }
 
+// 指定がなければ従来どおり先頭を選ぶ。指定は案件・計画の所属まで一致した場合だけ使う。
+function chooseRequested() {
+  const query = new globalThis.URLSearchParams(location.search);
+  invalidTask = false;
+  if (!query.has('taskId')) return;
+  const task = data.tasks.find((row) => row.id === query.get('taskId'));
+  const expected = { taskId: task?.id, projectId: data.projectId, planId: task?.planId };
+  invalidTask = Object.entries(expected).some(
+    ([key, value]) =>
+      query.getAll(key).length > 1 || (query.has(key) && (!value || query.get(key) !== value)),
+  );
+  if (invalidTask) $('task').selectedIndex = -1;
+  else $('task').value = task.id;
+}
+
+function showCompose() {
+  const missing = [];
+  if (!data.tasks.length) missing.push('タスク');
+  if (!data.templates.length) missing.push('雛形');
+  if (!data.rules.length) missing.push('規約');
+  $('missing').textContent = invalidTask
+    ? '指定されたタスクが見つかりません。タスクを選び直してください。'
+    : missing.length
+      ? missing.join('・') + 'を先に登録してください。'
+      : '';
+  $('compose').hidden = invalidTask || !data.tasks.length || !data.rules.length;
+}
+
 async function load(projectId, version = revision, refresh = false) {
   const current = draft;
   const next = await api(base, { cache: 'no-store' });
@@ -299,23 +329,21 @@ async function load(projectId, version = revision, refresh = false) {
   if (projectId !== next.projectId) return mismatch();
   if (data && $('task').value && !next.tasks.some((task) => task.id === $('task').value))
     return stop('タスクが削除されました。再読込してください。');
+  const initial = !data;
   data = next;
   $('project').textContent = data.name;
   // 復帰時にも初期値を読み直す。規約編集中の本文や手動選択は上書きしない。
   if (!refresh) edit();
   options('task', data.tasks);
+  if (initial || invalidTask) chooseRequested();
   options('template', data.templates);
   renderRules();
-  const missing = [];
-  if (!data.tasks.length) missing.push('タスク');
-  if (!data.templates.length) missing.push('雛形');
-  if (!data.rules.length) missing.push('規約');
-  $('missing').textContent = missing.length ? missing.join('・') + 'を先に登録してください。' : '';
-  $('compose').hidden = !data.tasks.length || !data.rules.length;
+  showCompose();
   $('generate').disabled = !data.templates.length;
   $('workspace').hidden = false;
   $('state').textContent = '';
   if (!refresh || historyPending) history();
+  if (invalidTask) $('history').textContent = 'タスクを選び直してください。';
 }
 
 function lock(busy) {
@@ -579,10 +607,13 @@ $('editor').onsubmit = (event) => {
 $('remove').onclick = () =>
   confirm('「' + $('item').selectedOptions[0].textContent + '」を削除しますか？') && save('delete');
 $('task').onchange = () => {
+  invalidTask = false;
   invalidate();
   $('compose').reset();
+  showCompose();
   renderRules();
   history();
+  document.dispatchEvent(new document.defaultView.Event('ach:selection'));
 };
 $('rules').onchange = () => {
   invalidate();
@@ -694,16 +725,32 @@ async function start() {
     .catch(() => {
       /* 未導入時は原文編集を維持する */
     });
-  document.addEventListener('ach:project-state', resume);
-  globalThis.addEventListener('focus', resume);
-  globalThis.addEventListener('blur', suspend);
-  document.addEventListener('visibilitychange', () => (document.hidden ? suspend() : resume()));
+  // 共通ナビは、タスクの読込が終わるまで移動を待つ。
+  let awaken;
+  const reload = () => {
+    const ready = resume();
+    awaken?.(ready);
+    awaken = null;
+    return ($('app-nav').selectionReady = ready);
+  };
+  // 読込前に離れた場合は、復帰後の読込まで「確認中」のままにする。使えない指定とは扱わない。
+  const pause = () => {
+    suspend();
+    if (data || stopped || awaken) return;
+    $('app-nav').selectionReady = new Promise((resolve) => {
+      awaken = resolve;
+    });
+  };
+  document.addEventListener('ach:project-state', reload);
+  globalThis.addEventListener('focus', reload);
+  globalThis.addEventListener('blur', pause);
+  document.addEventListener('visibilitychange', () => (document.hidden ? pause() : reload()));
   globalThis.addEventListener('pageshow', (event) => {
-    if (event.persisted) resume();
+    if (event.persisted) reload();
   });
-  await resume();
+  await reload();
 }
-start().catch((error) => {
+$('app-nav').selectionReady = start().catch((error) => {
   stop('読込に失敗しました。再読込してください。');
   report(error, 'state');
 });

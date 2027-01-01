@@ -35,6 +35,7 @@ export function createView(document) {
         const option = document.createElement('option');
         option.value = item.id;
         option.textContent = item.title;
+        if (item.planId) option.dataset.planId = item.planId;
         return option;
       }),
     );

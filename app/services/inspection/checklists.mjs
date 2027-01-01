@@ -256,6 +256,7 @@ export function overview(project) {
     return {
       taskId: task.id,
       title: task.title,
+      planId: task.planId,
       stepId: step?.id,
       stepTitle: step?.title,
       stepDefaults: step?.checklistIds,
