@@ -165,11 +165,15 @@ function summarizeItems() {
 }
 function summarizeHistory() {
   const runs = data.inspections.filter((run) => run.purpose === purpose.value);
-  const stale = runs.filter((run) => run.needsReview).length;
-  const open = runs.filter(
+  // 確認し直した対象は、同じ観点表での最新の記録だけを数える。記録は古い順に並ぶ。
+  const latest = [
+    ...new Map(runs.map((run) => [JSON.stringify([run.targetId, run.checklistId]), run])).values(),
+  ];
+  const stale = latest.filter((run) => run.needsReview).length;
+  const open = latest.filter(
     (run) => !run.needsReview && run.items.some((item) => item.status === 'pending'),
   ).length;
-  const failed = runs.filter(
+  const failed = latest.filter(
     (run) => !run.needsReview && run.items.some((item) => item.status === 'fail'),
   ).length;
   byId('history-count').textContent = runs.length + '件';

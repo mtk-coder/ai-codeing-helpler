@@ -1,6 +1,6 @@
 import { buttonRow, el } from '/static/utils/dom.js';
 import { api } from '/static/api/client.js';
-import { bindFold } from '/static/shared/fold.js';
+import { bindFold, reveal } from '/static/shared/fold.js';
 
 import {
   changes,
@@ -393,6 +393,7 @@ editor.onsubmit = (event) => {
     data.defaults = JSON.parse(data.defaults);
   } catch {
     $('message').textContent = '初期設定のJSONを確認してください。';
+    reveal(editor.elements.namedItem('defaults'));
     return;
   }
   if (active) {

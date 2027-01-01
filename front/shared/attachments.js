@@ -30,7 +30,7 @@ function tsv(rows) {
 }
 export function mountAttachments(
   container,
-  { projectId, kind, ownerId, onImport, orphan = false },
+  { projectId, kind, ownerId, onImport, onList, orphan = false },
 ) {
   const token = location.hash.slice(1);
   const query = { projectId, kind };
@@ -51,6 +51,7 @@ export function mountAttachments(
     heading: 'strong',
   });
   fold.element.append(list);
+  fold.note.classList.add('attention');
   const region = node('fieldset');
   region.append(
     node('legend', ownerId ? 'この項目の添付' : '案件共通の添付'),
@@ -74,7 +75,8 @@ export function mountAttachments(
   if (orphan) region.replaceChildren(node('legend', '削除済み対象の原本'), status, fold.element);
   container.replaceChildren(region);
   let busy = false;
-  async function run(fn) {
+  // 表示時の読み込みは利用者が頼んだ操作ではないため、失敗しても欄を開かず、見出しで示す。
+  async function run(fn, asked = true) {
     if (busy || signal.aborted) return;
     busy = true;
     region.disabled = true;
@@ -87,7 +89,7 @@ export function mountAttachments(
     } finally {
       busy = false;
       region.disabled = false;
-      if (status.textContent) reveal(status);
+      if (asked && status.textContent) reveal(status);
     }
   }
   async function request(params = {}, body) {
@@ -153,7 +155,15 @@ export function mountAttachments(
       );
   }
   async function refresh() {
-    const items = await request();
+    let items;
+    try {
+      items = await request();
+    } finally {
+      if (!signal.aborted) {
+        fold.note.textContent = items ? '' : '取得できません';
+        onList?.(Boolean(items));
+      }
+    }
     view.replaceChildren();
     list.replaceChildren();
     fold.count.textContent = items.length + '件';
@@ -191,7 +201,7 @@ export function mountAttachments(
       list.append(row);
     }
   }
-  run(refresh);
+  run(refresh, false);
   return () => {
     controller.abort();
     region.remove();

@@ -18,7 +18,8 @@ const exemptions = {
   '.destinations': '固定の移動先を並べたメニュー',
   'header nav': '差分確認の各欄へ移る短いメニュー',
   '.actions, .row, .bar': '短いボタンとリンクの並び',
-  '#branches *': 'Branch Tree は独自の開閉を持つ',
+  '.branch-tree, .branch-tree *': '枝を1本ずつ開閉できるツリー',
+  '.uml-columns': '入力欄とプレビューを並べた枠',
   '#branch-saved': 'Branch Tree に保存した枝の案内と操作',
   '#detail, #detail > .columns': '取得結果の枠。中の一覧は1つずつ閉じられる',
   '#approval *': '部分承認のブロックと承認ボタン',
@@ -54,10 +55,16 @@ const lists = {
     '3. 観点表を確認 4件',
   ],
   // 枝の一覧は Git の読み取りを待って最後に描くため、表示を待ってから調べる。
-  '/tasks?view=branches': [(page) => page.locator('#branches .log-entry').nth(1).waitFor()],
+  '/tasks?view=branches': [(page) => page.locator('.branch-tree .branch-name').nth(1).waitFor()],
   '/tasks?view=pause': ['確認済みの項目 2件', '残作業 2件'],
   '/design?view=documents': ['設計資料 4件', '原本の一覧 2件', '仕様変更の影響'],
   '/design?view=plans': ['実装計画 2件', '工程と依存関係 2工程'],
+  ...Object.fromEntries(
+    Object.keys(screens.get('/uml')).map((key) => [
+      route('/uml', key),
+      ['図の一覧 1件', '材料にする資料 4 / 4件を選択'],
+    ]),
+  ),
   '/inspection?view=tables': ['観点一覧 2件', '原本の一覧 2件'],
   '/inspection?view=history': [pick('#purpose', 'review'), '確認履歴 2件'],
   '/ai-rules.html?view=compose': [pick('#task', 'TASK-1'), '適用する規約', 'ファイルの候補'],

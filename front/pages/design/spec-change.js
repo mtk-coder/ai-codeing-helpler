@@ -41,7 +41,12 @@ export function mountImpact(root, doc, projectId, api, current) {
       fold.count.textContent = fold.note.textContent = '';
       status.textContent = pending;
     }
-    const fail = (error) => output.replaceChildren(node('p', error.message));
+    // 本文を差し替えたら、見出しに前の分析の件数と注意を残さない。
+    const fail = (error) => {
+      output.replaceChildren(node('p', error.message));
+      fold.count.textContent = '';
+      fold.note.textContent = '処理できませんでした';
+    };
     let finish;
     try {
       const result = await api('/api/spec-change', {
@@ -118,11 +123,14 @@ export function mountImpact(root, doc, projectId, api, current) {
             send(
               'create',
               { ...data, confirmation: result.confirmation, approved: true },
-              ({ created }) =>
+              ({ created }) => {
                 output.replaceChildren(
                   node('p', created.length + '件を作成しました。'),
                   ...created.map((id) => node('p', id)),
-                ),
+                );
+                fold.count.textContent = '作成済み ' + created.length + '件';
+                fold.note.textContent = '';
+              },
             ),
           ),
           button('戻る', () => confirm.replaceChildren()),

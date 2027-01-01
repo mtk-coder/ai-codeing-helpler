@@ -190,7 +190,8 @@ export function mountSetup(root, project, run) {
     const form = element('form');
     block.append(list, form);
     forms.append(block);
-    let read;
+    let read,
+      unread = false;
     // 閉じていても、選択した数と選び直しが必要な参照を見分けられるようにする。
     function summarize() {
       count.textContent = rows.length ? '作成済み ' + rows.length + ' 件' : '未作成';
@@ -201,10 +202,11 @@ export function mountSetup(root, project, run) {
       note.textContent = [
         kind !== 'design' && size && '選択 ' + size + '件',
         read?.missing && '参照先なし ' + read.missing + '件',
+        unread && '原本を取得できません',
       ]
         .filter(Boolean)
         .join('・');
-      note.classList.toggle('attention', Boolean(read?.missing));
+      note.classList.toggle('attention', unread || Boolean(read?.missing));
     }
     function refresh() {
       list.replaceChildren();
@@ -306,6 +308,10 @@ export function mountSetup(root, project, run) {
         module.mountAttachments(files, {
           projectId,
           kind,
+          onList(ok) {
+            unread = !ok;
+            summarize();
+          },
           onImport: ({ text: value }) => {
             if (closed || !form.isConnected) return;
             check?.reset();

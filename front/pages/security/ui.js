@@ -324,12 +324,18 @@ async function refresh(body) {
     showTarget();
     const results = byId('results');
     results.replaceChildren();
-    const stale = data.results.filter((row) => row.needsRecheck).length;
+    // 検査し直した変更案は、同じ観点表での最新の結果だけを数える。結果は古い順に並ぶ。
+    const latest = [
+      ...new Map(
+        data.results.map((row) => [JSON.stringify([row.changeId, row.table.id]), row]),
+      ).values(),
+    ];
+    const stale = latest.filter((row) => row.needsRecheck).length;
     byId('results-count').textContent = data.results.length + '件';
-    const found = data.results.filter((row) => !row.needsRecheck && row.findings.length).length;
+    const found = latest.filter((row) => !row.needsRecheck && row.findings.length).length;
     byId('results-note').textContent = [
       stale && '要再確認 ' + stale + '件',
-      found && '指摘の候補あり ' + found + '件',
+      found && '最新の検査で指摘の候補あり ' + found + '件',
     ]
       .filter(Boolean)
       .join('・');

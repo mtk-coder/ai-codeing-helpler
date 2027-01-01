@@ -67,6 +67,13 @@ test('閉じた一覧の見出しに、確認や対応が必要なことを残�
     project.impacts['TASK-1'].root = project.directory + '-old';
     const [result] = project.aiResults;
     project.aiResults.push({ ...result, resultId: 'RESULT-2', status: 'failed', text: '' });
+    project.aiResults.push({
+      ...result,
+      resultId: 'RESULT-3',
+      instructionId: 'INSTRUCTION-0',
+      status: 'failed',
+      text: '',
+    });
     project.records.find((row) => row.id === 'CHANGE-0').digest = 'f'.repeat(64);
   });
 
@@ -78,11 +85,59 @@ test('閉じた一覧の見出しに、確認や対応が必要なことを残�
   await note(at('flow-fold'), '承認待ち 1件');
 
   await open('/security?view=history', 'security-results');
-  await note(at('results-fold'), '要再確認 1件・指摘の候補あり 1件');
+  await note(at('results-fold'), '要再確認 1件・最新の検査で指摘の候補あり 1件');
 
   await open('/inspection?view=history', 'inspection-history');
   await at('purpose').selectOption('review');
   await note(at('history-fold'), /要再確認 1件・不適合あり 1件・未確認の項目あり 1件/);
+
+  // 同じ対象をやり直して問題がなくなれば、過去の記録を残したまま見出しの注意は減る。
+  change((project) => {
+    const { inspections, security } = project;
+    const checked = inspections.find((row) => row.targetId === 'CHANGE-1');
+    inspections.push({
+      ...checked,
+      id: checked.id + '9',
+      items: checked.items.map((item) => ({
+        ...item,
+        status: 'pass',
+        location: '画面',
+        reason: '表示あり',
+      })),
+    });
+    const scanned = security.results.find((row) => row.changeId === 'CHANGE-1');
+    security.results.push({ ...scanned, id: scanned.id + '9', findings: [] });
+  });
+  await open('/inspection?view=history', 'inspection-history');
+  await at('purpose').selectOption('review');
+  await at('history-count').getByText('3件').waitFor();
+  assert.equal(await at('history-note').textContent(), '要再確認 1件');
+  await open('/security?view=history', 'security-results');
+  await at('results-count').getByText('3件').waitFor();
+  assert.equal(await at('results-note').textContent(), '要再確認 1件');
+
+  // 入力とエラーは一覧の外に残り、未保存の有無は閉じた見出しでも分かる。
+  await open('/uml?view=class', 'uml-class');
+  const uml = at('uml-panel-class');
+  await uml.locator('.uml-entry textarea').fill('壊れた図');
+  await note(uml.locator('details.fold', { hasText: '図の一覧' }), '表示中 図 1・未保存 1件');
+  await uml.locator('.diagram-status.failed').waitFor();
+  assert.equal(await uml.locator('details .uml-entry, details .diagram-status').count(), 0);
+  await uml.getByRole('button', { name: '＋ 図を追加' }).click();
+  await note(uml.locator('details.fold', { hasText: '図の一覧' }), '表示中 図 2・未保存 1件');
+  page.once('dialog', (dialog) => dialog.accept());
+
+  // 表示時に原本を読めなくても、閉じた欄は開かず、見出しで示す。
+  await page.route(/\/api\/attachments\?/, (route) =>
+    route.fulfill({ status: 409, json: { error: '原本を読めません。' } }),
+  );
+  await open('/projects?view=materials');
+  for (const kind of ['spec', 'inspection', 'rule'])
+    await note(page.locator('#setup [data-kind=' + kind + ']'), /原本を取得できません/);
+  await page.unroute(/\/api\/attachments\?/);
+
+  await open('/implementation-chat', 'chat-history');
+  await note(at('history-fold'), '要確認 1件');
 
   await open('/inspection?view=tables', 'inspection-items');
   await at('add').click();
@@ -97,7 +152,7 @@ test('閉じた一覧の見出しに、確認や対応が必要なことを残�
 
   await open('/ai-rules.html?view=history', 'ai-rules-history');
   await at('task').selectOption('TASK-1');
-  await note(at('history-fold'), '成功以外の結果 1件');
+  await note(at('history-fold'), '成功以外の結果 2件');
 
   await open('/design?view=plans', 'design-steps');
   await at('add').click();
@@ -285,6 +340,31 @@ test('応答を待つ間に閉じた欄も、結果とエラーが届いたら�
   failed.resolve();
   await shown(at('builder'));
   await at('proposal-status').getByText('候補を作成できません。').waitFor();
+
+  // 下書きに反映できない提案は、閉じた欄を開いて理由を示す。
+  answer = { json: { findings: [{ ...findings[0], before: '本文にない記述' }] } };
+  await open('/projects?view=materials');
+  const spec = page.locator('#setup [data-kind=spec]');
+  await spec.locator(':scope > summary').click();
+  await spec.locator('form input').first().fill('保存');
+  await spec.locator('form textarea').first().fill('整数範囲を決める。');
+  await spec.getByText('送信内容を確認').click();
+  await spec.getByText('承認して送信').click();
+  await spec.getByRole('checkbox', { name: /この提案を選択/ }).check();
+  await spec.locator(':scope > summary').click();
+  await closed(spec);
+  await spec.getByText('選択した提案を反映').dispatchEvent('click');
+  await shown(spec);
+  await spec.getByText(/変更箇所を一意に特定できない/).waitFor();
+
+  await open('/projects?view=manage');
+  await at('advanced').locator(':scope > summary').click();
+  await at('advanced').locator('textarea').fill('{');
+  await at('advanced').locator(':scope > summary').click();
+  await closed(at('advanced'));
+  await page.locator('#editor button:not([type=button])').first().click();
+  await shown(at('advanced'));
+  page.once('dialog', (dialog) => dialog.accept());
 
   // 保存できない定義は、閉じた欄を開いて示す。
   await open('/settings?view=tools');

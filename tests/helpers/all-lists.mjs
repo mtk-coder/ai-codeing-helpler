@@ -10,6 +10,7 @@ import { clear } from './chat-candidates.mjs';
 import { mockGitHub } from './github.mjs';
 import { git, patch, planFile, run, setup } from './review.mjs';
 import { reply } from './ai-provider.mjs';
+import { stopServer } from './stop-server.mjs';
 import { taskRecords } from './review-browser.mjs';
 
 const projectId = 'PROJECT-a';
@@ -21,6 +22,7 @@ export async function allLists(t) {
   for (const name of ['second.txt', 'third.txt']) writeFileSync(join(repo, name), 'one\n');
   git(repo, 'add', '.');
   git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'more');
+  for (const name of ['feature/search', 'feature/sort']) git(repo, 'branch', name);
   git(repo, 'remote', 'add', 'origin', 'git@github.com:Team/Repo.git');
   run(repo, 'start', planFile(aux));
   writeFileSync(join(repo, 'second.txt'), 'staged\n');
@@ -232,7 +234,7 @@ export async function allLists(t) {
     if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
   });
   const srv = server(registry, 0);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const api = async (path, body) => {
     const response = await http(url.origin + '/api/' + path, {
