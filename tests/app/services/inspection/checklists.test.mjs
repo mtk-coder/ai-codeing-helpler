@@ -412,3 +412,16 @@ test('16 MiBに収まる新規でも全行の再編集が32 MiBを超えると�
   assert.deepEqual(p.checklists, []);
   assert.deepEqual(p.records, []);
 });
+
+test('タスク設定は、それぞれのタスクが所属する計画を返す', () => {
+  const tasks = ['a', 'b'].map((id) => ({ id: 'TASK-' + id, title: id, planId: 'PLAN-' + id }));
+  const plans = ['a', 'b'].map((id) => ({ id: 'PLAN-' + id, title: id, steps: [] }));
+  const { taskSettings } = overview({ id: 'PROJECT-a', name: '案件', records: [], tasks, plans });
+  assert.deepEqual(
+    taskSettings.map(({ taskId, planId }) => [taskId, planId]),
+    [
+      ['TASK-a', 'PLAN-a'],
+      ['TASK-b', 'PLAN-b'],
+    ],
+  );
+});

@@ -111,8 +111,12 @@ for (const width of [1366, 320]) {
       { taskId: 'missing' },
       { planId: 'missing' },
       { planId: 'PLAN-other' },
+      // タスクを指定していない無効な URL は、指定を外して使い続けられる。
+      { planId: 'missing', taskId: undefined },
     ]) {
-      await go('/testing?step=test&' + new URLSearchParams({ ...ids, ...bad }));
+      const query = Object.entries({ ...ids, ...bad }).filter(([, value]) => value);
+      const named = query.some(([key]) => key === 'taskId');
+      await go('/testing?step=test&' + new URLSearchParams(query));
       await page.locator('#workspace:visible, #status:text-matches("リンク先")').waitFor();
       assert.equal(new URL(page.url()).pathname, '/testing');
       assert.ok(await page.locator('#workspace').isHidden());
@@ -121,8 +125,20 @@ for (const width of [1366, 320]) {
       await page.waitForURL(
         (target) => target.pathname === '/testing' && target.searchParams.get('step') === 'record',
       );
-      assert.ok(!new URL(page.url()).searchParams.has('taskId'));
-      await page.locator('#app-footer a[href^="/tasks"]').click();
+      const tasksLink = page.locator('#app-footer a[href^="/tasks"]');
+      if (named) {
+        // 指定を黙って外さない。理由を残し、未照合の ID も渡さずに移動を止める。
+        assert.ok(await page.locator('#workspace').isHidden());
+        assert.match(await page.locator('#status').textContent(), /リンク先/);
+        await tasksLink.click();
+        const notice = page.locator('.move-notice').filter({ hasText: '移動していません' });
+        await notice.waitFor();
+        assert.equal(new URL(page.url()).pathname, '/testing');
+        await notice.getByRole('button', { name: 'タスク一覧で選び直す' }).click();
+      } else {
+        for (const key of Object.keys(ids)) assert.ok(!new URL(page.url()).searchParams.has(key));
+        await tasksLink.click();
+      }
       // 読込中に離脱すると所属確認の完了後に遷移する。元画面の URL で判定しない。
       await checkTask(0);
       for (const key of Object.keys(ids)) assert.ok(!new URL(page.url()).searchParams.has(key));

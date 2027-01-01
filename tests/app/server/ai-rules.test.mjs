@@ -178,6 +178,16 @@ test('許可・禁止パスの秘密値はプレビューも手動記録も拒�
   }
 });
 
+test('タスク一覧は所属する計画を返し、計画を決められないタスクでは省く', () => {
+  const { api, project, input } = setup();
+  const planOf = () => api().tasks.find((task) => task.id === input.taskId).planId;
+  // 共通索引だけにあるタスクは、別のタスクの計画で補わない。
+  project.tasks = [{ id: 'TASK-other', dependsOn: [], planId: 'PLAN-b' }];
+  assert.equal(planOf(), undefined);
+  project.tasks.push({ id: input.taskId, dependsOn: [], planId: 'PLAN-a' });
+  assert.equal(planOf(), 'PLAN-a');
+});
+
 test('案件既定、タスク指定、手動を区別し、解除後は継承しない', () => {
   const { api, project, input, rule } = setup();
   const other = api({ action: 'create', kind: 'RULE', title: '別規約', text: '別の本文' });

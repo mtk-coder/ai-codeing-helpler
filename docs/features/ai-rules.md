@@ -89,7 +89,7 @@ Codex・Claude ともに preview の入力に previewId と targetPaths（選択
 
 サーバー内部の `app/core/ai-results.mjs` は成功分だけを公開します。`listAiResults(project,taskId)` は resultId、projectId、taskId、instructionId、ai、analysisId、targetVersion を返します。`getAiResult(project,resultId)` は加えて targetPaths と text（patch と差分順の blocks 配列を持つ JSON 文字列、1 hunk に reason が1件）を返します。`assertAiResultCurrent(project,resultId)` は元の規約・指示・分析・ファイル内容を再照合し、確認できないときは例外になります。取込側でパスと差分を必ず検証してください。
 
-GET の tasks 各行には ruleSource（task / project / none）、有効な設定の ruleIds、タスクに保存可能かを示す canSetRules が含まれます。setTaskRules は同一案件の規約 ID 配列を `project.tasks[].ruleIds` に保存します。空配列は明示解除、キー省略はその設定を削除して `project.defaults.ruleIds` を継承します。共通索引には書き込みません。
+GET の tasks 各行には ruleSource（task / project / none）、有効な設定の ruleIds、タスクに保存可能かを示す canSetRules、所属する計画の planId（計画を決められないタスクでは省略）が含まれます。setTaskRules は同一案件の規約 ID 配列を `project.tasks[].ruleIds` に保存します。空配列は明示解除、キー省略はその設定を削除して `project.defaults.ruleIds` を継承します。共通索引には書き込みません。
 
 指示の ruleIds を省略するとタスク、案件の順に設定を解決します。手動指定の場合は ruleIds を渡します。空配列、重複や存在しない ID は指示に使用できません。preview は解決済み ruleIds と ruleSource（手動時は manual）も返します。自動選択時は record / providerPreview / send でも ruleIds を省略してください。確認後に指定元・規約・雛形が変わると再確認が必要です。
 
