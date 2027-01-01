@@ -242,8 +242,11 @@ export function describe(project, row, { readFile, originals }) {
       resolution,
       ...(reason ? { reason } : {}),
       sides,
-      // 食い違う両方の箇所を確かめられたときだけ、特定できたと示す。
-      located: new Set(sides.filter((s) => s.line).map((s) => (s.key ?? s.name) + '#' + s.line)).size > 1,
+      // 食い違う両方の箇所を確かめられたときだけ、特定できたと示す。照合後の変更は別に知らせる。
+      located: new Set(sides
+          .filter((s) => s.line || s.state === 'changed')
+          .map((s) => (s.key ?? s.name) + '#' + (s.line ?? s.quote)),
+      ).size > 1,
       options: choices,
       slots: slots(project, row, sides, choices),
       item: fix?.items[id] ?? null,

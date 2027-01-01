@@ -151,4 +151,5 @@ test('送信前に内容と注意を示し、承認するまで送らず、反�
   ui.data = state({ comparisonId: 'C2', status: 'clear', findings: [], previous: { rows: [{ part: '割引', applied: true, remains: false }] } });
   await ui.load();
   assert.match(ui.box.textContent, /前回の矛盾はすべて消えました/);
+  assert.equal(ui.box.querySelector('[role=status]').textContent, '');
 });

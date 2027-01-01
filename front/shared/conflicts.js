@@ -547,6 +547,8 @@ export function mountConflicts(container, { onRecheck, recheckHref } = {}) {
         items = {};
         dirty.clear();
         closeConfirm();
+        // 前の照合への操作の結果を、新しい結果の下に残さない。
+        say('');
       }
       for (const finding of value.findings)
         if (!dirty.has(finding.id) && finding.item) items[finding.id] = finding.item;

@@ -303,6 +303,7 @@ test('照合後・確認後・案の作成後に対象が変われば、古い�
   const changed = (await s.view()).findings[0];
   assert.equal(changed.sides.find((x) => x.kind === 'spec').state, 'changed');
   assert.match(changed.options[1].disabled, /再照合/);
+  assert.equal(changed.located, true);
   change(spec);
   await s.ask(['F1'], answer);
   change(spec + '\n追記');
