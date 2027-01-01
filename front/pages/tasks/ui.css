@@ -67,11 +67,30 @@ main :is(input:not([type='checkbox']), select, textarea) {
 main textarea {
   resize: vertical;
 }
-main fieldset {
+#dependency-box {
   margin: 16px 0;
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
+}
+#dependency-done:not([hidden]) {
+  color: var(--task-done);
+  background: var(--task-done-bg);
+}
+#dependency-box > :not(summary) {
+  margin-inline: 12px;
+}
+#dependencies {
+  max-height: 22rem;
+  overflow: auto;
+  padding: 4px 4px 12px;
+}
+#dependencies .task-badge {
+  flex: none;
+  font-size: 0.8em;
+}
+#dependencies label > span:not(.task-badge) {
+  min-width: 0;
 }
 main label {
   display: block;
@@ -104,8 +123,24 @@ main :focus-visible {
   display: block;
   font-weight: 500;
 }
-#list .done {
-  color: var(--accent);
+#list-note .blocked {
+  display: inline;
+}
+#list > [data-task-status] {
+  margin-top: 12px;
+  padding-left: 10px;
+  border-left: 4px solid var(--state-line);
+}
+#list > [data-task-status] > button {
+  margin-top: 0;
+}
+#counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+#status {
+  border-left: 6px solid var(--state-line);
 }
 #checklists > div {
   padding: 10px 0;

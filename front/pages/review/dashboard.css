@@ -41,7 +41,7 @@
 }
 .review-dashboard .pending-step {
   margin: 12px 0 0;
-  border-left: 3px solid #ffcd81;
+  border-left: 3px solid var(--task-awaiting-line);
   background: #232632;
   min-height: 42px;
   padding: 8px 14px;
@@ -115,14 +115,14 @@
   font-size: 16px;
 }
 #flow li.proposed {
-  border-color: #477c76;
-  background: #12272e;
+  border-color: var(--task-awaiting-line);
+  background: #221b36;
 }
 #flow .chip {
   font-size: 13px;
 }
 #flow .proposed .chip {
-  color: #ffcd81;
+  color: var(--task-awaiting);
 }
 #flow dl {
   display: grid;
@@ -473,13 +473,25 @@ body .home .task-tools select {
   border: 0;
   margin-top: 1em;
 }
-.home-grid .task-badge :is(.lucide-play, .lucide-pause) {
-  fill: currentColor;
-}
 .home-grid .task-badge {
   letter-spacing: 0.05em;
 }
 .home-grid td a,
 .home-grid aside a {
   letter-spacing: 0.055em;
+}
+.home .metrics .task-badge {
+  font-size: 0.85em;
+}
+.home-grid aside {
+  border-top: 4px solid var(--task-awaiting-line);
+}
+.home-grid aside a:not(.review-action) svg {
+  color: var(--task-awaiting-line);
+}
+.home-grid .other-tab {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6em;
 }

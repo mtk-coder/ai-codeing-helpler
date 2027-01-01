@@ -128,8 +128,12 @@ li {
 .issue-board [data-status] {
   min-height: 9rem;
   background: var(--surface);
+  border-top: 4px solid var(--state-line);
 }
-.issue-board .drop-target {
+.issue-board li[data-task-status] {
+  border-left: 4px solid var(--state-line);
+}
+:is(.issue-board, .task-tabs) .drop-target {
   outline: 3px dashed var(--accent);
   outline-offset: -4px;
 }

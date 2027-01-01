@@ -70,7 +70,18 @@
                 <h2>2. タスク一覧</h2>
                 <button data-panel="list" id="add">＋ 新規作成</button>
               </div>
-              <div id="list"></div>
+              <div id="task-tabs" aria-label="タスクの状態"></div>
+              <div id="task-panel">
+                <p id="elsewhere" class="hint" hidden></p>
+                <details id="list-fold">
+                  <summary>
+                    <h3 id="list-name" class="fold-title"></h3>
+                    <span id="list-count" class="fold-count"></span>
+                    <span id="list-note" class="fold-note"></span>
+                  </summary>
+                  <div id="list"></div>
+                </details>
+              </div>
             </section>
             <section>
               <h2 id="heading" tabindex="-1"></h2>
@@ -85,13 +96,20 @@
                 /></label>
                 <label>作業内容（任意）<textarea id="description" rows="4"></textarea></label>
                 <label id="state">状態（変更は任意）<select id="status"></select></label>
-                <fieldset>
-                  <legend>先行タスク（任意）</legend>
+                <details id="dependency-box">
+                  <summary>
+                    <span class="fold-title">先行タスク（任意）</span>
+                    <span id="dependency-count" class="fold-count"></span>
+                    <span id="dependency-done" class="fold-count" hidden></span>
+                  </summary>
                   <p class="hint">
-                    例：保存処理に着手する前に入力検証が必要なら、入力検証を選びます。
+                    例：保存処理に着手する前に入力検証が必要なら、入力検証を選びます。完了済みのタスクは候補に表示しません。
                   </p>
-                  <div id="dependencies"></div>
-                </fieldset>
+                  <p id="dependency-kept" class="hint" hidden>
+                    完了済みの先行タスクとの関係は、保存しても残ります。
+                  </p>
+                  <div id="dependencies" role="group" aria-label="先行タスクの候補"></div>
+                </details>
                 <div class="actions">
                   <button class="primary" id="save">保存</button>
                   <button type="button" id="remove">削除</button>

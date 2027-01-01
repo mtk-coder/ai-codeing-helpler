@@ -1,4 +1,6 @@
 import { api } from '/static/api/client.js';
+import { createFold } from '/static/shared/fold.js';
+import { statusBadge, tabOf, taskStatuses, taskTabBar } from '/static/shared/task-status.js';
 
 const el = (id) => document.getElementById(id);
 const channel = new BroadcastChannel('github-session');
@@ -133,7 +135,8 @@ function itemList(name, rows, pulls = false) {
     li.append(
       link(name + (pulls ? '/pull/' : '/issues/') + r.number, '#' + r.number + ' ' + r.title),
     );
-    if (r.localStatus) li.append(node('small', '　ローカル・' + labels[r.localStatus]));
+    if (r.localStatus)
+      li.append(' ', statusBadge(r.localStatus, 'ローカル・' + labels[r.localStatus]));
     if (r.draft) li.append(' ドラフト');
     if (r.review) li.append(' レビュー待ち');
     if (pulls) li.append(' ・ 最新レビュー ' + r.latestReview);
@@ -142,7 +145,10 @@ function itemList(name, rows, pulls = false) {
   return ul;
 }
 
-const labels = { pending: '未着手', in_progress: '作業中', done: '完了' };
+// Issue のローカル進捗に承認待ちはない。
+const { pending, in_progress, done } = taskStatuses;
+const labels = { pending, in_progress, done };
+const issueTabs = { active: pending + '・' + in_progress, done };
 
 function issueViews(section, name, issues, local) {
   const content = node('div');
@@ -166,12 +172,47 @@ function issueViews(section, name, issues, local) {
     for (const issue of issues)
       issue.localStatus = local.progress[issue.number]?.status ?? 'pending';
   }
-  section.append(message, content);
+  section.append(message);
+  let tab = 'active';
+  const bar = node('div');
+  let tabs;
+  if (local) {
+    content.id = 'issue-panel';
+    bar.setAttribute('aria-label', 'ローカル進捗');
+    tabs = taskTabBar(bar, content, selectTab, issueTabs);
+    section.append(bar);
+    for (const [key, target] of tabs.buttons) acceptDrop(target, key === 'done' ? 'done' : 'in_progress');
+  }
+  section.append(content);
   let view,
     saving = false,
     dragged,
+    moved,
     target;
 
+  function selectTab(next) {
+    tab = next;
+    render(view);
+  }
+  // 別のタブの列は画面にないため、タブ自体にもドロップできるようにする。
+  function acceptDrop(column, status) {
+    column.ondragover = (event) => {
+      if (!dragged || dragged.localStatus === status) return;
+      // 同じタブの中では列に落とす。タブへのドロップで未着手を作業中に変えない。
+      if (column.dataset.tab && tabOf(dragged.localStatus) === column.dataset.tab) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      highlight(column);
+    };
+    column.ondragleave = (event) => {
+      if (target === column && !column.contains(event.relatedTarget)) highlight();
+    };
+    column.ondrop = (event) => {
+      event.preventDefault();
+      if (target === column) move(dragged, status);
+      cancel();
+    };
+  }
   function highlight(column) {
     target?.classList.remove('drop-target');
     target = column;
@@ -208,13 +249,19 @@ function issueViews(section, name, issues, local) {
       }
       local.progress[number] = data.progress;
       issue.localStatus = status;
+      moved = number;
       message.textContent =
-        '#' + number + ' を移動しました。' + labels[localStatus] + ' → ' + labels[status];
+        '#' + number + ' を移動しました。' + labels[localStatus] + ' → ' + labels[status] +
+        (tabOf(localStatus) === tabOf(status)
+          ? ''
+          : '。「' + issueTabs[tabOf(status)] + '」タブに表示します。');
       const restore =
         content.contains(document.activeElement) || document.activeElement === document.body;
       render(view);
       if (restore && view === progress)
-        content.querySelector('[data-number="' + number + '"] select')?.focus();
+        (
+          content.querySelector('[data-number="' + number + '"] select') ?? tabs.buttons.get(tab)
+        ).focus();
     } catch {
       message.textContent = '保存結果を確認できません。更新して確認してください。';
     } finally {
@@ -228,6 +275,7 @@ function issueViews(section, name, issues, local) {
     for (const issue of rows) {
       const card = node('li');
       card.dataset.number = issue.number;
+      card.dataset.taskStatus = issue.localStatus;
       card.draggable = true;
       const a = link(name + '/issues/' + issue.number, '#' + issue.number + ' ' + issue.title);
       a.draggable = false;
@@ -262,50 +310,50 @@ function issueViews(section, name, issues, local) {
     view = mode;
     for (const b of [list, board, progress]) b.setAttribute('aria-pressed', String(mode === b));
     section.classList.toggle('board-view', mode !== list);
-    if (mode === list) return content.replaceChildren(itemList(name, issues));
+    const shown = local ? issues.filter((issue) => tabOf(issue.localStatus) === tab) : issues;
+    tabs?.update(tab, {
+      active: issues.filter((issue) => tabOf(issue.localStatus) === 'active').length,
+      done: issues.filter((issue) => issue.localStatus === 'done').length,
+    });
+    if (mode === list) return content.replaceChildren(itemList(name, shown));
     const byProgress = mode === progress;
     if (byProgress && !local) return content.replaceChildren('作業案件を選択してください。');
     const columns = node('div');
     columns.className = 'issue-board';
     const groups = byProgress
-      ? Object.entries(labels)
+      ? Object.entries(labels).filter(([key]) => tabOf(key) === tab)
       : [
           [false, '担当者なし'],
           [true, '担当者あり'],
           [null, '割り当て不明'],
         ];
     for (const [status, label] of groups) {
-      const matches = issues.filter(
+      const matches = shown.filter(
         (issue) => (byProgress ? issue.localStatus : (issue.assigned ?? null)) === status,
       );
       if (status === null && !matches.length) continue;
       const column = node('div');
-      column.append(node('h3', label + '　' + matches.length + ' 件'));
+      const fold = createFold(
+        byProgress ? 'issues-' + status : 'issues-assigned-' + status,
+        byProgress ? statusBadge(status) : label,
+      );
+      fold.count.textContent = matches.length + '件';
+      // 動かしたカードを、閉じた列の中に見失わせない。
+      if (matches.some((issue) => issue.number === moved)) fold.element.open = true;
+      column.append(fold.element);
       if (byProgress) {
-        column.dataset.status = status;
-        column.append(matches.length ? cards(matches) : node('p', 'ここにドロップ'));
-        column.ondragover = (event) => {
-          if (!dragged || dragged.localStatus === status) return;
-          event.preventDefault();
-          event.dataTransfer.dropEffect = 'move';
-          highlight(column);
-        };
-        column.ondragleave = (event) => {
-          if (target === column && !column.contains(event.relatedTarget)) highlight();
-        };
-        column.ondrop = (event) => {
-          event.preventDefault();
-          move(dragged, status);
-          cancel();
-        };
-      } else column.append(itemList(name, matches));
+        column.dataset.status = column.dataset.taskStatus = status;
+        fold.element.append(matches.length ? cards(matches) : node('p', 'ここにドロップ'));
+        acceptDrop(column, status);
+      } else fold.element.append(itemList(name, matches));
       columns.append(column);
     }
+    moved = undefined;
     content.replaceChildren(
       node(
         'p',
         byProgress
-          ? 'カードを列にドラッグ、またはカード内で進捗を選択。Esc でドラッグを中止。'
+          ? 'カードを列やタブにドラッグ、またはカード内で進捗を選択。Esc でドラッグを中止。'
           : '担当者の割り当て別',
       ),
       columns,

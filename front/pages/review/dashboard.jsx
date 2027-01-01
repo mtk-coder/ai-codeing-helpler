@@ -1,5 +1,7 @@
 import React from 'react';
 import { api } from '../../api/client.js';
+import { saveFold, savedFold } from '../../shared/fold.js';
+import { nextTab, stateOf, tabOf, taskStates, taskTabs } from '../../shared/task-status.js';
 import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
 import {
@@ -132,7 +134,7 @@ function Dashboard({ state, task }) {
                   className={
                     'dash:block dash:text-[13px] dash:font-medium ' +
                     ((i === 0 && pendingTask) || (i === 1 && state?.pending)
-                      ? 'dash:text-[#ffcd81]'
+                      ? 'dash:text-[var(--task-awaiting)]'
                       : 'dash:text-[#b6c6db]')
                   }
                 >
@@ -146,7 +148,7 @@ function Dashboard({ state, task }) {
       </nav>
       {state?.pending && (
         <p className="pending-step dash:flex dash:flex-wrap dash:items-center dash:gap-x-3 dash:text-sm">
-          <strong className="dash:text-[#ffcd81]">CLI 工程・承認待ち</strong>
+          <strong className="dash:text-[var(--task-awaiting)]">CLI 工程・承認待ち</strong>
           {state.pending}
           {pendingTask && (
             <Jump target="review-label" className="dash:inline-flex dash:items-center dash:gap-1">
@@ -163,16 +165,16 @@ let current = null;
 function render() {
   root.render(<Dashboard state={current} task={nav.dataset.review} />);
 }
-const labels = {
-  pending: ['未着手', Circle],
-  unknown: ['未確認', Circle],
-  in_progress: ['作業中', Play],
-  awaiting_approval: ['承認待ち', Clock],
-  done: ['完了', Check],
-  paused: ['中断中', Pause],
+const icons = {
+  pending: Circle,
+  in_progress: Play,
+  awaiting_approval: Clock,
+  done: Check,
+  paused: Pause,
 };
 function Status({ status }) {
-  const [name, Icon] = labels[status] ?? ['未確認', Circle];
+  const name = taskStates[status] ?? taskStates.unknown;
+  const Icon = icons[status] ?? Circle;
   return (
     <span className={'task-badge ' + status}>
       <Icon aria-hidden="true" size="1.1em" />
@@ -274,19 +276,87 @@ function Progress({ state, done, link }) {
   );
 }
 
+function TaskTabs({ tab, counts, onSelect }) {
+  const bar = React.useRef(null);
+  return (
+    <div className="task-tabs" role="tablist" aria-label="タスクの状態" ref={bar}>
+      {Object.entries(taskTabs).map(([key, label]) => (
+        <button
+          key={key}
+          type="button"
+          role="tab"
+          id={'home-tab-' + key}
+          data-tab={key}
+          aria-controls="home-tasks"
+          aria-selected={key === tab}
+          tabIndex={key === tab ? 0 : -1}
+          onClick={() => onSelect(key)}
+          onKeyDown={(event) => {
+            const next = nextTab(event.key, key);
+            if (!next) return;
+            event.preventDefault();
+            onSelect(next);
+            bar.current.querySelector('[data-tab=' + next + ']').focus();
+          }}
+        >
+          {label} <span>{counts[key]}件</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+// 画面に戻ると案件の再確認で描画し直す。同じ案件ならタブと検索条件を引き継ぐ。
+let kept = {};
 function Home({ state }) {
+  const initial = state.projectId && kept.projectId === state.projectId ? kept : {};
   const [all, showAll] = React.useState(false);
-  const [query, search] = React.useState('');
-  const [status, filter] = React.useState('');
+  const [query, search] = React.useState(initial.query ?? '');
+  const [status, filter] = React.useState(initial.status ?? '');
+  const [tab, setTab] = React.useState(initial.tab ?? 'active');
+  const [open, setOpen] = React.useState({
+    active: savedFold('home-active'),
+    done: savedFold('home-done'),
+  });
+  // 検索や絞り込みの結果を、閉じた一覧の中に隠さない。利用者が選んだ開閉としては記録しない。
+  const reveal = (key) => setOpen((value) => ({ ...value, [key]: true }));
+  const toggle = (event) => {
+    event.preventDefault();
+    saveFold('home-' + tab, !open[tab]);
+    setOpen({ ...open, [tab]: !open[tab] });
+  };
+  React.useEffect(() => {
+    if (state.projectId) kept = { projectId: state.projectId, query, status, tab };
+  }, [state.projectId, query, status, tab]);
   const tasks = state?.tasks ?? [];
   const approvals = tasks.filter((t) => t.status === 'awaiting_approval');
   const diff = approvals.find((t) => t.review) ?? approvals[0];
   const done = tasks.filter((t) => t.status === 'done').length;
-  const visible = tasks.filter(
+  const matches = tasks.filter(
     (t) =>
       (!status || status === t.status) &&
       t.title.toLowerCase().includes(query.trim().toLowerCase()),
   );
+  const visible = matches.filter((t) => tabOf(t.status) === tab);
+  const searching = Boolean(query.trim() || status);
+  const other = tab === 'done' ? 'active' : 'done';
+  const elsewhere = matches.length - visible.length;
+  const counts = { active: tasks.filter((t) => tabOf(t.status) === 'active').length };
+  counts.done = tasks.length - counts.active;
+  const selectTab = (next) => {
+    if (next === tab) return;
+    setTab(next);
+    showAll(false);
+    // もう一方のタブにしかない状態の条件を残すと、常に0件になる。
+    if (status && tabOf(status) !== next) filter('');
+  };
+  const selectStatus = (next) => {
+    filter(next);
+    if (!next) return;
+    reveal(tabOf(next));
+    if (tabOf(next) === tab) return;
+    setTab(tabOf(next));
+    showAll(false);
+  };
   const link = (task, review = false) => {
     const params = new URLSearchParams({
       view: review ? 'blocks' : 'list',
@@ -306,13 +376,13 @@ function Home({ state }) {
           <div className="metrics">
             <Ring value={tasks.length ? Math.round((done * 100) / tasks.length) : 0} />
             {Object.entries({
-              全タスク: tasks.length,
-              作業中: tasks.filter((t) => t.status === 'in_progress').length,
-              承認待ち: approvals.length,
-              完了: done,
-            }).map(([label, count]) => (
-              <div key={label}>
-                {label}
+              all: tasks.length,
+              in_progress: tasks.filter((t) => t.status === 'in_progress').length,
+              awaiting_approval: approvals.length,
+              done,
+            }).map(([key, count]) => (
+              <div key={key}>
+                {key === 'all' ? '全タスク' : <Status status={key} />}
                 <strong>{count}</strong>
               </div>
             ))}
@@ -329,7 +399,10 @@ function Home({ state }) {
                     aria-label="タスクを検索"
                     placeholder="タスクを検索"
                     value={query}
-                    onChange={(e) => search(e.target.value)}
+                    onChange={(e) => {
+                      search(e.target.value);
+                      reveal(tab);
+                    }}
                   />
                 </label>
                 <label>
@@ -337,10 +410,10 @@ function Home({ state }) {
                   <select
                     aria-label="状態でフィルター"
                     value={status}
-                    onChange={(e) => filter(e.target.value)}
+                    onChange={(e) => selectStatus(e.target.value)}
                   >
                     <option value="">フィルター</option>
-                    {Object.entries(labels).map(([key, [label]]) => (
+                    {Object.entries(taskStates).map(([key, label]) => (
                       <option key={key} value={key}>
                         {label}
                       </option>
@@ -349,38 +422,66 @@ function Home({ state }) {
                   <ChevronDown aria-hidden="true" />
                 </label>
               </div>
-              <table>
-                <thead>
-                  <tr>
-                    <th>タスク</th>
-                    <th>状態</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visible.slice(0, all ? undefined : 5).map((t) => (
-                    <tr key={t.id}>
-                      <td>
-                        <a href={link(t)}>{t.title}</a>
-                      </td>
-                      <td>
-                        <Status status={t.status} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {visible.length > 5 && (
-                <button className="more" aria-expanded={all} onClick={() => showAll(!all)}>
-                  {all ? '5件に戻す' : '全' + visible.length + '件を表示'}
-                </button>
-              )}
-              {!visible.length && (
-                <p role="status">
-                  {tasks.length
-                    ? '条件に一致するタスクはありません。'
-                    : 'タスクがありません。実装計画からタスクを登録してください。'}
-                </p>
-              )}
+              <TaskTabs tab={tab} counts={counts} onSelect={selectTab} />
+              <div id="home-tasks" role="tabpanel" aria-labelledby={'home-tab-' + tab}>
+                <details className="fold" open={open[tab]}>
+                  <summary onClick={toggle}>
+                    <h3 className="fold-title">{taskTabs[tab]}</h3>
+                    <span className="fold-count">
+                      {searching ? visible.length + ' / ' : ''}
+                      {counts[tab]}件
+                    </span>
+                    {tab === 'active' && approvals.length > 0 && (
+                      <span className="fold-note">承認待ち {approvals.length}件</span>
+                    )}
+                  </summary>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>タスク</th>
+                        <th>状態</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visible.slice(0, all ? undefined : 5).map((t) => (
+                        <tr key={t.id}>
+                          <td>
+                            <a href={link(t)}>{t.title}</a>
+                          </td>
+                          <td>
+                            <Status status={t.status} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {visible.length > 5 && (
+                    <button className="more" aria-expanded={all} onClick={() => showAll(!all)}>
+                      {all ? '5件に戻す' : '全' + visible.length + '件を表示'}
+                    </button>
+                  )}
+                  {!visible.length && (
+                    <p role="status">
+                      {!tasks.length
+                        ? 'タスクがありません。実装計画からタスクを登録してください。'
+                        : searching
+                          ? '条件に一致するタスクはありません。'
+                          : 'このタブにタスクはありません。'}
+                    </p>
+                  )}
+                </details>
+                {elsewhere > 0 && (searching || !visible.length) && (
+                  <p className="other-tab" role="status">
+                    「{taskTabs[other]}」タブに{searching && '条件に一致する'}タスクが{elsewhere}件あります。
+                    <button type="button" onClick={() => {
+                        selectTab(other);
+                        reveal(other);
+                      }}>
+                      「{taskTabs[other]}」タブを表示
+                    </button>
+                  </p>
+                )}
+              </div>
             </div>
             <aside>
               <h2>承認待ち</h2>
@@ -460,11 +561,7 @@ async function overview() {
       return {
         ...task,
         review,
-        status: task.checkpoint
-          ? 'paused'
-          : review
-            ? 'awaiting_approval'
-            : (task.status ?? 'unknown'),
+        status: review && !task.checkpoint ? 'awaiting_approval' : stateOf(task),
       };
     });
     publish({
