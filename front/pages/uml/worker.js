@@ -20,6 +20,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE. */
 // DOM のない Worker で描画する。画面を止めず、終わらない処理は Worker ごと打ち切れる。
+import { preprocess } from '@mermaid-js/core/preprocess';
 import { createMermaid } from '@mermaid-js/mermaid-base';
 import { classDiagram } from '@mermaid-js/diagram-class';
 import { flowchart } from '@mermaid-js/diagram-flowchart';
@@ -37,8 +38,10 @@ const ready = mermaid.registerPlugins([usecase, classDiagram, sequence, flowchar
 
 export async function draw(text) {
   // 図の中の指定で描画の設定を変えさせない。
-  const setting = /^\uFEFF?\s*---/.test(text) ? 0 : text.search(/%%\s*\{/);
-  if (setting >= 0)
+  // --- の設定は空行・コメント・%%{ } の後にも置けるため、Mermaid と同じ読み取りで見つける。
+  const front = /^\s*---/.test(text) || preprocess(text).bodyStart > 0;
+  const setting = front ? text.search(/^[^\S\r\n]*---/m) : text.search(/%%\s*\{/);
+  if (front || setting >= 0)
     return { error: { code: 'CONFIG', line: text.slice(0, setting).split('\n').length } };
   try {
     await ready;

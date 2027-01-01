@@ -13,20 +13,28 @@ const attributes = new Set(
   ).split(' '),
 );
 const maxElements = 20000;
-const unsafe = /url\((?!#)|javascript:|expression\(|@import|[<>]/i;
+// 値は、図の中への参照と、色・計算・変形の関数だけを許す。CSS エスケープは関数名を隠せるため許さない。
+const functions = new Set(
+  ' var calc clamp min max rgb rgba hsl hsla color-mix translate rotate scale matrix skewx skewy'.split(' '),
+);
+const permitted = (value) =>
+  !/[\\<>@]|javascript:/i.test(value) &&
+  [...value.replace(/url\(#[\w-]+\)/g, '').matchAll(/([^\s,;:+*/()"'-][^\s,;:+*/()"']*)?\(/g)].every(
+    ([, name = '']) => functions.has(name.toLowerCase()),
+  );
 
 // 描画結果も信頼しない。許可した要素と属性だけを写し、リンク・画像・スクリプト・スタイル要素は作らない。
 function copy(source, doc) {
   const node = doc.createElementNS(svgSpace, source.localName);
   for (const { name, value } of source.attributes) {
-    if (attributes.has(name) && !unsafe.test(value)) node.setAttribute(name, value);
+    if (attributes.has(name) && permitted(value)) node.setAttribute(name, value);
     // style 属性は CSP が止める。描画用の変数と幅・重なりだけを CSSOM で設定する。
     if (name !== 'style') continue;
     const probe = doc.createElementNS(svgSpace, 'g');
     probe.style.cssText = value;
     for (const key of [...probe.style]) {
       const item = probe.style.getPropertyValue(key);
-      if ((key.startsWith('--') || key === 'mix-blend-mode') && !unsafe.test(item))
+      if ((key.startsWith('--') || key === 'mix-blend-mode') && permitted(item))
         node.style.setProperty(key, item);
     }
   }

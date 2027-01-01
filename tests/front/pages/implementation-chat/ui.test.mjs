@@ -329,9 +329,9 @@ test('案件の再同期中は送信を止め、同じ世代だけ下書きと�
 });
 
 test('任意の対応表・テスト候補は実装依頼を妨げず、必須のオフは停止する', async (t) => {
-  const trace = 'check_traceability', local = 'generate_test_cases';
+  const trace = 'check_traceability', local = 'generate_test_cases', uml = 'generate_uml';
   const gate = 'check_phase_gate';
-  for (const disabled of [[], [trace], [local], [gate], [trace, local], [trace, local, gate], [trace, local, gate, 'get_task']]) {
+  for (const disabled of [[], [trace], [local], [gate], [uml], [trace, local], [trace, local, gate, uml], [trace, local, gate, 'get_task']]) {
     const { $, w, handlers, calls } = setup(t);
     handlers['/api/ai-rules'].disabledTools = disabled;
     await flush();
@@ -341,7 +341,7 @@ test('任意の対応表・テスト候補は実装依頼を妨げず、必須�
     $('targets').querySelector('input').click();
     await flush();
     assert.equal($('preview').disabled, disabled.includes('get_task'));
-    assert.doesNotMatch($('missing').textContent, /check_traceability|generate_test_cases|check_phase_gate/);
+    assert.doesNotMatch($('missing').textContent, /check_traceability|generate_test_cases|generate_uml|check_phase_gate/);
     assert.equal(calls.length, 0);
   }
 });

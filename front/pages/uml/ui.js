@@ -1,6 +1,7 @@
 import { api } from '/static/api/client.js';
 import { el } from '/static/utils/dom.js';
 import { createPreview, createRenderer } from '/static/components/diagram.js';
+import { guardPresses } from '/static/components/press-guard.js';
 import { resolveScreen, route, screens } from '/static/layouts/routes.js';
 import { mountGenerate } from '/static/pages/uml/generate.js';
 
@@ -275,6 +276,8 @@ function createPanel(key) {
   panel.show = () => {
     const registered = panel.entries.filter((entry) => entry.registered()).length;
     const state = panel.generator?.state();
+    // 共通ナビが、ページを移る前に失われることを確認する。
+    section.toggleAttribute('data-unfinished', ['sending', 'review'].includes(state));
     const notes = [
       registered ? '登録済み ' + registered + '件' : '未登録',
       ...(panel.entries.some((entry) => entry.dirty()) ? ['未保存'] : []),
@@ -384,6 +387,7 @@ function showPanel(screen) {
   panels.get(key).current?.draw();
 }
 
+guardPresses($('workspace'));
 for (const key of keys) panels.set(key, createPanel(key));
 $('uml-tabs').append(...[...panels.values()].map((panel) => panel.tab));
 $('uml-panels').append(...[...panels.values()].map((panel) => panel.section));

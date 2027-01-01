@@ -170,6 +170,40 @@ test('材料がない・Tool単位のオフ・機密の疑いでは送信前に�
   assert.equal(calls.length, 0);
 });
 
+test('判断できない記述は、確認した印がなければサーバーでも送らず、伏せるのは画面の写しだけ', async (t) => {
+  claude(t);
+  const { calls, post, prepare } = generator(t);
+  const word = ['harbor', 'lantern'].join('');
+  const request = 'パスワード ' + word + ' を使う';
+  const first = await prepare({ request });
+  assert.equal(first.preview.cautions.length, 1);
+  assert.match(JSON.stringify(first.preview.payload), /●●●●/);
+  assert.ok(!JSON.stringify(first.preview).includes(word));
+  for (const acknowledged of [undefined, false, 'true']) {
+    const { send } = await prepare({ request });
+    await assert.rejects(post({ ...send, acknowledged }), /機密かどうかを判断できない/);
+  }
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await post({ ...(await prepare({ request })).send, acknowledged: true }), ok);
+  assert.ok(JSON.stringify(calls[0]).includes(word));
+});
+
+test('generate_umlの切り替えは、古い設定画面と確認済みの送信を無効にし、検査の設定は変えない', async (t) => {
+  claude(t);
+  const { c, disable, calls, view, post, prepare } = generator(t);
+  const old = await prepare();
+  const stale = settings(readProjects(c));
+  const checks = readProjects(c).projects[0].toolSettings;
+  disable('generate_uml');
+  disable();
+  // 元のオンに戻しても版は進む。
+  assert.notEqual((await view()).version, old.body.version);
+  await assert.rejects(post(old.send), /変わりました/);
+  assert.throws(() => updateProjects(c, (db) => settings(db, { ...stale, disabled: [] })));
+  assert.deepEqual(readProjects(c).projects[0].toolSettings?.revision, checks?.revision);
+  assert.equal(calls.length, 0);
+});
+
 test('不正な応答・拒否・混雑・作成中の資料変更を結果として採用しない', async (t) => {
   claude(t);
   let answer;

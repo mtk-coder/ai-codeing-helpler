@@ -78,6 +78,10 @@ test('UMLの8種のひな形を表示・保存し、再読込と戻る操作で�
   const { open, saved, problems, base } = await workspace(t);
   const page = await open();
   assert.equal(await page.getByRole('tab').count(), 8);
+  // 同じ切替を、共通ナビのリンクとして二重に出さない。
+  await page.locator('#app-nav[data-project-state=ready]').waitFor();
+  assert.equal(await page.locator('main a[data-screen=state], main .screen-links a[href*="view=state"]').count(), 1);
+  assert.equal(await page.getByRole('navigation', { name: '作業の切り替え' }).count(), 0);
   assert.equal(await page.getByRole('tab', { name: /未登録/ }).count(), 8);
   await page.locator('#app-nav .rail a[href^="/uml"][aria-current=page]').getByText('UML', { exact: true }).waitFor();
   for (const { key, template, note } of kinds) {
@@ -261,6 +265,173 @@ test('自動生成は確認・採用まで保存せず、タブを移っても�
   assert.deepEqual(problems, []);
 });
 
+// 同じ位置を2回押す。dblclick と違い、1回目の処理で位置が変わっても2回目の座標は変えない。
+async function pressTwice(page, button, gap) {
+  await button.scrollIntoViewIfNeeded();
+  const { x, y, width, height } = await button.boundingBox();
+  const spot = [x + width / 2, y + height / 2];
+  await page.mouse.click(...spot);
+  await page.waitForTimeout(gap);
+  await page.mouse.click(...spot);
+}
+
+test('承認して送信を二重に押しても画面を移らず、1回だけ送って結果を受け取る', async (t) => {
+  const { open, calls, provider, problems } = await workspace(t);
+  const normal = provider.answer;
+  const cases = [
+    ...[0, 80, 150, 250, 400].map((gap) => ({ gap, width: 1280, height: 900 })),
+    ...[700, 1080].map((height) => ({ gap: 150, width: 1280, height })),
+    ...[[1280, 900], [1280, 700], [390, 800]].map(([width, height]) => ({ width, height })),
+  ];
+  for (const { gap, width, height } of cases) {
+    const held = Promise.withResolvers();
+    provider.answer = async () => {
+      await held.promise;
+      return normal();
+    };
+    const page = await open('activity');
+    await page.setViewportSize({ width, height });
+    const dialogs = [];
+    page.on('dialog', (dialog) => {
+      dialogs.push(dialog.message());
+      dialog.accept();
+    });
+    const section = panel(page, 'activity');
+    await section.getByRole('button', { name: '自動生成' }).click();
+    const send = section.getByRole('button', { name: '承認して送信' });
+    await send.waitFor();
+    const before = calls.length;
+    if (gap === undefined) await send.dblclick();
+    else await pressTwice(page, send, gap);
+    await page.waitForTimeout(300);
+    const label = JSON.stringify({ gap, width, height });
+    assert.equal(new URL(page.url()).pathname, '/uml', label);
+    // 送信中も確認欄を残し、押した位置に別の操作を置かない。
+    assert.equal(await send.isDisabled(), true, label);
+    held.resolve();
+    await section.getByRole('button', { name: '採用して入力欄に入れる' }).waitFor();
+    assert.equal(calls.length - before, 1, label);
+    assert.deepEqual(dialogs, [], label);
+    await page.close();
+  }
+  assert.deepEqual(problems, []);
+});
+
+test('作成中と確認待ちの結果は、ページや案件を移る前に1回だけ確認する', async (t) => {
+  const { open, provider } = await workspace(t);
+  const normal = provider.answer;
+  const held = Promise.withResolvers();
+  provider.answer = async () => {
+    await held.promise;
+    return normal();
+  };
+  const page = await open('activity');
+  const section = panel(page, 'activity');
+  const dialogs = [];
+  page.on('dialog', (dialog) => {
+    dialogs.push(dialog.message());
+    dialog.dismiss();
+  });
+  const leave = async (expected) => {
+    await page.locator('#app-footer a[href^="/tasks"]').click();
+    assert.equal(new URL(page.url()).pathname, '/uml');
+    assert.equal(dialogs.length, expected ? 1 : 0);
+    if (expected) assert.match(dialogs.pop(), expected);
+  };
+  await section.getByRole('button', { name: '自動生成' }).click();
+  await section.getByRole('button', { name: '承認して送信' }).click();
+  await leave(/^AI が作成中の結果や確認待ちの結果は失われます/);
+  await page.locator('#uml-tab-class').click();
+  await page.locator('#uml-tab-activity').click();
+  assert.deepEqual(dialogs, []);
+  held.resolve();
+  await section.getByRole('button', { name: '採用しない' }).waitFor();
+  await page.locator('#uml-tab-class').click();
+  await body(page, 'class').fill('classDiagram\n  class B');
+  await leave(/^未保存の入力と、AI が作成中/);
+  await page.locator('#app-nav select').first().selectOption('PROJECT-b');
+  assert.match(dialogs.pop(), /^未保存の入力と、AI が作成中/);
+  await body(page, 'class').fill('');
+  await page.locator('#uml-tab-activity').click();
+  await section.getByRole('button', { name: '採用しない' }).click();
+  await page.locator('#app-footer a[href^="/tasks"]').click();
+  await page.waitForURL(/\/tasks/);
+  assert.deepEqual(dialogs, []);
+});
+
+test('結果の表示・取消・採用・保存・削除の直後に同じ位置を押しても、別の操作をしない', async (t) => {
+  const { open, saved, calls, provider, problems } = await workspace(t);
+  const normal = provider.answer;
+  const page = await open('activity');
+  const section = panel(page, 'activity');
+  const name = (text) => section.getByRole('button', { name: text, exact: true });
+  let asked = 0;
+  page.on('dialog', (dialog) => {
+    asked++;
+    dialog.accept();
+  });
+  const stays = async (label) => {
+    await page.waitForTimeout(700);
+    assert.equal(new URL(page.url()).pathname, '/uml', label);
+  };
+  for (const gap of [0, 150, 400]) {
+    await name('自動生成').click();
+    await name('取り消す').waitFor();
+    await pressTwice(page, name('取り消す'), gap);
+    await stays('取り消す ' + gap);
+    await section.getByText('取り消しました。送信していません。').waitFor();
+    // 結果が出て欄が変わった瞬間の押下も、採用や移動にしない。
+    for (const fail of [false, true]) {
+      const held = Promise.withResolvers();
+      provider.answer = async () => {
+        await held.promise;
+        return fail ? new Response('', { status: 529 }) : normal();
+      };
+      await name('自動生成').click();
+      await name('承認して送信').click();
+      await name('承認して送信').scrollIntoViewIfNeeded();
+      const { x, y, width, height } = await name('承認して送信').boundingBox();
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await page.waitForTimeout(700);
+      const shown = fail ? section.getByText(/混雑/) : name('採用しない');
+      held.resolve();
+      await shown.waitFor();
+      await page.mouse.click(x + width / 2, y + height / 2);
+      await stays('結果の表示 ' + fail);
+      await shown.waitFor();
+      if (fail) break;
+      await pressTwice(page, name('採用しない'), gap);
+      await stays('採用しない ' + gap);
+      assert.equal(await name('取り消す').count(), 0);
+    }
+    provider.answer = normal;
+    await name('自動生成').click();
+    await name('承認して送信').click();
+    await name('採用して入力欄に入れる').waitFor();
+    await pressTwice(page, name('採用して入力欄に入れる'), gap);
+    await stays('採用 ' + gap);
+    assert.equal(await name('承認して送信').count(), 0);
+    assert.match(await body(page, 'activity').inputValue(), /作成/);
+    await pressTwice(page, name('保存'), gap);
+    await stays('保存 ' + gap);
+    assert.equal(saved().length, 1);
+    await name('＋ 図を追加').click();
+    await body(page, 'activity').fill('flowchart LR\n  残す --> 図');
+    await save(page, 'activity');
+    await section.locator('.uml-list button').first().click();
+    asked = 0;
+    await pressTwice(page, name('図を削除'), gap);
+    await stays('図を削除 ' + gap);
+    assert.equal(asked, 1);
+    assert.match(saved()[0].content, /残す/);
+    assert.equal(saved().length, 1);
+    await name('図を削除').click();
+    await section.getByText('図を削除しました。').waitFor();
+  }
+  assert.equal(calls.length, 9);
+  assert.deepEqual(problems, []);
+});
+
 test('Toolのオン・オフに従い、材料がないときは送信しない', async (t) => {
   const { c, open, calls } = await workspace(t);
   const disable = (...disabled) => updateProjects(c, (db) => settings(db, { ...settings(db), disabled }));
@@ -299,6 +470,8 @@ test('2つの画面の編集と案件の切り替えで、内容を失わず別�
   await conflict.getByText(/class Other/).waitFor();
   assert.match(saved()[0].content, /Other/);
   assert.match(await body(first, 'class').inputValue(), /Mine/);
+  // 選択肢が「保存」の位置に現れた直後の押下は、二重押しとみなして無視する。
+  await first.waitForTimeout(700);
   await conflict.getByRole('button', { name: 'この入力で上書き保存' }).click();
   await entry(first, 'class').getByText(/^保存しました/).waitFor();
   assert.match(saved()[0].content, /Mine/);

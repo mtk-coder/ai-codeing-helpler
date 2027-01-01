@@ -46,6 +46,7 @@ const pages = new Map([
   ['/dashboard.css', ['assets/dashboard.css', 'text/css']],
   ['/uml-worker.js', ['assets/uml-worker.js', 'text/javascript']],
   ['/static/components/diagram.js', ['components/diagram.js', 'text/javascript']],
+  ['/static/components/press-guard.js', ['components/press-guard.js', 'text/javascript']],
   ['/static/pages/uml/generate.js', ['pages/uml/generate.js', 'text/javascript']],
   ['/ui.js', ['pages/review/ui.js', 'text/javascript']],
   ['/ui.css', ['pages/review/ui.css', 'text/css']],

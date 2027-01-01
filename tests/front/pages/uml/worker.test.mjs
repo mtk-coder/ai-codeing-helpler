@@ -18,8 +18,14 @@ test('構文エラーの位置、設定の指定、未対応の種類、大き�
   for (const [text, line] of [
     ['flowchart LR\n%%{init: {"securityLevel":"loose"}}%%\nA-->B', 2],
     ['---\nconfig:\n  theme: forest\n---\nflowchart LR\nA-->B', 1],
+    ['%% memo\n---\nconfig:\n  theme: forest\n---\nflowchart LR\nA-->B', 2],
+    ['\uFEFF%% a\n\n  %% b\n  ---\n  config:\n    theme: forest\n  ---\nflowchart LR\nA-->B', 4],
+    ['%% memo\n---\ntitle: x\nflowchart LR\nA-->B', 2],
   ])
     assert.deepEqual((await draw(text)).error, { code: 'CONFIG', line });
+  // 図の本文にある --- は設定ではない。
+  for (const text of ['%% memo\nflowchart LR\nA---B', 'stateDiagram-v2\nstate A {\n[*] --> b\n--\n[*] --> c\n}'])
+    assert.equal((await draw(text)).error, undefined);
   assert.equal((await draw('gantt\ntitle x')).error.code, 'UNSUPPORTED_DIAGRAM');
   const edges = Array.from({ length: 501 }, (_, i) => `N${i}-->N${i + 1}`).join('\n');
   assert.equal((await draw('flowchart LR\n' + edges)).error.code, 'LIMIT');

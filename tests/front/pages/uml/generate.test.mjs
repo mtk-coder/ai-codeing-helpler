@@ -58,6 +58,7 @@ test('送信前の確認を経て、採用したときだけ入力欄に渡す',
   assert.deepEqual(sent.map((b) => b.action), ['preview']);
   assert.deepEqual([sent[0].provider, sent[0].sourceIds], ['Claude', ['SPEC-a']]);
   assert.equal(panel.state(), 'confirm');
+  assert.doesNotMatch(panel.box.textContent, /●●●●/);
   await click('承認して送信');
   assert.equal(panel.state(), 'review');
   assert.match(panel.box.textContent, /不足/);
@@ -86,6 +87,7 @@ test('判断できない記述は確認するまで送れず、失敗と材料�
   const answer = { notice: { cautions: [{ place: '仕様', line: 2, name: 'トークン' }] }, fail: true };
   const { panel, sent, click, find } = await mounted(t, answer);
   await click('自動生成');
+  assert.match(panel.box.textContent, /「●●●●」と伏せています。送信するのは、伏せる前の元の値/);
   await click('承認して送信');
   assert.equal(sent.length, 1);
   panel.box.querySelector('.uml-output input').click();

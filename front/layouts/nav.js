@@ -517,6 +517,8 @@ if (root) {
             ? field.checked !== field.defaultChecked
             : field.tagName === 'SELECT' || field.value !== field.defaultValue),
     );
+  // 送信済みの処理や確認待ちの結果がある欄には、各画面が印を付ける。
+  const unfinished = () => Boolean(main?.querySelector('[data-unfinished]'));
   document.querySelector('main')?.addEventListener('input', ({ target }) => {
     if (
       !home &&
@@ -532,6 +534,11 @@ if (root) {
     if (['/projects', '/tasks'].includes(location.pathname))
       return document.dispatchEvent(
         new view.CustomEvent('ach:before-leave', { cancelable: true, detail }),
+      );
+    if (unfinished())
+      return view.confirm(
+        (edited() ? '未保存の入力と、' : '') +
+          'AI が作成中の結果や確認待ちの結果は失われます。移動しますか？',
       );
     return !edited() || view.confirm('未保存の入力がある場合は失われます。移動しますか？');
   }
@@ -745,6 +752,7 @@ if (root) {
     if (!id || select.disabled) return;
     if (
       (edited() ||
+        unfinished() ||
         ['/projects', '/tasks'].includes(location.pathname) ||
         (location.pathname === chat && document.getElementById('request')?.value)) &&
       !leavePage('switch')

@@ -189,6 +189,9 @@ export function mountGenerate(kind, { render, refresh, draft, adopt, changed }) 
       el('h4', '送信前の確認'),
       el('p', '送信先　' + endpoint + ' ／ ' + payload.model),
       el('p', '以下の内容を外部に送信します。機密情報を含まないことを確認してください。'),
+      ...(cautions?.length
+        ? [el('p', 'この画面では値の一部を「●●●●」と伏せています。送信するのは、伏せる前の元の値です。')]
+        : []),
     ];
     const pre = el('pre', JSON.stringify(payload, null, 2));
     pre.tabIndex = 0;
@@ -231,7 +234,9 @@ export function mountGenerate(kind, { render, refresh, draft, adopt, changed }) 
   async function deliver(body, { confirmation }, acknowledged) {
     if (busy) return;
     working(true);
-    close();
+    // 確認欄を閉じるとページが縮み、二重押しの2回目が別のリンクに当たる。結果が出るまで残す。
+    if (output.getClientRects?.().length) output.focus({ preventScroll: true });
+    for (const control of output.querySelectorAll('button, input')) control.disabled = true;
     setState('sending', 'AI が図を作成しています…　別のタブへ移っても続きます。');
     try {
       await review(
@@ -244,6 +249,7 @@ export function mountGenerate(kind, { render, refresh, draft, adopt, changed }) 
         }),
       );
     } catch (error) {
+      close();
       failed(error);
     } finally {
       working(false);
@@ -280,6 +286,9 @@ export function mountGenerate(kind, { render, refresh, draft, adopt, changed }) 
     if (draft().content.trim())
       actions.append(button('表示中の入力と置き換える', use(true)));
     actions.append(dismiss);
+    // 描画を待ってから一度に表示し、表示後に操作の位置が動かないようにする。
+    const { error } = await preview.show(mermaid, { types: kind.types });
+    if (error) accept.textContent = 'エラーのまま入力欄に入れて直す';
     open(
       el('h4', '作成結果の確認'),
       el('p', 'まだ保存も採用もしていません。入力欄に内容があるときは、新しい図の入力欄に入れます。'),
@@ -288,12 +297,12 @@ export function mountGenerate(kind, { render, refresh, draft, adopt, changed }) 
       ...notes,
       actions,
     );
-    setState('review', '図ができました。内容を確認してください。');
-    const { error } = await preview.show(mermaid, { types: kind.types });
-    if (error && output.contains(accept)) {
-      accept.textContent = 'エラーのまま入力欄に入れて直す';
-      setState('review', '作成された図は表示できません。構文や大きさを確認してください。');
-    }
+    setState(
+      'review',
+      error
+        ? '作成された図は表示できません。構文や大きさを確認してください。'
+        : '図ができました。内容を確認してください。',
+    );
   }
   return { box, update, state: () => state };
 }
