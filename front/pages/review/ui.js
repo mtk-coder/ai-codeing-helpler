@@ -150,6 +150,7 @@ $('apply').addEventListener('click',async()=>{
     if(error.files)keepNotice('message',error.message,error.files,displayed,plan);
     note(error.message,true);
     await refresh(false);
+    $('message').tabIndex=-1;
     $('message').focus();
   };
   delete kept.message;
