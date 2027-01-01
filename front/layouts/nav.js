@@ -566,7 +566,8 @@ if (root) {
     }
     return { taskId, planId };
   }
-  const targets = [chat, '/review', '/testing', '/tasks'];
+  // タスクを選ぶ画面。この画面の間では、どちらの方向にも表示中のタスクを引き継ぐ。
+  const targets = [chat, '/review', '/testing', '/tasks', '/inspection', '/ai-rules.html'];
   // 各画面で照合済みの選択を優先する。案件を越えて選択を引き継がない。
   function destination(link) {
     if (!targets.includes(link.pathname)) return;
@@ -575,11 +576,12 @@ if (root) {
     const projectId = root.dataset.activeProjectId || (failed && snapshot?.activeProjectId);
     return compose(link, projectId) ?? (failed ? requested(link) : undefined);
   }
-  function compose(link, projectId) {
+  // タスク確認は計画も必要とする。partial は、計画が不明でも開いた先で理由を示すために使う。
+  function compose(link, projectId, partial = false) {
     const { taskId, planId } = projectId ? selection(projectId) : {};
     if (
       (!taskId && !planId) ||
-      (link.pathname === '/tasks' && !planId) ||
+      (link.pathname === '/tasks' && !planId && !partial) ||
       (!taskId && link.pathname !== '/tasks')
     )
       return;
@@ -595,13 +597,13 @@ if (root) {
   // 文書内では照合済みの選択と下書きを共有し、古い履歴の ID に戻さない。
   function syncSelection() {
     if (path === '/inspection') return syncInspection();
-    if (![chat, '/review', '/tasks'].includes(path)) return;
+    if (![chat, '/review', '/tasks', '/ai-rules.html'].includes(path)) return;
     const url = new URL(location.href);
     url.pathname = path;
     const selected = destination(url);
     if (selected && selected.href !== location.href) view.history.replaceState(null, '', selected);
   }
-  // 観点表は計画を扱わず、「表のみ管理」も選べる。指定が無効な間は URL を残す。
+  // 観点表は「表のみ管理」も選べる。指定が無効な間は URL を残す。
   function syncInspection() {
     const picker = document.getElementById('task');
     const projectId = root.dataset.activeProjectId;
@@ -609,11 +611,7 @@ if (root) {
     const url = new URL(location.href);
     if ((url.searchParams.get('taskId') ?? '') === picker.value) return;
     for (const key of ['projectId', 'planId', 'taskId']) url.searchParams.delete(key);
-    if (picker.value) {
-      url.searchParams.set('projectId', projectId);
-      url.searchParams.set('taskId', picker.value);
-    }
-    view.history.replaceState(null, '', url);
+    view.history.replaceState(null, '', compose(url, projectId) ?? url);
   }
   document.addEventListener('ach:selection', syncSelection);
 
@@ -639,7 +637,6 @@ if (root) {
   }
 
   // タスクを選ぶ画面は root.selectionReady に読込の完了を渡す。画面側の開始前は文書の読込を待つ。
-  const selectable = [chat, '/review', '/testing', '/tasks', '/inspection', '/ai-rules.html'];
   let confirmed;
   let ready;
   Object.defineProperty(root, 'selectionReady', {
@@ -653,13 +650,13 @@ if (root) {
       });
     },
   });
-  if (selectable.includes(path) && document.readyState !== 'complete')
+  if (targets.includes(path) && document.readyState !== 'complete')
     root.selectionReady = new Promise((resolve) =>
       document.addEventListener('DOMContentLoaded', resolve, { once: true }),
     );
   // 案件の再確認中とタスクの読込中は選択が空に見える。「選択なし」と区別する。
   function selecting() {
-    if (!selectable.includes(path)) return false;
+    if (!targets.includes(path)) return false;
     const { projectState } = root.dataset;
     if (projectState !== 'ready') return !projectState || projectState === 'loading';
     return root.selectionReady !== confirmed && !document.getElementById('task')?.value;
@@ -680,7 +677,7 @@ if (root) {
     return true;
   }
 
-  // kind は waiting（移動の待機中）、refused（移動を中止）、missing（開いた時点で使えない）。
+  // kind は waiting（移動の待機中）、refused と planless（移動を中止）、missing（開いた時点で使えない）。
   let noticeTimer;
   function hideNotice() {
     clearTimeout(noticeTimer);
@@ -703,10 +700,11 @@ if (root) {
     Object.assign(node('button', '', text), { type: 'button', onclick: run });
   // URL で指定されたタスクを使えない状態。「表のみ管理」やタスクのない計画は正規の選択なしとして扱う。
   function broken() {
-    if (!selectable.includes(path) || !new URLSearchParams(location.search).has('taskId'))
+    if (!targets.includes(path) || !new URLSearchParams(location.search).has('taskId'))
       return false;
     const workspace = document.getElementById('workspace');
-    if (path === '/tasks') return workspace.hidden;
+    // 保存結果の確認中は作業欄を閉じるが、指定したタスクは使える。
+    if (path === '/tasks') return workspace.hidden && document.getElementById('recovery').hidden;
     if (path === '/testing') return !workspace.dataset.taskId;
     return !(document.getElementById('task')?.selectedIndex >= 0);
   }
@@ -715,30 +713,42 @@ if (root) {
     targets.includes(link.pathname) &&
     !new URL(link.href).searchParams.has('taskId') &&
     !destination(link);
+  // 選択中のタスクは分かるが、タスク確認に必要な計画を決められない。
+  const planless = (link) =>
+    link.pathname === '/tasks' &&
+    !destination(link) &&
+    !!compose(link, root.dataset.activeProjectId || snapshot?.activeProjectId, true);
+  // 資料から作成したタスクの一覧など、計画だけを指定したリンクは、選択中のタスクで上書きしない。
+  const listing = ({ href }) => {
+    const query = new URL(href).searchParams;
+    return query.has('planId') && !query.has('taskId');
+  };
+  const refusal = (link) =>
+    listing(link) ? '' : unusable(link) ? 'refused' : planless(link) ? 'planless' : '';
   // 読込が終わるたびに見直す。使えない指定で開いたら理由を示し、復旧したら案内を消す。
   let dismissed;
   function reviewNotice() {
     if (root.dataset.projectState !== 'ready' || notice.dataset.kind === 'waiting') return;
     if (!broken()) hideNotice();
-    else if (notice.hidden && targets.includes(path) && dismissed !== location.search)
-      explain('missing');
+    else if (notice.hidden && dismissed !== location.search) explain('missing');
   }
   // 指定を外して移動すると、移動先が先頭の別タスクを開く。移動せず、選び直しと再読み込みを示す。
   function explain(kind) {
     const found =
       document.getElementById('task')?.options.length ||
       document.getElementById('workspace')?.dataset.invalidSelection;
-    const stopped = kind === 'refused';
+    const stopped = kind !== 'missing';
     showNotice(
       kind,
-      found
-        ? (stopped
-            ? '指定されたタスクが見つからないため、移動していません。'
-            : '指定されたタスクが見つかりません。') +
-            '削除されたか、別の案件・計画のタスクです。'
-        : (stopped
-            ? '指定されたタスクを確認できないため、移動していません。'
-            : '指定されたタスクを確認できません。') +
+      kind === 'planless'
+        ? '選択中のタスクが属する計画を確認できないため、移動していません。タスク一覧で確認してください。'
+        : found
+          ? (stopped
+              ? '指定されたタスクが見つからないため、移動していません。'
+              : '指定されたタスクが見つかりません。') + '削除されたか、別の案件・計画のタスクです。'
+          : (stopped
+              ? '指定されたタスクを確認できないため、移動していません。'
+              : '指定されたタスクを確認できません。') +
             '画面の表示を確認し、再読み込みするか、タスクを選び直してください。',
       action('タスク一覧で選び直す', () => {
         if (leavePage()) location.assign(route('/tasks') + location.hash);
@@ -773,11 +783,9 @@ if (root) {
   }
   function address(link) {
     const url = destination(link);
-    if (url || !selectable.includes(path)) return url;
-    if (root.dataset.projectState !== 'ready') {
-      const shown = compose(link, snapshot?.activeProjectId);
-      if (shown) return shown;
-    }
+    if (url || !targets.includes(path)) return url;
+    const shown = compose(link, root.dataset.activeProjectId || snapshot?.activeProjectId, true);
+    if (shown) return shown;
     // 確定していない指定と使えない指定はそのまま渡し、開いた先で照合して理由を示す。
     if (selecting() || broken()) return withQuery(link, new URLSearchParams(location.search));
   }
@@ -785,7 +793,7 @@ if (root) {
     const link = event.target.closest?.('a[href]');
     if (!link || link.origin !== location.origin || !targets.includes(link.pathname)) return;
     restoreLink(link);
-    if (new URL(link.href).searchParams.has('taskId')) return;
+    if (listing(link) || new URL(link.href).searchParams.has('taskId')) return;
     const url = address(link);
     if (!url) return;
     const href = link.getAttribute('href');
@@ -818,16 +826,18 @@ if (root) {
     const attempt = cancelMove();
     if (link.pathname !== path || path === '/design' || main?.inert) {
       // 確認中に移動する場合も、照合済みの ID だけで移動する。
-      if (selecting() && targets.includes(link.pathname)) {
+      if (selecting() && targets.includes(link.pathname) && !listing(link)) {
         event.preventDefault();
         if (!(await settleSelection(attempt))) return;
-        if (unusable(link)) explain('refused');
+        const reason = refusal(link);
+        if (reason) explain(reason);
         else if (leavePage()) location.assign((destination(link) ?? link).href);
         return;
       }
-      if (unusable(link)) {
+      const reason = refusal(link);
+      if (reason) {
         event.preventDefault();
-        explain('refused');
+        explain(reason);
         return;
       }
       if (!leavePage()) {
@@ -835,7 +845,7 @@ if (root) {
         return;
       }
       if (drawer.open) drawer.close();
-      const url = destination(link);
+      const url = listing(link) ? undefined : destination(link);
       if (url) {
         event.preventDefault();
         location.assign(url.href);
@@ -883,7 +893,7 @@ if (root) {
 
   function reloadProject() {
     // 別案件の同名タスクに引き継がない。認証用フラグメントと工程は維持する。
-    if ([chat, '/testing', '/tasks', '/review', '/inspection', '/traceability'].includes(path)) {
+    if ([...targets, '/traceability'].includes(path)) {
       const url = new URL(location.href);
       url.pathname = path;
       url.searchParams.delete('taskId');
