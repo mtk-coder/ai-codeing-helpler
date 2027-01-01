@@ -83,7 +83,16 @@ integrated('実HTTPでGitHub履歴・順序・担当・AI送信確認と切替�
             db.activeProjectId = id;
           });
       return Response.json([
-        { sha: searchParams.get('sha'), parents: [{ sha: parent }] },
+        {
+          sha: searchParams.get('sha'),
+          // 一部だけの取得では、分かれた位置が両方の範囲の外にある。
+          parents: [
+            {
+              sha: mode === 'partial' && searchParams.get('sha') === sha ? 'd'.repeat(40) : parent,
+            },
+          ],
+          commit: { message: '検証を追加\n\n本文', committer: { date: '2026-01-02T03:04:05Z' } },
+        },
         ...(mode === 'partial' ? [] : [{ sha: parent, parents: [] }]),
       ]);
     }
@@ -128,6 +137,17 @@ integrated('実HTTPでGitHub履歴・順序・担当・AI送信確認と切替�
     await page.locator('#branch-open:enabled').waitFor();
   };
   await load('ok');
+  const rows = area.locator('.branch-tree .branch-row:visible');
+  assert.deepEqual(await rows.allTextContents(), ['main', '└─develop']);
+  const develop = area.getByRole('button', { name: 'develop', exact: true });
+  await develop.click();
+  assert.equal(await develop.getAttribute('aria-expanded'), 'true');
+  const commits = area.locator('.branch-commits:visible li');
+  assert.equal(await commits.count(), 1);
+  assert.match(await commits.first().textContent(), /^bbbbbbb 検証を追加 2026\/01\/02/);
+  await develop.click();
+  const plan = area.getByText('仮ブランチの計画', { exact: true });
+  await plan.click();
   const baseSelect = area.getByLabel('起点の実ブランチ');
   assert.equal(await baseSelect.inputValue(), 'main');
   await baseSelect.selectOption('develop');
@@ -136,7 +156,6 @@ integrated('実HTTPでGitHub履歴・順序・担当・AI送信確認と切替�
   await wait('合流 ←');
   assert.equal(await area.locator('.lane').first().locator('article').count(), 2);
   if (process.env.ACH_BRANCH_IMAGES) {
-    await area.getByText('実履歴', { exact: false }).first().click();
     await area.screenshot({ path: join(process.env.ACH_BRANCH_IMAGES, 'parallel-1340.png') });
   }
   await cards.first().locator('summary').click();
@@ -149,9 +168,7 @@ integrated('実HTTPでGitHub履歴・順序・担当・AI送信確認と切替�
   assert.equal(await baseSelect.inputValue(), 'develop');
   await wait('feat/validate');
   await wait('予定 2 ・ AI Bot');
-  await area.getByText('実履歴', { exact: false }).first().click();
   for (const width of [1340, 360]) {
-    await area.locator('.commit-tree svg path').first().waitFor({ state: 'attached' });
     await page.setViewportSize({ width, height: 1000 });
     assert.equal(
       await page.evaluate(
@@ -224,6 +241,8 @@ integrated('実HTTPでGitHub履歴・順序・担当・AI送信確認と切替�
   assert.deepEqual(readProjects(c).projects[0].branchPlans, before);
   await load('partial');
   await wait('一部のみ取得');
+  // 親が取得範囲にないときは、既定ブランチの子として描かない。
+  assert.deepEqual(await rows.allTextContents(), ['main', 'develop']);
   await load('empty');
   await wait('実ブランチがありません');
   await load('forbidden');

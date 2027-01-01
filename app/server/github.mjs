@@ -13,6 +13,7 @@ import {
   reason,
   GitHubError,
 } from '../integrations/github.mjs';
+import { branchTree } from '../services/tasks/branch-tree.mjs';
 
 // 配布元が同一 GitHub App の公開情報だけを設定する。秘密情報は禁止。
 const distribution = {
@@ -212,6 +213,11 @@ async function projectHistory(c, query, session, state, fetcher) {
         repositoryId,
         fullName: repo.name,
         defaultBranch: repo.branch,
+        tree: branchTree({
+          branches: data.branches.map(({ name, sha }) => ({ id: name, name, sha })),
+          commits: data.commits,
+          trunk: { id: repo.branch },
+        }),
       };
     } catch (error) {
       check();

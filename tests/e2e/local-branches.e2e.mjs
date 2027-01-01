@@ -10,6 +10,15 @@ import { change } from '../../app/services/projects/registry.mjs';
 import { server } from '../../app/server/web.mjs';
 import { openRegistry, readProjects, updateProjects } from '../../app/storage/projects.mjs';
 
+// 紐付け欄は閉じて表示される。読み込みの完了を待ってから開く。
+async function openLinks(area) {
+  const links = area.locator('details:has(.local-links)');
+  await links.waitFor();
+  await area.locator('#branch-local:enabled').waitFor();
+  if (!(await links.evaluate((node) => node.open))) await links.locator('summary').click();
+  await links.locator('button').first().waitFor();
+}
+
 browserTest('未接続で実履歴・選択タスク・紐付けと解除をPCと狭幅で確認', async (t) => {
   const { repo, aux } = setup(t);
   const run = (...args) =>
@@ -100,11 +109,10 @@ browserTest('未接続で実履歴・選択タスク・紐付けと解除をPC�
   await go({ view: 'branches' });
   const area = page.locator('#branches');
   const submit = area.locator('.local-links button');
-  await submit.waitFor();
+  await openLinks(area);
   assert.equal(await area.locator('.local-links select').first().inputValue(), 'TASK-2');
-  assert.equal(await area.locator('.log-entry').count(), 4);
-  assert.equal(await area.locator('.log-entry:first-child path').count(), 2);
-  assert.equal(await area.locator('.log-entry .working').count(), 1);
+  const rows = area.locator('.branch-tree').first().locator('.branch-row:visible');
+  assert.deepEqual(await rows.allTextContents(), ['* main', '└─feat/form']);
   assert.deepEqual(readProjects(c), before);
   assert.deepEqual(gitState(), initial);
   await area.locator('.local-links select').last().selectOption('refs/heads/feat/form');
@@ -121,11 +129,6 @@ browserTest('未接続で実履歴・選択タスク・紐付けと解除をPC�
         () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
       ),
     );
-    assert.ok(
-      await area
-        .locator('.log-entry svg')
-        .evaluateAll((nodes) => nodes.every((n) => n.clientHeight > 30)),
-    );
     if (process.env.ACH_BRANCH_IMAGES)
       await area.screenshot({
         path: join(process.env.ACH_BRANCH_IMAGES, 'local-' + width + '.png'),
@@ -134,7 +137,7 @@ browserTest('未接続で実履歴・選択タスク・紐付けと解除をPC�
   await go({});
   await page.locator('#list button[value="TASK-2"] + div .branch-links').waitFor();
   await go({ view: 'branches' });
-  await submit.waitFor();
+  await openLinks(area);
   await area.locator('.local-links select').last().selectOption('refs/heads/feat/form');
   await submit.click();
   await area.getByText('紐付けを解除しました。', { exact: true }).waitFor();
@@ -152,7 +155,7 @@ browserTest('未接続で実履歴・選択タスク・紐付けと解除をPC�
     await go({ view: 'list' });
     await page.locator('#list button[value="TASK-1"]').click();
     await move('branches', 'TASK-1');
-    await submit.waitFor();
+    await openLinks(area);
     const picker = area.locator('.local-links select').first();
     assert.equal(await picker.inputValue(), 'TASK-1');
     await picker.selectOption('TASK-2');
@@ -179,8 +182,8 @@ browserTest('未接続で実履歴・選択タスク・紐付けと解除をPC�
     });
     const empty = readProjects(c);
     await page.goto(base.origin + '/tasks?view=branches' + base.hash);
-    await area.locator('.log-entry').first().waitFor();
-    assert.equal(await area.locator('.log-entry').count(), 4);
+    await rows.first().waitFor();
+    assert.deepEqual(await rows.allTextContents(), ['* main', '└─feat/form']);
     assert.equal(await submit.count(), 0);
     assert.deepEqual(readProjects(c), empty);
     assert.deepEqual(gitState(), initial);
@@ -256,12 +259,12 @@ browserTest(
           new URLSearchParams({ view, projectId, planId: 'A', taskId: 'TASK-A2' }) +
           base.hash,
       );
-      if (view === 'branches') await submit.waitFor();
+      if (view === 'branches') await openLinks(area);
       else await page.locator('#list button[aria-current=true]').waitFor();
     };
     const refresh = async () => {
       await page.reload();
-      await submit.waitFor();
+      await openLinks(area);
     };
     const pick = async (id) => {
       await page.locator('#list button[value="' + id + '"]').click();
@@ -283,7 +286,7 @@ browserTest(
       await page
         .locator('#list button[value="' + id + '"][aria-current=true]')
         .waitFor({ state: 'attached' });
-      await submit.waitFor();
+      await openLinks(area);
       assert.equal(await task.inputValue(), id);
     }
     await task.selectOption('TASK-A2');
@@ -307,7 +310,10 @@ browserTest(
     await start();
     await show();
     await area.getByText(/継続性を要確認/).waitFor();
-    assert.equal(await area.locator('.log-entry').filter({ hasText: 'TASK-A2' }).count(), 0);
+    const topic = area.getByRole('button', { name: 'topic', exact: true });
+    await topic.click();
+    assert.equal(await area.locator('.branch-task').count(), 0);
+    await topic.click();
     assert.deepEqual(stored(), [original]);
     await branch.selectOption('refs/heads/topic');
     page.once('dialog', (d) => d.dismiss());
@@ -316,6 +322,8 @@ browserTest(
     page.once('dialog', (d) => d.accept());
     await submit.click();
     await linked();
+    await topic.click();
+    await area.locator('.branch-task').filter({ hasText: 'TASK-A2' }).waitFor();
     assert.notEqual(stored()[0].id, original.id);
     run('branch', '-D', 'topic');
     await show('list');

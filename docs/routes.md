@@ -13,7 +13,7 @@
 | `/ai-rules.html` | `/ai-rules.html?view=rules` 規約・雛形、`/ai-rules.html?view=compose` 指示の作成・プレビュー・送信確認、`/ai-rules.html?view=history` タスク別の指示履歴。 |
 | `/traceability` | [要件対応表](features/traceability.md)。`projectId` と `planId` で作業案件と計画を指定できます。省略時は作業案件の全計画です。切替時に `planId` を更新し、全計画では削除します。 |
 | `/consistency` | 文書整合性。比較位置と照合結果は同じ入力に依存するため一連の操作として扱います。 |
-| `/tasks` | `/tasks?view=list` タスクの進捗・編集・観点、`/tasks?view=pause` 中断記録と再開、`/tasks?view=branches` Branch Tree（ブランチ計画）。画面表示は GitHub 認証不要です。履歴取得の可否は導入済みの機能と接続状態に依存します。計画がない場合も案件を照合して履歴欄を開きます。 |
+| `/tasks` | `/tasks?view=list` タスクの進捗・編集・観点、`/tasks?view=pause` 中断記録と再開、`/tasks?view=branches` Branch Tree（ブランチツリーと仮ブランチの計画）。画面表示は GitHub 認証不要です。履歴取得の可否は導入済みの機能と接続状態に依存します。計画がない場合も案件を照合して履歴欄を開きます。 |
 | `/implementation-chat` | `/implementation-chat?step=impact` 影響分析。実装の入口は `/implementation-chat` の一つです。指示と仕様照合・候補選択・差分確認と承認を同じ会話で進めます。旧 `/implementation-chat?step=request`、`/implementation-chat?step=choose`、`/implementation-chat?step=approve` も同じタスクの依頼・履歴・承認を開きます。再読込後に生成可能な候補がなければ依頼から再照合します。 |
 | `/review` | `/review?view=impact` タスクの影響分析（既定）、`/review?view=proposal` 観点設定と AI 結果・差分ファイルの登録、`/review?view=blocks` ブロック単位の承認、`/review?view=cli` CLI 計画・工程承認・サマリー、`/review?view=git` Git 状態と差分。 |
 | `/security` | `/security?view=tables` 専用観点表、`/security?view=scan` 変更案の検査、`/security?view=history` 検査履歴。 |

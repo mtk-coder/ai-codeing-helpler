@@ -4,6 +4,7 @@ import {
   tips,
   history,
   localState,
+  localTrees,
   describeLink,
   describeLinks,
 } from '../services/tasks/local-tree.mjs';
@@ -72,12 +73,13 @@ function localTree(c, body) {
   if (action === 'localOpen') {
     validate(readProjects(c));
     const refs = tips(gitRoot);
-    const log = history(gitRoot, refs);
+    const { commits, ...log } = history(gitRoot, refs);
+    const trees = localTrees(refs, { ...log, commits });
     const state = validate(readProjects(c));
     const links = describeLinks(state, refs, body.selectionRevision);
     requireCurrent(JSON.stringify(refs) === JSON.stringify(tips(gitRoot)));
     validate(readProjects(c));
-    return { ...refs, ...log, links };
+    return { ...refs, ...log, trees, links };
   }
   return updateProjects(c, (db) => {
     const state = validate(db);

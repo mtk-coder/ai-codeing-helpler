@@ -212,8 +212,25 @@ test('確認済みの履歴には照合用の世代と必要な項目だけを�
     defaultBranch: 'main',
     scope: { branchLimit: 30, commitsPerTip: 100 },
     truncated: false,
+    moreBranches: false,
     branches: [{ name: 'main', sha }],
-    commits: [{ sha, parents: [] }],
+    commits: [{ sha, parents: [], subject: '', date: null }],
+    tree: [
+      {
+        id: 'main',
+        name: 'main',
+        parent: null,
+        reason: 'trunk',
+        same: [],
+        either: [],
+        unclear: [],
+        into: null,
+        cut: false,
+        commits: [{ sha, subject: '', date: null }],
+        total: 1,
+        merges: false,
+      },
+    ],
   });
   updateProjects(c, (db) => {
     delete db.projects[0].githubLinkVersion;
