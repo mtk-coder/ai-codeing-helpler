@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { browserTest } from '../helpers/browser-test.mjs';
 import { mockGitHub } from '../helpers/github.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 import { server } from '../../app/server/web.mjs';
 
 browserTest('GitHub 模擬接続・Issue 表示切替・案件切替と失効', async (t) => {
@@ -61,7 +62,7 @@ browserTest('GitHub 模擬接続・Issue 表示切替・案件切替と失効', 
   });
   async function start() {
     const srv = server(c, 0);
-    t.after(() => srv.close());
+    t.after(() => stopServer(srv));
     await once(srv, 'listening');
     return url;
   }

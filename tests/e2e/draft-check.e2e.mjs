@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { chromium } from 'playwright';
 import { setup } from '../helpers/review.mjs';
 import { reply } from '../helpers/ai-provider.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 import { server } from '../../app/server/web.mjs';
 import { context } from '../../app/integrations/git.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
@@ -46,7 +47,7 @@ async function fixture(t) {
     return reply(answer);
   });
   const srv = server(c, 0);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());

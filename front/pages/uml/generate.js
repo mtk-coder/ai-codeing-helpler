@@ -267,7 +267,7 @@ export function mountGenerate(kind, { render, refresh, draft, adopt, changed }) 
     if (status !== 'ok') {
       actions.append(dismiss);
       open(el('h4', '図を作りませんでした'), el('p', '材料が足りません。内容を補ってからやり直してください。'), ...notes, actions);
-      setState('review', '材料が足りないため、図を作りませんでした。');
+      setState('notice', '材料が足りないため、図を作りませんでした。');
       return;
     }
     const preview = createPreview(kind.name, render);

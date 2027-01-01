@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { reply } from '../helpers/ai-provider.mjs';
 import { setup, git } from '../helpers/review.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 import { context } from '../../app/integrations/git.mjs';
 import { createId } from '../../app/core/trace.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
@@ -49,7 +50,7 @@ test('タスクAPI発行IDで秘密を除外し、Claudeに一度だけ送信し
     return http('http://127.0.0.1:' + mock.address().port, options);
   });
   const srv = server(c, 0);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const projectId = createId('PROJECT');
   const planId = createId('PLAN');

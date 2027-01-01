@@ -10,6 +10,7 @@ import { browserTest } from '../helpers/browser-test.mjs';
 import { updateProjects } from '../../app/storage/projects.mjs';
 import { setImmediate as settle } from 'node:timers/promises';
 import { mockCodex } from '../helpers/codex.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 import { handle as rules } from '../../app/server/ai-rules.mjs';
 import { handle as aiSettings } from '../../app/server/ai-settings.mjs';
 import { handle as projects } from '../../app/server/projects.mjs';
@@ -87,7 +88,7 @@ async function open(t, client) {
         ]),
       )
     : server(c, 0);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());

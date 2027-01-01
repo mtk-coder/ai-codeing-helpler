@@ -8,6 +8,7 @@ import { chromium } from 'playwright';
 import { fixture, mockGitHub } from '../helpers/github.mjs';
 import { reply } from '../helpers/ai-provider.mjs';
 import { browserTest } from '../helpers/browser-test.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { server } from '../../app/server/web.mjs';
 import * as github from '../../app/integrations/github.mjs';
@@ -94,7 +95,7 @@ integrated('実HTTPでGitHub履歴・順序・担当・AI送信確認と切替�
     base = new URL(line.split('Dashboard: ')[1]);
   });
   const srv = server(c, 0);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const headers = {
     Origin: base.origin,

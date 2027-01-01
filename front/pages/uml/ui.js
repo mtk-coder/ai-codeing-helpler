@@ -266,8 +266,14 @@ function createPanel(key) {
     panel.show();
     entry.draw();
   };
+  const more = button('＋ 図を追加', () => {
+    const blank = panel.entries.find((entry) => !entry.id && !entry.dirty());
+    open(blank ?? add());
+    panel.current.form.querySelector('input').focus();
+  });
   function add(row) {
     const entry = createEntry(panel, row);
+    entry.item = button('', () => open(entry));
     entry.form.hidden = true;
     panel.entries.push(entry);
     forms.append(entry.form);
@@ -282,33 +288,27 @@ function createPanel(key) {
       registered ? '登録済み ' + registered + '件' : '未登録',
       ...(panel.entries.some((entry) => entry.dirty()) ? ['未保存'] : []),
       ...(['preparing', 'sending'].includes(state) ? ['作成中'] : []),
-      ...(['confirm', 'review'].includes(state) ? ['確認待ち'] : []),
+      ...(['confirm', 'review', 'notice'].includes(state) ? ['確認待ち'] : []),
     ];
     const text = notes.join('・');
     if (tab.lastChild?.textContent !== text) tab.replaceChildren(el('span', names[key]), ' ', el('small', text));
     if (!panel.kind) return;
-    const focused = [...list.children].indexOf(document.activeElement);
-    list.replaceChildren(
-      ...panel.entries.map((entry, index) => {
-        const { title } = entry.values();
-        const item = button(
-          (title.trim() || '図 ' + (index + 1)) +
-            (entry.id ? (entry.registered() ? '' : '（本文なし）') : '（新規）') +
-            (entry.dirty() ? '・未保存' : ''),
-          () => open(entry),
-        );
-        item.setAttribute('aria-pressed', String(entry === panel.current));
-        return item;
-      }),
-      button('＋ 図を追加', () => {
-        const blank = panel.entries.find(
-          (entry) => !entry.id && !entry.dirty(),
-        );
-        open(blank ?? add());
-        panel.current.form.querySelector('input').focus();
-      }),
-    );
-    if (focused >= 0) list.children[Math.min(focused, list.children.length - 1)].focus();
+    for (const [index, entry] of panel.entries.entries()) {
+      const { title } = entry.values();
+      const name =
+        (title.trim() || '図 ' + (index + 1)) +
+        (entry.id ? (entry.registered() ? '' : '（本文なし）') : '（新規）') +
+        (entry.dirty() ? '・未保存' : '');
+      if (entry.item.textContent !== name) entry.item.textContent = name;
+      entry.item.setAttribute('aria-pressed', String(entry === panel.current));
+    }
+    // 入力のたびに作り直すと、別のボタンに入れ替わったとみなされて直後の押下が無視される。
+    const items = [...panel.entries.map((entry) => entry.item), more];
+    if (items.length === list.children.length && items.every((item, i) => item === list.children[i]))
+      return;
+    const focused = list.contains(document.activeElement) ? document.activeElement : undefined;
+    list.replaceChildren(...items);
+    if (focused) (list.contains(focused) ? focused : list.firstChild).focus();
   };
   panel.remove = (entry, text = '') => {
     entry.form.remove();

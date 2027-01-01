@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
 import { setup } from '../helpers/review.mjs';
 import { reply } from '../helpers/ai-provider.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 import { server } from '../../app/server/web.mjs';
 import { kinds } from '../../app/services/design/uml.mjs';
 import { settings } from '../../app/services/review/tools.mjs';
@@ -42,7 +43,7 @@ async function workspace(t) {
     return provider.answer();
   });
   const srv = server(c, 0);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
@@ -346,17 +347,88 @@ test('作成中と確認待ちの結果は、ページや案件を移る前に1�
   assert.deepEqual(dialogs, []);
   held.resolve();
   await section.getByRole('button', { name: '採用しない' }).waitFor();
+  // 入力がなく結果だけがあるときも、案件を切り替える前に確認する。
+  const projects = page.locator('#app-nav select').first();
+  await projects.selectOption('PROJECT-b');
+  assert.equal(dialogs.length, 1);
+  assert.match(dialogs.pop(), /^AI が作成中の結果や確認待ちの結果は失われます/);
+  assert.equal(await projects.inputValue(), 'PROJECT-a');
   await page.locator('#uml-tab-class').click();
   await body(page, 'class').fill('classDiagram\n  class B');
   await leave(/^未保存の入力と、AI が作成中/);
-  await page.locator('#app-nav select').first().selectOption('PROJECT-b');
+  await projects.selectOption('PROJECT-b');
   assert.match(dialogs.pop(), /^未保存の入力と、AI が作成中/);
   await body(page, 'class').fill('');
   await page.locator('#uml-tab-activity').click();
   await section.getByRole('button', { name: '採用しない' }).click();
+  // 材料が足りないという案内だけなら、失う結果がないため確認しない。
+  provider.answer = () => reply({ status: 'insufficient', mermaid: '', missing: ['登場人物'] });
+  await section.getByRole('button', { name: '自動生成' }).click();
+  await section.getByRole('button', { name: '承認して送信' }).click();
+  await section.getByRole('heading', { name: '図を作りませんでした' }).waitFor();
   await page.locator('#app-footer a[href^="/tasks"]').click();
   await page.waitForURL(/\/tasks/);
   assert.deepEqual(dialogs, []);
+});
+
+test('画面の処理が遅れても二重押しの保護が切れず、入力の直後の押下は捨てない', async (t) => {
+  const { open, provider } = await workspace(t);
+  const normal = provider.answer;
+  for (const fail of [true, false]) {
+    const held = Promise.withResolvers();
+    provider.answer = async () => {
+      await held.promise;
+      return fail ? new Response('', { status: 529 }) : normal();
+    };
+    const page = await open('activity');
+    const dialogs = [];
+    page.on('dialog', (dialog) => {
+      dialogs.push(dialog.message());
+      dialog.dismiss();
+    });
+    const section = panel(page, 'activity');
+    await section.getByRole('button', { name: '自動生成' }).click();
+    const send = section.getByRole('button', { name: '承認して送信' });
+    await send.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await send.boundingBox();
+    const spot = [x + width / 2, y + height / 2];
+    await page.mouse.click(...spot);
+    await page.waitForTimeout(700);
+    // 結果を表示した直後に画面の処理を900ms止め、その間に押す。
+    const blocked = page.waitForEvent('console', (msg) => msg.text() === '停止');
+    await section.evaluate((node) => {
+      const view = node.ownerDocument.defaultView;
+      const output = node.querySelector('.uml-output');
+      new view.MutationObserver((_, observer) => {
+        if (!output.hidden && !/作成結果/.test(output.textContent)) return;
+        observer.disconnect();
+        view.console.log('停止');
+        const until = view.performance.now() + 900;
+        while (view.performance.now() < until);
+      }).observe(output, { childList: true, attributes: true });
+    });
+    held.resolve();
+    await blocked;
+    // 変更からは0.6秒を過ぎ、まだ描画されていない時点。
+    await page.waitForTimeout(700);
+    await page.mouse.click(...spot);
+    await page.waitForTimeout(700);
+    assert.equal(new URL(page.url()).pathname, '/uml');
+    assert.deepEqual(dialogs, []);
+    await page.close();
+  }
+  const page = await open('class');
+  const list = panel(page, 'class').locator('.uml-list button');
+  await body(page, 'class').fill('classDiagram\n  class A');
+  await list.last().click();
+  await page.waitForTimeout(700);
+  // ポインターを「図 1」に置いたまま、図 2 に入力してすぐ押す。
+  await list.first().hover();
+  await page.keyboard.type('題');
+  await page.mouse.down();
+  await page.mouse.up();
+  assert.equal(await list.first().getAttribute('aria-pressed'), 'true');
+  assert.match(await body(page, 'class').inputValue(), /class A/);
 });
 
 test('結果の表示・取消・採用・保存・削除の直後に同じ位置を押しても、別の操作をしない', async (t) => {

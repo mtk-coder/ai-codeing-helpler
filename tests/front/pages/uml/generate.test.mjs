@@ -100,6 +100,7 @@ test('判断できない記述は確認するまで送れず、失敗と材料�
   await click('自動生成');
   await click('承認して送信');
   assert.match(panel.box.textContent, /材料が足りない.*登場人物/);
+  assert.equal(panel.state(), 'notice');
   assert.equal(find('採用して入力欄に入れる'), false);
 });
 

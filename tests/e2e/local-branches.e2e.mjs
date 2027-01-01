@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { browserTest } from '../helpers/browser-test.mjs';
 import { setup, git } from '../helpers/review.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 import { change } from '../../app/services/projects/registry.mjs';
 import { server } from '../../app/server/web.mjs';
 import { openRegistry, readProjects, updateProjects } from '../../app/storage/projects.mjs';
@@ -60,7 +61,7 @@ browserTest('未接続で実履歴・選択タスク・紐付けと解除をPC�
     base = new URL(line.split('Dashboard: ')[1]);
   });
   const srv = server(c, 0);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const headers = {
     Origin: base.origin,
@@ -228,7 +229,7 @@ browserTest(
       await once(srv, 'listening');
     };
     await start();
-    t.after(() => srv.close());
+    t.after(() => stopServer(srv));
     const browser = await chromium.launch({
       executablePath: process.env.CHROMIUM_PATH || undefined,
     });

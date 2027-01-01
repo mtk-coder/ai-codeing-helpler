@@ -23,7 +23,14 @@ export function guardPresses(area) {
     const next = control(doc.elementFromPoint(point.x, point.y));
     if (next === under) return;
     under = next;
-    swapped = { ...point, time: view.performance.now() };
+    const mark = { ...point, time: Infinity };
+    swapped = mark;
+    // 画面に出るまでは、利用者は前の表示を見て押している。描画の後から時間を数える。
+    view.requestAnimationFrame(() =>
+      view.requestAnimationFrame((time) => {
+        mark.time = time;
+      }),
+    );
   }).observe(area, {
     subtree: true,
     childList: true,
@@ -38,8 +45,8 @@ export function guardPresses(area) {
       const target = control(event.target);
       // 同じ操作を押し直しただけなら止めない。
       const same = target === pressed;
-      const settled =
-        !swapped || far(event, swapped) || view.performance.now() - swapped.time > pause;
+      // 処理が遅れても正しく比べられるよう、処理した時刻ではなく押した時刻を使う。
+      const settled = !swapped || far(event, swapped) || event.timeStamp - swapped.time > pause;
       if (same || settled) {
         pressed = target;
         return;

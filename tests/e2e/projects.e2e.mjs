@@ -8,6 +8,7 @@ import { server } from '../../app/server/web.mjs';
 import { handle } from '../../app/server/projects.mjs';
 import { readProjects } from '../../app/storage/projects.mjs';
 import { git } from '../helpers/review.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 
 async function pickerPage(t, c, pick) {
   let url;
@@ -16,7 +17,7 @@ async function pickerPage(t, c, pick) {
   });
   const routes = new Map([['projects', (args) => handle(args, pick)]]);
   const srv = server(c, 0, routes);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   log.mock.restore();
   const page = await reviewPage(t);
