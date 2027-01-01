@@ -50,6 +50,7 @@ async function fixture(t) {
   const { url } = await launch();
   const page = await reviewPage(t, { viewport: { width: 1366, height: 820 } });
   page.setDefaultTimeout(10000);
+  // query は、同じ名前を重ねられるよう組の配列でも渡せる。
   const open = (path, query = {}) =>
     page.goto(
       url.origin +
@@ -277,6 +278,28 @@ test('案件を切り替えたら前の案件のタスクを持ち越さない',
     ids.projectId,
   );
   await start();
+  // 同じ画面内の切替で積んだ履歴は、文書を読み直さずに戻る。そこでも前の案件の指定を外す。
+  await page.evaluate(() => {
+    const { document, CustomEvent } = globalThis;
+    document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'tools' }));
+  });
+  assert.equal(named(page), 1);
+  await page.locator('#app-project').selectOption('PROJECT-b');
+  await page.waitForFunction(
+    () => globalThis.document.getElementById('app-nav').dataset.activeProjectId === 'PROJECT-b',
+  );
+  await settled(page, '/settings');
+  await page.evaluate(() => (globalThis.kept = true));
+  await page.goBack();
+  assert.ok(await page.evaluate(() => globalThis.kept));
+  await dropped('/settings');
+
+  await page.locator('#app-project').selectOption(ids.projectId);
+  await page.waitForFunction(
+    (id) => globalThis.document.getElementById('app-nav').dataset.activeProjectId === id,
+    ids.projectId,
+  );
+  await start();
   const tab = await go(page, '/projects', true);
   await tab.locator('#app-project').selectOption('PROJECT-b');
   await dropped('/settings');
@@ -315,6 +338,26 @@ test('経由中にタスクが使えなくなったら、別のタスクを選�
     }
 });
 
+test('あいまいな指定を経由で有効にせず、案件を省いた指定は作業中の案件で使う', async (t) => {
+  const { page, open } = await fixture(t);
+  for (const given of [[working, second], ['']]) {
+    await page.goto('about:blank');
+    await open(chat, [
+      ['projectId', ids.projectId],
+      ['planId', ids.planId],
+      ...given.map((id) => ['taskId', id]),
+    ]);
+    await missing(page, chat);
+    await go(page, '/settings');
+    await press(page, chat);
+    await missing(page, chat);
+  }
+  await open('/settings', { workPlanId: ids.planId, workTaskId: working });
+  await settled(page, '/settings');
+  await press(page, '/tasks');
+  assert.equal(await shown(page, '/tasks'), working);
+});
+
 test('リンクで明示したタスクは、持ち運んでいるタスクより優先する', async (t) => {
   const { page, open } = await fixture(t);
   await open(chat, ids);
@@ -350,7 +393,12 @@ test('ダッシュボードのボタンと一覧の計画指定でも、対象�
   assert.equal(await page.locator('#task').inputValue(), working);
   // 計画だけ、ケースだけを指定したリンクには、作業中のタスクを加えない。
   await go(page, '/');
-  for (const query of ['planId=PLAN-0', 'caseId=CASE-a&projectId=PROJECT-a']) {
+  // 計画を伴わないタスクの指定も、作業中のタスクで置き換えない。
+  for (const query of [
+    'planId=PLAN-0',
+    'caseId=CASE-a&projectId=PROJECT-a',
+    'taskId=' + second + '&projectId=PROJECT-a',
+  ]) {
     const href = await page.evaluate((query) => {
       const { document, location, PointerEvent } = globalThis;
       const link = document.createElement('a');
@@ -403,6 +451,52 @@ test('経由中の未保存入力は移動前に確認し、取り消すと入�
   await press(page, chat);
   assert.equal(await shown(page, chat), working);
   assert.equal(asked, 2);
+});
+
+test('案件の確認を待った移動でも、未保存の入力を確認してから移動する', async (t) => {
+  const { page, open } = await fixture(t);
+  await open(chat, ids);
+  await shown(page, chat);
+  await go(page, '/knowledge');
+  const field = page.locator('#create textarea, #create input:not([type=checkbox])').first();
+  await field.evaluate((el) => {
+    el.value = '未保存';
+    el.dispatchEvent(new globalThis.Event('input', { bubbles: true }));
+  });
+  await page.evaluate(() => {
+    globalThis.moves = 0;
+    globalThis.navigation.addEventListener('navigate', (event) => {
+      if (!event.destination.sameDocument) globalThis.moves++;
+    });
+  });
+  for (const accept of [false, true]) {
+    let asked = 0;
+    const answer = (dialog) => {
+      asked++;
+      return accept ? dialog.accept() : dialog.dismiss();
+    };
+    page.on('dialog', answer);
+    const projects = await hold(page);
+    await refocus(page);
+    await projects.reached;
+    await press(page, chat);
+    // 確認が終わるまでは、尋ねず移動もしない。
+    assert.equal(asked, 0);
+    if (accept) {
+      await projects.release();
+      assert.equal(await shown(page, chat), working);
+    } else {
+      const dialog = page.waitForEvent('dialog');
+      await projects.release();
+      await dialog;
+      await settled(page, '/knowledge');
+      assert.equal(await page.evaluate(() => globalThis.moves), 0);
+      assert.equal(await field.inputValue(), '未保存');
+      assert.equal(named(page), 1);
+    }
+    assert.equal(asked, 1);
+    page.off('dialog', answer);
+  }
 });
 
 test('経由中の案件の確認が遅れても失敗しても、作業中のタスクを開く', async (t) => {

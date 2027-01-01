@@ -387,7 +387,8 @@ test('共通メニューをキーボードで開閉し、本文と認証を保�
       assert.ok(new URL(page.url()).hash === url.hash);
       assert.equal(await page.locator('#app-project').inputValue(), project);
       await page.goBack();
-      await page.locator('#app-settings a[href^="/projects"]').waitFor();
+      // 画面一覧の取得前から出る項目ではなく、取得後に出る項目を待つ。
+      await page.locator('#app-settings a[href][data-page="' + path + '"]').waitFor();
     }
     await menu.press('Enter');
     await drawer.getByRole('button', { name: '1 設計', exact: true }).press('Enter');
