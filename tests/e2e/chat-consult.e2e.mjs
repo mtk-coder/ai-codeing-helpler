@@ -118,12 +118,12 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('focus')));
   try {
     await page.locator('#app-nav[data-project-state=loading]').waitFor();
-    assert.ok(await $('workspace').isHidden());
+    assert.ok(await $('workspace').isVisible());
     assert.ok(await $('preview').isDisabled());
   } finally {
     pending.resolve();
   }
-  await $('workspace').waitFor();
+  await page.locator('#preview:enabled').waitFor();
   assert.equal(await $('task').inputValue(), 'TASK-a');
   assert.equal(await $('request').inputValue(), question);
   assert.equal(
