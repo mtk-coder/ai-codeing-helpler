@@ -37,6 +37,27 @@ test('設計画面で保存版を比較し、確認後だけ修正タスクを�
   const panel = page.locator('#spec-change');
   await panel.locator('summary').click();
   const click = (name) => panel.getByRole('button', { name, exact: true }).click();
+  // 解放するまで要求を止める。times で経路を使い切ると、他の保留中の要求まで進むため使わない。
+  const hold = async (path) => {
+    const arrived = Promise.withResolvers();
+    const released = Promise.withResolvers();
+    await page.route(path, async (route) => {
+      arrived.resolve();
+      await released.promise;
+      await route.continue();
+    });
+    return { arrived: arrived.promise, release: released.resolve };
+  };
+  const cdp = await page.context().newCDPSession(page);
+  const announced = async () => {
+    const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+    const status = nodes.filter((node) => !node.ignored && node.role?.value === 'status');
+    const ids = new Set(status.flatMap((node) => node.childIds));
+    return nodes
+      .filter((node) => ids.has(node.nodeId))
+      .map((node) => node.name?.value)
+      .join('');
+  };
   for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 800 });
     await click('影響を分析');
@@ -50,7 +71,35 @@ test('設計画面で保存版を比較し、確認後だけ修正タスクを�
         () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
       ),
     );
-    if (width === 1280) await click('戻る');
+    if (width === 1280) {
+      await click('戻る');
+      // 分析し直す間は、選択済みの旧結果を残さず、応答後に選び直す。
+      const analysis = await hold('**/api/spec-change');
+      await click('影響を分析');
+      await analysis.arrived;
+      // 表示だけでなく、ブラウザーのアクセシビリティツリーにも出ることを確かめる。
+      assert.match(await announced(), /分析しています。/);
+      assert.equal(await panel.locator('input, .revision-lines').count(), 0);
+      // 復帰時の案件確認中に応答が届いたら、結果を出さず、理由と次の操作を示す。
+      const checking = await hold('**/api/projects');
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+      await checking.arrived;
+      analysis.release();
+      // 確認中は作業欄ごと隠れる。確認が終わったら案内が見える。
+      const retry = panel.locator('[role=status]', { hasText: 'もう一度「影響を分析」' });
+      await retry.waitFor({ state: 'attached' });
+      assert.equal(await page.locator('#app-nav[data-project-state=ready]').count(), 0);
+      checking.release();
+      await page.locator('#app-nav[data-project-state=ready]').waitFor({ state: 'attached' });
+      await retry.waitFor();
+      assert.match(await announced(), /結果を表示していません/);
+      assert.equal(await panel.locator('input, .revision-lines').count(), 0);
+      await click('影響を分析');
+      await panel.getByRole('checkbox').waitFor();
+      assert.equal(await panel.getByRole('checkbox').isChecked(), false);
+      assert.ok(await panel.getByRole('button', { name: '選択を確認' }).isDisabled());
+      await panel.getByRole('checkbox').check();
+    }
   }
   await click('作成する');
   await panel.getByText('1件を作成しました。').waitFor();
