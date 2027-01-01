@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { callClaude, checkPublic, message } from '../../../app/integrations/claude.mjs';
-import { reply, answer } from '../../helpers/ai-provider.mjs';
+import { callClaude, checkPublic, checkText, message } from '../../../app/integrations/claude.mjs';
+import { envelope, reply, answer, thinking } from '../../helpers/ai-provider.mjs';
 
 test('Claude Messages ヘッダーと生成結果。異常応答・秘密・タイムアウトで再試行しない', async () => {
   const key = 'synthetic-value';
@@ -16,15 +16,16 @@ test('Claude Messages ヘッダーと生成結果。異常応答・秘密・タ�
     return reply();
   });
   assert.deepEqual(success, { status: 'success', text: JSON.stringify(answer) });
-  for (const [status, make] of [
+  for (const [status, make, failure] of [
     [
       'unknown',
       () => {
         throw new DOMException(key, 'TimeoutError');
       },
+      'network',
     ],
-    ['failed', () => new Response(key, { status: 401 })],
-    ['unknown', () => new Response(key, { status: 503 })],
+    ['failed', () => new Response(key, { status: 401 }), 'auth'],
+    ['unknown', () => new Response(key, { status: 503 }), 'server'],
     ['invalid', () => new Response(key)],
     ['invalid', () => reply({ ...answer, blocks: [] })],
     ['invalid', () => reply({ ...answer, blocks: [{ reason: key }] })],
@@ -39,6 +40,7 @@ test('Claude Messages ヘッダーと生成結果。異常応答・秘密・タ�
           stop_reason: 'max_tokens',
           content: [],
         }),
+      'truncated',
     ],
   ]) {
     let calls = 0;
@@ -47,7 +49,7 @@ test('Claude Messages ヘッダーと生成結果。異常応答・秘密・タ�
         calls++;
         return make();
       }),
-      { status },
+      { status, ...(failure ? { failure } : {}) },
     );
     assert.equal(calls, 1);
   }
@@ -91,4 +93,86 @@ test('生の生成JSONの余剰・重複キーと不正型を拒否し、文字�
     JSON.stringify({ patch, blocks: {} }),
   ])
     assert.deepEqual(await send(bad), { status: 'invalid' });
+});
+
+test('思考ブロックが付いた応答と分割された本文を種類で読み取る', async () => {
+  const text = JSON.stringify(answer);
+  const send = (content) => callClaude({}, 'synthetic-value', async () => envelope(content));
+  const success = { status: 'success', text };
+  assert.deepEqual(await send([thinking, { type: 'text', text }]), success);
+  assert.deepEqual(
+    await send([
+      { type: 'redacted_thinking', data: 'x' },
+      { type: 'text', text: text.slice(0, 20) },
+      { type: 'text', text: text.slice(20) },
+    ]),
+    success,
+  );
+  // 署名で受信全体が 128 KiB を超えても、本文が上限内なら読み取る。
+  const large = { ...thinking, signature: 'x'.repeat(200 * 1024) };
+  assert.deepEqual(await send([large, { type: 'text', text }]), success);
+  assert.deepEqual(await send([thinking]), { status: 'invalid', failure: 'empty' });
+  assert.deepEqual(await send([{ type: 'tool_use', name: 'x' }]), { status: 'invalid' });
+});
+
+test('拒否・上限到達・利用制限・接続障害を本文なしで区別し、1回だけ通信する', async () => {
+  const partial = [{ type: 'text', text: '途中の本文' }];
+  const statuses = {
+    400: ['failed', 'request'],
+    402: ['failed', 'billing'],
+    403: ['failed', 'permission'],
+    404: ['failed', 'model'],
+    413: ['failed', 'size'],
+    429: ['failed', 'rate'],
+    529: ['failed', 'overloaded'],
+    408: ['unknown', 'timeout'],
+    504: ['unknown', 'timeout'],
+    500: ['unknown', 'server'],
+  };
+  for (const [respond, status, failure] of [
+    [() => envelope([], 'refusal'), 'invalid', 'refused'],
+    [() => envelope(partial, 'refusal'), 'invalid', 'refused'],
+    [() => envelope(partial, 'max_tokens'), 'invalid', 'truncated'],
+    ...Object.entries(statuses).map(([code, expected]) => [
+      () => new Response('内部の本文', { status: Number(code) }),
+      ...expected,
+    ]),
+  ]) {
+    let count = 0;
+    const result = await callClaude({}, 'synthetic-value', async () => {
+      count++;
+      return respond();
+    });
+    assert.deepEqual(result, { status, failure });
+    assert.equal(count, 1);
+  }
+});
+
+test('待ち時間の上限に達したら時間切れと区別する', async (t) => {
+  t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort());
+  assert.deepEqual(
+    await callClaude({}, 'synthetic-value', async (_, { signal }) => signal.throwIfAborted()),
+    { status: 'unknown', failure: 'timeout' },
+  );
+});
+
+test('依頼と資料の検査は用語を許可し、鍵の形・値・非表示文字を拒否する', () => {
+  for (const text of [
+    'パスワードと token の検証を直す',
+    'Bearer 認証の確認漏れを直す',
+    "headers.Authorization = 'Bearer ' + token;",
+  ])
+    assert.doesNotThrow(() => checkText(text, ''));
+  for (const text of [
+    'api_key=x',
+    'password=x',
+    'Bearer foo',
+    '-----BEGIN RSA PRIVATE KEY-----',
+    'ghp_abc',
+    'sk-123456789',
+    'eyJhbGciOiJIUzI1.eyJzdWIi.sig',
+    'https://user:pass@example.test',
+    'a\u200bb',
+  ])
+    assert.throws(() => checkText(text, ''), /秘密情報/);
 });

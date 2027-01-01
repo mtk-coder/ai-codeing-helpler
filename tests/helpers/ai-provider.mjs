@@ -9,6 +9,11 @@ export const answer = {
     'diff --git a/note.txt b/note.txt\n--- a/note.txt\n+++ b/note.txt\n@@ -1 +1 @@\n-initial\n+updated\n',
   blocks: [{ reason: '変更 <img src=x>' }],
 };
+// 実際の応答では、text の前に本文が空の思考ブロックが付くことがある。
+export const thinking = { type: 'thinking', thinking: '', signature: 'synthetic' };
+export function envelope(content, stop_reason = 'end_turn') {
+  return Response.json({ type: 'message', role: 'assistant', stop_reason, content });
+}
 export function reply(value = answer) {
   return Response.json({
     type: 'message',

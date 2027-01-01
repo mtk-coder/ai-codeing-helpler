@@ -348,3 +348,34 @@ test('旧パスを含む手動・送信履歴と関連変更案を保護し、�
   assert.ok(!(await proposed.text()).includes(marker));
   assert.ok(readFileSync(file).equals(before));
 });
+
+test('直接送信も判断できない記述の確認を必須とし、表示用の JSON では値を伏せる', async (t) => {
+  const { c, input } = fixture(t);
+  const original = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'synthetic-value';
+  t.after(() => {
+    if (original === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = original;
+  });
+  const calls = [];
+  const url = new URL('http://local/api/ai-rules/instructions');
+  const api = (body) =>
+    handle({ c, url, method: 'POST', body }, undefined, undefined, async (_, init) => {
+      calls.push(init.body);
+      return reply(answer);
+    });
+  const draft = { ...input, request: '見出しを直す\npassword foobarbaz' };
+  const cautions = [{ place: '依頼文', line: 2, name: 'password' }];
+  const first = api({ ...draft, action: 'preview' });
+  assert.deepEqual(first.cautions, cautions);
+  const prepare = { ...draft, previewId: first.previewId, targetPaths: ['note.txt'] };
+  const shown = api({ ...prepare, action: 'providerPreview' });
+  assert.deepEqual(shown.cautions, cautions);
+  assert.doesNotMatch(JSON.stringify(shown), /foobarbaz/);
+  const send = { ...prepare, action: 'send', approved: true, confirmation: shown.confirmation };
+  assert.throws(() => api(send), /判断できない/);
+  assert.equal(calls.length, 0);
+  await api({ ...send, acknowledged: true });
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /password foobarbaz/);
+});

@@ -138,7 +138,11 @@ test('不正なURL、MCP、隔離失敗では本文を送らない', async () =>
       await setImmediate();
       await client.settings();
       await assert.rejects(client.send(() => assert.fail()));
-    } else assert.deepEqual(result, { state: 'failed', authUrl: undefined });
+    } else assert.deepEqual(result, {
+        state: 'failed',
+        codexVersion: undefined,
+        authUrl: undefined,
+      });
     assert.ok(!calls.some((c) => c.method === 'turn/start'));
   }
 });
@@ -169,4 +173,32 @@ test('合成ホームの固定配置だけを検出し、不正な明示指定�
   for (const path of ['relative.exe', bin, join(root, 'missing.exe')])
     assert.equal(findAppServer({ ...env, ACH_CODEX_APP_SERVER: path }), undefined);
   assert.equal(findAppServer({ ...env, ACH_CODEX_APP_SERVER: explicit }), explicit);
+});
+
+test('接続の版はログインごとの乱数で、状態の取得と送信では変わらない', async () => {
+  const options = {};
+  const { client } = mockCodex(options);
+  const login = async () => {
+    await client.settings('login');
+    await setImmediate();
+    return (await client.settings()).codexVersion;
+  };
+  assert.equal((await client.settings()).codexVersion, undefined);
+  const first = await login();
+  assert.match(first, /^[0-9a-f-]{36}$/);
+  // 同時の取得は、片方が混雑として返る。
+  for (const result of await Promise.all([client.settings(), client.settings()]))
+    assert.equal(result.codexVersion, first);
+  await client.send(() => ({ payload: { text: '質問' } }), true);
+  assert.equal((await client.settings()).codexVersion, first);
+  // 送信の照合に使う値は渡さない。
+  assert.notEqual(first, client.ticket());
+
+  assert.equal((await client.settings('logout')).codexVersion, undefined);
+  const second = await login();
+  options.email = 'other@example.invalid';
+  await client.settings('logout');
+  const third = await login();
+  assert.equal(new Set([first, second, third]).size, 3);
+  for (const value of [second, third]) assert.match(value, /^[0-9a-f-]{36}$/);
 });

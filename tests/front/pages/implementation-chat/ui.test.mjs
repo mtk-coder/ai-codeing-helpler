@@ -346,6 +346,169 @@ test('任意の対応表・テスト候補は実装依頼を妨げず、必須�
   }
 });
 
+test('相談の拒否・制限は原因と次の操作を示し、質問と選択した資料を残す', async (t) => {
+  let result;
+  const { $, w, handlers } = setup(t, (_, body) => {
+    if (body?.action === 'inspect') return { materials: 'タスク　a\n説明' };
+    if (body?.action === 'preview')
+      return { materials: 'タスク　a\n説明', confirmation: 'once', traceId: 'local-id' };
+    if (body?.action === 'send') {
+      if (result instanceof Error) throw result;
+      return result;
+    }
+  });
+  taskChoices(handlers);
+  await flush();
+  $('request').value = '認証の脆弱性を直したい';
+  $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
+  $('tracked').querySelector('input[value=a]').click();
+  await flush();
+  const rejected = Object.assign(new Error('未送信。値を伏せ字にしてください。'), {
+    consultation: { stage: 'beforeSend', reason: 'secret' },
+  });
+  for (const [value, expected] of [
+    [{ status: 'invalid', failure: 'refused', delivery: 'sent' }, /提供元.*見送り.*故障ではありません/],
+    [{ status: 'invalid', failure: 'hidden', delivery: 'received' }, /このアプリが本文を非表示.*拒否ではありません/],
+    [{ status: 'failed', failure: 'rate', delivery: 'sent' }, /利用量の上限.*残しています/],
+    [{ status: 'unknown', failure: 'timeout', delivery: 'unknown' }, /時間内に.*再送せず/],
+    [rejected, /値を伏せ字/],
+    [new Error('internal'), /再送せず/],
+  ]) {
+    result = value;
+    $('preview').click();
+    await flush();
+    await flush();
+    assert.match($('status').textContent, expected);
+    assert.doesNotMatch($('status').textContent, /internal/);
+    assert.equal($('request').value, '認証の脆弱性を直したい');
+    assert.ok($('sources').querySelector('input').checked);
+    assert.ok($('tracked').querySelector('input[value=a]').checked);
+    assert.equal($('preview').disabled, false);
+  }
+  result = { status: 'answered', answer: '回答', delivery: 'received' };
+  $('preview').click();
+  await flush();
+  await flush();
+  assert.equal($('extras').querySelectorAll('input:checked').length, 0);
+});
+
+test('実装依頼の履歴は拒否・利用制限・時間切れの理由と次の操作を区別する', async (t) => {
+  const states = [
+    ['invalid', 'refused'],
+    ['failed', 'rate'],
+    ['failed', 'auth'],
+    ['unknown', 'timeout'],
+    ['failed', 'internal'],
+  ];
+  const { $ } = setup(t, (path) => {
+    if (!path.endsWith('=a')) return;
+    const data = history('a');
+    const { instructions, results } = data;
+    data.instructions = states.map((_, i) => ({ ...instructions[0], id: 'i' + i }));
+    data.results = states.map(([status, failure], i) => ({
+      ...results[0],
+      resultId: 'r' + i,
+      instructionId: 'i' + i,
+      status,
+      failure,
+    }));
+    return data;
+  });
+  await flush();
+  $('implement').click();
+  await flush();
+  const text = $('history').textContent;
+  for (const expected of [/見送りました/, /利用量の上限/, /API キーが無効/, /時間内に回答/])
+    assert.match(text, expected);
+  assert.doesNotMatch(text, /internal/);
+});
+
+test('判断できない記述がある相談だけ、箇所を示して確認するまで送信しない', async (t) => {
+  let cautions = [{ place: '質問', line: 1, name: 'password' }];
+  const { $, w, calls } = setup(t, (_, body) => {
+    if (body?.action === 'preview')
+      return { materials: '', confirmation: 'once', traceId: 'local-id', ...(cautions ? { cautions, moreCautions: 7 } : {}) };
+    if (body?.action === 'send') return { status: 'answered', answer: '回答', delivery: 'received' };
+  });
+  const sent = () => calls.filter((body) => body.action === 'send');
+  const type = (value) => {
+    $('request').value = value;
+    $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
+  };
+  await flush();
+  type('password foobarbaz');
+  $('preview').click();
+  await flush();
+  assert.equal(sent().length, 0);
+  assert.equal($('doubts').hidden, false);
+  assert.match($('doubts').textContent, /質問\s1行目\s「password」の近く ●●●●/);
+  assert.match($('doubts').textContent, /ほかに7件あります/);
+  assert.doesNotMatch($('doubts').textContent, /foobarbaz/);
+  assert.match($('status').textContent, /まだ送信していません/);
+
+  // 入力を変えたら確認をやり直す。
+  type('password foobarbaz を直す');
+  assert.ok($('doubts').hidden);
+  $('preview').click();
+  await flush();
+  // 確認した後に別の箇所が増えた場合も送らない。
+  cautions = [...cautions, { place: '質問', line: 2, name: 'token' }];
+  $('doubts').querySelector('button').click();
+  await flush();
+  await flush();
+  assert.equal(sent().length, 0);
+  assert.match($('doubts').textContent, /2行目\s「token」/);
+  $('doubts').querySelector('button').click();
+  await flush();
+  await flush();
+  assert.equal(sent().length, 1);
+  assert.equal(sent()[0].acknowledged, true);
+
+  cautions = undefined;
+  type('パスワード検証を直す');
+  $('preview').click();
+  await flush();
+  await flush();
+  assert.equal(sent().length, 2);
+  assert.ok(!('acknowledged' in sent()[1]));
+  assert.ok($('doubts').hidden);
+});
+
+test('実装依頼は判断できない記述を確認するまで送信ボタンを使えない', async (t) => {
+  const { $, w, calls } = setup(t, (_, body) => {
+    if (body?.action === 'preview') return { previewId: 'v' };
+    if (body?.action === 'providerPreview')
+      return {
+        confirmation: 'ok',
+        analysisId: 'current',
+        payload: { model: 'mock' },
+        targetPaths: ['a'],
+        cautions: [{ place: 'ファイル a', line: 3, name: 'token' }],
+      };
+    if (body?.action === 'send') return { status: 'failed', failure: 'rate', resultId: 'r' };
+  });
+  await flush();
+  $('implement').click();
+  $('request').value = '依頼';
+  $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
+  $('targets').querySelector('input').click();
+  $('preview').click();
+  await flush();
+  await flush();
+  assert.match($('doubts').textContent, /ファイル a\s3行目/);
+  assert.ok($('send').disabled);
+  $('doubts').querySelector('input').click();
+  assert.equal($('send').disabled, false);
+  $('doubts').querySelector('input').click();
+  assert.ok($('send').disabled);
+  $('doubts').querySelector('input').click();
+  $('send').click();
+  await flush();
+  const sent = calls.filter((body) => body.action === 'send');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].acknowledged, true);
+});
+
 test('実装依頼は資料と新規許可を送り、未選択だけを全ファイルとして扱う', async (t) => {
   const { $, w, handlers, calls } = setup(t, (path, body) => {
     if (body?.action === 'inspect') return { materials: '本文' };
@@ -546,14 +709,13 @@ test('実装依頼の結果が再確認中に届いても画面を閉じず、�
   $('preview').click();
   await flush();
   assert.ok(!$('confirmation').hidden);
-  // 送信前の確認は、画面へ復帰したらやり直す。
+  // 内容が同じなら、再確認の間だけ送信を止め、確認の表示は残す。
   publish('loading');
-  assert.ok($('confirmation').hidden);
+  assert.ok(!$('confirmation').hidden);
   assert.ok($('send').disabled);
   publish('ready', 'p');
   await flush();
-  $('preview').click();
-  await flush();
+  assert.ok(!$('send').disabled);
   $('send').click();
   await flush();
   publish('loading');
@@ -1155,5 +1317,212 @@ test('全ファイルの確認で自分が記録した影響分析は変更と�
     assert.ok(!$('comparison').hidden, at);
     await resume();
     assert.ok(!$('comparison').hidden, at);
+  }
+});
+
+// 機密か判断できない記述があり、送信前の確認が必要な画面を用意する。
+async function doubtfulUi(t, mode, { send, whole } = {}) {
+  const state = { text: '初版' };
+  const cautions = [{ place: '質問', line: 1, name: 'password' }];
+  const ui = setup(t, (path, body) => {
+    if (body?.scope === 'all') {
+      const impact = { id: 'current', scope: 'all' };
+      ui.handlers['/api/implementation'] = {
+        ...ui.handlers['/api/implementation'],
+        impacts: { a: impact },
+      };
+      return impact;
+    }
+    if (body?.action === 'inspect') return { materials: state.text };
+    if (body?.action === 'preview') {
+      if (state.offline) return Promise.reject(new TypeError('通信失敗'));
+      const materials = body.sourceIds?.length ? state.text : '';
+      return { previewId: 'v', materials, confirmation: 'once', traceId: 'x', cautions };
+    }
+    if (body?.action === 'providerPreview')
+      return {
+        confirmation: 'ok',
+        analysisId: 'current',
+        payload: { model: 'mock' },
+        targetPaths: ['a'],
+        cautions,
+      };
+    if (body?.action === 'send')
+      return (
+        send?.() ??
+        (mode === 'consult'
+          ? { status: 'answered', delivery: 'received', answer: '回答' }
+          : { status: 'success', resultId: 'result-a' })
+      );
+  });
+  const { $, handlers, calls } = ui;
+  handlers['/api/ai-rules/instructions?tracked'].choices = [
+    { id: 'SPEC-1', kind: '仕様書', title: '仕様' },
+  ];
+  if (whole) handlers['/api/ai-rules'].targets = {};
+  await settle();
+  $(mode).click();
+  write(ui, 'password foobarbaz');
+  if (mode === 'implement' && !whole) $('targets').querySelector('input').click();
+  $('sources').querySelector('input').click();
+  await settle();
+  const publish = publisher(ui);
+  return {
+    ...ui,
+    state,
+    publish,
+    prepare: async () => {
+      $('preview').click();
+      await settle();
+    },
+    resume: async () => {
+      publish('loading');
+      publish('ready', 'p');
+      await settle();
+    },
+    agree: () => mode === 'implement' && $('doubts').querySelector('input').click(),
+    submit: async () => {
+      (mode === 'consult' ? $('doubts').querySelector('button') : $('send'))?.click();
+      await settle();
+    },
+    sent: () => calls.filter((body) => body.action === 'send'),
+  };
+}
+
+test('機密の確認に同意した後に本文・資料・設定が変わったら、両モードで同意を取り消して送らない', async (t) => {
+  const replace = (ui, path, value) =>
+    (ui.handlers[path] = { ...ui.handlers[path], ...value });
+  const changes = {
+    本文: (ui) => write(ui, 'password foobarbaz2'),
+    資料の選択: (ui) => ui.$('tracked').querySelector('input').click(),
+    資料の全解除: (ui) => ui.$('extras').querySelector(':scope > button').click(),
+    送信先: ({ $, w }) => {
+      $('ai').value = $('ai').value === 'Claude' ? 'Codex' : 'Claude';
+      $('ai').dispatchEvent(new w.Event('input', { bubbles: true }));
+    },
+    復帰で資料本文: (ui) => {
+      ui.state.text = '改訂';
+      return ui.resume();
+    },
+    復帰で規約: (ui) => {
+      replace(ui, '/api/ai-rules', { rules: [{ id: 'r', title: '改訂した規約' }] });
+      return ui.resume();
+    },
+    復帰でTool設定: (ui) => {
+      replace(ui, '/api/ai-rules/instructions?tracked', { toolRevision: 5 });
+      return ui.resume();
+    },
+    復帰でCodexの再ログイン: (ui) => {
+      replace(ui, '/api/ai-settings', { codexVersion: '別のログイン' });
+      return ui.resume();
+    },
+    復帰で接続: (ui) => {
+      replace(ui, '/api/ai-settings', { claudeVersion: '別の接続' });
+      return ui.resume();
+    },
+  };
+  for (const mode of ['consult', 'implement'])
+    for (const [kind, change] of Object.entries(changes)) {
+      const name = mode + '・' + kind;
+      const ui = await doubtfulUi(t, mode);
+      const { $ } = ui;
+      await ui.prepare();
+      assert.ok(!$('doubts').hidden, name);
+      const old = $('doubts').querySelector('button, input');
+      ui.agree();
+      await change(ui);
+      await settle();
+      assert.ok($('doubts').hidden, name);
+      assert.ok($('confirmation').hidden, name);
+      assert.ok($('send').disabled, name);
+      assert.match($('request').value, /foobarbaz/, name);
+      if (kind.startsWith('復帰')) {
+        assert.ok($('sources').querySelector('input').checked, name);
+        assert.match($('status').textContent, /未送信です。.*もう一度押してください/, name);
+      }
+      // 取り消した確認の操作が残っていても、前の同意では送らない。
+      old.click();
+      $('send').click();
+      await settle();
+      assert.equal(ui.sent().length, 0, name);
+      // やり直した確認では、前の同意を引き継がない。
+      await ui.prepare();
+      assert.ok(!$('doubts').hidden, name);
+      if (mode === 'implement') assert.ok($('send').disabled, name);
+      assert.equal(ui.sent().length, 0, name);
+    }
+});
+
+test('内容が同じまま復帰したら、両モードで確認の表示と同意を残して送信できる', async (t) => {
+  for (const mode of ['consult', 'implement'])
+    for (const whole of mode === 'consult' ? [false] : [false, true]) {
+      const name = mode + whole;
+      const ui = await doubtfulUi(t, mode, { whole });
+      const { $, handlers } = ui;
+      await ui.prepare();
+      ui.agree();
+      const control = $('doubts').querySelector('button, input');
+      assert.ok(control, name + $('status').textContent);
+      // 前回の送信結果と取得の混雑、履歴の追加は、確認した内容に関係しない。
+      for (const connection of [{}, { claudeVerified: true }, { busy: true }, {}]) {
+        handlers['/api/ai-settings'] = { ...handlers['/api/ai-settings'], ...connection };
+        handlers['/api/implementation'] = {
+          ...handlers['/api/implementation'],
+          instructions: [{ id: JSON.stringify(connection) }],
+        };
+        ui.publish('loading');
+        assert.ok(!$('doubts').hidden, name);
+        // 照合が終わるまでは送らない。
+        await ui.submit();
+        assert.equal(ui.sent().length, 0, name);
+        ui.publish('ready', 'p');
+        ui.publish('ready', 'p');
+        await settle();
+        assert.equal($('doubts').querySelector('button, input'), control, name);
+        assert.ok(!$('doubts').hidden, name);
+        assert.ok($('sources').querySelector('input').checked, name);
+        assert.equal($('request').value, 'password foobarbaz', name);
+        assert.doesNotMatch($('status').textContent, /未送信です/, name);
+      }
+      if (mode === 'implement') {
+        assert.ok(control.checked, name);
+        assert.ok(!$('confirmation').hidden, name);
+        assert.match($('payload').textContent, /mock/, name);
+      }
+      await ui.submit();
+      assert.equal(ui.sent().length, 1, name);
+      assert.equal(ui.sent()[0].acknowledged, true, name);
+    }
+});
+
+test('送信の失敗では原因だけを示し、未送信の案内は送っていないときだけ出す', async (t) => {
+  for (const mode of ['consult', 'implement']) {
+    const answer = Promise.withResolvers();
+    const ui = await doubtfulUi(t, mode, { send: () => answer.promise });
+    const { $ } = ui;
+    const status = () => $('status').textContent;
+    ui.state.offline = true;
+    await ui.prepare();
+    assert.equal(ui.sent().length, 0);
+    assert.doesNotMatch(status(), /再送せず|送信済み|送信状態不明/, mode);
+    if (mode === 'consult') assert.match(status(), /未送信です。.*もう一度送信/);
+    assert.ok($('sources').querySelector('input').checked, mode);
+
+    ui.state.offline = false;
+    await ui.prepare();
+    ui.agree();
+    await ui.submit();
+    assert.equal(ui.sent().length, 1, mode);
+    // 送った後に見つかった変更は、送信の結果を「未送信」に変えない。
+    ui.state.text = '改訂';
+    await ui.resume();
+    assert.doesNotMatch(status(), /未送信です/, mode);
+    answer.resolve({ status: 'failed', failure: 'rate', resultId: 'r', delivery: 'sent' });
+    await settle();
+    assert.match(status(), /利用量の上限/, mode);
+    assert.doesNotMatch(status(), /未送信です/, mode);
+    assert.equal($('request').value, 'password foobarbaz', mode);
+    assert.ok($('sources').querySelector('input').checked, mode);
+    assert.equal(ui.sent().length, 1, mode);
   }
 });

@@ -60,6 +60,7 @@ fieldset {
 }
 fieldset,
 #history,
+#doubts,
 #confirmation {
   margin: 0 0 1rem;
   border: 1px solid #384961;

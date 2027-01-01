@@ -3,6 +3,7 @@ import { requireTool, requireAvailable, taskSourcesAllowed } from '../review/too
 import { createHmac, randomBytes } from 'node:crypto';
 import { validatePolicy } from '../../core/ai-rules.mjs';
 import { digest } from '../../core/patch.mjs';
+import { reviewCautions } from '../../core/secret-text.mjs';
 import {
   snapshotTargets,
   instructionVersion,
@@ -13,7 +14,7 @@ import {
 import { codexMessage, endpoint as codexEndpoint } from '../../integrations/codex.mjs';
 import {
   checkPolicyPath,
-  checkPublic,
+  checkText,
   endpoint as claudeEndpoint,
   message,
 } from '../../integrations/claude.mjs';
@@ -78,6 +79,27 @@ export function resolveRules(data, ruleIds) {
   return ruleIds.map((id) => find(data.rules, id));
 }
 
+// 確認を求める箇所を利用者が探せるよう、指示の材料を欄ごとに分ける。
+export function reviewInstruction(data, task, { templateId, request }, ruleIds, extra = []) {
+  const template = find(data.templates, templateId);
+  return reviewCautions([
+    ['依頼文', request],
+    ['タスクの名称', task.title],
+    ['作業内容', task.description ?? ''],
+    ['雛形「' + template.title + '」', template.text],
+    ...resolveRules(data, ruleIds).map((rule) => ['規約「' + rule.title + '」', rule.text]),
+    ...extra,
+  ]);
+}
+export const filePart = ({ path, text }) => ['ファイル ' + path, text];
+// 画面を通さない送信でも、判断できない記述の確認を省けないようにする。
+export function requireAcknowledged(rows, input) {
+  if (rows.length && input.acknowledged !== true)
+    throw new Error(
+      '機密かどうかを判断できない記述があります。示された箇所を確認してから送信してください。',
+    );
+}
+
 export function instruct(project, data, task, input, trace, client) {
   const { ai, templateId, action } = input;
   if (!taskSourcesAllowed(project, task.id))
@@ -105,7 +127,7 @@ export function instruct(project, data, task, input, trace, client) {
     ...rules.map((rule) => '規約 ' + rule.title + '\n' + rule.text),
   ];
   const prefix = prefixFor(task.id);
-  checkPublic((issuedTask(project, task) ? prefixFor('') : prefix).join('\n\n'));
+  checkText((issuedTask(project, task) ? prefixFor('') : prefix).join('\n\n'));
   const instruction = [...prefix, manualPolicyText(policy)].join('\n\n');
   // 本文を二重送信せず、確認した内容と選択先を再生成時に照合する。
   const previewId = instructionPreview(
@@ -173,6 +195,7 @@ export function instruct(project, data, task, input, trace, client) {
       })
     )
       throw new Error('同じ依頼は送信手続き済みです。履歴を確認してください。');
+    const review = reviewInstruction(data, task, input, ruleIds, files.map(filePart));
     if (action === 'providerPreview') {
       if (
         Buffer.byteLength(
@@ -180,10 +203,17 @@ export function instruct(project, data, task, input, trace, client) {
         ) > instructionLimit
       )
         throw new Error('送信操作の JSON は 1 MiB までです。依頼やパスを短くしてください。');
-      return { endpoint, payload, confirmation, ...target };
+      return {
+        endpoint,
+        payload: review.hidden(payload),
+        confirmation,
+        ...target,
+        ...review.notice,
+      };
     }
     if (input.approved !== true || input.confirmation !== confirmation)
       throw new Error('送信内容を再確認してください。');
+    requireAcknowledged(review.rows, input);
     if (!client && !claudeKey()?.trim())
       throw new Error('サーバーの Claude API キーが未設定です。');
     const record = saveInstruction(project, data, task, resolved, trace, policy, actual);
@@ -213,7 +243,14 @@ export function instruct(project, data, task, input, trace, client) {
     // 依頼用 JSON の上限。AI に渡す前に記録リクエストのサイズを検査する。
     if (Buffer.byteLength(JSON.stringify(recordBody)) > instructionLimit)
       throw new Error('記録できる長さを超えています。依頼やパスを短くしてください。');
-    return { instruction, previewId, ruleIds, ruleSource };
+    const { notice } = reviewInstruction(data, task, input, ruleIds);
+    return {
+      instruction,
+      previewId,
+      ruleIds,
+      ruleSource,
+      ...notice,
+    };
   }
   if (action !== 'record' || input.previewId !== previewId || 'instruction' in input)
     throw new Error('指示を再確認してください。');

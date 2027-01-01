@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { catalog, sourceSwitches, settings } from '../../../app/services/review/tools.mjs';
 import { handle } from '../../../app/server/ai-rules.mjs';
 import { openRegistry, readProjects, updateProjects } from '../../../app/storage/projects.mjs';
-import { fixture } from '../../helpers/ai-provider.mjs';
+import { envelope, fixture, thinking } from '../../helpers/ai-provider.mjs';
 import { attachSpec } from '../../helpers/chat-candidates.mjs';
 import { git, setup as temporary } from '../../helpers/review.mjs';
 
@@ -596,6 +596,165 @@ test('工程の添付は明示選択時の集計だけ。状態変更とオフ�
   assert.equal(calls.length, 0);
 });
 
+test('Claude へのセキュリティ相談は思考付きの回答を表示し、拒否・制限の理由を区別する', async (t) => {
+  const { c } = fixture(t);
+  updateProjects(c, (db) => {
+    const project = db.projects[0];
+    attachSpec(project);
+    project.documents[0].content = 'ログイン失敗時はパスワードの正誤を表示しない';
+  });
+  const old = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'synthetic-consult-only';
+  t.after(() => {
+    if (old === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = old;
+  });
+  t.mock.method(console, 'info', () => {});
+  const calls = [];
+  let respond;
+  const url = new URL('http://localhost/api/ai-rules/instructions?consult');
+  const run = async (body) =>
+    handle({ c, method: 'POST', url, body }, undefined, undefined, async (_, options) => {
+      calls.push(JSON.parse(options.body));
+      return respond();
+    });
+  const input = {
+    projectId: 'PROJECT-a',
+    taskId: 'TASK-a',
+    ai: 'Claude',
+    request: 'ログイン画面の認証とパスワード検証の脆弱性を直したい。token の期限も確認して',
+    sourceIds: ['SPEC-a'],
+  };
+  const send = async () => {
+    const { confirmation } = await run({ ...input, action: 'preview' });
+    return run({ ...input, action: 'send', approved: true, confirmation });
+  };
+  const text = '認証の失敗回数を制限し、トークンの期限を検証します。error の詳細は表示しません。';
+  respond = () => envelope([thinking, { type: 'text', text }]);
+  const answered = await send();
+  assert.equal(answered.status, 'answered');
+  assert.equal(answered.answer, text);
+  assert.match(calls[0].system, /利用者がこのツールに登録した開発案件.*安全の保証は不要/);
+  for (const [make, status, failure, delivery] of [
+    [() => envelope([], 'refusal'), 'invalid', 'refused', 'sent'],
+    [() => envelope([], 'max_tokens'), 'invalid', 'truncated', 'sent'],
+    [() => new Response('', { status: 429 }), 'failed', 'rate', 'sent'],
+    [() => new Response('', { status: 503 }), 'unknown', 'server', 'unknown'],
+  ]) {
+    respond = make;
+    const { traceId, ...result } = await send();
+    assert.ok(traceId);
+    assert.deepEqual(result, { status, failure, delivery });
+  }
+  const count = calls.length;
+  for (const request of ['パスワードは hunter2 です', 'token=private'])
+    await assert.rejects(run({ ...input, request, action: 'preview' }), /値を伏せ字に.*追跡ID/);
+  assert.equal(calls.length, count);
+});
+
+test('相談は機密の値を質問・資料・ファイルのどこからも送らず、判断できない値は確認した場合だけ送る', async (t) => {
+  const { run, input, c, calls } = setup(t);
+  const logs = [];
+  t.mock.method(console, 'info', (...args) => logs.push(args.join(' ')));
+  const put = (text, file = '本文') => {
+    updateProjects(c, (db) => {
+      db.projects[0].tasks[0].description = text;
+    });
+    writeFileSync(join(c.root, 'note.txt'), file);
+    git(c.root, 'add', 'note.txt');
+  };
+  const draft = (request, extra = {}) => ({ ...input, request, sourceIds: [], ...extra });
+  for (const text of [
+    'Password for admin: hunter2x9',
+    'パスワード\nhunter2x9',
+    'password: |\n  hunter2x9',
+    'Server=db;Password=MySecretPassword;User=app',
+    'DB_PASSWORD=Secure@2024',
+    'user,password\nadmin,hunter2x9',
+  ]) {
+    put('説明');
+    await assert.rejects(run(draft(text)), /伏せ字/);
+    put(text);
+    await assert.rejects(run(draft('質問', { sourceIds: ['TASK-a'] })), /伏せ字/);
+    put('説明', text);
+    await assert.rejects(run(draft('質問', { targetPaths: ['note.txt'] })));
+  }
+  assert.equal(calls.length, 0);
+
+  put('説明\npassword foobarbaz');
+  const doubtful = draft('パスワード abcdefgh', { sourceIds: ['TASK-a'] });
+  const send = async (more) => {
+    const preview = await run(doubtful);
+    assert.deepEqual(preview.cautions, [
+      { place: '質問', line: 1, name: 'パスワード' },
+      { place: 'タスク　編集', line: 2, name: 'password' },
+    ]);
+    return run({
+      ...doubtful,
+      action: 'send',
+      approved: true,
+      confirmation: preview.confirmation,
+      ...more,
+    });
+  };
+  for (const more of [{}, { acknowledged: false }, { acknowledged: 'true' }])
+    await assert.rejects(send(more), /今回は未送信.*判断できない/);
+  assert.equal(calls.length, 0);
+  await send({ acknowledged: true });
+  assert.equal(calls.length, 1);
+  assert.doesNotMatch(logs.join('\n'), /abcdefgh|foobarbaz/);
+
+  // 以前は通過していた形。質問・資料・ファイルのどこにあっても、確認なしでは送らない。
+  const mixed = 'Kx7v' + 'Q2mZ';
+  for (const text of [
+    'パスワード（本番）: 12345678',
+    'Password for admin: correcthorse',
+    'Password = MySecretPassword;',
+    '<key>api_key</key>\n<string>' + mixed + '</string>',
+    '// token for CI\nconst t = "' + mixed + '";',
+    '- value: ' + mixed + '\n  name: DB_PASSWORD',
+    // 数字・大小の混在・記号を含む値は、場所や表、単語と年の形でも確認に回す。
+    'パスワードを DhipbJBJyHDu' + 'vVIx/SHqZaUl に変えました',
+    "await page.fill('#password', 'VdRpXxOCTKeN" + "HsV/rjZRSUqP');",
+    'パスワードは下表のとおりです。\n\n| 環境 | 利用者 | 値 |\n|---|---|---|\n| 開発 | dev | 別途 |\n| 検証 | stg | 別途 |\n| 本番 | admin | Summer2024 |',
+    'パスワードを 4821-3377-9910 に変えました',
+    // 語の隣の行、文の途中、3桁区切りの数字、末尾が == の鍵も確認に回す。
+    '管理者パスワードの件です。\n検証環境では Kx7v/' + 'Q2mZ を使ってください。',
+    '1. tanaka / Summer' + '73! を入力\n2. パスワード誤りと出る',
+    'パスワードを 482-133-907 に変えました',
+    'API_KEY の値\nnFq8ZkVtXw3L' + 'rPaYbHcD2g==',
+    "CREATE USER app IDENTIFIED WITH caching_sha2_password BY 'release-2024';",
+  ]) {
+    put(text, text);
+    for (const target of [
+      draft(text),
+      draft('質問', { sourceIds: ['TASK-a'] }),
+      draft('質問', { targetPaths: ['note.txt'] }),
+    ]) {
+      const shown = await run(target).catch((error) => error);
+      if (shown instanceof Error) continue;
+      assert.ok(shown.cautions?.length, text);
+      const { confirmation } = shown;
+      await assert.rejects(
+        run({ ...target, action: 'send', approved: true, confirmation }),
+        /今回は未送信.*判断できない/,
+      );
+    }
+  }
+  assert.equal(calls.length, 1);
+
+  // 21件目以降も件数を示す。
+  const many = Array.from({ length: 25 }, (_, i) => 'password kxvqm' + String.fromCharCode(97 + i));
+  const listed = await run(draft(many.join('\n')));
+  assert.equal(listed.cautions.length, 20);
+  assert.equal(listed.moreCautions, 5);
+
+  // 疑わしい値がなければ、確認の手数は増えない。
+  put('説明');
+  const plain = await run(draft('パスワード検証の抜けを直したい'));
+  assert.ok(!('cautions' in plain));
+});
+
 test('確認後に資料の本文・題名、選択した規約、接続が変わったら相談を送信しない', async (t) => {
   const { c, input, calls, run, client } = setup(t);
   updateProjects(c, (db) => {
@@ -624,4 +783,56 @@ test('確認後に資料の本文・題名、選択した規約、接続が変�
   const { confirmation } = await run(body);
   await run({ ...body, action: 'send', approved: true, confirmation });
   assert.equal(calls.length, 1);
+});
+
+test('Codex へログインし直したら、確認を取り直しても前の接続の同意では相談を送信しない', async (t) => {
+  const { c, input } = setup(t);
+  const logs = [];
+  t.mock.method(console, 'info', (...args) => logs.push(args.join(' ')));
+  const options = { raw: '回答' };
+  const { client, calls } = mockCodex(options);
+  const login = async () => {
+    await client.settings('login');
+    await settle();
+    return (await client.settings()).codexVersion;
+  };
+  const run = async (body) =>
+    handle(
+      {
+        c,
+        method: 'POST',
+        url: new URL('http://localhost/api/ai-rules/instructions?consult'),
+        body: { ...input, sourceIds: [], request: 'password foobarbaz', ...body },
+      },
+      undefined,
+      undefined,
+      undefined,
+      client,
+    );
+  const send = (codexVersion, confirmation) =>
+    run({ codexVersion, confirmation, action: 'send', approved: true, acknowledged: true });
+  const sent = () => calls.filter((call) => call.method === 'turn/start').length;
+  const versions = [await login()];
+  for (const email of ['private@example.invalid', 'other@example.invalid']) {
+    const old = versions.at(-1);
+    const { confirmation, cautions } = await run({ codexVersion: old, action: 'preview' });
+    assert.equal(cautions.length, 1);
+    await client.settings('logout');
+    options.email = email;
+    versions.push(await login());
+    await assert.rejects(send(old, confirmation), /今回は未送信です/);
+    for (const codexVersion of [old, undefined, null])
+      await assert.rejects(run({ codexVersion, action: 'preview' }), /今回は未送信です/);
+    const fresh = await run({ codexVersion: versions.at(-1), action: 'preview' });
+    await assert.rejects(send(old, fresh.confirmation), /今回は未送信です/);
+    assert.equal(sent(), 0);
+  }
+  // 状態を取得し直しただけなら、そのまま送信できる。
+  const current = versions.at(-1);
+  const { confirmation } = await run({ codexVersion: current, action: 'preview' });
+  await client.settings();
+  assert.equal((await send(current, confirmation)).status, 'answered');
+  assert.equal(sent(), 1);
+  const kept = logs.join('\n') + JSON.stringify(readProjects(c)) + JSON.stringify(calls);
+  for (const version of versions) assert.ok(!kept.includes(version));
 });

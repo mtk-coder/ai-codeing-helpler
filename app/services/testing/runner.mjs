@@ -1,6 +1,6 @@
 import { trackedFiles } from '../../core/ai-results.mjs';
 import { digest } from '../../core/patch.mjs';
-import { checkPublic } from '../../integrations/claude.mjs';
+import { checkPublic, checkText } from '../../integrations/claude.mjs';
 import { runCandidateTests } from './candidate.mjs';
 import { detect, executionDefinition } from './detect.mjs';
 import { docker } from './docker.mjs';
@@ -120,7 +120,7 @@ export function runChecks(project, tests, files, adapter = docker) {
     let total = 0;
     for (const [path, text] of all) {
       relative(path);
-      checkPublic(text);
+      checkText(text);
       valid((total += Buffer.byteLength(text)) <= 4 * 1024 * 1024);
     }
     const outcome = adapter.execute(config, all);

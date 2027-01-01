@@ -4,13 +4,14 @@ import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { fixture, reply } from '../helpers/ai-provider.mjs';
+import { envelope, fixture, thinking } from '../helpers/ai-provider.mjs';
 import { git, setup } from '../helpers/review.mjs';
 import { attachSpec } from '../helpers/chat-candidates.mjs';
 import { openRegistry, readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { setImmediate as settle } from 'node:timers/promises';
 import { mockCodex } from '../helpers/codex.mjs';
 import { handle as rules } from '../../app/server/ai-rules.mjs';
+import { handle as aiSettings } from '../../app/server/ai-settings.mjs';
 import { handle as projects } from '../../app/server/projects.mjs';
 import { handle as implementation } from '../../app/server/implementation.mjs';
 import { server } from '../../app/server/web.mjs';
@@ -52,7 +53,8 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url, 'https://api.anthropic.com/v1/messages');
     calls.push(JSON.parse(options.body));
-    return reply({ answer: '変更案 <img> diff --git a/name.js b/name.js' });
+    const text = '変更案 <img> 認証とトークンの error 処理 diff --git a/name.js b/name.js';
+    return envelope([thinking, { type: 'text', text }]);
   });
   let url;
   t.mock.method(console, 'log', (line) => {
@@ -335,7 +337,7 @@ test('模擬Codexの自由回答と検証失敗を一回ずつ受信し、閲覧
   const routes = new Map([
     ['projects', projects],
     ['implementation', implementation],
-    ['ai-settings', () => ({ state: 'ready' })],
+    ['ai-settings', (args) => aiSettings(args, client)],
     ['ai-rules', (args) => rules(args, undefined, undefined, undefined, client)],
   ]);
   let url;

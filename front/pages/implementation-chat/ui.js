@@ -21,11 +21,38 @@ const failures = {
   stale: '対象または仕様の版が変わり、回答を使用できません。',
   scope:
     '許可していない新規ファイル、または対象外のファイルを含むため拒否しました。必要なら「新規ファイルの追加を許可」か影響範囲を見直して再照合してください。',
-  hidden: '安全性を確認できないため本文を非表示にしました。',
+  hidden:
+    '回答は届きましたが、認証値や内部ログに似た記述があるため、このアプリが本文を非表示にしました。AI の拒否ではありません。値を含めず説明だけを答えるよう依頼文を直してください。',
+  refused:
+    'AI の提供元が、この依頼への回答を見送りました。アプリや接続の故障ではありません。直したい箇所、防ぎたい問題、対象ファイルを具体的に書き直してください。',
+  truncated:
+    '回答が長さの上限に達し、途中で終わりました。対象ファイルを減らすか、依頼を分けてください。',
+};
+// 接続先が受け付けなかったときの原因と次の操作。エラー本文は受け取らない。
+const rejections = {
+  auth: 'API キーが無効です。AI接続設定でキーを設定し直してください。',
+  billing: '支払い設定または残高に問題があります。Claude Console の請求を確認してください。',
+  permission: 'この API キーには利用権限がありません。Claude Console でキーの権限を確認してください。',
+  model: '指定のモデルを利用できません。Claude Console で利用できるモデルを確認してください。',
+  size: '送信内容が大きすぎます。対象ファイルや資料を減らしてください。',
+  rate: '利用量の上限に達しています。時間をおくか、Claude Console で上限を確認してから送り直してください。',
+  overloaded: '接続先が混雑しています。時間をおいて送り直してください。',
+  request:
+    '接続先が依頼を受け付けませんでした。Claude Console で支出上限を確認し、対象や資料を減らしてください。',
+};
+const interruptions = {
+  timeout: '時間内に回答が届きませんでした。対象を減らすか、依頼を分けると短くなります。',
+  network: '接続先と通信できませんでした。ネットワークを確認してください。',
+  server: '接続先で障害が発生しています。時間をおいてください。',
 };
 function outcome(result) {
   const status = statuses[result.status] ?? '結果不明';
-  if (result.status !== 'invalid') return status;
+  if (result.status !== 'invalid') {
+    const reason = { failed: rejections, unknown: interruptions }[result.status]?.[result.failure];
+    return status + (reason ? '。' + reason : '');
+  }
+  // 回答が届かなかった、または表示しない理由が明確なら、検証の失敗とは分けて伝える。
+  if (['refused', 'truncated', 'hidden'].includes(result.failure)) return failures[result.failure];
   return (
     status +
     '。' +
@@ -107,6 +134,30 @@ $('missing').after(guide);
 
 const extras = node('details', '');
 extras.id = 'extras';
+// 機密か判断できない記述があるときだけ表示する。値は受け取らず、場所と語だけを示す。
+const doubts = node('section', '');
+doubts.id = 'doubts';
+doubts.tabIndex = -1;
+doubts.hidden = true;
+let doubtful = false;
+$('confirmation').before(doubts);
+function showDoubts({ cautions: rows, moreCautions: more }, action) {
+  const list = node('ul', '');
+  for (const { place, line, name } of rows)
+    list.append(node('li', place + '　' + line + '行目　「' + name + '」の近く ●●●●'));
+  if (more) list.append(node('li', 'ほかに' + more + '件あります。'));
+  doubts.replaceChildren(
+    node('h3', '送信前に確認してください'),
+    node(
+      'p',
+      'パスワードやキーの値かどうかを判断できない記述があります。機密であれば伏せ字にするか、資料の選択を外してください。',
+    ),
+    list,
+    action,
+  );
+  doubts.hidden = false;
+}
+
 const count = node('summary', '');
 const badge = node('span', '');
 const included = node('small', '');
@@ -249,6 +300,8 @@ function restoreExtras({ sourceIds, targetPaths }) {
   summarizeExtras();
 }
 clear.onclick = () => {
+  clearComparison();
+  invalidate();
   resetExtras();
   extras.open = true;
   requirements();
@@ -603,6 +656,9 @@ function resetApproval() {
 }
 function invalidate() {
   outgoing = undefined;
+  doubtful = false;
+  doubts.hidden = true;
+  doubts.replaceChildren();
   $('confirmation').hidden = true;
   $('send').disabled = true;
   $('payload').textContent = $('destination').textContent = '';
@@ -621,7 +677,7 @@ function clearFollow() {
   $('mode').textContent = '新しい依頼';
   invalidate();
 }
-// 表示と入力を残し、案件を照合できるまで送信と通信結果の反映だけを止める。
+// 表示と入力、送信前の確認を残し、案件を照合できるまで送信と通信結果の反映だけを止める。
 function pause() {
   recheckId++;
   if (!hold) {
@@ -629,7 +685,6 @@ function pause() {
     const promise = new Promise((resolve) => (done = resolve));
     hold = { promise, done };
   }
-  invalidate();
   requirements();
 }
 function release() {
@@ -670,12 +725,10 @@ function resetDraft() {
 }
 function busy(value) {
   for (const id of ['ai', 'draft', 'scope', 'send', 'preview']) $(id).disabled = value;
-  if (!value) {
-    $('send').disabled = !outgoing;
-    requirements();
-  }
+  if (!value) requirements();
 }
 function requirements() {
+  $('send').disabled = !outgoing || doubtful || $('draft').disabled || !!hold;
   const codex = $('ai').value === 'Codex';
   const connected = codex ? settings?.state === 'ready' : settings?.claudeConfigured;
   $('connect').href = '/ai-settings?view=' + (codex ? 'codex' : 'claude') + '&from=chat' + location.hash;
@@ -1042,6 +1095,16 @@ const signatures = (data, impl, listing, history, taskId) => {
   };
 };
 
+// 確認を表示した後に内容が変わったら、同意も含めて取り消す。
+function withdraw() {
+  if (!outgoing && doubts.hidden) return;
+  invalidate();
+  notice(
+    '未送信です。送信前の確認を表示した後に、資料・設定・接続のいずれかが変わりました。入力は残しています。表示を確認し、「' +
+      $('preview').textContent +
+      '」をもう一度押してください。',
+  );
+}
 // 画面復帰時の照合。同じ案件・タスク・選択世代なら、変わった部分だけをその場で更新する。
 async function recheck() {
   pause();
@@ -1073,9 +1136,12 @@ async function recheck() {
       refresh();
       return;
     }
+    const before = displayed();
+    const text = materials;
     settings = connection;
     const next = signatures(data, impl, listing, history, taskId);
     const revised = next.config !== shown.config || next.impact !== shown.impact;
+    let withdrawn = revised || displayed() !== before;
     if (revised) {
       clearComparison();
       listTasks(data, impl);
@@ -1086,6 +1152,7 @@ async function recheck() {
     }
     await reinspect(id, revised);
     if (id !== recheckId) return;
+    withdrawn ||= materials !== text;
     // 承認欄は分析・資料の版にも依存するため、どちらが変わっても組み立て直す。
     if (revised || next.history !== shown.history) {
       const list = $('history');
@@ -1102,6 +1169,7 @@ async function recheck() {
           ? '送信中です。再送しないでください。'
           : '案件を再確認しました。',
       );
+    if (withdrawn) withdraw();
     release();
     requirements();
   } catch {
@@ -1297,7 +1365,12 @@ function showComparison(
 }
 
 // 画面の内容を左右する設定と接続の版。資料の本文は一覧に含まれないため別に比べる。
-const displayed = () => JSON.stringify([shown.config, settings]);
+// 前回の送信結果と取得の混雑は接続の版に関係しないため、内容の変更と扱わない。
+const displayed = () =>
+  JSON.stringify([
+    shown.config,
+    { ...settings, claudeVerified: undefined, busy: undefined, authUrl: undefined },
+  ]);
 function resync() {
   if (nav.dataset.projectState === 'ready' && active && !$('workspace').hidden) recheck();
 }
@@ -1371,11 +1444,25 @@ async function run(kind, choice) {
   const asking = consultation && kind === 'preview';
   if (consultation && kind === 'send') return;
   const sendingNow = kind === 'send' || asking;
+  // 回答を得られなかったときは、選択した資料を戻して依頼文と一緒に見直せるようにする。
+  function restore() {
+    if (!dispatched || !consulting) return;
+    restoreExtras(question);
+    inspect();
+  }
   let dispatched = false,
     evidence = '',
     trace = '';
   const reference = attachments();
-  const question = asking ? { ...reference, ai: $('ai').value, request: $('request').value } : null;
+  const question = asking
+    ? {
+        ...reference,
+        ai: $('ai').value,
+        request: $('request').value,
+        // 画面を開いた後に Codex へログインし直していたら、サーバーが送信を拒否する。
+        ...($('ai').value === 'Codex' ? { codexVersion: settings?.codexVersion } : {}),
+      }
+    : null;
   // 押した時点の内容を控える。再確認で画面が更新されても、控えと違うものは送らない。
   const pinned = displayed();
   const pinnedMaterials = materials;
@@ -1430,6 +1517,23 @@ async function run(kind, choice) {
         changed();
         return;
       }
+      // 同意は、示した箇所だけでなく、その時の質問・資料・設定にも結び付ける。
+      const consent = JSON.stringify([
+        question,
+        pinned,
+        pinnedMaterials,
+        review.cautions,
+        review.moreCautions,
+      ]);
+      if (review.cautions?.length && choice?.acknowledged !== consent) {
+        const confirm = node('button', '機密ではないことを確認して送信');
+        confirm.className = 'primary';
+        confirm.onclick = () => run('preview', { acknowledged: consent });
+        showDoubts(review, confirm);
+        doubts.focus();
+        notice('まだ送信していません。示した箇所を確認してください。');
+        return;
+      }
       const opened = extras.open;
       resetExtras();
       extras.open = opened;
@@ -1439,6 +1543,7 @@ async function run(kind, choice) {
         action: 'send',
         approved: true,
         confirmation: review.confirmation,
+        ...(review.cautions?.length ? { acknowledged: true } : {}),
       });
       evidence =
         result.delivery === 'received'
@@ -1452,6 +1557,7 @@ async function run(kind, choice) {
         version !== generation
       )
         return;
+      if (result.status !== 'answered') restore();
       transcript.push({ request: question.request, ai: question.ai, ...result });
       $('history').replaceChildren();
       renderHistory(historyData);
@@ -1460,7 +1566,11 @@ async function run(kind, choice) {
           '。' +
           (result.status === 'answered'
             ? '回答を表示しました。変更・承認は行っていません。'
-            : outcome(result) + ' 再送せず利用状況を確認してください。') +
+            : outcome(result) +
+              ' 入力と選択した資料は残しています。' +
+              (result.status === 'unknown'
+                ? '再送せず利用状況を確認してください。'
+                : '自動では再送しません。')) +
           trace,
       );
       $('history').focus();
@@ -1545,6 +1655,18 @@ async function run(kind, choice) {
       '抜粋の参照先（照合用のIDと位置はローカル表示のみ）\n' +
       referenceText(review.references ?? []);
     $('send').textContent = draft.ai + ' に送信';
+    if (review.cautions?.length) {
+      doubtful = true;
+      const label = node('label', '');
+      const box = Object.assign(document.createElement('input'), { type: 'checkbox' });
+      box.oninput = () => {
+        doubtful = !box.checked;
+        outgoing.acknowledged = box.checked;
+        requirements();
+      };
+      label.append(box, ' 示された箇所を確認し、機密ではないと判断しました');
+      showDoubts(review, label);
+    }
     $('confirmation').hidden = false;
     $('payload').focus();
     notice('まだ送信していません。');
@@ -1569,13 +1691,23 @@ async function run(kind, choice) {
             stop();
           }
           notice(error.message + ' 案件と接続を確認し、履歴・設定を更新してください。');
-        } else notice(error.message);
-      } else
+        } else {
+          if (error.consultation.reason !== 'disabled') restore();
+          notice(error.message);
+        }
+      } else if (!dispatched)
         notice(
-          (evidence || (dispatched ? '送信状態不明' : '未送信')) +
+          '未送信です。送信前の確認を完了できませんでした。入力と選択は残しています。接続を確認し、もう一度送信してください。' +
+            trace,
+        );
+      else {
+        restore();
+        notice(
+          (evidence || '送信状態不明') +
             '。確認できません。再送せず利用状況を確認してください。' +
             trace,
         );
+      }
       return;
     }
     if (draft && error.status === 409) {

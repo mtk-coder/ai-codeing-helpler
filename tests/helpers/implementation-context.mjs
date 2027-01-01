@@ -105,11 +105,18 @@ export async function start(t, prepare = () => {}) {
     const confirmed = { ...draft, previewId };
     return [confirmed, await ok(chat, { ...confirmed, action: 'providerPreview' })];
   };
-  const send = async (extra, response) => {
+  const send = async (extra, response, more = {}) => {
     const [draft, { confirmation, ...shown }] = await review(extra);
     replies.push(response);
-    const result = await ok(chat, { ...draft, action: 'send', approved: true, confirmation });
-    assert.deepEqual(sent.at(-1), shown.payload);
+    const result = await ok(chat, {
+      ...draft,
+      action: 'send',
+      approved: true,
+      confirmation,
+      ...more,
+    });
+    // 確認対象の値は画面側だけを伏せるため、送信内容とは一致しない。
+    if (!shown.cautions) assert.deepEqual(sent.at(-1), shown.payload);
     return { ...result, shown };
   };
   const project = () => readProjects(c).projects[0];

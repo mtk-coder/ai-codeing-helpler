@@ -5,7 +5,7 @@ import { assertCreatable, checkPathName, maxTargets, requireScope } from './new-
 import { checkChanges, validatePolicy } from './ai-rules.mjs';
 import { digest } from './patch.mjs';
 import { assertBase, context, git, gitHead } from '../integrations/git.mjs';
-import { checkPublic, checkPolicyPath } from '../integrations/claude.mjs';
+import { checkText, checkPolicyPath } from '../integrations/claude.mjs';
 import { chosen, ensure, fingerprint, validateSnapshot, generated } from './chat-plan.mjs';
 
 import { verifyReport } from '../services/review/tools.mjs';
@@ -43,7 +43,7 @@ export function assertStoredInstructionSafe(record) {
     // 依頼や規約に同じIDを複写した場合は、残ったIDも通常どおり検査する。
     if (typeof taskId === 'string' && taskUuid.test(taskId))
       text = text.replace('\n\nタスク ' + taskId + ' ', '\n\nタスク ');
-    checkPublic(text);
+    checkText(text);
   } catch {
     throw new Error('保存済みの指示本文またはパスを安全に確認できません。');
   }
@@ -115,7 +115,7 @@ function readSource(root, full, path, blob) {
   const { text, truncated } = gitHead(root, ['cat-file', 'blob', blob], 128 * 1024);
   const disk = new TextDecoder('utf8', { fatal: true }).decode(readFileSync(full));
   if (truncated || (disk !== text && disk.replaceAll('\r\n', '\n') !== text)) stale();
-  checkPublic(text);
+  checkText(text);
   return { path, text };
 }
 
@@ -156,7 +156,7 @@ function wholeFiles(root, tree, deniedPaths) {
         if (blobId(Buffer.from(raw.replaceAll('\r\n', '\n')), blob) !== blob) stale();
         text = text.replaceAll('\r\n', '\n');
       }
-      checkPublic(text);
+      checkText(text);
       files.push({ path, text });
     } catch {
       excluded++;

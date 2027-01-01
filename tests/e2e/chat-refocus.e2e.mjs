@@ -8,9 +8,37 @@ import { git } from '../helpers/review.mjs';
 import { attachSpec } from '../helpers/chat-candidates.mjs';
 import { browserTest } from '../helpers/browser-test.mjs';
 import { updateProjects } from '../../app/storage/projects.mjs';
+import { setImmediate as settle } from 'node:timers/promises';
+import { mockCodex } from '../helpers/codex.mjs';
+import { handle as rules } from '../../app/server/ai-rules.mjs';
+import { handle as aiSettings } from '../../app/server/ai-settings.mjs';
+import { handle as projects } from '../../app/server/projects.mjs';
+import { handle as implementation } from '../../app/server/implementation.mjs';
 import { server } from '../../app/server/web.mjs';
 
-async function open(t) {
+// すべてのファイルを対象にした実装依頼を、送信前の確認まで進められるようにする。
+async function openWhole({ page, $, c, name = 'Claude' }) {
+  updateProjects(c, (db) => {
+    const [project] = db.projects;
+    delete project.impacts;
+    addChecklist(project);
+  });
+  await page.reload();
+  await $('workspace').waitFor();
+  await $('ai').selectOption(name);
+}
+function addChecklist(project) {
+  const table = {
+    id: 'CHECKLIST-a',
+    purpose: 'implementation',
+    title: '実装観点',
+    items: [{ id: 'ITEM-a', text: '範囲を確認する' }],
+  };
+  project.checklists = [table];
+  project.records.push(table);
+}
+
+async function open(t, client) {
   const { c } = fixture(t);
   mkdirSync(join(c.root, 'src'));
   writeFileSync(join(c.root, 'src/name.js'), 'sample');
@@ -47,7 +75,18 @@ async function open(t) {
   t.mock.method(console, 'log', (line) => {
     if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
   });
-  const srv = server(c, 0);
+  const srv = client
+    ? server(
+        c,
+        0,
+        new Map([
+          ['projects', projects],
+          ['implementation', implementation],
+          ['ai-settings', (args) => aiSettings(args, client)],
+          ['ai-rules', (args) => rules(args, undefined, undefined, undefined, client)],
+        ]),
+      )
+    : server(c, 0);
   t.after(() => srv.close());
   await once(srv, 'listening');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
@@ -56,7 +95,7 @@ async function open(t) {
   await page.goto(url.origin + '/implementation-chat' + url.hash);
   const $ = (id) => page.locator('#' + id);
   await $('workspace').waitFor();
-  await $('ai').selectOption('Claude');
+  await $('ai').selectOption(client ? 'Codex' : 'Claude');
   return { page, $, ai, c };
 }
 
@@ -293,21 +332,7 @@ for (const mode of ['consult', 'implement'])
 
 browserTest('資料を添付した実装依頼は、自分の影響分析の記録後に復帰しても確認へ進み、資料の変更では止まる', async (t) => {
   const { page, $, ai, c } = await open(t);
-  updateProjects(c, (db) => {
-    const [project] = db.projects;
-    delete project.impacts;
-    const table = {
-      id: 'CHECKLIST-a',
-      purpose: 'implementation',
-      title: '実装観点',
-      items: [{ id: 'ITEM-a', text: '範囲を確認する' }],
-    };
-    project.checklists = [table];
-    project.records.push(table);
-  });
-  await page.reload();
-  await $('workspace').waitFor();
-  await $('ai').selectOption('Claude');
+  await openWhole({ page, $, c });
   await $('implement').click();
   await $('request').fill('入力した本文');
   await $('rules').locator('input').first().check();
@@ -369,3 +394,133 @@ browserTest('資料を添付した実装依頼は、自分の影響分析の記�
   assert.match(await $('payload').textContent(), /見出しを長くする/);
   assert.equal(ai.calls, 0);
 });
+
+for (const mode of ['consult', 'implement'])
+  browserTest('機密の確認は同じ内容の復帰で残り、変更が見つかったら同意を取り消す　' + mode, async (t) => {
+    const { page, $, ai, c } = await open(t);
+    ai.answer = Promise.resolve(reply({ answer: '模擬の回答' }));
+    if (mode === 'implement') await openWhole({ page, $, c });
+    await $(mode).click();
+    await $('request').fill('見出しを直す\npassword foobarbaz');
+    await $('extras').locator('summary').first().click();
+    const spec = $('sources').locator('input[value="SPEC-a"]');
+    await spec.check();
+    await $('materials').filter({ hasText: '見出しを短くする' }).waitFor();
+    if (mode === 'implement') await $('rules').locator('input').first().check();
+    const box = $('doubts').getByRole('checkbox');
+    const submit =
+      mode === 'consult'
+        ? $('doubts').getByRole('button', { name: '機密ではないことを確認して送信' })
+        : $('send');
+    const prepare = async () => {
+      await page.locator('#preview:enabled').waitFor();
+      await $('preview').click();
+      await page.locator('#doubts:visible').waitFor();
+      await page.locator('#draft:enabled').waitFor();
+      if (mode === 'implement') {
+        assert.ok(await submit.isDisabled());
+        await box.check();
+      }
+    };
+    const resume = async () => {
+      await page.evaluate(() => {
+        globalThis.dispatchEvent(new globalThis.Event('focus'));
+        globalThis.document.dispatchEvent(new globalThis.Event('visibilitychange'));
+      });
+      await page.locator('#app-nav[data-project-state=ready]').waitFor();
+      await page.locator('#preview:enabled').waitFor();
+    };
+    await prepare();
+    await resume();
+    assert.ok(await $('doubts').isVisible());
+    if (mode === 'implement') assert.ok(await box.isChecked());
+
+    updateProjects(c, (db) => {
+      const [project] = db.projects;
+      for (const row of [...project.documents, ...project.records])
+        if (row.id === 'SPEC-a') row.content = '見出しを長くする';
+    });
+    await resume();
+    await $('status').filter({ hasText: '未送信です' }).waitFor();
+    assert.ok(await $('doubts').isHidden());
+    assert.ok(await $('confirmation').isHidden());
+    assert.ok(await spec.isChecked());
+    assert.match(await $('materials').textContent(), /見出しを長くする/);
+    assert.equal(ai.calls, 0);
+
+    await prepare();
+    await resume();
+    assert.equal(ai.calls, 0);
+    const sent = page.waitForRequest((request) => request.postDataJSON()?.action === 'send');
+    await submit.click();
+    assert.equal((await sent).postDataJSON().acknowledged, true);
+    await page.locator('#draft:enabled').waitFor();
+    assert.equal(ai.calls, 1);
+  });
+
+for (const mode of ['consult', 'implement'])
+  browserTest('機密の確認後に Codex へログインし直したら同意を取り消し、変わらなければ残す　' + mode, async (t) => {
+    const options = { raw: '模擬の回答' };
+    const { client, calls } = mockCodex(options);
+    const login = async () => {
+      await client.settings('login');
+      await settle();
+      assert.equal((await client.settings()).state, 'ready');
+    };
+    await login();
+    const { page, $, c } = await open(t, client);
+    if (mode === 'implement') await openWhole({ page, $, c, name: 'Codex' });
+    await $(mode).click();
+    await $('request').fill('見出しを直す\npassword foobarbaz');
+    if (mode === 'implement') await $('rules').locator('input').first().check();
+    const sent = () => calls.filter((call) => call.method === 'turn/start').length;
+    const prepare = async () => {
+      await page.locator('#preview:enabled').waitFor();
+      await $('preview').click();
+      await page.locator('#doubts:visible').waitFor();
+      await page.locator('#draft:enabled').waitFor();
+      if (mode === 'implement') await $('doubts').getByRole('checkbox').check();
+    };
+    const submit = () =>
+      (mode === 'consult' ? $('doubts').getByRole('button') : $('send')).click();
+    const resume = async () => {
+      const checked = page.waitForResponse(
+        (r) => new URL(r.url()).pathname === '/api/ai-settings' && r.ok(),
+      );
+      await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('focus')));
+      await checked;
+      await page.locator('#preview:enabled').waitFor();
+    };
+    for (const email of ['private@example.invalid', 'other@example.invalid']) {
+      await prepare();
+      await resume();
+      assert.ok(await $('doubts').isVisible());
+      // 別のタブでのログアウトと再ログイン。2回目は別のアカウント。
+      await client.settings('logout');
+      options.email = email;
+      await login();
+      await resume();
+      await $('status').filter({ hasText: '未送信です' }).waitFor();
+      assert.ok(await $('doubts').isHidden());
+      assert.ok(await $('confirmation').isHidden());
+      assert.equal(sent(), 0);
+    }
+    // 画面が気付く前に押しても、サーバーが拒否する。
+    await prepare();
+    await client.settings('logout');
+    await login();
+    const refused = page.waitForResponse((r) => r.status() === 409);
+    await submit();
+    await refused;
+    await page.locator('#draft:enabled').waitFor();
+    assert.ok(await $('doubts').isHidden());
+    assert.equal(sent(), 0);
+
+    await resume();
+    await prepare();
+    await resume();
+    const response = page.waitForResponse((r) => r.request().postDataJSON()?.action === 'send');
+    await submit();
+    assert.equal((await response).status(), 200);
+    assert.equal(sent(), 1);
+  });

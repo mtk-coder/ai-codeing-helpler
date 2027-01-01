@@ -41,12 +41,26 @@ import {
   manualPolicyText,
 } from '../../core/ai-results.mjs';
 import { codexMessage, endpoint as codexEndpoint } from '../../integrations/codex.mjs';
-import { endpoint as claudeEndpoint, message, checkPublic } from '../../integrations/claude.mjs';
+import {
+  checkPublic,
+  checkText,
+  endpoint as claudeEndpoint,
+  message,
+} from '../../integrations/claude.mjs';
 import { assertCreatable, maxTargets } from '../../core/new-file.mjs';
 import { context } from '../../integrations/git.mjs';
 import { impact } from '../review/impact.mjs';
 import { documentsVersion, referenceDocuments } from './references.mjs';
-import { find, instruct, instructionLimit, proof, saveInstruction } from './instructions.mjs';
+import {
+  filePart,
+  find,
+  instruct,
+  instructionLimit,
+  proof,
+  requireAcknowledged,
+  reviewInstruction,
+  saveInstruction,
+} from './instructions.mjs';
 
 // 過去の判断は表示専用。登録簿の内部スナップショットや切替世代は公開しない。
 export function publicComparison({ comparison: decision, binding, snapshot, comparisonHash }) {
@@ -106,7 +120,7 @@ function references(project, { sourceIds = [], attachedPaths = [] }) {
   const documents = referenceDocuments(project, sourceIds);
   for (const { label, text } of documents) {
     try {
-      checkPublic(text);
+      checkText(text);
     } catch {
       throw new Error(
         label.split('「')[0] + 'に秘密情報の疑いがあります。添付を外すか本文を確認してください。',
@@ -308,12 +322,14 @@ export function chat(db, project, data, task, input, trace, client) {
   };
   const endpoint = client ? codexEndpoint : claudeEndpoint;
   let payload, coverage;
+  let included = existing;
   if (whole && compare) {
     const picked = selectFiles(files, attached?.files ?? [], input.request, build);
-    payload = build(picked.files, picked.omitted.length > 0);
+    included = picked.files;
+    payload = build(included, picked.omitted.length > 0);
     coverage = {
       total: files.length,
-      included: picked.files.length,
+      included: included.length,
       omitted: picked.omitted,
       excluded,
       excludedPaths,
@@ -339,7 +355,9 @@ export function chat(db, project, data, task, input, trace, client) {
     latest(project, task.id)?.resultId,
     client ? client.ticket() : claudeTicket(),
   ]);
-  const previous = project.aiResults?.find((r) => r.deliveryId === deliveryId);
+  const previous = project.aiResults?.find(
+    (r) => r.deliveryId === deliveryId && r.status !== 'failed',
+  );
   if (previous) {
     if (
       compare &&
@@ -359,6 +377,15 @@ export function chat(db, project, data, task, input, trace, client) {
     }
     throw new Error('同じ依頼は送信手続き済みです。履歴を確認してください。');
   }
+  const evidence = snapshot.evidence.map((e, i) => ['根拠 E' + (i + 1), e.excerpt]);
+  const caution = reviewInstruction(data, task, input, ruleIds, [
+    ...included.map(filePart),
+    // 資料の1行目は種類と名称なので、行番号からは除く。
+    ...(attached?.documents ?? []).map(({ text }) => [text.split('\n', 1)[0], text, 1]),
+    ...extra.map(filePart),
+    ...evidence,
+    ...(candidate ? [['選択案', JSON.stringify(candidate, null, 1)]] : []),
+  ]);
   if (input.action === 'providerPreview') {
     ensure(
       Buffer.byteLength(
@@ -367,16 +394,18 @@ export function chat(db, project, data, task, input, trace, client) {
     );
     return {
       endpoint,
-      payload,
+      payload: caution.hidden(payload),
       confirmation,
       ...target,
       references: sourceIndex(snapshot),
       ...(coverage ? { coverage } : {}),
       ...(newPaths.length ? { newPaths } : {}),
       ...(candidateImpact ? { impact: candidateImpact } : {}),
+      ...caution.notice,
     };
   }
   ensure(input.action === 'send' && input.approved === true && input.confirmation === confirmation);
+  requireAcknowledged(caution.rows, input);
   if (!client && !claudeKey()?.trim())
     throw new Error('Claude 接続設定を確認してください。');
   const record = saveInstruction(
@@ -435,7 +464,15 @@ export function finishChat(db, project, row, result) {
   row.finishedAt = new Date().toISOString();
   row.status = ['unknown', 'failed'].includes(result.status) ? result.status : 'invalid';
   const compare = row.chatStage === 'compare';
-  if (row.status === 'invalid' && result.failure === 'empty') row.failure = 'empty';
+  if (result.status !== 'success' && result.failure) row.failure = result.failure;
+  // 接続先が受け付けなかった生成は、同じ照合結果からもう一度確認できる。
+  if (row.status === 'failed' && !compare) {
+    const review = project.aiResults.find((r) => r.resultId === row.comparisonId);
+    if (review?.selectedResultId === row.resultId) {
+      delete review.selectedResultId;
+      delete review.candidateId;
+    }
+  }
   let verifiedScope = false;
   if (result.status === 'success') {
     try {

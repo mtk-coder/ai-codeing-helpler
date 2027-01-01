@@ -57,6 +57,22 @@ function currentChecks(db, project, resultId) {
     };
   }
 }
+const failures = {
+  invalid: [
+    'format',
+    'fields',
+    'empty',
+    'hidden',
+    'evidence',
+    'patch',
+    'stale',
+    'scope',
+    'refused',
+    'truncated',
+  ],
+  failed: ['auth', 'billing', 'permission', 'model', 'size', 'rate', 'overloaded', 'request'],
+  unknown: ['timeout', 'network', 'server'],
+};
 function history(project, taskId, visibleIds, db) {
   return (project.aiResults ?? [])
     .filter(
@@ -94,10 +110,7 @@ function history(project, taskId, visibleIds, db) {
         endpoint,
         model,
         text: status === 'success' ? text : undefined,
-        ...(status === 'invalid' &&
-        ['format', 'fields', 'empty', 'hidden', 'evidence', 'patch', 'stale', 'scope'].includes(
-          internal.failure,
-        )
+        ...(failures[status]?.includes(internal.failure)
           ? { failure: internal.failure }
           : {}),
         ...(internal.toolReport ? { checks: internal.toolReport.results } : {}),
