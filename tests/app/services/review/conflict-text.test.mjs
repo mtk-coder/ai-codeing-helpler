@@ -1,16 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { block, findBlock, lineEdits, lineHunks, rebase, replace } from '../../../../app/services/review/conflict-text.mjs';
+import { block, findBlock, fits, lineEdits, lineHunks, rebase, replace } from '../../../../app/services/review/conflict-text.mjs';
 
 const lines = (...rows) => rows.join('\n');
 const base = lines('一', '二', '三', '四');
 
 test('別々の行の修正は重ね、同じ行の違う修正と順番を決められない追加は重ねない', () => {
-  const merge = (text, content) => rebase(base, text, content);
+  const merge = (text, content) => rebase(base, text, lineEdits(base, content));
   assert.equal(merge(lines('一', '二2', '三', '四'), lines('一', '二', '三3', '四')), lines('一', '二2', '三3', '四'));
   // 前の行数が変わっていても、位置を合わせる。
   assert.equal(merge(lines('一', '二', '三', '四4'), lines('零', '一', '三', '四')), lines('零', '一', '三', '四4'));
   assert.equal(merge(lines('一', '二2', '三', '四4'), lines('一', '二2', '三', '四')), lines('一', '二2', '三', '四4'));
+  assert.equal(rebase('', '一', [{ start: 0, before: '', after: '二' }]), null);
+  // 末尾へ加えた理由の記録とも重ねる。
+  const note = { start: base.length, before: '', after: '\n理由' };
+  assert.equal(rebase(base, lines('一', '二', '三', '四4'), [note]), lines('一', '二', '三', '四4', '理由'));
   assert.equal(merge(lines('一', '二2', '三', '四'), lines('一', '二', '三', '四', '追記')), lines('一', '二2', '三', '四', '追記'));
   assert.equal(merge(lines('一', '二2', '三', '四'), lines('一', '二9', '三', '四')), null);
   assert.equal(merge(lines('一', '二', 'あ', '三', '四'), lines('一', '二', 'い', '三', '四')), null);
@@ -58,6 +62,134 @@ test('記録した行の全文が1か所だけに残るときだけ位置を返�
   assert.equal(findBlock('前\n' + base, found), 4);
   assert.equal(findBlock(base + '\n二', found), -1);
   assert.equal(findBlock(base.replace('二', '二の後'), found), -1);
+  // はじめから同じ行が2つあれば、後で1つになっても元の行とは見なさない。
+  assert.equal(findBlock('二\n三', block('二\n三\n二', 0, 1)), -1);
   assert.deepEqual(block('\n一', 0, 0), { lines: '', offset: 0 });
   assert.equal(findBlock('前\n一の二\n三', block('一の二\n三', 2, 1)), 4);
+});
+
+// 元の文は、空行・同じ行の繰り返し・末尾の改行を含む短い文のすべてから選ぶ。
+const words = ['', 'a', 'b'];
+const texts = (length) =>
+  length ? texts(length - 1).flatMap((rows) => words.map((word) => [...rows, word])) : [[]];
+const written = (rows) => rows.some((row) => row.trim());
+const originals = [1, 2, 3, 4].flatMap(texts).filter(written);
+// 3か所の編集は数が多いため、3行までのすべてと、空行や同じ行を含む5行の文で確かめる。
+const short = [
+  ...originals.filter((rows) => rows.length < 4),
+  ['a', '', 'b', '', 'c'],
+  ['', 'a', '', '', 'b'],
+  ['a', 'a', '', 'a', ''],
+  ['a', 'b', '', 'b', 'a'],
+  ['a', '', '', 'b', ''],
+];
+// 1か所の編集。行の追加・書き換え・削除・入れ替えを、すべての位置で作る。
+function* edited(rows) {
+  const put = (at, count, ...added) => rows.toSpliced(at, count, ...added);
+  for (let i = 0; i <= rows.length; i++) {
+    for (const row of ['', 'a', 'x']) yield put(i, 0, row);
+    if (i === rows.length) continue;
+    for (const row of ['', 'a', 'x']) yield put(i, 1, row);
+    yield put(i, 1);
+    if (i + 1 < rows.length) yield put(i, 2, rows[i + 1], rows[i]);
+  }
+}
+const endings = ['\n', '\r\n'];
+
+test('変更を反映した文は、どの短い文のどの2か所の編集でも入力と一致する', (t) => {
+  let pairs = 0;
+  let wrong = 0;
+  let broken = 0;
+  for (const rows of originals) {
+    const before = rows.join('\n');
+    const seen = new Set();
+    for (const once of edited(rows))
+      for (const twice of [once, ...edited(once)]) if (written(twice)) seen.add(twice.join('\n'));
+    for (const after of seen) {
+      pairs++;
+      const edits = lineEdits(before, after);
+      if (!fits(before, edits) || replace(before, edits).content !== after) wrong++;
+      for (const ending of endings) {
+        const { raw } = replace(before.replaceAll('\n', ending), edits);
+        if (raw !== after.replaceAll('\n', before.includes('\n') ? ending : '\n')) broken++;
+      }
+    }
+  }
+  t.diagnostic('総当たり 2か所までの編集 ' + pairs + '件、改行2種を含め ' + pairs * 3 + '件');
+  assert.deepEqual([wrong, broken], [0, 0]);
+});
+
+test('3か所の編集でも、変更を反映した文は入力と一致する', (t) => {
+  let pairs = 0;
+  let wrong = 0;
+  for (const rows of short) {
+    const before = rows.join('\n');
+    const seen = new Set([rows.join('\n')]);
+    for (let i = 0; i < 3; i++)
+      for (const text of [...seen]) for (const next of edited(text.split('\n'))) seen.add(next.join('\n'));
+    for (const after of seen) {
+      if (!after.trim()) continue;
+      pairs++;
+      const edits = lineEdits(before, after);
+      if (!fits(before, edits) || replace(before, edits).content !== after) wrong++;
+    }
+  }
+  t.diagnostic('総当たり 3か所までの編集 ' + pairs + '件');
+  assert.equal(wrong, 0);
+});
+
+test('一部だけ承認しても、承認していない箇所は変わらず、残りを重ねると入力に一致する', (t) => {
+  let cases = 0;
+  let refused = 0;
+  const wrong = { kept: 0, rest: 0 };
+  for (const rows of originals) {
+    const before = rows.join('\n');
+    const seen = new Set([...edited(rows)].flatMap((once) => [...edited(once)]).filter(written).map((r) => r.join('\n')));
+    for (const after of seen) {
+      const edits = lineEdits(before, after);
+      if (edits.length < 2) continue;
+      for (let mask = 1; mask < 2 ** edits.length - 1; mask++) {
+        cases++;
+        const chosen = edits.filter((_, i) => mask & (1 << i));
+        const { content } = replace(before, chosen);
+        // 承認していない箇所を1つずつ、ずれた位置の元の文と比べる。
+        for (const rest of edits.filter((e) => !chosen.includes(e))) {
+          const moved = chosen
+            .filter((e) => e.start < rest.start)
+            .reduce((n, e) => n + e.after.length - e.before.length, 0);
+          if (!content.startsWith(rest.before, rest.start + moved)) wrong.kept++;
+        }
+        const merged = rebase(before, after, chosen);
+        if (merged === null) refused++;
+        if (merged !== null && merged !== after) wrong.rest++;
+      }
+    }
+  }
+  t.diagnostic('総当たり 一部だけの承認 ' + cases + '件');
+  assert.deepEqual([wrong, refused], [{ kept: 0, rest: 0 }, 0]);
+});
+
+test('2件の入力を重ねても、どちらも直していない行は数も順番も変わらない', (t) => {
+  let cases = 0;
+  let wrong = 0;
+  const count = (rows, row) => rows.filter((r) => r === row).length;
+  for (const rows of originals) {
+    const all = [...new Set([...edited(rows)].filter(written).map((r) => r.join('\n')))];
+    const before = rows.join('\n');
+    for (const one of all)
+      for (const two of all) {
+        cases++;
+        const merged = rebase(before, two, lineEdits(before, one));
+        if (merged === null) continue;
+        const sides = [one, two, merged].map((text) => text.split('\n'));
+        // 2つの行がつながった、どちらの入力にもない行を作らない。
+        if (!sides[2].every((row) => sides[0].includes(row) || sides[1].includes(row))) wrong++;
+        const kept = words.filter((row) => sides.every((_, i) => i === 2 || count(sides[i], row) === count(rows, row)));
+        const only = (list) => list.filter((row) => kept.includes(row)).join('\n');
+        if (only(sides[0]) !== only(rows) || only(sides[1]) !== only(rows)) continue;
+        if (only(sides[2]) !== only(rows)) wrong++;
+      }
+  }
+  t.diagnostic('総当たり 2件の重ね合わせ ' + cases + '件');
+  assert.equal(wrong, 0);
 });

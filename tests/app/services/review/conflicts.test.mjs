@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkText } from '../../../../app/integrations/claude.mjs';
+import { plain } from '../../../../app/services/review/conflict-text.mjs';
+import { lineVersion, tableVersion } from '../../../../app/services/consistency/chat-evidence.mjs';
 import { apply, draft, proposeAnswer, readAnswer } from '../../../../app/services/review/conflicts.mjs';
 
 const content = '10個以上は20%引き。\n3個以上は送料無料。';
@@ -79,4 +81,72 @@ test('複数の理由の記録は選んだ順に依頼文へ加える', () => {
   const fix = apply(project, row, { proposalId: proposal.id, edits: proposal.edits.map((e) => e.id), approved: true });
   assert.match(fix.request, /F1の理由\n.*F2の理由$/);
   assert.deepEqual(fix.applied.map((a) => a.before), ['', '']);
+});
+
+// 資料の種類ごとに、本文の置き場所と行の指定を変えて、手入力から反映までを通す。
+const kinds = {
+  spec: { at: (p) => [p.documents[0], 'content'], key: 'spec:S' },
+  design: { at: (p) => [p.documents[0], 'content'], key: 'design:S' },
+  rule: { at: (p) => [p.aiRules.rules[0], 'text'], key: 'rule:S' },
+  viewpoint: { at: (p) => [p.checklists[0].items[0], 'text'], key: 'item:S:I' },
+};
+function registered(kind, raw) {
+  const source = { id: 'S', title: '資料', content: raw, text: raw };
+  const table = { id: 'S', title: '表', items: [{ id: 'I', text: raw }, { id: 'J', text: 'ほかの観点' }] };
+  const project = { documents: [source], aiRules: { rules: [source] }, checklists: [table] };
+  const version = kind === 'viewpoint' ? tableVersion(table) : lineVersion(source, raw);
+  const evidence = [{ kind, sourceId: 'S', version, ...(kind === 'viewpoint' ? { itemId: 'I' } : {}) }];
+  return { project, row: { resultId: 'R', taskId: 'T', request: '依頼', snapshot: { evidence } } };
+}
+function typed(project, row, key, line, before, text) {
+  const slot = { id: 'x', target: key, line, before };
+  const finding = { id: 'F1', part: '割引', sides: [], options: [{ value: key, label: '直す' }], slots: [slot] };
+  const item = { option: key, note: '', selected: true, slots: { x: { text, base: before } } };
+  project.conflictFixes = { R: { taskId: 'T', items: { F1: item }, applied: [] } };
+  return draft(project, row, [finding], ['F1']);
+}
+
+test('どの資料でも、反映した文は入力した行だけが変わり、ほかの行と改行は変わらない', (t) => {
+  let cases = 0;
+  const inputs = ['x', 'x\ny', '\nx', 'x\n', 'a', 'x\n\ny'];
+  for (const [kind, { at, key }] of Object.entries(kinds))
+    for (const rows of [['a'], ['a', '', 'a'], ['', 'a', 'b', ''], ['a', 'a', 'b'], ['a', 'b', '', '']])
+      for (const endings of [['\n'], ['\r\n'], ['\n', '\r\n']])
+        for (const input of inputs) {
+          const ending = (i) => endings[i % endings.length];
+          const raw = rows.map((row, i) => (i ? ending(i - 1) : '') + row).join('');
+          // 観点は全文、ほかの資料は1行を直す。
+          const whole = kind === 'viewpoint';
+          const plainText = rows.join('\n').trim();
+          for (const [i, row] of whole ? [[0, plainText]] : rows.entries()) {
+            if (!row || input === row) continue;
+            cases++;
+            const { project, row: result } = registered(kind, raw);
+            const { id, edits } = typed(project, result, key, i + 1, row, input);
+            const save = (found, text) => {
+              const [owner, name] = at(project);
+              owner[name] = text;
+            };
+            apply(project, result, { proposalId: id, edits: edits.map((e) => e.id), approved: true }, save);
+            const [owner, name] = at(project);
+            const style = i < rows.length - 1 ? ending(i) : ending(i - 1);
+            const expected = whole
+              ? input.trim()
+              : rows
+                  .map((r, k) => (k ? ending(k - 1) : '') + (k === i ? input.replaceAll('\n', rows.length > 1 ? style : '\n') : r))
+                  .join('');
+            assert.equal(whole ? plain(owner[name]) : owner[name], expected);
+          }
+        }
+  t.diagnostic('総当たり 資料4種の反映 ' + cases + '件');
+});
+
+test('変更前の文が示した位置になければ、理由を示して何も保存しない', () => {
+  for (const [kind, { key }] of Object.entries(kinds)) {
+    const { project, row } = registered(kind, 'a');
+    const proposal = typed(project, row, key, 1, 'a', 'x');
+    proposal.edits[0].before = 'b';
+    const body = { proposalId: proposal.id, edits: [proposal.edits[0].id], approved: true };
+    assert.throws(() => apply(project, row, body, () => assert.fail('保存した')), /示した位置にありません/);
+  }
 });

@@ -628,3 +628,39 @@ test('機密らしい値は送信の前に拒否し、認証情報は入力と�
   assert.equal(s.calls.length, 0);
   await assert.rejects(s.items({ F1: item('request', process.env.ANTHROPIC_API_KEY) }), /認証情報/);
 });
+
+test('空行を詰めて直しても、残した行は修正案と反映後の依頼文から消えない', async (t) => {
+  const s = await start(t, null);
+  const [head, discount, shipping] = request.split('\n');
+  const text = [head, '', discount, '', shipping].join('\n');
+  await s.again(conflicted, text);
+  const wanted = ['', '', discount, shipping].join('\n');
+  const value = item('request', '', { request: wanted }, text);
+  await s.post({ action: 'draft', conflicts: ['F1'], items: { F1: value } });
+  const edits = (await s.view()).proposal.edits;
+  // 承認がなければ、影響の確認がなくても承認の不足を先に伝える。
+  const body = { action: 'apply', proposalId: (await s.view()).proposal.id, edits: edits.map((e) => e.id) };
+  await assert.rejects(s.post({ ...body, approved: false }), /明示的な承認/);
+  await s.applyAll();
+  assert.equal((await s.view()).request, wanted);
+  for (const { id } of (await s.view()).history) await s.undo(id);
+  assert.equal((await s.view()).request, text);
+});
+
+test('仕様書を添付しただけのタスクも、照合をやり直す対象として承認の前に示す', async (t) => {
+  const s = await start(t);
+  updateProjects(s.c, (db) => {
+    const project = db.projects[0];
+    project.tasks.push({ id: 'TASK-add', title: '添付だけの作業', specIds: [], ruleIds: [] });
+    const other = structuredClone(project.aiResults.at(-1));
+    Object.assign(other, { resultId: 'RESULT-add', taskId: 'TASK-add', materials: { sourceIds: ['SPEC-a'], paths: [] } });
+    other.snapshot.evidence = [];
+    other.comparison = { status: 'clear', findings: [], candidates: [] };
+    project.aiResults.unshift(other);
+  });
+  const value = item('spec:SPEC-a', '', { [specSlot]: '10個以上の注文は20%引きにする。' });
+  await s.post({ action: 'draft', conflicts: ['F1'], items: { F1: value } });
+  const { proposal } = await s.view();
+  const seen = await s.post({ action: 'check', proposalId: proposal.id, edits: [proposal.edits[0].id] });
+  assert.ok(seen.tasks.some((x) => x.title === '添付だけの作業'));
+});

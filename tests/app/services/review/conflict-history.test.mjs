@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { apply, proposeAnswer } from '../../../../app/services/review/conflicts.mjs';
+import { lineEdits } from '../../../../app/services/review/conflict-text.mjs';
 import { effects, history, outcome, requireSeen, undo, undoPlan } from '../../../../app/services/review/conflict-history.mjs';
 
 const spec = (sourceId) => ({ kind: 'spec', sourceId, version: 'v' });
@@ -68,4 +69,107 @@ test('影響の確認は案件を変えず、増えるタスクが変われば�
   assert.deepEqual([first.created, first.tasks], [['要確認'], [{ id: 'T', title: '作業', current: true }]]);
   requireSeen(look('要確認'), first.digest);
   assert.throws(() => requireSeen(look('別の要確認'), first.digest), /確かめた時から変わりました/);
+});
+
+test('資料を添付しただけのタスクも、影響するタスクに示す', () => {
+  const attached = compared('B', [], { taskId: 'U', materials: { sourceIds: ['ADD', 'PLAN'], paths: [] } });
+  const project = { tasks: [{ id: 'T', title: '作業' }, { id: 'U', title: '添付だけの作業' }], aiResults: [attached] };
+  const look = (kind, sourceId) => effects(project, 'T', [{ kind, sourceId }], () => {}).tasks.map((x) => x.title);
+  assert.deepEqual(look('spec', 'ADD'), ['添付だけの作業']);
+  assert.deepEqual(look('design', 'PLAN'), ['添付だけの作業']);
+  assert.deepEqual([look('spec', 'OTHER'), look('rule', 'ADD')], [[], []]);
+});
+
+// 依頼文を続けて直し、選んだ順に戻す。断られた修正は、ほかを戻した後にもう一度試す。
+function editor(text) {
+  const row = compared('A', [finding('割引', 'E1')], { request: text });
+  const project = { tasks: [], aiResults: [row] };
+  const now = () => project.conflictFixes?.A?.request ?? text;
+  const save = () => () => assert.fail('資料は保存しない');
+  const put = (after, pick = () => true) => {
+    const edits = lineEdits(now(), after).map((e) => ({ ...e, conflicts: ['F1'], target: 'request', reason: '理由' }));
+    const proposal = proposeAnswer(project, row, [], { edits, unresolved: [] }, 'Claude');
+    const ids = proposal.edits.filter((_, i) => pick(i)).map((e) => e.id);
+    if (ids.length) apply(project, row, { proposalId: proposal.id, edits: ids, approved: true });
+  };
+  const records = () => project.conflictFixes.A.applied;
+  const back = (record) => {
+    const plan = undoPlan(project, row, 'T', record.id, save);
+    if (plan.possible)
+      undo(project, row, { taskId: 'T', recordId: record.id, version: plan.version, impact: plan.impact.digest, approved: true }, save);
+    return plan;
+  };
+  return { now, put, records, back, project };
+}
+
+test('隣り合う行の削除は、後の修正を先に戻すまで断り、行の順番を入れ替えない', () => {
+  const s = editor('a\nb\n\nc');
+  s.put('a\n\nc');
+  s.put('a\nc');
+  const [first, second] = s.records();
+  const plan = s.back(first);
+  assert.deepEqual([plan.possible, plan.before, s.now()], [false, 'a\nb', 'a\nc']);
+  assert.match(plan.reason, /後から反映した修正を先に/);
+  assert.ok(s.back(second).possible);
+  assert.equal(s.now(), 'a\n\nc');
+  assert.ok(s.back(first).possible);
+  assert.equal(s.now(), 'a\nb\n\nc');
+});
+
+test('画面の外の変更で位置を確かめられない間の修正も、後の修正として先に戻す', () => {
+  const s = editor('a\nb\nc\nd');
+  s.put('a\nc\nd');
+  s.project.conflictFixes.A.request = 'x\nc\nd';
+  s.put('x\nd');
+  s.project.conflictFixes.A.request = 'a\nd';
+  const [first] = s.records();
+  assert.match(s.back(first).reason, /後から反映した修正を先に/);
+  assert.equal(s.now(), 'a\nd');
+});
+
+test('続けて直した2件は、どの順に戻しても、途中で承認していない行を変えず元の文に戻る', (t) => {
+  const words = ['', 'a', 'b'];
+  const all = (n) => (n ? all(n - 1).flatMap((rows) => words.map((w) => [...rows, w])) : [[]]);
+  const filled = (rows) => rows.some(Boolean);
+  const steps = (rows) => {
+    const made = [];
+    for (let i = 0; i <= rows.length; i++) {
+      for (const row of ['', 'a', 'x']) made.push(rows.toSpliced(i, 0, row));
+      if (i === rows.length) continue;
+      made.push(rows.toSpliced(i, 1), rows.toSpliced(i, 1, 'x'));
+      if (i + 1 < rows.length) made.push(rows.toSpliced(i, 2, rows[i + 1], rows[i]));
+    }
+    return [...new Set(made.filter(filled).map((r) => r.join('\n')))].filter((r) => r !== rows.join('\n'));
+  };
+  let cases = 0;
+  let refused = 0;
+  const wrong = [];
+  for (const rows of [2, 3].flatMap(all).filter(filled)) {
+    const original = rows.join('\n');
+    for (const one of steps(rows))
+      for (const two of steps(one.split('\n')))
+        for (const reverse of [false, true]) {
+          cases++;
+          const s = editor(original);
+          s.put(one);
+          const middle = s.records().length;
+          s.put(two);
+          let left = s.records().map((r, i) => [r, i < middle]);
+          if (reverse) left.reverse();
+          for (let moved = true; left.length && moved;) {
+            const rest = left.filter(([r]) => {
+              const plan = s.back(r);
+              if (!plan.possible) refused++;
+              return !plan.possible;
+            });
+            moved = rest.length < left.length;
+            left = rest;
+            // 後の修正だけを戻し終えた時点では、先の修正だけの文に戻る。
+            if (left.length === middle && left.every(([, first]) => first) && s.now() !== one) wrong.push([original, one, two]);
+          }
+          if (left.length || s.now() !== original) wrong.push([original, one, two, s.now()]);
+        }
+  }
+  t.diagnostic('総当たり 続けて直して戻す ' + cases + '件、順番を待たせた回数 ' + refused);
+  assert.deepEqual(wrong.slice(0, 3), []);
 });

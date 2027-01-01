@@ -2,7 +2,18 @@ import { randomUUID } from 'node:crypto';
 import { locate } from '../../core/chat-plan.mjs';
 import { digest } from '../../core/patch.mjs';
 import { lineVersion, tableVersion } from '../consistency/chat-evidence.mjs';
-import { block, lineAt, lineEdits, lineHunks, plain, rebase, replace } from './conflict-text.mjs';
+import {
+  block,
+  findBlock,
+  fits,
+  lineAt,
+  lineEdits,
+  lineHunks,
+  meets,
+  plain,
+  rebase,
+  replace,
+} from './conflict-text.mjs';
 
 export const limits = { edits: 20, text: 20000, note: 4000 };
 export const labels = {
@@ -351,10 +362,9 @@ function propose(project, row, all, details) {
     digests[edit.target] = stamp(found);
     sorted.set(edit.target, [...(sorted.get(edit.target) ?? []), edit]);
   }
-  for (const group of sorted.values()) {
-    const ranges = group.filter((e) => e.before).sort((a, b) => a.start - b.start);
+  for (const [key, group] of sorted) {
     requireValid(
-      ranges.every((e, i) => !i || ranges[i - 1].start + ranges[i - 1].before.length <= e.start),
+      fits(target(project, row, key).content, group),
       '複数の変更が同じ箇所に重なっています。1つの変更にまとめるか、片方の矛盾だけを選んでください。先の反映の後は、今の文を見てもう片方を直してください。',
     );
   }
@@ -409,25 +419,23 @@ export function draft(project, row, findings, ids) {
       );
       const reason = note || '手入力での修正';
       const { content } = target(project, row, slot.target);
-      // 依頼文は全文を直せるため、変えた行だけを変更にする。
-      if (slot.target === 'request') {
-        for (const part of lineEdits(content, value))
-          edits.push({ conflicts, target: slot.target, ...part, reason });
-        continue;
-      }
       const start = content
         .split('\n')
         .slice(0, slot.line - 1)
         .reduce((n, text) => n + text.length + 1, 0);
       requireValid(content.startsWith(slot.before, start), moved);
-      edits.push({
-        conflicts,
-        target: slot.target,
-        start,
-        before: slot.before,
-        after: value,
-        reason,
-      });
+      const whole = { start, before: slot.before, after: value };
+      // 依頼文は全文を直せるため、変えた行だけを変更にする。
+      const parts = slot.target === 'request' ? lineEdits(content, value) : [whole];
+      // 分けた変更をすべて反映した結果が、入力した文と違うものは案にしない。
+      requireValid(
+        fits(content, parts) &&
+          replace(content, parts).content === replace(content, [whole]).content,
+        '「' +
+          finding.part +
+          '」の修正案が、入力した文と一致しません。何も反映していません。直す箇所を分けて入力してください。',
+      );
+      for (const part of parts) edits.push({ conflicts, target: slot.target, ...part, reason });
     }
     requireValid(
       edits.length > before,
@@ -644,23 +652,56 @@ export function publicProposal(project, row) {
   };
 }
 
-// 先の反映でずれた記録の位置を直す。変更が重なった記録は古いままにし、戻すときに行の全文で確かめる。
+// 記録した箇所に、後から重ねて反映した修正のうち、まだ元に戻していないもの。
+export const later = (project, record) =>
+  Object.values(project.conflictFixes ?? {})
+    .flatMap((fix) => fix.applied)
+    .filter((r) => record.over?.includes(r.id) && !r.undoneAt);
+
+// 先の反映でずれた記録の位置を直す。後の修正が同じ箇所に重なった記録には、その修正を残す。
+// 重なった修正を残したまま戻すと、行の順番を確定できない。
 function shift(project, row, found, group, content) {
   const old = stamp(found);
-  const fixes = Object.values(project.conflictFixes ?? {}).filter((f) => f.taskId === row?.taskId);
-  const records =
-    found.kind === 'request'
-      ? fixes.flatMap((f) => f.applied)
-      : Object.values(project.conflictFixes ?? {}).flatMap((f) => f.applied);
-  for (const record of records) {
-    if (record.target !== found.key || record.undoneAt || record.stamp !== old) continue;
-    const end = record.start + record.after.length;
-    if (group.some((e) => e.start < end && record.start < e.start + e.before.length)) continue;
-    record.start += group
-      .filter((e) => e.start + e.before.length <= record.start)
+  const now = stamp({ title: found.title, content });
+  const fixes = Object.values(project.conflictFixes ?? {}).filter(
+    (f) => found.kind !== 'request' || f.taskId === row?.taskId,
+  );
+  const moved = (position) =>
+    position +
+    group
+      .filter((e) => e.start + e.before.length <= position)
       .reduce((n, e) => n + e.after.length - e.before.length, 0);
-    record.stamp = stamp({ title: found.title, content });
-    record.block = block(content, record.start, record.after.length);
+  for (const record of fixes.flatMap((f) => f.applied)) {
+    if (record.target !== found.key || record.undoneAt) continue;
+    const { length } = record.after;
+    if (record.span?.stamp !== old) {
+      // 別の画面での変更の後は、行の全文で位置を取り直す。重なった修正が残る間は推測しない。
+      const at = later(project, record).length ? -1 : findBlock(found.content, record.block);
+      if (at >= 0) {
+        record.span = { start: at, end: at + length, lead: 0, stamp: old };
+        record.changed = true;
+      }
+    }
+    const { span } = record;
+    const known = span?.stamp === old;
+    const region = known && { start: span.start, before: found.content.slice(span.start, span.end) };
+    const over = group.filter((e) => !known || meets(found.content, region, e));
+    const ids = over.flatMap((e) => e.recordId ?? []);
+    if (ids.length) record.over = [...(record.over ?? []), ...ids];
+    if (!known) continue;
+    // 重なった範囲まで広げ、広げた分を引けば元の位置が分かるようにする。
+    const first = Math.min(span.start, ...over.map((e) => e.start));
+    const last = Math.max(span.end, ...over.map((e) => e.start + e.before.length));
+    const grown = over.reduce((n, e) => n + e.after.length - e.before.length, 0);
+    const start = moved(first);
+    const lead = span.lead + span.start - first;
+    record.span = { start, end: start + last - first + grown, lead, stamp: now };
+    // 重なった修正が残っていなければ、この修正だけの正確な位置に戻す。
+    const at = start + lead;
+    if (ids.length || later(project, record).length || !content.startsWith(record.after, at))
+      continue;
+    const exact = { start: at, stamp: now, block: block(content, at, length) };
+    Object.assign(record, exact, { span: { start: at, end: at + length, lead: 0, stamp: now } });
   }
 }
 
@@ -675,15 +716,21 @@ export function write(project, row, found, group, save) {
     return { ...edit, after };
   };
   const edits = group.map(edge);
+  // 承認した差分と違う文を書かない。変更前の文が示した位置になければ、何も保存しない。
+  requireValid(
+    fits(found.content, edits),
+    '変更前の文が、示した位置にありません。何も保存していません。修正案を作り直してください。',
+  );
   const { content, raw, changes } = replace(found.raw, edits);
+  requireValid(plain(raw) === content, '反映する文を確認できません。何も保存していません。');
   if (found.kind === 'request') {
     const fix = fixOf(project, row);
     fix.request = content;
     // 続けて直す矛盾の入力を、反映した後の依頼文に重ね直す。重ねられない入力は元のまま残す。
     for (const item of Object.values(fix.items)) {
       const typed = item.slots.request;
-      if (!typed) continue;
-      const merged = rebase(plain(typed.base), plain(typed.text), content);
+      if (!typed || plain(typed.base) !== found.content) continue;
+      const merged = rebase(found.content, plain(typed.text), edits);
       if (merged === content) delete item.slots.request;
       else if (merged !== null) item.slots.request = { text: merged, base: content };
     }
@@ -718,14 +765,15 @@ export function apply(project, row, { proposalId, edits: ids, approved }, save) 
     );
     const group = proposal.edits
       .filter((e) => e.target === key && ids.includes(e.id))
-      .sort((a, b) => a.start - b.start);
+      .sort((a, b) => a.start - b.start)
+      .map((e) => ({ ...e, recordId: randomUUID() }));
     const known = new Set((project.tasks ?? []).map((t) => t.id));
     const { changes, content } = write(project, row, found, group, save);
     const created = (project.tasks ?? []).filter((t) => !known.has(t.id));
     group.forEach((edit, i) => {
       const { start, after } = changes[i];
       fix.applied.push({
-        id: randomUUID(),
+        id: edit.recordId,
         at,
         origin: proposal.origin,
         target: key,
@@ -745,13 +793,14 @@ export function apply(project, row, { proposalId, edits: ids, approved }, save) 
         start,
         stamp: stamp({ title: found.title, content }),
         block: block(content, start, after.length),
+        span: { start, end: start + after.length, lead: 0, stamp: stamp({ title: found.title, content }) },
       });
     });
     // 承認しなかった変更は残し、反映でずれた位置だけを直す。
     for (const rest of proposal.edits) {
       if (rest.target !== key || ids.includes(rest.id)) continue;
       rest.start += group
-        .filter((e) => e.start + e.before.length <= rest.start && e !== rest)
+        .filter((e) => e.start + e.before.length <= rest.start)
         .reduce((n, e) => n + e.after.length - e.before.length, 0);
     }
     proposal.digests[key] = stamp(target(project, row, key));

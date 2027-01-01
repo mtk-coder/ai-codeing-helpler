@@ -336,3 +336,23 @@ test('一覧を閉じても件数と残っていることを示し、AI の作�
   await ui.wait();
   assert.ok(!ui.box.querySelector('.conflict-list').disabled);
 });
+
+test('取り直している間に保存まで済んだ入力も、先に読んだ古い内容で上書きしない', async (t) => {
+  const old = { option: 'request', note: '古い入力', selected: true, slots: {} };
+  const ui = await panel(t, state({ findings: [finding('F1', { item: old })] }));
+  const gate = Promise.withResolvers();
+  const { fetch } = globalThis;
+  globalThis.fetch = async (path, init) => {
+    if (init?.method !== 'POST') await gate.promise;
+    return fetch(path, init);
+  };
+  const loading = ui.load();
+  await ui.wait();
+  input(ui, noteOf(ui), '新しい入力');
+  ui.window.dispatchEvent(new ui.window.Event('pagehide'));
+  await ui.wait();
+  assert.equal(ui.actions('save').at(-1).items.F1.note, '新しい入力');
+  gate.resolve();
+  await loading;
+  assert.equal(noteOf(ui).value, '新しい入力');
+});

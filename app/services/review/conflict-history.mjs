@@ -1,7 +1,7 @@
 import { digest } from '../../core/patch.mjs';
 import { selection } from '../ai-rules/instructions.mjs';
 import { overview } from '../inspection/checklists.mjs';
-import { active, comparisons, keyOf, recorded, requireValid, stamp, write } from './conflicts.mjs';
+import { active, comparisons, keyOf, later, recorded, requireValid, stamp, write } from './conflicts.mjs';
 import { findBlock, lineAt, plain } from './conflict-text.mjs';
 
 // 照合の条件。同じ条件で再照合するときと、前回と比べられるかの判断に使う。
@@ -94,7 +94,7 @@ export const publicRecord = (record) => {
   return { id, at, origin, label, title, line, before, after, reason, created, undoneAt };
 };
 
-// 反映で影響を受けるタスク。資料を使うタスクと、最後の照合がその資料を根拠にしたタスクを挙げる。
+// 反映で影響を受けるタスク。資料を使うタスクと、最後の照合がその資料を根拠にするか添付したタスクを挙げる。
 function affected(project, taskId, sources) {
   const has = (kind, id) => sources.some((s) => s.kind === kind && s.sourceId === id);
   const tables = new Set(
@@ -107,12 +107,15 @@ function affected(project, taskId, sources) {
   const designs = (project.documents ?? []).filter((d) => has('design', d.id));
   return (project.tasks ?? []).flatMap((task) => {
     const specs = task.specIds ?? [];
-    const cited = comparisons(project, task.id).at(-1)?.snapshot.evidence ?? [];
+    const last = comparisons(project, task.id).at(-1);
+    const cited = last?.snapshot.evidence ?? [];
+    const attached = last?.materials?.sourceIds ?? [];
     const uses =
       specs.some((id) => has('spec', id)) ||
       designs.some((d) => (d.specIds ?? d.sourceIds ?? []).some((id) => specs.includes(id))) ||
       (selection(project, task.id).ruleIds ?? []).some((id) => has('rule', id)) ||
       tables.has(task.id) ||
+      attached.some((id) => has('spec', id) || has('design', id)) ||
       cited.some((e) => has(e.kind, e.sourceId));
     return uses
       ? [{ id: task.id, title: task.title, ...(task.id === taskId ? { current: true } : {}) }]
@@ -149,8 +152,16 @@ function find(project, taskId, recordId) {
 function locate(project, row, record) {
   const found = recorded(project, row, record);
   if (!found) return { reason: '対象が削除されているか、見つかりません。' };
+  const over = later(project, record).length;
+  if (over)
+    return {
+      reason:
+        'この修正の後に、同じ箇所を直した修正が' +
+        over +
+        '件あります。行の順番を確かめられないため、自動では戻しません。「反映した修正」で、後から反映した修正を先に元に戻してください。別のタスクで反映した修正は、そのタスクの画面で戻せます。',
+    };
   const version = stamp(found);
-  if (version === record.stamp) return { found, version, start: record.start, changed: false };
+  if (version === record.stamp) return { found, version, start: record.start, changed: Boolean(record.changed) };
   const start = findBlock(found.content, record.block);
   return start < 0
     ? { reason: '反映した行が、その後に変わったか、同じ行が複数あります。上書きを避けるため、自動では戻しません。' }
@@ -158,8 +169,9 @@ function locate(project, row, record) {
 }
 function revert(project, row, record, save) {
   const { found, start } = locate(project, row, record);
-  write(project, row, found, [{ start, before: record.after, after: record.before }], save);
+  // 位置の記録を直すときに、この修正をもう残っていないものとして扱う。
   record.undoneAt = new Date().toISOString();
+  write(project, row, found, [{ start, before: record.after, after: record.before }], save);
 }
 
 // 元に戻す前に、差分、後からの変更の有無、影響するタスクを示す。

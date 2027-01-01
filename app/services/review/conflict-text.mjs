@@ -58,56 +58,31 @@ export function lineHunks(before, after) {
 }
 
 // 空の変更は差分で見分けられないため、隣の変わらない行まで広げる。
+// 隣が別の変更なら1件にまとめる。どちらの文でも、変更の両端は必ず同じ行の境目に置く。
 function visible(hunks, a, b) {
   const blank = (rows) => !rows.some((row) => row.trim());
   const result = [];
-  for (const hunk of hunks.map((h) => ({ ...h }))) {
+  for (let i = 0; i < hunks.length; i++) {
+    const hunk = { ...hunks[i] };
     while (blank(a.slice(hunk.a0, hunk.a1)) || blank(b.slice(hunk.b0, hunk.b1))) {
-      if (hunk.a0 > 0 && hunk.b0 > 0) {
+      const next = hunks[i + 1];
+      if (hunk.a0 > 0 && result.at(-1)?.a1 === hunk.a0) {
+        const { a0, b0 } = result.pop();
+        Object.assign(hunk, { a0, b0 });
+      } else if (hunk.a0 > 0) {
         hunk.a0--;
         hunk.b0--;
-      } else if (hunk.a1 < a.length && hunk.b1 < b.length) {
+      } else if (next?.a0 === hunk.a1) {
+        Object.assign(hunk, { a1: next.a1, b1: next.b1 });
+        i++;
+      } else if (hunk.a1 < a.length) {
         hunk.a1++;
         hunk.b1++;
       } else break;
     }
-    const last = result.at(-1);
-    if (last && hunk.a0 < last.a1) {
-      last.a1 = Math.max(last.a1, hunk.a1);
-      last.b1 = Math.max(last.b1, hunk.b1);
-    } else result.push(hunk);
+    result.push(hunk);
   }
   return result;
-}
-
-// base をもとに直した text の変更だけを、今の content に重ねる。同じ行が別に変わっていれば null を返す。
-export function rebase(base, text, content) {
-  if (text === content) return content;
-  const now = content.split('\n');
-  const next = text.split('\n');
-  const others = lineHunks(base, content);
-  const same = (x) => (o) =>
-    o.a0 === x.a0 &&
-    o.a1 === x.a1 &&
-    now.slice(o.b0, o.b1).join('\n') === next.slice(x.b0, x.b1).join('\n');
-  // すでに同じ内容へ直っている行は、二重に加えない。
-  const mine = lineHunks(base, text).filter((x) => !others.some(same(x)));
-  const meets = (x, y) =>
-    x.a0 < y.a1 && y.a0 < x.a1
-      ? true
-      : // 行の追加は幅がない。同じ位置への追加は、順番を決められない。
-        (x.a0 === x.a1 || y.a0 === y.a1) && x.a0 <= y.a1 && y.a0 <= x.a1;
-  if (mine.some((x) => others.some((y) => meets(x, y)))) return null;
-  const merged = [];
-  let position = 0;
-  for (const hunk of mine) {
-    const moved = others
-      .filter((o) => o.a1 <= hunk.a0)
-      .reduce((n, o) => n + (o.b1 - o.b0) - (o.a1 - o.a0), 0);
-    merged.push(...now.slice(position, hunk.a0 + moved), ...next.slice(hunk.b0, hunk.b1));
-    position = hunk.a1 + moved;
-  }
-  return [...merged, ...now.slice(position)].join('\n');
 }
 
 // 直した全文を、変わった行だけの変更に分ける。
@@ -120,6 +95,34 @@ export function lineEdits(before, after) {
     before: a.slice(a0, a1).join('\n'),
     after: b.slice(b0, b1).join('\n'),
   }));
+}
+
+// 2つの変更が同じ箇所に重なるか。空行は文字がないため、同じ空行を含む変更は端が接するだけになる。
+export function meets(content, x, y) {
+  const [first, next] = x.start <= y.start ? [x, y] : [y, x];
+  const end = first.start + first.before.length;
+  if (next.start < end && first.start < next.start + next.before.length) return true;
+  const empty =
+    (!end || content[end - 1] === '\n') && (end === content.length || content[end] === '\n');
+  return Boolean(first.before && next.before) && end === next.start && empty;
+}
+// 変更前の文がその位置にあり、変更どうしが重ならないことを確かめる。
+export const fits = (content, edits) =>
+  edits.every(
+    (e, i) =>
+      content.startsWith(e.before, e.start) && edits.slice(i + 1).every((other) => !meets(content, e, other)),
+  );
+
+// base をもとに直した text の変更を、base へ別に反映した変更 others の上に重ねる。
+// 行を見比べて位置を推測せず、反映した位置をそのまま使う。同じ箇所に重なるときは null を返す。
+export function rebase(base, text, others) {
+  const same = (x) => (o) => o.start === x.start && o.before === x.before && o.after === x.after;
+  // すでに反映した変更は、二重に加えない。
+  const mine = lineEdits(base, text).filter((edit) => !others.some(same(edit)));
+  // 空の文への追加どうしは、順番を決められない。
+  if (mine.some((edit) => others.some((other) => meets(base, edit, other) || !(edit.before || other.before))))
+    return null;
+  return replace(base, [...others, ...mine]).content;
 }
 
 // 変更を、改行をそろえた文と元の改行の文の両方へ同じように反映する。変更していない行の改行は変えない。
@@ -162,10 +165,13 @@ export function replace(raw, edits) {
 export function block(content, start, length) {
   const from = start ? content.lastIndexOf('\n', start - 1) + 1 : 0;
   const end = content.indexOf('\n', start + length);
-  return { lines: content.slice(from, end < 0 ? undefined : end), offset: start - from };
+  const found = { lines: content.slice(from, end < 0 ? undefined : end), offset: start - from };
+  // はじめから同じ行が複数あると、後で1か所になっても元の行とは限らない。
+  return findBlock(content, found) < 0 ? { ...found, repeated: true } : found;
 }
 // 行の全文がちょうど1か所にあるときだけ、変更の位置を返す。
-export function findBlock(content, { lines, offset }) {
+export function findBlock(content, { lines, offset, repeated }) {
+  if (repeated) return -1;
   const whole = '\n' + content + '\n';
   const wanted = '\n' + lines + '\n';
   const at = whole.indexOf(wanted);
