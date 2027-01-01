@@ -99,6 +99,8 @@ test('部分承認は表示時の選択世代を保持し、送信前と保留�
     await check.check();
     await button.click();
   };
+  // 拒否された画面は案件を読み直し、サーバーが Git を使う。終わるまで待ち、ロックの取り合いを避ける。
+  const settled = () => page.locator('#impl-work:not([inert])').waitFor();
   const response = () => page.waitForResponse((r) => r.url().endsWith(path));
   await page.goto(url.origin + '/review?view=blocks' + url.hash);
   await check.waitFor();
@@ -108,6 +110,7 @@ test('部分承認は表示時の選択世代を保持し、送信前と保留�
   const sent = await stale;
   assert.equal(sent.status(), 409);
   assert.deepEqual(sent.request().postDataJSON(), body);
+  await settled();
   assert.deepEqual(history(), initial);
   await page.reload();
   const held = Promise.withResolvers();
@@ -119,6 +122,7 @@ test('部分承認は表示時の選択世代を保持し、送信前と保留�
   await roundTrip();
   await route.continue();
   assert.equal((await refused).status(), 409);
+  await settled();
   await post(path, { ...body, selectionRevision: 3 }, 409);
   assert.deepEqual(history(), initial);
   await page.reload();
