@@ -77,6 +77,12 @@ function unverified(entry, text) {
 let lastFailure;
 const checked = (id) => [...$(id).querySelectorAll('input:checked')].map((i) => i.value);
 const notice = (text) => ($('status').textContent = text);
+// 案内は操作したボタンから離れた位置に出るため、見える位置へ移す。
+function showUnsettled(text) {
+  notice(text);
+  $('status').tabIndex = -1;
+  $('status').focus();
+}
 const node = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
 // 画面復帰の再確認中は共通ナビの案件 ID が空になる。表示中の案件を対象として扱う。
 let hold;
@@ -1634,10 +1640,14 @@ async function run(kind, choice) {
     if (kind === 'impact') {
       const targets = analysisPaths.map((file) => ({ file }));
       if (!targets.length || (consulting && view !== 'impact')) return;
-      await post('/api/implementation/impact', { ...ids, targets });
+      const report = await post('/api/implementation/impact', { ...ids, targets });
       if (hold) await hold.promise;
       if (version === generation)
-        refresh(selectedId, '分析しました。対象ファイルを選択してください。');
+        refresh(
+          selectedId,
+          '分析しました。対象ファイルを選択してください。' +
+            (report.caution ? '\n\n' + report.caution : ''),
+        );
       return;
     }
     if (!intact()) {
@@ -1731,7 +1741,11 @@ async function run(kind, choice) {
       lastFailure = result.status === 'invalid' ? result : undefined;
       refresh(
         result.resultId,
-        outcome(result) + ' · ' + result.resultId + '。履歴を確認してください。',
+        outcome(result) +
+          ' · ' +
+          result.resultId +
+          '。履歴を確認してください。' +
+          (result.caution ? '\n\n' + result.caution : ''),
       );
       return;
     }
@@ -1842,6 +1856,13 @@ async function run(kind, choice) {
             trace,
         );
       }
+      return;
+    }
+    // 送信の直前に止まった場合も、サーバーは外部へ送っていない。
+    if (error.unsettled) {
+      if (hold) await hold.promise;
+      if (version === generation)
+        showUnsettled('未送信です。入力と選択は残しています。\n\n' + error.message);
       return;
     }
     if (draft && error.status === 409) {

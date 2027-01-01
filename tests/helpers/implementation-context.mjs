@@ -143,6 +143,6 @@ export async function start(t, prepare = () => {}) {
       blockIds,
     });
   };
-  return { c, root: c.root, call, ok, ids, impact, body, review, send, sent, project, take, approve };
+  return { c, root: c.root, url, replies, call, ok, ids, impact, body, review, send, sent, project, take, approve };
 }
 export const content = (shown) => shown.payload.messages[0].content;

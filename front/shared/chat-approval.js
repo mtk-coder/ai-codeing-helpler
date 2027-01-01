@@ -268,6 +268,19 @@ export function mountChatApproval(
           onChange?.({ resultId, changeId: updated.id });
           if (active()) load();
         } catch (error) {
+          // 何も適用していない。選択を残し、次の操作でも最新の状態と照合し直す。
+          if (active() && error?.unsettled) {
+            version = current;
+            const stop = el('p', error.message);
+            stop.className = 'unsettled';
+            stop.setAttribute('role', 'alert');
+            panel.querySelector('.unsettled')?.remove();
+            panel.prepend(stop);
+            container.replaceChildren(panel);
+            stop.tabIndex = -1;
+            stop.focus();
+            return;
+          }
           if (
             active() &&
             error?.status === 409 &&

@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { assertCreatable, checkPathName, maxTargets, requireScope } from './new-file.mjs';
 import { checkChanges, validatePolicy } from './ai-rules.mjs';
 import { digest } from './patch.mjs';
-import { assertBase, context, git, gitHead } from '../integrations/git.mjs';
+import { UnsettledError } from './working-tree.mjs';
+import { assertBase, context, git, gitHead, resume } from '../integrations/git.mjs';
 import { checkText, checkPolicyPath } from '../integrations/claude.mjs';
 import { chosen, ensure, fingerprint, validateSnapshot, generated } from './chat-plan.mjs';
 
@@ -220,7 +221,7 @@ export function snapshotWhole(project, taskId, deniedPaths = []) {
   try {
     const repo = context(project.directory);
     if (repo.root !== analysis.root || realpathSync(project.directory) !== repo.root) stale();
-    assertBase(repo, analysis);
+    assertBase(repo, analysis, resume.whole);
     const { files, ...protection } = wholeFiles(repo.root, analysis.base.tree, deniedPaths);
     const targetVersion = digest(
       JSON.stringify([project.id, taskId, analysis.id, analysis.base, repo.root, files]),
@@ -232,7 +233,8 @@ export function snapshotWhole(project, taskId, deniedPaths = []) {
       files,
       ...protection,
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof UnsettledError) throw error;
     stale();
   }
   if (!result.files.length)
@@ -286,7 +288,7 @@ export function snapshotTargets(
   try {
     const repo = context(project.directory);
     if (repo.root !== analysis.root || realpathSync(project.directory) !== repo.root) stale();
-    assertBase(repo, analysis);
+    assertBase(repo, analysis, resume.analysis);
     const created = newFiles(repo.root, newPaths);
     const files = targetPaths.map(
       (path) => created.get(path) ?? source(repo.root, analysis.base.tree, path),
@@ -296,7 +298,7 @@ export function snapshotTargets(
     );
     return { analysisId: analysis.id, targetVersion, targetPaths, files };
   } catch (error) {
-    if (error.failure === 'scope') throw error;
+    if (error.failure === 'scope' || error instanceof UnsettledError) throw error;
     stale();
   }
 }

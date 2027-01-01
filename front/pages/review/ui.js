@@ -323,7 +323,11 @@ async function execute(action,focus){
   const message=$('impl-message');
   message.classList.remove('danger');
   message.textContent='確認中…';
-  try{message.textContent=await action();}
+  try{
+    const result=await action();
+    message.textContent=result?.text??result;
+    if(result?.focus)focus=result.focus;
+  }
   catch(error){
     message.textContent=error.message;
     message.classList.add('danger');
@@ -441,7 +445,7 @@ function showChange(change){
       catch(reloadError){
         return error.message+' '+reloadError.message;
       }
-      return error.message;
+      return error.message+(error.unsettled?'\n\n承認するブロックは選び直してください。':'');
     }
     project.changes=project.changes.map(r=>r.id===result.id?result:r);
     if(!await refresh(false))return '適用済みですが Git 状態は未確認です。プロジェクトを再読込してください。';
@@ -637,10 +641,13 @@ $('analyze').onclick=()=>runImplementation(async()=>{
   });
   const report=await sendImplementation('impact',{targets});
   $('targets').defaultValue=$('targets').value;
-  project.impacts[taskId()]={...report,root:project.gitRoot};$('impact').textContent=impactText(report);
+  const {caution,...saved}=report;
+  project.impacts[taskId()]={...saved,root:project.gitRoot};$('impact').textContent=impactText(report);
   showResults();
   showChange(project.changes.findLast(r=>r.taskId===taskId()));
-  return '影響候補を確認してください。';
+  const text='影響候補を確認してください。';
+  // 次の操作で止まる原因があるときは、分析結果より先に案内を読めるようにする。
+  return caution?{text:text+'\n\n'+caution,focus:'impl-message'}:text;
 },'impact');
 $('ai-result').onchange=proposalRequirements;
 $('import-result').onclick=()=>runImplementation(async()=>{

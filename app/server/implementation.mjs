@@ -11,7 +11,7 @@ import { validatePolicy } from '../core/ai-rules.mjs';
 import { statSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { absent } from '../core/new-file.mjs';
-import { context, assertBase, git, snapshot } from '../integrations/git.mjs';
+import { context, assertBase, git, snapshot, unsettledCaution } from '../integrations/git.mjs';
 import { digest, normalizePatch } from '../core/patch.mjs';
 import { describe, partition } from '../services/review/blocks.mjs';
 import { selection } from '../services/projects/git-selection.mjs';
@@ -636,13 +636,15 @@ export async function handle({ c, method, url, body }, injected) {
         ...(whole ? wholeImpact() : impact(repo, body.targets)),
         id: tools.createId('IMPACT'),
       };
+      const base = snapshot(repo);
       (project.impacts ??= {})[task.id] = {
         ...report,
         stepId: task.stepId,
         root: repo.root,
-        base: snapshot(repo),
+        base,
       };
-      return report;
+      const caution = unsettledCaution(repo, base.status);
+      return caution ? { ...report, caution } : report;
     }
     return url.pathname.endsWith('/propose')
       ? proposal(repo, project, task, body, tools)
