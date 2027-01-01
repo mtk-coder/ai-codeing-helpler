@@ -78,7 +78,7 @@ General の公開 Client ID（App ID とは別）と、[公開インストール
 
 ok・empty・partial は直下に projectId、selectionRevision、githubLinkVersion（旧登録は明示的な null）、version（接続世代）、repositoryId（整数）、fullName、defaultBranch、branches（name と sha）、commits（sha、全親 SHA の配列 parents、件名 subject、日時 date）、tree（推定した親子）、scope、truncated、moreBranches（一覧が上限を超えた）を返します。その他は status だけです。
 
-scope.branchLimit は一覧先頭30件、scope.commitsPerTip は異なる先端 SHA ごとに100件です。許可一覧の再確認を含めて最大100要求で、再確認できなければデータを返しません。取得した SHA は重複を除き、親が commits にない場合は範囲外または未取得です。親のないコミットは parents が空配列です。分岐元は tree で推定し、決められない場合は理由を返します（[決め方](../api/tasks.md#親子の決め方)）。複数要求の間に GitHub 側の先端が動く場合があるため、一覧取得時の SHA を起点にします。
+scope.branchLimit は一覧先頭30件（既定ブランチが入らない場合は1要求で取得して30件目と入れ替え、本数は増やしません）、scope.commitsPerTip は異なる先端 SHA ごとに100件です。許可一覧の再確認を含めて最大100要求で、再確認できなければデータを返しません。取得した SHA は重複を除き、親が commits にない場合は範囲外または未取得です。親のないコミットは parents が空配列です。分岐元は tree で推定し、決められない場合は理由を返します（[決め方](../api/tasks.md#親子の決め方)）。複数要求の間に GitHub 側の先端が動く場合があるため、一覧取得時の SHA を起点にします。
 
 ## 接続と検証
 

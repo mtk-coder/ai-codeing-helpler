@@ -163,13 +163,22 @@ export function localTrees({ branches, current, head, remoteHeads }, { commits, 
   const byRef = new Map(branches.map((b) => [b.ref, b]));
   const group = (rows, trunk) =>
     branchTree({ branches: rows, commits, trunk, incomplete: shallow });
-  const pick = (refs) => byRef.get(refs.find((ref) => byRef.has(ref)));
+  // head は <remote>/HEAD が示す名前。その枝がなければ名前から選び、確かでないことを残す。
+  const pick = (prefix, head) => {
+    const name = [head, 'main', 'master'].find((n) => n && byRef.has(prefix + n));
+    return (
+      name && {
+        ...byRef.get(prefix + name),
+        ...(name !== head && { assumed: { head: head ?? null } }),
+      }
+    );
+  };
 
   // 既定ブランチは origin/HEAD、唯一の <remote>/HEAD、main、master の順に決める。
   const known = Object.keys(remoteHeads);
   const remote = known.includes('origin') ? 'origin' : known.length === 1 ? known[0] : null;
   const named = remote && remoteHeads[remote].slice((remotes + remote + '/').length);
-  const base = pick([...(named ? [named] : []), 'main', 'master'].map((name) => heads + name));
+  const base = pick(heads, named);
   const upstream = base && byRef.get(base.upstream);
   const name = base?.ref.slice(heads.length);
   const extra = upstream?.ref.startsWith(remotes) &&
@@ -195,14 +204,11 @@ export function localTrees({ branches, current, head, remoteHeads }, { commits, 
     byRemote.get(owner).push({ id: ref, name: full, sha });
   }
   return {
-    local: group(local, base && { id: base.ref, extra }),
+    local: group(local, base && { id: base.ref, extra, assumed: base.assumed }),
     remote: [...byRemote].flatMap(([owner, rows]) => {
-      const trunk = pick([
-        ...(remoteHeads[owner] ? [remoteHeads[owner]] : []),
-        remotes + owner + '/main',
-        remotes + owner + '/master',
-      ]);
-      return group(rows, trunk && { id: trunk.ref });
+      const prefix = remotes + owner + '/';
+      const trunk = pick(prefix, remoteHeads[owner]?.slice(prefix.length));
+      return group(rows, trunk && { id: trunk.ref, assumed: trunk.assumed });
     }),
   };
 }

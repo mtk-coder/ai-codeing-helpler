@@ -41,6 +41,23 @@ function section(label, view, key, open) {
   };
   return node;
 }
+// 起点が既定のブランチと違うと、親子全体が実際と異なることがある。
+function assumedNotice(nodes) {
+  const node = nodes.find((n) => n.assumed?.head);
+  return node
+    ? [
+        el(
+          'p',
+          '既定のブランチ ' +
+            node.assumed.head +
+            ' が見つからないため、' +
+            node.name +
+            ' を起点にしています。親子は実際と異なる場合があります。',
+          'blocked',
+        ),
+      ]
+    : [];
+}
 const undecided = (nodes) => nodes.some((n) => n.reason === 'range');
 const reasonHint = '分岐元を決められないブランチは、開くと理由を確認できます。';
 function historyView(root, scope, h, view) {
@@ -54,6 +71,14 @@ function historyView(root, scope, h, view) {
         '一部のみ取得。' +
           (messages[h.reason] ?? messages.truncated) +
           (affected ? reasonHint : ''),
+        'blocked',
+      ),
+    );
+  if (h.branches.length && !h.tree.some((n) => n.reason === 'trunk'))
+    root.append(
+      el(
+        'p',
+        '既定のブランチ ' + h.defaultBranch + ' を取得できないため、親子の多くを決められません。',
         'blocked',
       ),
     );
@@ -161,10 +186,16 @@ function localView(root, scope, data, tasks, chosen, view, save) {
         body.append(button('タスクとの紐付けを編集', () => edit(id), 'branch-edit'));
     },
   };
-  root.append(treeView(trees.local, { ...options, label: 'ローカルのブランチ' }));
+  root.append(
+    ...assumedNotice(trees.local),
+    treeView(trees.local, { ...options, label: 'ローカルのブランチ' }),
+  );
   if (trees.remote.length) {
     const remote = section('リモート追跡ブランチ', view, 'remote');
-    remote.append(treeView(trees.remote, { ...options, label: 'リモート追跡ブランチ' }));
+    remote.append(
+      ...assumedNotice(trees.remote),
+      treeView(trees.remote, { ...options, label: 'リモート追跡ブランチ' }),
+    );
     root.append(remote);
   }
   const area = section(

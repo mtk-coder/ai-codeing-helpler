@@ -86,6 +86,9 @@ test('押すとコミットと推定の根拠を開き、もう一度押すと�
   assert.match(detail.textContent, /取り込んだ側のコミットは省いています/);
   assert.equal(detail.querySelectorAll('li').length, 2);
   assert.equal(detail.querySelector('code').textContent, 'aaaaaaa');
+  // 件名の双方向制御文字が日時に及ばないよう、bdi で区切る。
+  assert.equal(detail.querySelector('bdi').textContent, '変更 0');
+  assert.equal(detail.querySelector('bdi time'), null);
   assert.equal(detail.querySelector('time').dateTime, '2026-01-02T03:04:05+09:00');
   assert.equal(tree.querySelector('img'), null);
   const again = treeView(list, options);
@@ -98,7 +101,12 @@ test('押すとコミットと推定の根拠を開き、もう一度押すと�
 test('親を決められない理由と、分かれた後のコミットがないことを開いた欄に示す', async (t) => {
   const treeView = await load(t);
   const cases = [
-    [{ reason: 'range' }, /分岐元は決められません。取得した履歴の範囲/],
+    [{ reason: 'range' }, /分岐元は決められません。取得した履歴が途中まで/],
+    [
+      { reason: 'range', total: 1, commits: commits(1) },
+      /^(?!.*分かれた後のコミット).*ほかのブランチのコミットを含む場合/,
+    ],
+    [{ reason: 'unrelated', into: 'main' }, /^(?!.*共通の履歴がない).*別の履歴として始まった/],
     [{ reason: 'unrelated' }, /main と共通の履歴がない/],
     [{ reason: 'no-trunk' }, /既定のブランチが見つからない/],
     [{ reason: 'empty' }, /コミットはまだありません/],
@@ -142,4 +150,16 @@ test('多いコミットは区切り、残りの件数と取得範囲の端を�
   assert.equal(globalThis.document.activeElement, main.querySelectorAll('li')[20]);
   assert.match(main.textContent, /50 件まで表示しています。ほかに 30 件以上/);
   assert.match(old.textContent, /これより古い履歴は取得していません/);
+});
+
+test('起点を名前から選んだときは、起点を開いた欄にその理由を示す', async (t) => {
+  const treeView = await load(t);
+  const text = (assumed) =>
+    treeView([node('main', null, { reason: 'trunk', assumed })], {
+      label: '一覧',
+      opened: new Set(['main']),
+    }).textContent;
+  assert.match(text({ head: 'develop' }), /既定のブランチ develop が見つからないため、名前から/);
+  assert.match(text({ head: null }), /既定のブランチの記録がないため、名前から/);
+  assert.doesNotMatch(text(undefined), /名前から選びました/);
 });

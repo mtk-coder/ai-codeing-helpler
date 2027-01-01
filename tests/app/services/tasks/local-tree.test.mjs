@@ -145,3 +145,34 @@ test('ローカルとリモートを分け、既定ブランチと追跡先か�
   const [empty] = read(aux).local;
   assert.deepEqual([empty.name, empty.reason], ['main', 'empty']);
 });
+
+test('既定のブランチが手元にない・記録がない場合は、名前から選んだ起点にその印を残す', () => {
+  const row = (ref) => ({ ref, sha: 'a', upstream: '' });
+  const read = (branches, remoteHeads) => {
+    const { local, remote } = localTrees(
+      { branches: branches.map(row), current: 'refs/heads/main', head: 'a', remoteHeads },
+      { commits: [{ sha: 'a', parents: [], subject: '', date: null }], shallow: false },
+    );
+    return [...local, ...remote]
+      .filter((n) => n.reason === 'trunk')
+      .map((n) => [n.name, n.assumed]);
+  };
+  const main = ['refs/heads/main', 'refs/remotes/origin/main'];
+  const develop = 'refs/remotes/origin/develop';
+  assert.deepEqual(read([...main, develop], { origin: develop }), [
+    ['main', { head: 'develop' }],
+    ['origin/develop', undefined],
+  ]);
+  assert.deepEqual(read(main, { origin: develop }), [
+    ['main', { head: 'develop' }],
+    ['origin/main', { head: 'develop' }],
+  ]);
+  assert.deepEqual(read(main, { origin: main[1] }), [
+    ['main', undefined],
+    ['origin/main', undefined],
+  ]);
+  assert.deepEqual(read(main, {}), [
+    ['main', { head: null }],
+    ['origin/main', { head: null }],
+  ]);
+});

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { browserTest } from '../helpers/browser-test.mjs';
 import { setup, git } from '../helpers/review.mjs';
@@ -238,4 +240,83 @@ browserTest('案件の切り替えと遅れた応答で、別案件のブラン�
   await name('feat/beta').click();
   await area.getByText('beta の変更').waitFor();
   assert.equal(await area.getByText('alpha').count(), 0);
+});
+
+browserTest('浅い履歴では誤った親子を示さず、理由と起点の確かさを伝える', async (t) => {
+  const { repo, aux } = setup(t);
+  const { run } = committer(repo);
+  // main の5件目で止まった release、9件目から分けた feat、100件より先へ進んだ main。
+  const rows = [];
+  const add = (branch, mark, parent, subject) =>
+    rows.push(
+      'commit refs/heads/' + branch,
+      'mark :' + mark,
+      'committer Test <test@example.test> ' + (1700000000 + mark * 60) + ' +0000',
+      'data ' + Buffer.byteLength(subject),
+      subject,
+      ...(parent ? ['from :' + parent] : []),
+      '',
+    );
+  for (let i = 1; i <= 9; i++) add('develop', i, i - 1, '更新 ' + i);
+  add('feat/form', 10, 9, '入力欄 \u202e を追加');
+  for (let i = 11; i <= 121; i++) add('develop', i, i === 11 ? 9 : i - 1, '更新 ' + i);
+  add('feat/recent', 122, 121, '最近の変更');
+  rows.push(
+    'reset refs/heads/release/1.0',
+    'from :5',
+    '',
+    'reset refs/heads/main',
+    'from :121',
+    '',
+  );
+  execFileSync('git', ['-C', repo, 'fast-import', '--quiet', '--force'], {
+    input: rows.join('\n') + 'done\n',
+  });
+  run('symbolic-ref', 'HEAD', 'refs/heads/develop');
+  const work = join(aux, 'work');
+  const url = pathToFileURL(repo).href;
+  git(aux, 'clone', '-q', '--depth', '100', '--no-single-branch', url, work);
+  git(work, 'switch', '-qc', 'main', 'origin/main');
+  git(work, 'branch', '-qD', 'develop');
+  for (const name of ['feat/form', 'feat/recent', 'release/1.0'])
+    git(work, 'branch', '-q', name, 'origin/' + name);
+  const c = openRegistry(null, aux);
+  updateProjects(c, (db) => change(db, { action: 'create', directory: work, name: '申請管理' }));
+  const { page, area, go, rows: names, name } = await open(t, c);
+  await go();
+  await names.first().waitFor();
+  assert.deepEqual(await names.allTextContents(), [
+    '* main',
+    '└─feat/recent',
+    'feat/form',
+    'release/1.0',
+  ]);
+  await area.getByText('履歴の一部だけを読み取りました。', { exact: false }).waitFor();
+  await area.getByText('既定のブランチ develop が見つからないため、main を起点').waitFor();
+  await name('feat/form').click();
+  await area
+    .getByText('ほかのブランチのコミットを含む場合があります。', { exact: false })
+    .waitFor();
+  assert.equal(await area.getByText('分かれた後のコミット', { exact: false }).count(), 1);
+  // 件名の制御文字が日時の並びに及ばない。
+  const row = area.locator('.branch-commits:visible li').first();
+  const order = await row.evaluate((node) => {
+    const time = node.querySelector('time').firstChild;
+    const left = [...time.data].map((_, i) => {
+      const range = node.ownerDocument.createRange();
+      range.setStart(time, i);
+      range.setEnd(time, i + 1);
+      return range.getBoundingClientRect().left;
+    });
+    return left.every((x, i) => !i || x > left[i - 1]);
+  });
+  assert.equal(order, true);
+  if (process.env.ACH_BRANCH_IMAGES)
+    await area.screenshot({ path: join(process.env.ACH_BRANCH_IMAGES, 'tree-partial-1340.png') });
+  await page.setViewportSize({ width: 320, height: 1000 });
+  assert.ok(
+    await page.evaluate(
+      () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
+    ),
+  );
 });

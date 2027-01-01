@@ -8,18 +8,30 @@ const among = (names) =>
 
 // 親子は推定のため、決められない理由と根拠を、開いた欄に必ず示す。
 function describe(node, root) {
-  const { reason, same, either, unclear, into, total } = node;
+  const { reason, same, either, unclear, into, total, assumed } = node;
   if (reason === 'empty') return ['コミットはまだありません。'];
   const lines = [];
-  if (reason === 'trunk')
+  if (reason === 'trunk') {
     lines.push('ツリーの起点にしたブランチです。このブランチの履歴を新しい順に表示します。');
-  else if (reason === 'range')
+    if (assumed)
+      lines.push(
+        (assumed.head
+          ? '既定のブランチ ' + assumed.head + ' が見つからないため、'
+          : '既定のブランチの記録がないため、') + '名前から選びました。',
+      );
+  } else if (reason === 'range')
     lines.push(
-      '分岐元は決められません。取得した履歴の範囲に分岐した位置がないためです。' +
-        (total ? '取得できた分だけを表示します。' : ''),
+      '分岐元は決められません。取得した履歴が途中までで、分岐した位置を確かめられないためです。' +
+        (total
+          ? '取得できた履歴を新しい順に表示します。ほかのブランチのコミットを含む場合があります。'
+          : ''),
     );
   else if (reason === 'unrelated')
-    lines.push('分岐元はありません。' + root + ' と共通の履歴がないブランチです。');
+    lines.push(
+      into
+        ? '分岐元はありません。別の履歴として始まったブランチです。'
+        : '分岐元はありません。' + root + ' と共通の履歴がないブランチです。',
+    );
   else if (reason === 'no-trunk')
     lines.push(
       '分岐元は決められません。起点にする既定のブランチが見つからないためです。このブランチの履歴を表示します。',
@@ -49,7 +61,8 @@ function commitList({ commits, total, cut }) {
   function add(rows) {
     for (const { sha, subject, date } of rows) {
       const row = el('li');
-      row.append(el('code', sha.slice(0, 7)), ' ', el('span', subject || '（件名なし）'));
+      // 件名の双方向制御文字で、後ろの日時の並びを崩さないよう bdi で区切る。
+      row.append(el('code', sha.slice(0, 7)), ' ', el('bdi', subject || '（件名なし）'));
       if (date) {
         const time = el(
           'time',

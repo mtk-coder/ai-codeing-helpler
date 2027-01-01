@@ -217,6 +217,22 @@ export async function history(get, repo) {
   });
   const bySha = new Map();
   let failure;
+  // 一覧は名前順のため、既定ブランチが上限の外なら最後の1本と入れ替える。本数は増やさない。
+  if (
+    repo.branch &&
+    rows.length > scope.branchLimit &&
+    !branches.some((b) => b.name === repo.branch)
+  ) {
+    try {
+      const row = await get(path + '/branches/' + encodeURIComponent(repo.branch));
+      if (row.name === repo.branch)
+        branches[branches.length - 1] = { name: row.name, sha: shaOf(row.commit) };
+    } catch (error) {
+      if (reason(error) === expired) throw error;
+      // 取れなくても一覧は示す。起点がないことは画面で知らせる。
+      if (historyFailure(error) === 'limited') failure = 'limited';
+    }
+  }
   // 同じ先端だけをまとめる。先に見た履歴の途中にある先端も独立した起点にする。
   for (const tip of new Set(branches.map((b) => b.sha))) {
     try {
