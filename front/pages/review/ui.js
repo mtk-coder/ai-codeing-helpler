@@ -641,13 +641,12 @@ $('analyze').onclick=()=>runImplementation(async()=>{
   });
   const report=await sendImplementation('impact',{targets});
   $('targets').defaultValue=$('targets').value;
-  const {caution,...saved}=report;
-  project.impacts[taskId()]={...saved,root:project.gitRoot};$('impact').textContent=impactText(report);
+  project.impacts[taskId()]={...report,root:project.gitRoot};$('impact').textContent=impactText(report);
   showResults();
   showChange(project.changes.findLast(r=>r.taskId===taskId()));
   const text='影響候補を確認してください。';
   // 次の操作で止まる原因があるときは、分析結果より先に案内を読めるようにする。
-  return caution?{text:text+'\n\n'+caution,focus:'impl-message'}:text;
+  return report.caution?{text:text+'\n\n'+report.caution,focus:'impl-message'}:text;
 },'impact');
 $('ai-result').onchange=proposalRequirements;
 $('import-result').onclick=()=>runImplementation(async()=>{
