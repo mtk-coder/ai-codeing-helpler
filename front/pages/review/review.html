@@ -6,6 +6,7 @@
   <title>差分確認・承認 | Waterfall Dev Assistant</title>
   <link rel="stylesheet" href="/shared/base.css">
   <link rel="stylesheet" href="/shared/nav.css">
+  <link rel="stylesheet" href="/shared/conflicts.css">
   <link rel="stylesheet" href="/ui.css">
   <script type="module" src="/shared/nav.js"></script>
   <!-- dashboard -->
@@ -42,6 +43,8 @@
 <p id="analysis-note"></p>
 <button id="analyze" aria-describedby="analysis-note">影響を分析</button>
 <pre id="impact" tabindex="0"></pre>
+<p>影響分析は、変更が及ぶファイルを調べます。指示・仕様書・観点表・規約との矛盾は、<a id="conflict-link" href="/implementation-chat">実装チャット</a>の意味照合で判定します。見つかった矛盾は、次に表示します。</p>
+<section id="conflicts" hidden></section>
 </div><div data-panel="proposal">
 <h3>3. 規約と実装観点を確認</h3>
 <p>タスクの指示に保存された変更範囲と上限を確認してください。<a id="rules-link" href="/ai-rules.html">AI 指示・規約へ</a></p>

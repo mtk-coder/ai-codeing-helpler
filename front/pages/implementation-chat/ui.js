@@ -860,7 +860,7 @@ function requirements() {
     const off = disabledTools.filter(
       (n) =>
         !optionalTools.includes(n) &&
-        !['generate_test_cases', 'generate_uml', 'get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
+        !['generate_test_cases', 'generate_uml', 'propose_conflict_fix', 'get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
     );
     if (off.length) missing.push('Tool設定で有効にしてください　' + off.join('、'));
     if (files.unavailable()) missing.push('追跡ファイル一覧の取得（履歴・設定を更新）');
@@ -1296,6 +1296,7 @@ async function recheck() {
           : '案件を再確認しました。',
       );
     if (withdrawn) withdraw();
+    showConflicts();
     release();
     requirements();
   } catch {
@@ -1413,6 +1414,7 @@ async function reload(wanted = selectedId, message = '') {
     inspect();
     $('workspace').hidden = false;
     renderHistory(history, same ? wanted : undefined);
+    showConflicts();
     shown = signatures(data, impl, listing, history, task.id);
     const pending = sending.has(deliveryKey());
     busy(pending);
@@ -1433,6 +1435,61 @@ function referenceText(references) {
   return references
     .map((r) => [r.ref, r.location, r.sourceId, r.itemId, r.id].filter(Boolean).join(' · '))
     .join('\n');
+}
+// 矛盾の詳細と直し方は、影響分析とチャットの両方の画面に同じ部品で示す。
+let conflictPanel;
+async function showConflicts() {
+  const target = scope();
+  if (!target.projectId || !target.taskId) return false;
+  try {
+    conflictPanel ??= import('/static/shared/conflicts.js').then(({ mountConflicts }) =>
+      mountConflicts($('conflicts'), { onRecheck: recheckConflicts }),
+    );
+    return await (await conflictPanel).load(target);
+  } catch {
+    conflictPanel = undefined;
+    return false;
+  }
+}
+// 前回と同じ条件で、直した依頼文の送信確認を開く。送信は利用者が承認したときだけ行う。
+async function recheckConflicts({ request, conditions }) {
+  if (!active || hold || $('draft').disabled || $('workspace').hidden) {
+    notice('案件の確認または処理の完了後に、もう一度操作してください。');
+    return;
+  }
+  const typed = $('request').value;
+  if (
+    typed.trim() &&
+    typed !== request &&
+    !window.confirm('入力中の依頼文を、矛盾を直した依頼文に置き換えますか？')
+  )
+    return;
+  if (view === 'impact')
+    document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'request' }));
+  switchMode(false);
+  clearComparison();
+  invalidate();
+  followId = undefined;
+  $('follow').hidden = true;
+  manual = true;
+  $('source').textContent = '手動';
+  const check = (id, values) => {
+    for (const box of $(id).querySelectorAll('input')) box.checked = values.includes(box.value);
+  };
+  check('rules', conditions.ruleIds);
+  if (conditions.templateId) $('template').value = conditions.templateId;
+  if (conditions.whole) files.useWhole();
+  else check('targets', conditions.targetPaths);
+  $('allow-new').checked = conditions.allowNewFiles;
+  $('request').value = request ?? '';
+  restoreExtras({ sourceIds: conditions.sourceIds, targetPaths: conditions.attachedPaths });
+  await inspect();
+  if (!requirements()) {
+    notice('直した依頼文を入れました。足りない項目を補ってから「送信内容を確認」を押してください。');
+    $('request').focus();
+    return;
+  }
+  run('preview');
 }
 function showComparison(
   { comparisonId, comparison, references, newPaths = [] },
@@ -1459,9 +1516,15 @@ function showComparison(
     );
     cards.append(card);
   }
+  if (live)
+    showConflicts().then((ready) => {
+      // 詳細の一覧を出せたときは、同じ指摘を2か所に並べない。
+      if (ready && comparison.status !== 'clear' && cards.isConnected) cards.remove();
+    });
   if (comparison.status !== 'clear')
     panel.append(
       node('p', '依頼や根拠を修正して再照合してください。未解決のまま差分は生成できません。'),
+      ...(live ? [node('p', '直し方は、下の「矛盾の詳細と直し方」で選べます。')] : []),
     );
   else
     comparison.candidates.forEach((c, i) => {

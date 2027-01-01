@@ -16,7 +16,7 @@
 | `/consistency` | 文書整合性。比較位置と照合結果は同じ入力に依存するため一連の操作として扱います。 |
 | `/tasks` | `/tasks?view=list` タスクの進捗・編集・観点、`/tasks?view=pause` 中断記録と再開、`/tasks?view=branches` Branch Tree（ブランチツリーと仮ブランチの計画）。画面表示は GitHub 認証不要です。履歴取得の可否は導入済みの機能と接続状態に依存します。計画がない場合も案件を照合して履歴欄を開きます。 |
 | `/implementation-chat` | `/implementation-chat?step=impact` 影響分析。実装の入口は `/implementation-chat` の一つです。指示と仕様照合・候補選択・差分確認と承認を同じ会話で進めます。旧 `/implementation-chat?step=request`、`/implementation-chat?step=choose`、`/implementation-chat?step=approve` も同じタスクの依頼・履歴・承認を開きます。再読込後に生成可能な候補がなければ依頼から再照合します。 |
-| `/review` | `/review?view=impact` タスクの影響分析（既定）、`/review?view=proposal` 観点設定と AI 結果・差分ファイルの登録、`/review?view=blocks` ブロック単位の承認、`/review?view=cli` CLI 計画・工程承認・サマリー、`/review?view=git` Git 状態と差分。 |
+| `/review` | `/review?view=impact` タスクの影響分析と[矛盾の詳細](features/conflicts.md)（既定）、`/review?view=proposal` 観点設定と AI 結果・差分ファイルの登録、`/review?view=blocks` ブロック単位の承認、`/review?view=cli` CLI 計画・工程承認・サマリー、`/review?view=git` Git 状態と差分。 |
 | `/security` | `/security?view=tables` 専用観点表、`/security?view=scan` 変更案の検査、`/security?view=history` 検査履歴。 |
 | `/testing` | `/testing?step=test` ケース生成、`/testing?step=record` 手動実行・実測値の記録、`/testing?step=results` 判定・履歴と修正案。 |
 | `/settings` | `/settings?view=menu` 接続・案件・ナレッジへの入口、`/settings?view=tools` Tool設定、`/settings?view=storage` データ保存先。 |

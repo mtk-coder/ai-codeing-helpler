@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import {
   chosen,
   comparison,
+  fileVersion,
   fingerprint,
   generated,
+  locate,
+  locateQuotes,
   sources,
   validateSnapshot,
 } from '../../../app/core/chat-plan.mjs';
@@ -107,4 +110,39 @@ test('各案・各ブロックに全規約を要求し、合格と不一致の�
   assert.throws(check);
   verdict.difference = '一致';
   assert.doesNotThrow(check);
+});
+
+test('矛盾の理由と引用は任意で受け取り、片方だけ・不正な引用は拒否する', () => {
+  const base = problem('conflict');
+  const [finding] = base.findings;
+  const quotes = [{ from: 'request', text: '空欄を許可' }];
+  const one = (more) => ({ ...base, findings: [{ ...finding, ...more }] });
+  assert.deepEqual(read(one({ reason: '条件が違う', quotes })).findings[0].quotes, quotes);
+  assert.doesNotThrow(() => read(one({ reason: '条件が違う', quotes: [] })));
+  for (const wrong of [
+    { reason: '条件が違う' },
+    { quotes },
+    { reason: '', quotes },
+    { reason: '理由', quotes: [{ from: 'request', text: '', line: 1 }] },
+    { reason: '理由', quotes: Array(11).fill(quotes[0]) },
+  ])
+    assert.throws(() => read(one(wrong)));
+});
+
+test('引用の位置は、原文と一致し一か所だけに現れるときに限って決める', () => {
+  const content = '一行目\r\n同じ行\r\n二行\r\n続き\r\n同じ行';
+  assert.deepEqual(locate(content, '二行\n続き'), { line: 3, endLine: 4 });
+  assert.deepEqual(locate(content, '\n一行目\n'), { line: 1, endLine: 1 });
+  for (const quote of ['同じ行', 'ない行', ' ', '二行 続き']) assert.equal(locate(content, quote), null);
+  const quotes = [
+    { from: 'request', text: '二行' },
+    { from: 'a.js', text: 'x' },
+    { from: 'secret.js', text: 'y' },
+  ];
+  const [places] = locateQuotes({ findings: [{ quotes }] }, content, [{ path: 'a.js', text: '\uFEFFx\r\n' }]);
+  assert.equal(places[0].line, 3);
+  assert.equal(places[1].version, fileVersion('x\n'));
+  // 対象外のパスと引用は残さない。
+  assert.deepEqual(places[2], { from: null });
+  assert.deepEqual(locateQuotes({ findings: [{}] }, '', []), [[]]);
 });

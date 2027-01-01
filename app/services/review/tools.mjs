@@ -166,7 +166,7 @@ catalog.push({
 });
 // 任意の照会と候補生成の変更で実装検査の証跡を失効させない。
 export const settingsRevision = (p) =>
-  (p.toolSettings?.revision ?? 0) + (p.specToolRevision ?? 0) + (p.traceToolRevision ?? 0) + (p.proposalToolRevision ?? 0) + (p.umlToolRevision ?? 0) + (p.nextToolRevision ?? 0);
+  (p.toolSettings?.revision ?? 0) + (p.specToolRevision ?? 0) + (p.traceToolRevision ?? 0) + (p.proposalToolRevision ?? 0) + (p.umlToolRevision ?? 0) + (p.conflictToolRevision ?? 0) + (p.nextToolRevision ?? 0);
 catalog.push({
   name: 'check_phase_gate',
   description: '工程完了を確認',
@@ -211,7 +211,15 @@ export const sourceSwitches = [
     (name === 'get_history' ? '前案を使う追加指示を停止します。' : '実装依頼を停止します。') +
     (name === 'get_files' ? '相談でファイルを添付できません。' : ''),
 }));
-sourceSwitches.push(proposalTool, umlTool);
+// 矛盾の修正案の作成。照合そのものや手入力での修正には影響しない。
+export const conflictTool = {
+  name: 'propose_conflict_fix',
+  description: '矛盾の修正案を作成',
+  requirement: '矛盾の修正のみ',
+  detail:
+    '意味照合で見つかった矛盾のうち、選んだものの修正案を AI に作らせます。渡すのは、矛盾の説明と引用、選んだ直し方、直す対象（指示・仕様書・設計書・規約・観点表）の本文だけです。例　仕様書の1行を指示に合わせて書き換える案。送信内容を確認して承認したときだけ、接続済みのAIに渡します。仕様書は search_spec、設計書は search_design、規約は get_rules、観点表は get_viewpoints、コードの引用は get_files がオンのときだけ使います。プログラムが対象外の変更と、箇所を特定できない変更を拒否します。案は差分を確認し、チェックした分だけ反映します。テスト実行なし。オフ時は AI による作成だけを停止し、選択肢と手入力での修正、意味照合と実装依頼には影響しません。',
+};
+sourceSwitches.push(proposalTool, umlTool, conflictTool);
 // 以前は提案のオフも検査設定に保存した。その証跡を維持するため旧記録を残し、個別の状態を優先する。
 const nextDisabled = (project) =>
   project.nextToolDisabled ?? Boolean(project.toolSettings?.disabled.includes(nextTool));
@@ -221,6 +229,7 @@ export const enabled = (project, name) =>
   !(name === specTool && project.specToolDisabled) &&
   !(name === proposalTool.name && project.proposalToolDisabled) &&
   !(name === umlTool.name && project.umlToolDisabled) &&
+  !(name === conflictTool.name && project.conflictToolDisabled) &&
   !project.toolSettings?.disabled.includes(name);
 export function disabledTools(project) {
   return [
@@ -231,6 +240,7 @@ export function disabledTools(project) {
       ...(project.traceToolDisabled ? [traceTool] : []),
       ...(project.proposalToolDisabled ? [proposalTool.name] : []),
       ...(project.umlToolDisabled ? [umlTool.name] : []),
+      ...(project.conflictToolDisabled ? [conflictTool.name] : []),
     ]),
   ];
 }
@@ -327,7 +337,7 @@ export function settings(db, body) {
           throw new Error('再検出して内容を確認し、実行を明示許可してください。');
       }
     }
-    const checks = disabled.filter((name) => name !== specTool && name !== traceTool && name !== proposalTool.name && name !== umlTool.name && name !== nextTool);
+    const checks = disabled.filter((name) => name !== specTool && name !== traceTool && name !== proposalTool.name && name !== umlTool.name && name !== conflictTool.name && name !== nextTool);
     if (disabled.includes(specTool) !== Boolean(project.specToolDisabled)) {
       project.specToolDisabled = disabled.includes(specTool);
       project.specToolRevision = (project.specToolRevision ?? 0) + 1;
@@ -339,6 +349,10 @@ export function settings(db, body) {
     if (disabled.includes(umlTool.name) !== Boolean(project.umlToolDisabled)) {
       project.umlToolDisabled = disabled.includes(umlTool.name);
       project.umlToolRevision = (project.umlToolRevision ?? 0) + 1;
+    }
+    if (disabled.includes(conflictTool.name) !== Boolean(project.conflictToolDisabled)) {
+      project.conflictToolDisabled = disabled.includes(conflictTool.name);
+      project.conflictToolRevision = (project.conflictToolRevision ?? 0) + 1;
     }
     if (disabled.includes(traceTool) !== Boolean(project.traceToolDisabled)) {
       project.traceToolDisabled = disabled.includes(traceTool);
