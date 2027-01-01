@@ -53,8 +53,8 @@ const lists = {
     '未着手・作業中・承認待ちの一覧',
     '3. 観点表を確認 4件',
   ],
-  // Branch Tree は通信が終わった後に描くため、表示を待ってから調べる。
-  '/tasks?view=branches': [(page) => page.locator('#branches .graph > *').nth(1).waitFor()],
+  // 枝の一覧は Git の読み取りを待って最後に描くため、表示を待ってから調べる。
+  '/tasks?view=branches': [(page) => page.locator('#branches .log-entry').nth(1).waitFor()],
   '/tasks?view=pause': ['確認済みの項目 2件', '残作業 2件'],
   '/design?view=documents': ['設計資料 4件', '原本の一覧 2件', '仕様変更の影響'],
   '/design?view=plans': ['実装計画 2件', '工程と依存関係 2工程'],
