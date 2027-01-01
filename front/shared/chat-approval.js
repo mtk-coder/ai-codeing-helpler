@@ -27,9 +27,14 @@ async function groups(change) {
   for (const section of patch.split(/(?=^diff --git )/m)) {
     const [header, ...parts] = section.split(/(?=^@@ -)/m);
     const file = header.split('\n')[0];
-    const path = header.match(/^--- a\/(.+?)\t?\n/m)?.[1];
+    // 許可した新規ファイルは全体を1ブロックとして扱う。サーバーと同じく部分選択はできない。
+    const creating = header.split('\n')[1] === 'new file mode 100644';
+    const path = creating
+      ? change.newPaths?.find((name) => file === 'diff --git a/' + name + ' b/' + name)
+      : header.match(/^--- a\/(.+?)\t?\n/m)?.[1];
     check(
       present(path) &&
+        (!creating || (parts.length === 1 && header.includes('\n--- /dev/null\n'))) &&
         file === 'diff --git a/' + path + ' b/' + path &&
         header.replace(/\t\n$/, '\n').endsWith('+++ b/' + path + '\n') &&
         parts.length,
@@ -40,7 +45,7 @@ async function groups(change) {
       const range = part.match(/^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/);
       check(
         range &&
-          block?.range === range[0] &&
+          block?.range === (creating ? 'ファイル全体' : range[0]) &&
           block.file === file &&
           present(block.reason) &&
           block.id === (await hash(header + part)),
@@ -66,7 +71,7 @@ async function groups(change) {
       check(size(before) === Number(range[1] ?? 1) && size(after) === Number(range[2] ?? 1));
       edits.push({ block, item, before, after });
     }
-    files.push({ path, edits });
+    files.push({ path, edits, creating });
   }
   check(index === blocks.length);
   return files;
@@ -130,9 +135,9 @@ export function mountChatApproval(
   function evidence(block) {
     const { functionName, references, impact, tests, beforeFlow, afterFlow } = block.chat;
     const details = el('details');
-    const [, oldStart, oldCount = '1', newStart, newCount = '1'] = block.range.match(
-      /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/,
-    );
+    const creating = block.range === 'ファイル全体';
+    const [, oldStart, oldCount = '1', newStart, newCount = '1'] =
+      block.range.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/) ?? [];
     const span = (start, count) =>
       Number(count)
         ? start + '〜' + (Number(start) + Number(count) - 1) + ' 行'
@@ -141,10 +146,9 @@ export function mountChatApproval(
       el(
         'summary',
         functionName +
-          ' ／ 旧 ' +
-          span(oldStart, oldCount) +
-          ' → 新 ' +
-          span(newStart, newCount) +
+          (creating
+            ? ' ／ 新規作成'
+            : ' ／ 旧 ' + span(oldStart, oldCount) + ' → 新 ' + span(newStart, newCount)) +
           ' ／ 根拠とフロー',
       ),
     );
@@ -390,8 +394,8 @@ export function mountChatApproval(
           '保留 ' + change.blocks.length + ' ブロック中 ' + selected.size + ' 件を選択';
         button.disabled = !allowed || !selected.size;
       }
-      for (const { path, edits } of files) {
-        panel.append(el('h4', path));
+      for (const { path, edits, creating } of files) {
+        panel.append(el('h4', (creating ? '新規ファイル ' : '') + path));
         for (const { block, item, before, after } of edits) {
           const box = el('fieldset'),
             label = el('label'),

@@ -10,11 +10,12 @@ import { overview as inspectionOverview } from '../services/inspection/checklist
 import { validatePolicy } from '../core/ai-rules.mjs';
 import { statSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
+import { absent } from '../core/new-file.mjs';
 import { context, assertBase, git, snapshot } from '../integrations/git.mjs';
 import { digest, normalizePatch } from '../core/patch.mjs';
 import { describe, partition } from '../services/review/blocks.mjs';
 import { selection } from '../services/projects/git-selection.mjs';
-import { impact } from '../services/review/impact.mjs';
+import { impact, wholeImpact } from '../services/review/impact.mjs';
 import { checkChatEvidence } from '../services/review/chat-evidence.mjs';
 
 // 結果参照モジュール未導入の手動登録でも、規約のパスと指示本文を別々に検査する。
@@ -147,6 +148,11 @@ function assertAnalyzed(analysis, files) {
     );
 }
 
+// 範囲を選ばない依頼と新規ファイルは、採用した案の対象で調べた影響を使う。
+function impactOf(project, task, source) {
+  return { ...project.impacts?.[task.id], ...source?.candidateImpact };
+}
+
 function sourceResult(project, task, ref, tools) {
   const result = tools.getAiResult?.(project, ref.resultId);
   const paths = result?.targetPaths;
@@ -167,7 +173,7 @@ function sourceResult(project, task, ref, tools) {
   )
     throw new Error('AI 結果の指示・タスク・分析・送信対象を確認してください。');
   assertAnalyzed(
-    project.impacts[task.id],
+    impactOf(project, task, result),
     paths.map((path) => ({ path })),
   );
   if (
@@ -240,7 +246,8 @@ function proposal(c, project, task, body, tools) {
   const patch = normalizePatch(Buffer.from(input));
   const files = changes(c, patch);
   if (!files.length) throw new Error('変更ファイルがありません。');
-  assertAnalyzed(analysis, files);
+  const analyzed = impactOf(project, task, source);
+  assertAnalyzed(analyzed, files);
   const blocks = describe(
     patch,
     annotations.map((a) => a.reason),
@@ -261,7 +268,7 @@ function proposal(c, project, task, body, tools) {
     instructionId,
     checklistId,
     ...refs,
-    impact: analysis,
+    impact: analyzed,
     base: analysis.base,
     patch,
     digest: digest(patch),
@@ -272,19 +279,33 @@ function proposal(c, project, task, body, tools) {
     proposedAt: new Date().toISOString(),
   };
   if (source) {
-    const { resultId, targetVersion, targetPaths } = source;
+    const { resultId, targetVersion, targetPaths, newPaths = [] } = source;
+    if (newPaths.length && refs.instruction.policy.allowNewFiles !== true)
+      throw new Error('新規ファイルの追加が許可されていません。許可して依頼し直してください。');
+    const created = new Set(newPaths.map((path) => 'diff --git a/' + path + ' b/' + path));
     checkScope(tools, refs.instruction.policy, files, targetPaths);
     if (
-      blocks.some((b) => b.range === 'ファイル全体') ||
+      blocks.some((b) => (b.range === 'ファイル全体') !== created.has(b.file)) ||
       new Set(blocks.map((b) => b.id)).size !== blocks.length
     )
-      throw new Error('AI 結果は既存ファイルの通常の編集に限定してください。');
-    expectedTargets(c.root, targetPaths, patch, files);
+      throw new Error('AI 結果は既存ファイルの通常の編集と、許可した新規ファイルに限定してください。');
+    expectedTargets(
+      c.root,
+      targetPaths,
+      patch,
+      files,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      newPaths,
+    );
     tools.assertAiResultCurrent(project, source.resultId);
     Object.assign(record, {
       resultId,
       targetVersion,
       targetPaths: [...targetPaths],
+      ...(newPaths.length ? { newPaths: [...newPaths] } : {}),
       responseDigest: digest(source.text),
     });
     requireAvailable(project, task);
@@ -408,6 +429,7 @@ function approve(c, project, task, body, tools) {
       candidate,
       record.chatCandidate ? selected : undefined,
       tests,
+      source.newPaths,
     );
     if (candidate) {
       requireTool(project, 'run_tests');
@@ -424,7 +446,11 @@ function approve(c, project, task, body, tools) {
         const original = project.aiResults.find((r) => r.resultId === source.resultId);
         if (
           basis !== original?.toolReport?.basis ||
-          !runnerCurrent(project, source.targetPaths, basis)
+          !runnerCurrent(
+            project,
+            source.targetPaths.filter((_, i) => nextTargets[i] !== absent),
+            basis,
+          )
         )
           throw new Error('実行環境が変更されました。再照合してください。');
         assertBase(c, record);
@@ -434,6 +460,10 @@ function approve(c, project, task, body, tools) {
           accepted,
           files,
           record.expectedTargets,
+          undefined,
+          undefined,
+          undefined,
+          source.newPaths,
         );
         if (!isDeepStrictEqual(latest, nextTargets))
           throw new Error('検証中に対象が変更されました。');
@@ -589,7 +619,23 @@ export async function handle({ c, method, url, body }, injected) {
     if (url.pathname.endsWith('/impact')) {
       requireTool(project, 'get_files');
       requireTool(project, 'analyze_impact');
-      const report = { ...impact(repo, body.targets), id: tools.createId('IMPACT') };
+      const whole = body.scope === 'all';
+      if (body.scope !== undefined && (!whole || body.targets !== undefined))
+        throw new Error('影響範囲のファイル、またはすべてのファイルのどちらかを指定してください。');
+      const saved = project.impacts?.[task.id];
+      // 同じ版の全ファイル指定は再利用し、送信確認だけで未承認の提案を失効させない。
+      if (whole && saved?.scope === 'all' && saved.stepId === task.stepId && saved.root === repo.root) {
+        try {
+          assertBase(repo, saved);
+          return saved;
+        } catch {
+          // 対象の版が変わったため、下で記録し直す。
+        }
+      }
+      const report = {
+        ...(whole ? wholeImpact() : impact(repo, body.targets)),
+        id: tools.createId('IMPACT'),
+      };
       (project.impacts ??= {})[task.id] = {
         ...report,
         stepId: task.stepId,

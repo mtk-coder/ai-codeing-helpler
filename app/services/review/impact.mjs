@@ -108,3 +108,19 @@ export function impact(c, targets) {
     reasons,
   };
 }
+
+// 範囲を選ばない依頼では個別の影響を推定せず、未評価と明示する。
+// 採用した案の対象を impact で調べ、送信確認と変更案に表示する。
+export function wholeImpact() {
+  return {
+    scope: 'all',
+    direct: [],
+    edges: [],
+    features: [],
+    documents: [],
+    tests: [],
+    truncated: false,
+    risk: '未評価',
+    reasons: ['すべてのファイルが対象。影響は採用する案ごとに確認'],
+  };
+}

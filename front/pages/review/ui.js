@@ -302,7 +302,7 @@ function options(id,rows,label){
 }
 function impactText(report){
   return report?[
-    '直接変更  '+report.direct.map(t=>(t.newFile?'新規 ':'')+t.file+' '+t.symbols.join(', ')).join(' / '),
+    '直接変更  '+(report.scope==='all'&&!report.direct.length?'すべてのファイル':report.direct.map(t=>(t.newFile?'新規 ':'')+t.file+' '+t.symbols.join(', ')).join(' / ')),
     '関連機能候補  '+report.features.join(', '),
     '見直す資料  '+report.documents.join(', '),
     'テスト候補  '+report.tests.join(', '),
