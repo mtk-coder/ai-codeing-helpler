@@ -8,6 +8,7 @@ import {
   history,
   historyFailure,
   expired,
+  GitHubError,
 } from '../../../app/integrations/github.mjs';
 test('複数インストール・APIページをまたいで検索', async () => {
   const get = async (path) => {
@@ -81,7 +82,13 @@ const commit = (sha, ...parents) => ({
   sha,
   parents: parents.map((sha) => ({ sha })),
   author: 'hidden',
+  commit: {
+    message: '件名\n\nhidden-body',
+    author: { name: 'hidden' },
+    committer: { name: 'hidden', date: '2026-01-02T03:04:05Z' },
+  },
 });
+const shown = { subject: '件名', date: '2026-01-02T03:04:05Z' };
 
 test('各先端SHAを起点にマージの全親を保持し、同一先端と共通祖先を重複させない', async () => {
   const calls = [];
@@ -99,9 +106,9 @@ test('各先端SHAを起点にマージの全親を保持し、同一先端と�
   ]);
   assert.equal(result.status, 'ok');
   assert.deepEqual(result.commits, [
-    { sha: merge, parents: [root, topic] },
-    { sha: topic, parents: [root] },
-    { sha: root, parents: [] },
+    { sha: merge, parents: [root, topic], ...shown },
+    { sha: topic, parents: [root], ...shown },
+    { sha: root, parents: [], ...shown },
   ]);
 });
 
@@ -111,7 +118,8 @@ test('空、範囲外の親、ブランチ上限と不正な応答を区別す�
   const data = await history(get([branch('a', topic)]), repo);
   assert.equal(data.status, 'partial');
   assert.equal(data.reason, 'truncated');
-  assert.deepEqual(data.commits, [{ sha: topic, parents: [root] }]);
+  assert.deepEqual(data.commits, [{ sha: topic, parents: [root], ...shown }]);
+  assert.equal(data.moreBranches, false);
   const many = await history(
     async (path) =>
       path.includes('/branches')
@@ -121,6 +129,7 @@ test('空、範囲外の親、ブランチ上限と不正な応答を区別す�
   );
   assert.equal(many.branches.length, 30);
   assert.equal(many.truncated, true);
+  assert.equal(many.moreBranches, true);
   await assert.rejects(history(get([branch('bad', '../other')]), repo), /未取得/);
   const malformed = await history(
     async (path) => (path.includes('/branches') ? [branch('main', root)] : [{ sha: root }]),
@@ -128,6 +137,38 @@ test('空、範囲外の親、ブランチ上限と不正な応答を区別す�
   );
   assert.equal(malformed.reason, 'unavailable');
   assert.deepEqual(malformed.commits, []);
+});
+
+test('既定ブランチが一覧の上限に入らないときは、本数を増やさず1回の要求で加える', async () => {
+  const target = { ...repo, branch: 'topic/main' };
+  const rows = Array.from({ length: 31 }, (_, i) => branch('a' + i, root));
+  const read = async (list, single) => {
+    const calls = [];
+    const data = await history(async (path) => {
+      calls.push(path);
+      if (path.includes('/branches?')) return list;
+      if (path.includes('/branches/')) return single();
+      return path.includes(topic) ? [commit(topic, root)] : [commit(root)];
+    }, target);
+    return { data, calls };
+  };
+  const { data, calls } = await read(rows, () => branch('topic/main', topic));
+  assert.equal(data.branches.length, 30);
+  assert.deepEqual(data.branches.at(-1), { name: 'topic/main', sha: topic });
+  assert.equal(data.moreBranches, true);
+  assert.equal(calls[1], '/repos/team/repo/branches/topic%2Fmain');
+  assert.equal(calls.length, 4);
+  // 一覧に全件あるとき、既に含まれるときは要求しない。
+  for (const list of [rows.slice(0, 30), [branch('topic/main', topic), ...rows.slice(1)]]) {
+    const { calls } = await read(list, () => branch('topic/main', topic));
+    assert.equal(calls.filter((path) => path.includes('/branches/')).length, 0);
+  }
+  const lost = await read(rows, () => Promise.reject(new Error('hidden')));
+  assert.equal(lost.data.branches.at(-1).name, 'a29');
+  await assert.rejects(
+    read(rows, () => Promise.reject(new GitHubError(expired))),
+    { message: expired },
+  );
 });
 
 test('一部取得のエラーを秘匿し、401は履歴ごと破棄する', async () => {
@@ -154,7 +195,7 @@ test('一部取得のエラーを秘匿し、401は履歴ごと破棄する', as
     const data = await history(get, repo);
     assert.equal(data.reason, reason);
     assert.equal(data.status, 'partial');
-    assert.deepEqual(data.commits, [{ sha: root, parents: [] }]);
+    assert.deepEqual(data.commits, [{ sha: root, parents: [], ...shown }]);
     assert.ok(!JSON.stringify(data).includes('hidden'));
   }
 });

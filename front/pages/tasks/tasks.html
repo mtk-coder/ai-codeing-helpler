@@ -53,16 +53,28 @@
           </section>
           <section data-panel="branches" id="branches" aria-labelledby="branch-title">
             <div class="row">
-              <h2 id="branch-title">ブランチ計画</h2>
+              <h2 id="branch-title">ブランチツリー</h2>
               <button id="branch-open">GitHub の履歴と予定を表示</button>
             </div>
-            <p class="hint">
-              実線は GitHub の実績、破線はこの計画だけの予定です。ブランチ作成・外部割当・Bot
-              起動は行いません。
-            </p>
             <p id="branch-message" role="status"></p>
             <a id="branch-link" hidden>GitHub の接続を確認</a>
             <div id="branch-panel"></div>
+            <details id="branch-help" class="hint">
+              <summary>見方と取得範囲</summary>
+              <div id="branch-scope"></div>
+              <p>
+                ブランチ名を押すと、分かれた後のコミットが開きます。* は現在のブランチです。Git
+                は分岐元を記録しないため、親子は履歴からの推定です。決められない場合は親を示さず、開いた欄に理由を表示します。
+              </p>
+              <p>
+                「ローカルの履歴を表示」は取得済みの履歴だけを読みます。GitHub の履歴は Contents
+                読取権限のある独自 App 用です。
+              </p>
+              <p>
+                仮ブランチの計画は、実枝への紐付けと分けて保存します。ブランチ作成・外部割当・Bot
+                起動は行いません。
+              </p>
+            </details>
           </section>
           <div class="columns" data-panel="list pause">
             <section>

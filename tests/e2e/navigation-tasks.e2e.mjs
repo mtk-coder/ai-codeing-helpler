@@ -58,8 +58,9 @@ test('工程の直接移動と前後移動でタスク・入力・実進捗を�
   const nav = page.locator('#app-nav');
   const step = (key) => nav.locator('.track [data-step="' + key + '"]');
   const current = async (key) => {
+    // 画面一覧の取得前は基本導線だけの暫定メニューになる。全工程を含むメニューの現在地を待つ。
     await nav
-      .locator('[aria-current=page][data-step="' + key + '"]')
+      .locator('.track:has([data-step=results]) [aria-current=page][data-step="' + key + '"]')
       .waitFor({ state: 'attached' });
     assert.equal(await nav.locator('.here').count(), 1);
     assert.equal(await nav.locator('.stage').count(), 3);

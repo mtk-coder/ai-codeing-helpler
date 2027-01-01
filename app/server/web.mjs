@@ -13,7 +13,7 @@ import {streamLimit,jsonLimit} from './request-size.mjs';
 
 // ルート名は固定し、未導入の機能だけをスキップする。
 const handlers=new Map([['projects',projects],['related',projects]]);
-for(const name of ['security','inspection','tasks','design','spec-change','implementation','knowledge','ai-rules','ai-settings','draft-check','consistency','testing','traceability','github']){
+for(const name of ['security','inspection','tasks','design','uml','spec-change','implementation','knowledge','ai-rules','ai-settings','draft-check','consistency','testing','traceability','github']){
  const file=new URL('./'+name+'.mjs',import.meta.url);
  if(existsSync(file))handlers.set(name,async args=>(await import(file.href)).handle(args));
 }
@@ -31,6 +31,7 @@ const pages = new Map([
   ['/static/pages/projects/setup.js', ['pages/projects/setup.js','text/javascript']],
   ['/static/pages/projects/git-selection.js', ['pages/projects/git-selection.js','text/javascript']],
   ['/static/pages/tasks/branches.js', ['pages/tasks/branches.js','text/javascript']],
+  ['/static/pages/tasks/branch-tree.js', ['pages/tasks/branch-tree.js','text/javascript']],
   ['/shared/nav.js', ['layouts/nav.js', 'text/javascript']],
   ['/shared/nav.css', ['styles/nav.css', 'text/css']],
   ['/static/components/project-selector.js', ['components/project-selector.js', 'text/javascript']],
@@ -46,6 +47,10 @@ const pages = new Map([
   ['/review', ['pages/review/review.html', 'text/html']],
   ['/dashboard.js', ['assets/dashboard.js', 'text/javascript']],
   ['/dashboard.css', ['assets/dashboard.css', 'text/css']],
+  ['/uml-worker.js', ['assets/uml-worker.js', 'text/javascript']],
+  ['/static/components/diagram.js', ['components/diagram.js', 'text/javascript']],
+  ['/static/components/press-guard.js', ['components/press-guard.js', 'text/javascript']],
+  ['/static/pages/uml/generate.js', ['pages/uml/generate.js', 'text/javascript']],
   ['/ui.js', ['pages/review/ui.js', 'text/javascript']],
   ['/ui.css', ['pages/review/ui.css', 'text/css']],
   ['/shared/base.css', ['styles/base.css', 'text/css']],
@@ -53,7 +58,7 @@ const pages = new Map([
   ['/static/components/markdown.js', ['components/markdown.js', 'text/javascript']],
   ['/static/utils/dom.js', ['utils/dom.js', 'text/javascript']]
 ]);
-for (const name of ['projects', 'inspection', 'knowledge', 'design', 'tasks', 'security', 'testing', 'traceability', 'consistency', 'ai-settings', 'implementation-chat', 'github']) {
+for (const name of ['projects', 'inspection', 'knowledge', 'design', 'uml', 'tasks', 'security', 'testing', 'traceability', 'consistency', 'ai-settings', 'implementation-chat', 'github']) {
   const dir = 'pages/' + name;
   pages.set('/' + name, [dir + '/' + name + '.html', 'text/html']);
   pages.set('/static/' + dir + '/ui.js', [dir + '/ui.js', 'text/javascript']);
@@ -164,7 +169,7 @@ export function server(c,port,routes=handlers,apply=applyStep) {
         }
       }
       if(handle&&(method==='GET'||method==='POST')){
-        const result=await inSession(()=>handle(['github','draft-check'].includes(name)?{c,method,url,body,session:srv}:{c,method,url,body,registrationId:req.headers['x-registration-id']}));
+        const result=await inSession(()=>handle(['github','draft-check','uml'].includes(name)?{c,method,url,body,session:srv}:{c,method,url,body,registrationId:req.headers['x-registration-id']}));
         if(result!==undefined)return json(200,result);
       }
       return json(404,{error:'見つかりません。'});

@@ -129,7 +129,7 @@ function sync() {
   );
   if (nav.projectState !== 'ready') return;
   projectId = nav.activeProjectId;
-  run(load);
+  $('app-nav').selectionReady = run(load);
 }
 function notify(text, error = false) {
   $('message').classList.toggle('error', error);
@@ -743,7 +743,7 @@ $('plan').onchange = () => {
     $('plan').value = planId;
     return;
   }
-  run(async version => {
+  $('app-nav').selectionReady = run(async version => {
     await loadTasks(version);
     if (version === revision && verified)
       document.dispatchEvent(new document.defaultView.Event('ach:selection'));

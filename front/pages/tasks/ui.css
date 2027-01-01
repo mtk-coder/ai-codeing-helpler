@@ -199,56 +199,12 @@ main :focus-visible {
   padding: 5px 12px;
   color: var(--accent);
 }
-#branches .commit-tree {
-  position: relative;
-  background: var(--surface);
-  padding-left: 40px;
-}
-#branches .commit-tree svg {
-  position: absolute;
-  inset: 0;
-  width: 44px;
-  height: 100%;
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 1.5;
-}
-#branches .commit-tree .real {
-  position: relative;
-}
-#branches .commit-tree .real::before {
-  content: '';
-  position: absolute;
-  border-radius: 50%;
-  width: 8px;
-  height: 8px;
-  background: var(--accent);
-  left: -4px;
-  top: calc(50% - 4px);
-}
-#branches details:has(.commit-tree) {
-  max-height: 340px;
-  overflow: auto;
-}
 #branches details {
   margin: 12px 0;
 }
 #branches summary {
   cursor: pointer;
   color: var(--accent);
-}
-#branches details[open] > .real {
-  background: var(--surface);
-}
-#branches .parent {
-  display: inline-flex;
-  align-items: center;
-  font-family: monospace;
-}
-#branches .parent::before {
-  content: '←';
-  margin: 0 8px;
-  font-size: 20px;
 }
 #branches .graph {
   position: relative;
@@ -322,53 +278,102 @@ main :focus-visible {
   color: #ffb69e;
 }
 
-#branches .local-log {
-  overflow: auto;
-  max-height: 65vh;
+/* 深い階層は、ページではなくツリーの中だけを横に動かす。 */
+#branches .branch-tree {
+  overflow-x: auto;
+  padding: 10px 12px;
   background: var(--surface);
   border-radius: 10px;
+  font-family: 'Cascadia Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace;
 }
-#branches .log-entry {
+#branches .branch-tree ul {
+  margin: 0;
+  padding: 0;
+}
+#branches .branch-tree,
+#branches .branch-tree ul {
+  list-style: none;
+}
+#branches .branch-row {
   display: flex;
-  position: relative;
-  align-items: center;
-  min-height: 52px;
-  box-shadow: inset 0 -1px var(--border);
+  line-height: 28px;
 }
-#branches .log-entry svg {
-  display: block;
-  height: 0;
-  min-height: 100%;
-  fill: none;
+#branches .branch-row[hidden] {
+  display: none;
 }
-#branches .log-entry .rail {
-  align-self: stretch;
+#branches .branch-rail {
+  display: flex;
   flex: none;
-}
-#branches .log-entry > div:last-child {
-  min-width: 160px;
-  padding: 10px 12px;
-}
-#branches .log-entry code {
   color: var(--muted);
+  user-select: none;
 }
-#branches .working,
-#branches .ref-label {
-  display: inline-block;
-  margin: 3px 8px 3px 0;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  padding: 4px 9px;
-  color: #bfceff;
+#branches .branch-rail span {
+  position: relative;
+  width: 3ch;
+  white-space: pre;
+  overflow: hidden;
 }
-#branches .working {
+/* 名前の折り返しやコミットで行が高くなっても、文字の罫線をつなぐ。 */
+#branches .branch-rail .through::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 calc(0.5ch - 0.5px);
+  border-left: 1px solid var(--muted);
+}
+/* 縦線だけの欄は上の線で描き、字形とのずれで二重に見えるのを防ぐ。 */
+#branches .branch-rail .bar {
+  color: transparent;
+}
+#branches .branch-name {
+  flex: 1 1 auto;
+  min-width: 14ch;
+  min-height: 0;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+#branches .branch-name:hover {
+  background: var(--panel);
+  text-decoration: underline;
+}
+#branches .branch-name:focus-visible {
+  outline-offset: -2px;
+}
+#branches .branch-name[aria-current] {
   color: var(--accent);
   font-weight: 700;
-  background: #173d38;
-  border-color: var(--accent);
 }
-#branches .log-entry small {
-  display: block;
+#branches .branch-detail {
+  flex: 1 1 auto;
+  min-width: 14ch;
+  padding: 2px 4px 12px;
+  font-family: system-ui, sans-serif;
+  line-height: 1.6;
+}
+#branches .branch-detail p {
+  margin: 4px 0;
+}
+#branches .branch-commits li {
+  padding: 3px 0;
+}
+#branches .branch-commits code {
+  font-family: 'Cascadia Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace;
+  color: #f3cd87;
+}
+#branches .branch-commits time {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+#branches .branch-task {
+  color: #bfceff;
+}
+#branch-help summary {
+  color: var(--accent);
 }
 #branches .local-links {
   display: flex;

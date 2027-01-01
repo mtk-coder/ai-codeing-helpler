@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { fixture, reply, answer as edit } from '../helpers/ai-provider.mjs';
 import { answer, candidate, clear, attachSpec } from '../helpers/chat-candidates.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { server } from '../../app/server/web.mjs';
 
@@ -60,7 +61,7 @@ test('資料付きの実装依頼で範囲未選択・新規の拒否と許可�
     if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
   });
   const srv = server(c, 0);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());

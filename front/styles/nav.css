@@ -851,3 +851,42 @@ body main .fold > summary > h2.fold-title {
     gap: 0.25rem;
   }
 }
+
+/* 短い確認では点滅させず、待ち時間が続くときだけ見せる。 */
+.move-notice:not([hidden]) {
+  position: fixed;
+  z-index: 20;
+  bottom: 1rem;
+  left: calc(var(--rail) + var(--gutter));
+  right: var(--gutter);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 0.8rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+}
+.move-notice p {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+.move-notice button {
+  padding: 0.5rem 0.8rem;
+}
+.move-notice.waiting {
+  pointer-events: none;
+  animation: move-notice 0.15s 0.3s both;
+}
+@keyframes move-notice {
+  from {
+    opacity: 0;
+  }
+}
+@media (max-width: 960px) {
+  .move-notice:not([hidden]) {
+    left: var(--gutter);
+  }
+}

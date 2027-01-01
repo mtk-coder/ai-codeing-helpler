@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import globals from 'globals';
 
 export default [
-  { ignores: ['front/assets/dashboard.js'] },
+  { ignores: ['front/assets/dashboard.js', 'front/assets/uml-worker.js'] },
   js.configs.recommended,
   {
     files: ['front/**/*.jsx'],

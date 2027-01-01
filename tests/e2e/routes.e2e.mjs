@@ -66,7 +66,7 @@ for (const width of [1366, 320])
       // 履歴を読み込む構成では、リクエスト完了前に次の文書へ移動しない。
       if (key === 'branches' && localTree) {
         await page.locator('#branch-local:enabled').waitFor();
-        await page.locator('.log-entry').first().waitFor();
+        await page.locator('.branch-name').first().waitFor();
       }
       const tab = page.locator('body[data-view="' + key + '"] .screen-links [aria-current=page]');
       await tab.waitFor();
