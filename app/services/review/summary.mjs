@@ -1,4 +1,4 @@
-import { changed, diffArgs, git, gitHead } from '../../integrations/git.mjs';
+import { changed, diffArgs, git, gitHead, remaining } from '../../integrations/git.mjs';
 import { state } from '../../storage/state.mjs';
 import { MAX_PATCH } from '../../core/patch.mjs';
 import { readProjects } from '../../storage/projects.mjs';
@@ -33,7 +33,8 @@ export function reviewState(registry) {
       staged: '未確認', unstaged: '未確認',
     },
   };
-  return {...target,plan:state(c),summary:currentSummary(c)};
+  const now=currentSummary(c);
+  return {...target,plan:state(c),summary:now,unsettled:remaining(c,now.status)};
 }
 
 export function reviewDiff(registry,staged) {

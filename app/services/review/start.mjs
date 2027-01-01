@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { changed, snapshot } from '../../integrations/git.mjs';
+import { changed, snapshot, unsettled } from '../../integrations/git.mjs';
+import { UnsettledError } from '../../core/working-tree.mjs';
 import { readInput } from '../../core/input.mjs';
 import { parseJSON } from '../../core/json.mjs';
 import { locked, save, state } from '../../storage/state.mjs';
@@ -24,7 +25,12 @@ export function plan(input) {
 export function start(c,pPath) {
   return locked(c,()=>{
     if(state(c))throw new Error('計画が存在します。完了済みなら archive で履歴を保管できます。');
-    if(changed(c))throw new Error('開始時はコミット済みで変更のない Git 作業ツリーが必要です。既存の変更は summary で確認できます。');
+    if(changed(c)) {
+      const message='開始時はコミット済みで変更のない Git 作業ツリーが必要です。既存の変更は summary で確認できます。';
+      const files=unsettled(c,{staged:true});
+      if(files)throw new UnsettledError(message,files,'直した後　もう一度 start を実行してください。');
+      throw new Error(message);
+    }
     const text=readInput(pPath,'計画').toString('utf8');
     let input;
     try {input=parseJSON(text);}

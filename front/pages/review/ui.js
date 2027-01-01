@@ -17,6 +17,26 @@ let gitSelection;
 const gitWarning='Git の承認先が未確認または一致しません。プロジェクト管理で Git ルートを確認し、再読込してください。';
 let busy=false;
 function note(message,error=false){$('message').textContent=message;$('message').classList.toggle('danger',error);}
+// 止まった案内は、窓を移っても残す。再確認のたびに原因だけを今の状態に置き換える。
+const kept={};
+let remaining='';
+// フォーカスだけでは、一部が見えている長い案内の続きが画面の外に残る。
+function showNotice(id){
+  $(id).tabIndex=-1;
+  $(id).focus();
+  $(id).scrollIntoView?.({block:'nearest'});
+}
+function keepNotice(id,text,files,target,plan){
+  const at=text.indexOf(files);
+  kept[id]={...target,plan,before:text.slice(0,at),after:text.slice(at+files.length)};
+}
+// 直した後の続け方は、原因がなくなっても次の操作まで残す。案件や計画が変わったら捨てる。
+function keptNotice(id,plan){
+  const row=kept[id];
+  if(!row)return;
+  if(!matchesGit(row)||row.plan!==plan){delete kept[id];return;}
+  return remaining?row.before+remaining+row.after:'止まる原因のファイルはなくなりました。'+row.after;
+}
 const labels={waiting:'未提案',proposed:'承認待ち',applied:'適用済み'};
 // Git は日本語のファイル名を "\346\227\245" のような UTF-8 の 8 進表記にすることがある。表示時だけ元の文字に戻す。
 function readablePath(line){
@@ -121,7 +141,11 @@ async function refresh(clear=true){
     diffRequest++;
     render(model);
     dashboard(model);
-    if(clear)note('');
+    remaining=model.unsettled;
+    if(clear){
+      const text=keptNotice('message',proposed?.digest);
+      note(text??'',Boolean(text&&remaining));
+    }
     return true;
   }catch(e){
     if(request!==stateRequest)return false;
@@ -142,6 +166,15 @@ $('apply').addEventListener('click',async()=>{
   if(busy||!gitSelection||!proposed||!$('confirmed').checked)return;
   // 送信可否だけを判定し、表示時の承認情報を変更しない。
   const displayed=gitSelection;
+  const plan=proposed.digest;
+  // 理由は押した場所から離れて出るため、止まったときは見える位置へ移す。
+  const stop=async error=>{
+    if(error.files)keepNotice('message',error.message,error.files,displayed,plan);
+    note(error.message,true);
+    await refresh(false);
+    showNotice('message');
+  };
+  delete kept.message;
   busy=true;
   $('apply').disabled=true;
   try{
@@ -150,17 +183,14 @@ $('apply').addEventListener('click',async()=>{
     if(!matchesGit(current)||nav.dataset.projectState!=='ready'||
       (activeProject()||null)!==displayed.activeProjectId)throw new Error(gitWarning);
   }catch(e){
-    if(displayed===gitSelection){
-      note(e.message,true);
-      await refresh(false);
-    }
+    if(displayed===gitSelection)await stop(e);
     return;
   }finally{busy=false;}
   busy=true;$('apply').disabled=true;$('confirmed').disabled=true;
   try{
     const {applied}=await api('/api/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...proposed.approval,id:proposed.id,hash:proposed.digest,approved:true})});
     note('適用しました: '+applied);await refresh(false);
-  }catch(e){note(e.message,true);await refresh(false);}
+  }catch(e){await stop(e);}
   finally{busy=false;$('confirmed').disabled=false;}
 });
 $('report').addEventListener('click',async()=>{
@@ -348,11 +378,20 @@ async function execute(action,focus){
   const panel=$('impl-work');
   panel.inert=true;$('load-project').disabled=true;
   const message=$('impl-message');
+  const target=gitSelection;
+  // focus を渡すのは利用者の操作だけ。操作を始めたら前の案内を捨てる。
+  if(focus)delete kept['impl-message'];
   message.classList.remove('danger');
   message.textContent='確認中…';
-  try{message.textContent=await action();}
+  try{
+    const result=await action();
+    message.textContent=result?.text??result;
+    if(result?.files)keepNotice('impl-message',result.text,result.files,target);
+    if(result?.focus)focus=result.focus;
+  }
   catch(error){
     message.textContent=error.message;
+    if(error.files)keepNotice('impl-message',error.message,error.files,target);
     message.classList.add('danger');
     if(focus)focus='impl-message';
   }finally{
@@ -361,7 +400,8 @@ async function execute(action,focus){
     else if(version!==selectionVersion)message.textContent=switchMessage;
     else if(focus){
       if(focus==='blocks-title')document.dispatchEvent(new document.defaultView.CustomEvent('ach:workflow',{detail:'blocks'}));
-      $(focus).focus();
+      if(focus==='impl-message')showNotice(focus);
+      else $(focus).focus();
     }
   }
 }
@@ -468,7 +508,7 @@ function showChange(change){
       catch(reloadError){
         return error.message+' '+reloadError.message;
       }
-      return error.message;
+      return error.files?{text:error.message+'\n\n承認するブロックは選び直してください。',files:error.files}:error.message;
     }
     project.changes=project.changes.map(r=>r.id===result.id?result:r);
     if(!await refresh(false))return '適用済みですが Git 状態は未確認です。プロジェクトを再読込してください。';
@@ -642,7 +682,8 @@ function readSelection(){
   pendingSelection=false;
   return runImplementation(async()=>{
     await loadProject();
-    return project.tasks.length?'タスクと承認先を確認してください。':'タスクがありません。タスク管理で登録してください。';
+    return keptNotice('impl-message')??
+      (project.tasks.length?'タスクと承認先を確認してください。':'タスクがありません。タスク管理で登録してください。');
   });
 }
 $('load-project').onclick=readSelection;
@@ -667,7 +708,9 @@ $('analyze').onclick=()=>runImplementation(async()=>{
   $('impact-fold').open=true;
   showResults();
   showChange(project.changes.findLast(r=>r.taskId===taskId()));
-  return '影響候補を確認してください。';
+  const text='影響候補を確認してください。';
+  // 次の操作で止まる原因があるときは、分析結果より先に案内を読めるようにする。
+  return report.caution?{text:text+'\n\n'+report.caution,files:report.cautionFiles,focus:'impl-message'}:text;
 },'impact');
 $('ai-result').onchange=proposalRequirements;
 $('import-result').onclick=()=>runImplementation(async()=>{
@@ -698,7 +741,7 @@ function resume(){
   const id=project.projectId;
   runImplementation(async()=>{
     await verifySelection(version,id);
-    return project.tasks.length?'対象を再確認しました。':'タスクがありません。';
+    return keptNotice('impl-message')??(project.tasks.length?'対象を再確認しました。':'タスクがありません。');
   });
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)resume();});

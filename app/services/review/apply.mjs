@@ -1,4 +1,4 @@
-import { assertBase, git, snapshot } from '../../integrations/git.mjs';
+import { assertBase, git, resume, snapshot } from '../../integrations/git.mjs';
 import { digest } from '../../core/patch.mjs';
 import { locked, next, save, state } from '../../storage/state.mjs';
 import { readProjects } from '../../storage/projects.mjs';
@@ -24,7 +24,7 @@ function applyStep(c,id,hash) {
     if(!step||step.id!==id||step.status!=='proposed'||step.digest!==hash||digest(step.patch)!==hash) {
       throw new Error('パッチが変更済み、適用済み、または未提案です。画面を更新して確認してください。');
     }
-    assertBase(c,s);
+    assertBase(c,s,resume.plan);
     // ここで初めて git apply --index が作業ファイルと Git のステージの両方を更新する。
     git(c.root,applyArgs(),step.patch);
     // 適用後の状態を次の工程の比較基準にする。

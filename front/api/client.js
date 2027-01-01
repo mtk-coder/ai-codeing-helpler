@@ -10,6 +10,7 @@ export async function api(path,options={}){
     const data=await response.json();
     const error=new Error(data.error||'接続できませんでした。');
     error.status=response.status;
+    if(data.unsettled)Object.assign(error,{unsettled:true,files:data.files});
     if(data.consultation)error.consultation=data.consultation;
     throw error;
   }

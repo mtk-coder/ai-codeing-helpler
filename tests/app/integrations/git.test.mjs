@@ -52,7 +52,19 @@ test('assertBase allows commits of the same content but rejects other content, b
   commit('--amend','-m','rewritten');
   assert.throws(()=>assertBase(c,{base:committed}),/変わっています/);
   writeFileSync(file,'unreviewed\n');
-  assert.throws(()=>assertBase(c,{base}),/変わっています/);
+  assert.throws(()=>assertBase(c,{base}),/編集後に未ステージ（1 件）\n・「note\.txt」/);
   commit('-a');
   assert.throws(()=>assertBase(c,{base}),/変わっています/);
+});
+
+test('一覧が取得の上限を超えるほど多い場合も、読めた範囲から原因と件数を示す', t => {
+  const {repo}=setup(t);
+  const c=context(repo);
+  // 実際に数万件を作らず、長い一覧を返す索引だけの登録で上限を超えさせる。
+  const blob=git(repo,['hash-object','-w','note.txt']).trim();
+  const name='d'.repeat(190);
+  git(repo,['update-index','--index-info'],Array.from({length:45000},(_,i)=>`100644 ${blob} 0\t${name}${i}\n`).join(''));
+  writeFileSync(join(repo,'memo.txt'),'x');
+  for(const run of [()=>changed(c),()=>snapshot(c)])
+    assert.throws(run,error=>error.unsettled&&/（\d+ 件以上）[\s\S]*ほか \d+ 件以上/.test(error.message)&&error.message.length<2500);
 });

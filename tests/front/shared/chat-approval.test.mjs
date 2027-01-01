@@ -242,6 +242,32 @@ test('同一結果を取り込み、選択だけでは送らず、二重承認�
   assert.equal(inputs()[0].checked, false);
   assert.match(container.textContent, /適用済み.*安全.*統一/);
 });
+test('未整理のファイルで止まったら案内を文字で示し、選択を残して同じ画面から続けられる', async () => {
+  const f = fixture();
+  let stops = 2;
+  f.mount({
+    api: async (path, options) => {
+      if (options.body && stops-- > 0)
+        throw Object.assign(new Error('Git に未登録\n・「<img src=x>」'), { status: 409, unsettled: true });
+      return f.api(path, options);
+    },
+  });
+  await f.wait(() => f.inputs().length === 2);
+  f.inputs()[0].click();
+  for (const left of [1, 0]) {
+    f.button().click();
+    await f.wait(() => stops === left && f.container.querySelector('.unsettled'));
+    assert.equal(f.container.querySelectorAll('.unsettled').length, 1);
+    assert.match(f.container.querySelector('.unsettled').textContent, /<img src=x>/);
+    assert.equal(f.container.querySelector('img'), null);
+    assert.deepEqual(f.inputs().map((i) => i.checked), [true, false]);
+  }
+  assert.equal(f.posts.length, 0);
+  f.button().click();
+  await f.wait(() => f.inputs().length === 1);
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.container.querySelector('.unsettled'), null);
+});
 test('照合基盤の欠落や理由・ブロック対応の欠落は承認不可', async () => {
   for (const mutate of [
     (f) => delete f.state.gitRoot,
