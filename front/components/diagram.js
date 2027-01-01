@@ -137,6 +137,7 @@ export function createPreview(name, render) {
   picture.setAttribute('role', 'img');
   const shadow = picture.attachShadow({ mode: 'open' });
   const words = document.createElement('details');
+  words.className = 'fold';
   words.hidden = true;
   const summary = document.createElement('summary');
   summary.textContent = '図の中の文字を読む';

@@ -63,7 +63,7 @@ test('登録、検索、提案の編集・確認、重複と別表、追加拒�
   record.elements.cause.value = '原因';
   record.elements.solution.value = '対策';
   await submit(record);
-  assert.equal(doc.querySelector('h2').textContent, '<img>');
+  assert.equal(doc.querySelector('#results section h2').textContent, '<img>');
   assert.equal(doc.querySelector('img'), null);
   assert.match(doc.querySelector('.source').textContent, /必須入力/);
   await submit(doc.querySelector('#search'));

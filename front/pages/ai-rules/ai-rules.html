@@ -48,7 +48,7 @@
               ></textarea>
             </label>
             <p id="size"></p>
-            <details id="render">
+            <details id="render" class="fold">
               <summary>Markdown の表示を確認</summary>
               <div id="markdown"></div>
             </details>
@@ -84,10 +84,15 @@
               >
               <label>雛形（必須）<select id="template" required></select></label>
             </div>
-            <fieldset>
-              <legend>適用する規約（必須・1件以上）</legend>
+            <fieldset aria-label="適用する規約（必須・1件以上）">
+              <details id="rules-fold" class="fold" open>
+                <summary>
+                  <h3 class="fold-title">適用する規約（必須・1件以上）</h3>
+                  <span id="rules-count" class="fold-count"></span>
+                </summary>
+                <div id="rules"></div>
+              </details>
               <p id="reason" role="status"></p>
-              <div id="rules"></div>
               <div class="actions">
                 <button type="button" id="resetRules">手動変更を取り消す</button>
                 <button type="button" id="storeRules">タスクの初期値に保存</button>
@@ -161,7 +166,13 @@
           </p>
           <fieldset id="external" disabled>
             <legend>送信するファイル</legend>
-            <div id="targets"></div>
+            <details id="targets-fold" class="fold" open>
+              <summary>
+                <h3 class="fold-title">ファイルの候補</h3>
+                <span id="targets-count" class="fold-count"></span>
+              </summary>
+              <div id="targets"></div>
+            </details>
             <button id="prepare">送信内容を確認</button>
           </fieldset>
           <div id="outgoing" hidden>
@@ -179,7 +190,14 @@
           <h2>タスクの指示履歴</h2>
           <p>生成結果は未検証です。実装支援で内容を検証し、個別に承認してください。</p>
           <a id="review" href="/">実装支援を開く</a>
-          <div id="history" aria-live="polite"></div>
+          <details id="history-fold" class="fold" open>
+            <summary>
+              <h3 class="fold-title">記録した指示</h3>
+              <span id="history-count" class="fold-count"></span>
+              <span id="history-note" class="fold-note attention"></span>
+            </summary>
+            <div id="history" aria-live="polite"></div>
+          </details>
         </section>
       </div>
     </main>

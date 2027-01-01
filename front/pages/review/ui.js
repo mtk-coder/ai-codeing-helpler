@@ -1,8 +1,17 @@
 import { api } from '/static/api/client.js';
 import { renderMarkdown } from '/static/components/markdown.js';
+import { bindFold } from '/static/shared/fold.js';
 import { el } from '/static/utils/dom.js';
 
 const $=id=>document.getElementById(id);
+for(const name of ['impact','flow','status','staged','unstaged','diff'])bindFold($(name+'-fold'),'review-'+name);
+bindFold($('guide'),'review-guide');
+// Git の一覧は1行1件。--stat は末尾に合計の行が付くため、ファイルの行だけを数える。
+function showGit(id,text,known=true){
+  $(id).textContent=text;
+  const rows=text.split('\n').filter(line=>id==='status'?line.trim():/ \| /.test(line));
+  $(id+'-count').textContent=known?rows.length+'件':'';
+}
 let proposed=null;
 let gitSelection;
 const gitWarning='Git の承認先が未確認または一致しません。プロジェクト管理で Git ルートを確認し、再読込してください。';
@@ -40,6 +49,9 @@ function readablePath(line){
 // 表示用の要約だけを渡す。承認情報と入力欄は既存の処理が管理する。
 function dashboard(model){
   const steps=model?.plan?.steps??[];
+  const waiting=steps.filter(step=>step.status==='proposed').length;
+  $('flow-count').textContent=model&&gitSelection?steps.length+'件':'';
+  $('flow-note').textContent=gitSelection&&waiting?'承認待ち '+waiting+'件':'';
   const detail=model && gitSelection && {
     plan:model.plan?.title,
     steps:steps.map(step=>({
@@ -107,7 +119,11 @@ function render(model){
   $('current-diff').hidden=true;
   $('current-diff').textContent='';
   $('current-diff-label').textContent='';
-  for(const id of ['status','staged','unstaged'])$(id).textContent=model.summary[id]||'なし';
+  for(const id of ['status','staged','unstaged']){
+    const text=model.summary[id];
+    showGit(id,gitSelection?text||'':text||'なし',Boolean(gitSelection));
+    if(!text)$(id).textContent='なし';
+  }
 }
 let stateRequest=0;
 let diffRequest=0;
@@ -136,7 +152,7 @@ async function refresh(clear=true){
     diffRequest++;
     $('cli-target').textContent=$('git-summary').textContent=gitWarning;
     proposed=null;$('apply').disabled=true;$('review').hidden=true;
-    for(const id of ['status','staged','unstaged'])$(id).textContent='未確認';
+    for(const id of ['status','staged','unstaged'])showGit(id,'未確認',false);
     $('current-diff').hidden=true;$('current-diff-label').textContent='';
     approvalLocked=true;
     if(project)showChange();
@@ -196,7 +212,9 @@ for(const kind of ['staged','unstaged']){
         throw new Error(gitWarning);
       $('current-diff').textContent=diff||'差分なし。未追跡ファイルは上の一覧に表示されます。';
       $('current-diff-label').textContent=(kind==='staged'?'ステージ済み':'未ステージ')+(truncated?'差分（先頭512 KiBのみ）':'差分');
+      $('diff-count').textContent=(diff.match(/^diff --git /gm)??[]).length+'ファイル';
       $('current-diff').hidden=false;
+      $('diff-fold').open=true;
     }catch(e){
       if(request===diffRequest)$('current-diff-label').textContent=e.message;
     }
@@ -340,6 +358,15 @@ function impactText(report){
     '参照関係（文字列検索による候補）',
     ...report.edges.map(e=>e.from+':'+e.line+' → '+e.to+'  '+e.reference)
   ].join('\n'):'未分析';
+}
+// 閉じていても、やり直しが必要な分析とリスクは見出しで分かるようにする。
+function showImpact(report){
+  const moved=Boolean(report)&&report.root!==project.gitRoot;
+  $('impact').textContent=moved?
+    '以前の分析は承認先が異なります。現在の Git ルートで再分析してください。':impactText(report);
+  $('impact-count').textContent=report&&!moved?'参照関係 '+report.edges.length+'件':'';
+  $('impact-note').textContent=moved?'承認先が異なります・再分析が必要':report?'リスク '+report.risk:'';
+  $('impact-note').classList.toggle('attention',moved);
 }
 function runImplementation(action,focus){
   if($('impl-work').inert)return;
@@ -586,9 +613,7 @@ function showTask(restore=false){
   selectChecklist(restore);
   draft=null;
   showInstruction();
-  const analysis=project.impacts[id];
-  $('impact').textContent=analysis&&analysis.root!==project.gitRoot?
-    '以前の分析は承認先が異なります。現在の Git ルートで再分析してください。':impactText(analysis);
+  showImpact(project.impacts[id]);
   showChange(project.changes.findLast(r=>r.taskId===id));
 }
 function clearProject(keepDraft=false){
@@ -678,7 +703,9 @@ $('analyze').onclick=()=>runImplementation(async()=>{
   });
   const report=await sendImplementation('impact',{targets});
   $('targets').defaultValue=$('targets').value;
-  project.impacts[taskId()]={...report,root:project.gitRoot};$('impact').textContent=impactText(report);
+  project.impacts[taskId()]={...report,root:project.gitRoot};
+  showImpact(project.impacts[taskId()]);
+  $('impact-fold').open=true;
   showResults();
   showChange(project.changes.findLast(r=>r.taskId===taskId()));
   const text='影響候補を確認してください。';

@@ -57,9 +57,11 @@ async function open(t, width) {
         whole: bottom < innerHeight + 1 || bottom - top > innerHeight - 96,
         hit: node.contains(hit),
         focused: doc.activeElement === node,
+        // 閉じられる欄の中にあると、利用者が閉じたときに理由が見えなくなる。
+        outside: !node.closest('details'),
       };
     });
-    assert.ok(state.top > -1 && state.hit && state.whole && state.focused, JSON.stringify(state));
+    assert.ok(state.top > -1 && state.hit && state.whole && state.focused && state.outside, JSON.stringify(state));
   };
   // 別の窓から戻った場合と同じイベントを送り、再確認の完了まで待つ。
   const back = async () => {

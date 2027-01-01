@@ -46,11 +46,23 @@
         <p>オンにしても自動送信しません。設定変更後は再照合が必要です。</p>
         <fieldset id="tool-fields" disabled>
           <legend>実装チェック</legend>
-          <div id="tool-list"></div>
+          <details id="tools-fold" class="fold" open>
+            <summary>
+              <h3 class="fold-title">Tool 一覧</h3>
+              <span id="tools-count" class="fold-count"></span>
+            </summary>
+            <div id="tool-list"></div>
+          </details>
           <h3>追加情報の利用</h3>
           <p>相談のタスク・仕様書・設計書・規約は上の get_task・search_spec・search_design・get_rules で制御します。オンでも相談には選択した項目だけを添付します。</p>
           <p>実装では analyze_impact と get_scope で分析済みの許可範囲を、check_consistency で採用案を確認します。分析レポート・過去の差分・ナレッジ・相談履歴は自動送信しません。</p>
-          <div id="tool-sources"></div>
+          <details id="sources-fold" class="fold" open>
+            <summary>
+              <span class="fold-title">追加情報の一覧</span>
+              <span id="sources-count" class="fold-count"></span>
+            </summary>
+            <div id="tool-sources"></div>
+          </details>
           <h3>案件のビルドとテスト</h3>
           <p>検出は読み取り専用です。再検出しても入力値は変わりません。競合する場合は使用する環境を選んでください。</p>
           <button type="button" id="runner-detect">再検出</button>
@@ -76,7 +88,7 @@
             <label><input id="runner-approved" type="checkbox" />イメージ・入力ファイル・実行内容を確認し、生成後と本人の承認時に実行を許可する</label>
             <p>Docker 選択中は許可なし、未実施、失敗のいずれでも反映を止めます。移行時は次の旧定義を [] にしてください。</p>
           </fieldset>
-          <details>
+          <details class="fold">
             <summary>候補のテスト実行許可</summary>
             <label>許可する定義だけを JSON 配列で指定してください。空の配列で解除します。
               <textarea id="tool-tests" rows="5" spellcheck="false"></textarea>

@@ -1,6 +1,7 @@
 import { api } from '/static/api/client.js';
 import { el } from '/static/utils/dom.js';
 import { createPreview } from '/static/components/diagram.js';
+import { createFold } from '/static/shared/fold.js';
 
 const post = (body) =>
   api('/api/uml/generate', {
@@ -45,10 +46,12 @@ export function mountGenerate(kind, { render, refresh, draft, adopt, changed }) 
   const request = el('textarea');
   request.rows = 2;
   requestLabel.append(request);
-  const materials = el('details');
-  const count = el('summary');
+  const materials = createFold('uml-materials', '材料にする資料', {
+    heading: 'span',
+    initial: false,
+  });
   const choices = el('div');
-  materials.append(count, choices);
+  materials.element.append(choices);
   const providerLabel = el('label', '使う AI');
   const provider = el('select');
   provider.append(...providers.map((name) => new Option(name, name)));
@@ -62,7 +65,7 @@ export function mountGenerate(kind, { render, refresh, draft, adopt, changed }) 
   output.setAttribute('role', 'group');
   output.setAttribute('aria-label', kind.name + 'の自動生成の確認');
   output.hidden = true;
-  fields.append(requestLabel, materials, providerLabel, connection, start);
+  fields.append(requestLabel, materials.element, providerLabel, connection, start);
   box.append(
     title,
     el('p', kind.name + 'を AI が作ります。入力欄が空でも使えます。結果は確認してから採用します。'),
@@ -120,10 +123,15 @@ export function mountGenerate(kind, { render, refresh, draft, adopt, changed }) 
     );
     function showCount() {
       const used = allowed.filter((row) => !excluded.has(row.id)).length;
-      count.textContent = '材料にする資料　' + used + '件 / ' + allowed.length + '件';
+      materials.count.textContent = used + ' / ' + allowed.length + '件を選択';
     }
     showCount();
-    for (const tool of new Set(info.sources.filter((row) => !row.allowed).map((row) => row.tool))) {
+    const blocked = info.sources.filter((row) => !row.allowed);
+    // 閉じたままでも、送られない資料があると分かるようにする。
+    materials.note.textContent = blocked.length
+      ? 'Tool がオフで使えない資料 ' + blocked.length + '件'
+      : '';
+    for (const tool of new Set(blocked.map((row) => row.tool))) {
       const row = el('p');
       const kinds = info.sources.find((item) => item.tool === tool).kind;
       row.append(
@@ -273,7 +281,7 @@ export function mountGenerate(kind, { render, refresh, draft, adopt, changed }) 
     const preview = createPreview(kind.name, render);
     const pre = el('pre', mermaid);
     pre.tabIndex = 0;
-    const source = el('details');
+    const source = el('details', undefined, 'fold');
     source.open = true;
     source.append(el('summary', '作成された Mermaid'), pre);
     const use = (replace) => () => {

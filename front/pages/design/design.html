@@ -25,7 +25,7 @@
           <button id="documents" aria-pressed="true">設計資料</button>
           <button id="plans" aria-pressed="false">実装計画</button>
         </div>
-        <details data-panel="originals" id="recovery">
+        <details data-panel="originals" id="recovery" class="fold">
           <summary>削除済みの対象に残る原本を管理</summary>
           <label>原本の種類
             <select id="recovery-kind">
@@ -39,7 +39,14 @@
         <div data-panel="documents plans" class="columns">
           <section aria-label="一覧">
             <button id="add">＋ 資料を作成</button>
-            <div id="list"></div>
+            <details id="list-fold" class="fold" open>
+              <summary>
+                <h2 id="list-name" class="fold-title"></h2>
+                <span id="list-count" class="fold-count"></span>
+                <span id="list-note" class="fold-note"></span>
+              </summary>
+              <div id="list"></div>
+            </details>
           </section>
           <section aria-labelledby="heading">
             <h2 id="heading" tabindex="-1"></h2>
@@ -59,21 +66,33 @@
               <label id="body-label"
                 >本文・図のソース<textarea id="content" rows="7" required></textarea>
               </label>
-              <details id="preview"><summary>本文の Markdown 表示</summary><article id="markdown"></article></details>
+              <details id="preview" class="fold"><summary>本文の Markdown 表示</summary><article id="markdown"></article></details>
               <p id="generation-hint" hidden>保存時に新しい要件ごとに未着手タスクを作成します。自動計画から参照される仕様書は削除できません。</p>
               <div id="attachments"></div>
               <fieldset id="sources">
                 <legend>出典</legend>
                 <p id="hint"></p>
-                <div id="choices"></div>
+                <details id="choices-fold" class="fold" open>
+                  <summary>
+                    <span class="fold-title">出典にする資料</span>
+                    <span id="choices-count" class="fold-count"></span>
+                  </summary>
+                  <div id="choices"></div>
+                </details>
               </fieldset>
               <p id="specs"></p>
               <div id="planner" hidden>
-                <h3>工程と依存関係</h3>
                 <p>
                   先に完了する必要がある工程を選んでください。登録後は計画の編集・削除はできません。
                 </p>
-                <div id="steps"></div>
+                <details id="steps-fold" class="fold" open>
+                  <summary>
+                    <h3 class="fold-title">工程と依存関係</h3>
+                    <span id="steps-count" class="fold-count"></span>
+                    <span id="steps-note" class="fold-note attention"></span>
+                  </summary>
+                  <div id="steps"></div>
+                </details>
                 <button type="button" id="append">＋ 工程を追加</button>
               </div>
               <p id="error" role="alert" tabindex="-1"></p>

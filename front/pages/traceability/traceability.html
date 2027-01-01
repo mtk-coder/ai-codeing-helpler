@@ -34,12 +34,19 @@
         <button id="reload">再読込</button>
       </div>
       <p id="notice" role="status"></p>
-      <table hidden aria-label="要件と工程の対応">
-        <thead>
-          <tr id="head"></tr>
-        </thead>
-        <tbody id="rows"></tbody>
-      </table>
+      <details id="table-fold" class="fold" hidden open>
+        <summary>
+          <h2 class="fold-title">対応表</h2>
+          <span id="table-count" class="fold-count"></span>
+          <span id="table-note" class="fold-note attention"></span>
+        </summary>
+        <table hidden aria-label="要件と工程の対応">
+          <thead>
+            <tr id="head"></tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </details>
       <dialog id="detail" aria-labelledby="heading">
         <div class="top">
           <h2 id="heading" tabindex="-1"></h2>
