@@ -167,11 +167,13 @@ test('保存された文が、反映した文と少しでも違えば止める',
 test('今の文をもとにしていない入力は、反映の後も重ねずそのまま残す', () => {
   const { project, row } = sample();
   const slot = (text, base) => ({ option: 'request', note: '', selected: true, slots: { request: { text, base } } });
-  const items = { F1: slot('別の文\n続き', '古い文\n続き'), F2: slot(content + '\n追記', content) };
+  // 1行目は今の文と同じでも、もとにした文が古い。
+  const old = { text: content.replace('無料', '有料'), base: '前の文\n' + content };
+  const items = { F1: slot(old.text, old.base), F2: slot(content + '\n追記', content) };
   project.conflictFixes = { R: { taskId: 'T', items, applied: [] } };
   const { id, edits } = proposeAnswer(project, row, [], { edits: [change('20%引き', '10%引き')], unresolved: [] }, 'Claude');
   const fix = apply(project, row, { proposalId: id, edits: [edits[0].id], approved: true });
   const now = content.replace('20%引き', '10%引き');
-  assert.deepEqual(fix.items.F1.slots.request, { text: '別の文\n続き', base: '古い文\n続き' });
+  assert.deepEqual(fix.items.F1.slots.request, old);
   assert.deepEqual(fix.items.F2.slots.request, { text: now + '\n追記', base: now });
 });
