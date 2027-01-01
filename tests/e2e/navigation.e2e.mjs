@@ -455,9 +455,9 @@ test('案件の集計、検索、状態、差分の対象と失敗時の表示�
       '1',
       '2',
     ]);
-    assert.equal(await page.locator('tbody tr').count(), 5);
-    await page.getByRole('button', { name: '全6件を表示' }).click();
-    assert.equal(await page.locator('tbody tr').count(), 6);
+    assert.equal(await page.locator('tbody tr').count(), 4);
+    await page.getByRole('tab', { name: '完了 2件' }).click();
+    assert.deepEqual(await page.locator('tbody a').allTextContents(), ['検証項目2', '検証項目5']);
     await page.getByLabel('状態でフィルター').selectOption('paused');
     assert.equal(await page.locator('tbody a').textContent(), '検証項目4');
     await page.getByLabel('タスクを検索').fill('検証項目3');

@@ -16,8 +16,8 @@
         <h1>実装チャット</h1>
         <strong id="project"></strong><button id="reload">履歴・設定を更新</button>
       </div>
-      <div class="bar">
-        <label>タスク<select disabled id="task"></select></label>
+      <div class="bar" id="target-bar">
+        <label>現在のタスク<select disabled id="task" aria-describedby="task-state"></select></label>
         <label
           >送信先<select id="ai">
             <option>Codex</option>
@@ -25,6 +25,7 @@
           </select></label
         >
         <span id="connection"></span>
+        <div id="task-state" aria-live="polite"></div>
       </div>
       <div class="bar" id="links">
         <a href="/projects">案件管理</a><a href="/tasks">タスク管理</a>

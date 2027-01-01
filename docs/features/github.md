@@ -26,7 +26,9 @@ Tab でボタンに移動し Enter またはスペースで切り替えます。
 
 ### 進捗別ボード
 
-作業案件を選び「進捗別」を開くと、未解決 Issue を未着手（初期値）・作業中・完了に分けます。表示中の案件名を確認し、カードを破線で強調された列へドロップします。Esc または列外へのドロップで中止できます。タッチではカードの選択欄、キーボードでは Tab と矢印キーで変更できます。保存後に移動元と移動先を表示し、一覧と担当者別にも反映します。失敗や競合時は表示を移動せず、「更新」で保存結果を再確認します。
+作業案件を選ぶと、「一覧」「ボード」「進捗別」のどれでも「未着手・作業中」と「完了」のタブに分かれます。最初は前者を開きます。ボードの列は見出しを押すと開閉します。
+
+「進捗別」では、未解決 Issue を未着手（初期値）・作業中・完了に分けます。完了にするときは「完了」タブへドロップするか、カードの選択欄で変更します。完了したカードは「完了」タブに移ります。表示中の案件名を確認し、カードを破線で強調された列やタブへドロップします。Esc または列外へのドロップで中止できます。タッチではカードの選択欄、キーボードでは Tab と矢印キーで変更できます。保存後に移動元と移動先を表示し、一覧と担当者別にも反映します。失敗や競合時は表示を移動せず、「更新」で保存結果を再確認します。
 
 GitHub は読み取り専用です。完了にしても Issue は閉じません。リポジトリと案件の紐付けは任意です。現行のタスクに Issue との対応を示す項目はなく、件名・番号が一致してもタスク、依存関係、承認状態は変更しません。
 
@@ -34,7 +36,7 @@ SQLite の案件登録簿に githubIssueProgress[リポジトリID][Issue番号]
 
 POST /api/github の detail・link 応答の detail.issues.board に boardId、projectName、progress が入ります。進捗変更は同じ認証・Origin 制約で action=progress、version、boardId、number、status、revision を送ります。セッション内の直近32回の詳細に含まれた Issue だけが対象です。案件の切替世代と版を保存時に照合し、成功時は progress、失敗時は error または stale を返します。移動時の外部通信はありません。
 
-合成データの画面例（製品改名前）　[PC](../screens/github/progress-pc.png) ・ [狭幅](../screens/github/progress-mobile.png)
+合成データの画面例　[PC](../screens/github/progress-pc.png) ・ [完了タブ](../screens/github/progress-done-pc.png) ・ [狭幅](../screens/github/progress-mobile.png)
 
 ## 配布元の初回登録
 
@@ -62,7 +64,7 @@ General の公開 Client ID（App ID とは別）と、[公開インストール
 
 ## タスク用の履歴（[Issue #85](https://github.com/mtk-coder/waterfall-dev-assistant/issues/85)）
 
-配布版には Contents 権限がないためローカル履歴を使用します。独自の GitHub App で GitHub 上の履歴を利用する場合は Permissions & events で Contents を Read-only に変更し、インストール先で権限変更を承認してから再ログインします。Contents は選択したリポジトリのファイル内容も読める権限です。この機能はファイル本文を要求せず、コミットの著者やメッセージも画面に渡しません。
+配布版には Contents 権限がないためローカル履歴を使用します。独自の GitHub App で GitHub 上の履歴を利用する場合は Permissions & events で Contents を Read-only に変更し、インストール先で権限変更を承認してから再ログインします。Contents は選択したリポジトリのファイル内容も読める権限です。この機能はファイル本文を要求しません。コミットを見分けるため件名の1行目とコミット日時を画面に渡しますが、著者と本文は渡しません。
 
 ローカル認証付き `GET /api/github/history?projectId=PROJECT-1` は選択中の案件 ID だけを受け付けます。登録済みの確認先 ID を現セッションの許可一覧から解決し、取得の前後で許可、ローカルリモート、案件の選択世代、紐付けと認証を照合します。確認紐付けごとに案件の githubLinkVersion を新しい UUID に更新します。履歴は保存しません。
 
@@ -76,9 +78,9 @@ General の公開 Client ID（App ID とは別）と、[公開インストール
 | forbidden / limited / unavailable | 権限不足・対象なし / 取得制限 / 未取得 |
 | stale | 案件指定の不一致や切替など。旧応答を破棄して再確認 |
 
-ok・empty・partial は直下に projectId、selectionRevision、githubLinkVersion（旧登録は明示的な null）、version（接続世代）、repositoryId（整数）、fullName、defaultBranch、branches（name と sha）、commits（sha と全親 SHA の配列 parents）、scope、truncated を返します。その他は status だけです。
+ok・empty・partial は直下に projectId、selectionRevision、githubLinkVersion（旧登録は明示的な null）、version（接続世代）、repositoryId（整数）、fullName、defaultBranch、branches（name と sha）、commits（sha、全親 SHA の配列 parents、件名 subject、日時 date）、tree（推定した親子）、scope、truncated、moreBranches（一覧が上限を超えた）を返します。その他は status だけです。
 
-scope.branchLimit は一覧先頭30件、scope.commitsPerTip は異なる先端 SHA ごとに100件です。許可一覧の再確認を含めて最大100要求で、再確認できなければデータを返しません。取得した SHA は重複を除き、親が commits にない場合は範囲外または未取得です。親のないコミットは parents が空配列です。分岐元のブランチは推測しません。複数要求の間に GitHub 側の先端が動く場合があるため、一覧取得時の SHA を起点にします。
+scope.branchLimit は一覧先頭30件（既定ブランチが入らない場合は1要求で取得して30件目と入れ替え、本数は増やしません）、scope.commitsPerTip は異なる先端 SHA ごとに100件です。許可一覧の再確認を含めて最大100要求で、再確認できなければデータを返しません。取得した SHA は重複を除き、親が commits にない場合は範囲外または未取得です。親のないコミットは parents が空配列です。分岐元は tree で推定し、決められない場合は理由を返します（[決め方](../api/tasks.md#親子の決め方)）。複数要求の間に GitHub 側の先端が動く場合があるため、一覧取得時の SHA を起点にします。
 
 ## 接続と検証
 

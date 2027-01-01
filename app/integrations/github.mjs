@@ -191,6 +191,16 @@ export async function historyRepository(get, id) {
 
 const scope = { branchLimit: 30, commitsPerTip: 100 };
 
+// 著者や本文は渡さず、コミットを見分けるための件名の1行目と日時だけを取り出す。
+function summary(commit) {
+  const date = commit?.committer?.date;
+  return {
+    subject:
+      typeof commit?.message === 'string' ? commit.message.split('\n', 1)[0].slice(0, 180) : '',
+    date: typeof date === 'string' && !Number.isNaN(Date.parse(date)) ? date : null,
+  };
+}
+
 function shaOf(row) {
   if (typeof row?.sha !== 'string' || !/^[0-9a-f]{40}$/.test(row.sha))
     throw new GitHubError(unavailable);
@@ -207,13 +217,33 @@ export async function history(get, repo) {
   });
   const bySha = new Map();
   let failure;
+  // 一覧は名前順のため、既定ブランチが上限の外なら最後の1本と入れ替える。本数は増やさない。
+  if (
+    repo.branch &&
+    rows.length > scope.branchLimit &&
+    !branches.some((b) => b.name === repo.branch)
+  ) {
+    try {
+      const row = await get(path + '/branches/' + encodeURIComponent(repo.branch));
+      if (row.name === repo.branch)
+        branches[branches.length - 1] = { name: row.name, sha: shaOf(row.commit) };
+    } catch (error) {
+      if (reason(error) === expired) throw error;
+      // 取れなくても一覧は示す。起点がないことは画面で知らせる。
+      if (historyFailure(error) === 'limited') failure = 'limited';
+    }
+  }
   // 同じ先端だけをまとめる。先に見た履歴の途中にある先端も独立した起点にする。
   for (const tip of new Set(branches.map((b) => b.sha))) {
     try {
       const list = await get(path + '/commits?sha=' + tip + '&per_page=' + scope.commitsPerTip);
       if (!Array.isArray(list) || list.length > scope.commitsPerTip || shaOf(list[0]) !== tip)
         throw new GitHubError(unavailable);
-      const page = list.map((row) => ({ sha: shaOf(row), parents: row.parents.map(shaOf) }));
+      const page = list.map((row) => ({
+        sha: shaOf(row),
+        parents: row.parents.map(shaOf),
+        ...summary(row.commit),
+      }));
       for (const commit of page) bySha.set(commit.sha, commit);
     } catch (error) {
       if (reason(error) === expired) throw error;
@@ -231,6 +261,7 @@ export async function history(get, repo) {
     ...(failure && { reason: failure }),
     scope,
     truncated: !!failure,
+    moreBranches: rows.length > scope.branchLimit,
     branches,
     commits,
   };

@@ -552,8 +552,8 @@ body:has(#app-nav) label > input[type='checkbox'] {
 .rail .diff-link small {
   padding: 0.12em 0.55em;
   border-radius: 2em;
-  color: #142333;
-  background: #ffca56;
+  color: #1b0f2c;
+  background: var(--task-awaiting-line);
   font-weight: bold;
 }
 #app-footer,
@@ -638,6 +638,45 @@ body > .directions:not([hidden]) {
 body:has(#app-drawer[open]) {
   overflow: hidden;
 }
+/* タスクの状態の色はここだけで定義する。警告の黄、エラーの朱、操作の強調のミント色とは分ける。 */
+:root:root {
+  --task-pending: #dbe4ee;
+  --task-pending-bg: #2d3a4a;
+  --task-pending-line: #8fa1b7;
+  --task-in-progress: #bfe0ff;
+  --task-in-progress-bg: #163a5f;
+  --task-in-progress-line: #5ea4e6;
+  --task-awaiting: #ecd2ff;
+  --task-awaiting-bg: #472a6b;
+  --task-awaiting-line: #b98cf0;
+  --task-done: #c3f5b4;
+  --task-done-bg: #21491c;
+  --task-done-line: #6cc553;
+}
+.task-badge,
+[data-task-status] {
+  --state: var(--task-pending);
+  --state-bg: var(--task-pending-bg);
+  --state-line: var(--task-pending-line);
+}
+.task-badge:is(.in_progress, .paused),
+[data-task-status]:is([data-task-status='in_progress'], [data-task-status='paused']) {
+  --state: var(--task-in-progress);
+  --state-bg: var(--task-in-progress-bg);
+  --state-line: var(--task-in-progress-line);
+}
+.task-badge.awaiting_approval,
+[data-task-status][data-task-status='awaiting_approval'] {
+  --state: var(--task-awaiting);
+  --state-bg: var(--task-awaiting-bg);
+  --state-line: var(--task-awaiting-line);
+}
+.task-badge.done,
+[data-task-status][data-task-status='done'] {
+  --state: var(--task-done);
+  --state-bg: var(--task-done-bg);
+  --state-line: var(--task-done-line);
+}
 body .task-badge,
 #list .task-badge {
   display: inline-flex;
@@ -648,31 +687,135 @@ body .task-badge,
   border-radius: 0.55em;
   line-height: 1.45;
   font-weight: 600;
-  background: #243242;
-  color: #dee5ed;
-  border: 1px solid transparent;
+  color: var(--state);
+  background: var(--state-bg);
+  border: 1px solid var(--state-line);
 }
-body .task-badge.in_progress,
-#list .in_progress {
-  color: #b9deff;
-  background: #203750;
-  border-color: #4377a6;
-}
-body .task-badge.awaiting_approval,
-#list .awaiting_approval {
-  color: #ffcf60;
-  background: #483b1c;
-  border-color: #a57c28;
-}
-body .task-badge.done,
-#list .task-badge.done {
-  background: var(--accent);
-  color: #09221f;
-}
+/* 中断中は作業中の一部として同じ色を使い、破線と記号で分ける。 */
 body .task-badge.paused,
-#list .paused {
-  background: #d8ccff;
-  color: #211834;
+#list .task-badge.paused {
+  border-style: dashed;
+}
+.task-badge > svg {
+  flex: none;
+  width: 1.1em;
+  height: 1.1em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.task-badge:is(.in_progress, .paused) > svg {
+  fill: currentColor;
+}
+.task-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+body main .task-tabs > button {
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0.5rem 0.9rem;
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-radius: 0.55rem 0.55rem 0 0;
+}
+body main .task-tabs > button:hover {
+  color: var(--text);
+}
+body main .task-tabs > button[aria-selected='true'] {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--border);
+  border-bottom-color: var(--task-in-progress-line);
+}
+body main .task-tabs > button[data-tab='done'][aria-selected='true'] {
+  border-bottom-color: var(--task-done-line);
+}
+.task-tabs span {
+  display: inline-block;
+  padding: 0 0.55em;
+  border-radius: 1em;
+  background: var(--border);
+  color: var(--text);
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+@media (forced-colors: active) {
+  body main .task-tabs > button[aria-selected='true'] {
+    border-color: Highlight;
+  }
+}
+/* 展開・折りたたみの見出し。印・件数・注意の並びを全画面でそろえる。 */
+.fold > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  min-height: 2.75rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 0.5rem;
+  color: var(--text);
+  list-style: none;
+  cursor: pointer;
+}
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+.fold > summary::before {
+  content: '';
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline: 0.15rem 0.2rem;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+.fold[open] > summary::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+.fold > summary:hover {
+  background: #ffffff0f;
+}
+body main .fold > summary > .fold-title {
+  min-width: 0;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.fold-count {
+  padding: 0 0.6em;
+  border-radius: 1em;
+  background: var(--border);
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.fold-count.included {
+  background: #143934;
+  color: #a3f1da;
+}
+.fold-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.fold-note:empty,
+.fold-count:empty {
+  display: none;
 }
 @media (max-width: 960px) {
   :root:root {

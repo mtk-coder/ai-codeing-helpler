@@ -196,7 +196,7 @@ test('完了済み要件の差替・再保存後も新しい未着手と旧タ�
       .filter({ hasText: '未着手タスクを' + count + '件作成' })
       .waitFor();
     await at('#status a').click();
-    await at('#list button').first().waitFor();
+    await at('#list button:visible').first().waitFor();
   };
   await design();
   await at('#title').fill('受付');
@@ -222,10 +222,14 @@ test('完了済み要件の差替・再保存後も新しい未着手と旧タ�
     const buttons = at('#list button');
     assert.equal(await buttons.count(), 2);
     assert.equal(await buttons.first().getAttribute('value'), old.id);
+    // 最初は未着手側を開く。完了履歴は「完了」タブに残る。
+    await page.getByRole('tab', { name: '完了 1件' }).click();
+    await buttons.first().click();
     assert.equal(await at('#title').inputValue(), '請求書の出力');
     assert.equal(await at('#description').inputValue(), '担当者が確認済み');
     assert.equal(await at('#status').inputValue(), 'done');
     assert.match(await at('#origin').textContent(), /請求書を印刷する/);
+    await page.getByRole('tab', { name: '未着手・作業中・承認待ち 1件' }).click();
     await buttons.last().click();
     assert.equal(await at('#status').inputValue(), 'pending');
     assert.equal(await at('#title').inputValue(), '要確認：ユーザーを招待する');

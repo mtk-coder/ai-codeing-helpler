@@ -10,6 +10,7 @@ import { attachSpec } from '../helpers/chat-candidates.mjs';
 import { openRegistry, readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { setImmediate as settle } from 'node:timers/promises';
 import { mockCodex } from '../helpers/codex.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 import { handle as rules } from '../../app/server/ai-rules.mjs';
 import { handle as aiSettings } from '../../app/server/ai-settings.mjs';
 import { handle as projects } from '../../app/server/projects.mjs';
@@ -61,7 +62,7 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
     if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
   });
   const srv = server(c, 0);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
@@ -101,9 +102,13 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   assert.match(await summary.textContent(), /0件質問のみ/);
   await summary.focus();
   await page.keyboard.press('Enter');
-  await page.keyboard.press('Tab');
+  assert.ok(await source('TASK-a').isHidden());
+  // 送信内容の見出し、タスクの見出し、候補欄、追加の順に進む。
+  // 空の項目のままでは「追加」を押せないため、キーで候補を選んでから進む。
+  for (const key of ['Tab', 'Tab', 'ArrowDown', 'Tab']) await page.keyboard.press(key);
   await page.keyboard.press('Space');
   assert.ok(await source('TASK-a').isChecked());
+  assert.ok(await source('TASK-a').isVisible());
   await source('TASK-a').uncheck();
   await summary.press('Space');
   assert.ok(await $('sources').isHidden());
@@ -138,7 +143,8 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   assert.ok(!(await source('TASK-a').isChecked()));
   await submit(question);
   await summary.click();
-  await source('TASK-a').check();
+  await $('task-choice').selectOption('TASK-a');
+  await $('add-task').click();
   const suggestion = source('suggest_next_task:TASK-a');
   assert.equal(await suggestion.isChecked(), false);
   await suggestion.check();
@@ -345,7 +351,7 @@ test('模擬Codexの自由回答と検証失敗を一回ずつ受信し、閲覧
     if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
   });
   const srv = server(c, 0, routes);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());

@@ -4,6 +4,7 @@ import { chromium } from 'playwright';
 import { envelope, fixture, thinking } from '../helpers/ai-provider.mjs';
 import { attachSpec, clear } from '../helpers/chat-candidates.mjs';
 import { browserTest } from '../helpers/browser-test.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 import { updateProjects } from '../../app/storage/projects.mjs';
 import { server } from '../../app/server/web.mjs';
 
@@ -44,7 +45,7 @@ browserTest('相談と実装依頼の両方でセキュリティのタスクを�
     if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
   });
   const srv = server(c, 0);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());

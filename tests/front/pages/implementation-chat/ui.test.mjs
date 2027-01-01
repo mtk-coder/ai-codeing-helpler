@@ -9,8 +9,14 @@ const file = (name) =>
     new URL('../../../../front/pages/implementation-chat/' + name, import.meta.url),
     'utf8',
   );
+// 共通部品は import の代わりに同じ実装を埋め込む。
+const inline = (_, names, name) =>
+  'const ' + names + '=(()=>{' +
+  readFileSync(new URL('../../../../front/shared/' + name, import.meta.url), 'utf8').replace(/^export /gm, '') +
+  ';return ' + names + ';})();';
 const source = file('ui.js')
   .replace(/^import .*;/, 'const request=window.request;')
+  .replace(/^import (.*) from '\/static\/shared\/(.*)';/gm, inline)
   .replace("import('/shared/chat-approval.js')", 'window.approval()');
 function history(id) {
   return {
@@ -214,6 +220,50 @@ test('タスク変更後の一覧に旧応答・添付選択を混ぜない', as
   assert.equal($('tracked').querySelectorAll('input:checked').length, 0);
 });
 
+test('ページを読み直さずに案件が替わっても、前の案件の遅い応答を混ぜない', async (t) => {
+  const late = Promise.withResolvers();
+  let delay = false;
+  const { $, w, handlers } = setup(t, (path) =>
+    delay && path.endsWith('?tracked') ? late.promise : undefined,
+  );
+  const before = structuredClone(taskChoices(handlers));
+  await flush();
+  assert.match($('sources').textContent, /TASK-a/);
+  delay = true;
+  $('reload').click();
+  await flush();
+  delay = false;
+  const tasks = [{ id: 'TASK-q', title: '別案件の作業', ruleIds: [], ruleSource: 'none' }];
+  Object.assign(handlers['/api/ai-rules'], { projectId: 'q', tasks, targets: {} });
+  Object.assign(handlers['/api/implementation'], { projectId: 'q', tasks, impacts: {} });
+  Object.assign(handlers['/api/ai-rules/instructions?tracked'], {
+    projectId: 'q',
+    paths: ['q.txt'],
+    choices: [{ id: 'TASK-q', title: '別案件の作業', kind: 'タスク' }],
+  });
+  handlers['/api/ai-rules/instructions?taskId=TASK-q'] = {
+    projectId: 'q',
+    instructions: [],
+    results: [],
+  };
+  $('app-nav').dataset.activeProjectId = 'q';
+  w.document.dispatchEvent(new w.Event('ach:project-state'));
+  await flush();
+  const shown = () =>
+    [$('task'), $('sources'), $('tracked'), $('extras').querySelector('summary')]
+      .map((item) => item.textContent)
+      .join();
+  assert.equal($('workspace').hidden, false, $('status').textContent);
+  assert.match(shown(), /別案件の作業/);
+  const settled = shown();
+  late.resolve(before);
+  await flush();
+  assert.equal($('task').value, 'TASK-q');
+  assert.equal(shown(), settled);
+  assert.doesNotMatch(shown(), /TASK-a|TASK-b/);
+  assert.equal($('workspace').hidden, false);
+});
+
 test('応答後に案件が往復していれば本文を捨て、受信した事実だけを表示する', async (t) => {
   const { $, w, handlers, calls } = setup(t, (_, body) => {
     if (body?.action === 'preview')
@@ -261,13 +311,13 @@ test('初回の添付検査が遅れても切替先と手動解除を上書き�
   await flush();
   assert.deepEqual(calls[1].sourceIds, ['TASK-b']);
   assert.match($('extras').querySelector('summary').textContent, /次の説明/);
-  $('sources').querySelector(':checked').click();
+  $('sources').querySelector('input:checked').click();
   $('reload').click();
   await flush();
   late.resolve({ materials: '旧本文' });
   await flush();
   assert.equal(calls.length, 2);
-  assert.equal($('sources').querySelector(':checked'), null);
+  assert.equal($('sources').querySelector('input:checked'), null);
   assert.match($('extras').querySelector('summary').textContent, /質問のみ/);
   assert.doesNotMatch($('materials').textContent, /旧本文|次の説明/);
 });
@@ -282,7 +332,7 @@ test('Tool オフ・一覧の世代違い・別種別・不正リンクでは自
     if (state === 'invalid') w.history.replaceState(null, '', '?taskId=TASK-none');
     if (state === 'missing') handlers['/api/implementation'].tasks = [];
     await flush();
-    assert.equal($('sources').querySelector(':checked'), null, state);
+    assert.equal($('sources').querySelector('input:checked'), null, state);
     assert.equal(calls.length, 0, state);
     if (state === 'invalid' || state === 'missing') assert.ok($('workspace').hidden);
   }
@@ -301,7 +351,7 @@ test('案件の再同期中は送信を止め、同じ世代だけ下書きと�
   };
   await flush();
   $('request').value = '保持する質問';
-  $('sources').querySelector(':checked').click();
+  $('sources').querySelector('input:checked').click();
   assert.ok(!$('preview').disabled);
   publish('loading', '');
   assert.ok($('preview').disabled);
@@ -309,7 +359,7 @@ test('案件の再同期中は送信を止め、同じ世代だけ下書きと�
   publish('ready', 'p');
   await flush();
   assert.equal($('request').value, '保持する質問');
-  assert.equal($('sources').querySelector(':checked'), null);
+  assert.equal($('sources').querySelector('input:checked'), null);
   assert.deepEqual(
     calls.map((body) => body.action),
     ['inspect'],
@@ -329,9 +379,9 @@ test('案件の再同期中は送信を止め、同じ世代だけ下書きと�
 });
 
 test('任意の対応表・テスト候補は実装依頼を妨げず、必須のオフは停止する', async (t) => {
-  const trace = 'check_traceability', local = 'generate_test_cases';
+  const trace = 'check_traceability', local = 'generate_test_cases', uml = 'generate_uml';
   const gate = 'check_phase_gate';
-  for (const disabled of [[], [trace], [local], [gate], [trace, local], [trace, local, gate], [trace, local, gate, 'get_task']]) {
+  for (const disabled of [[], [trace], [local], [gate], [uml], [trace, local], [trace, local, gate, uml], [trace, local, gate, 'get_task']]) {
     const { $, w, handlers, calls } = setup(t);
     handlers['/api/ai-rules'].disabledTools = disabled;
     await flush();
@@ -341,7 +391,7 @@ test('任意の対応表・テスト候補は実装依頼を妨げず、必須�
     $('targets').querySelector('input').click();
     await flush();
     assert.equal($('preview').disabled, disabled.includes('get_task'));
-    assert.doesNotMatch($('missing').textContent, /check_traceability|generate_test_cases|check_phase_gate/);
+    assert.doesNotMatch($('missing').textContent, /check_traceability|generate_test_cases|generate_uml|check_phase_gate/);
     assert.equal(calls.length, 0);
   }
 });
@@ -803,7 +853,7 @@ test('照合の通信中に復帰しても、完了順によらず入力・選�
         assert.equal($('request').value, '', name);
         assert.doesNotMatch($('history').textContent, /届いた回答/, name);
         assert.ok($('confirmation').hidden, name);
-        assert.equal($('sources').querySelector(':checked'), null, name);
+        assert.equal($('sources').querySelector('input:checked'), null, name);
         assert.equal(
           calls.filter((c) => c.action === 'send').length,
           scene === '回答受信後' ? 1 : 0,

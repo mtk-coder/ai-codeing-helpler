@@ -224,54 +224,25 @@ button[aria-pressed='true'] {
   padding: 0 1rem;
 }
 #extras > summary {
-  display: grid;
-  grid-template-columns: 1fr auto auto;
-  gap: 0.3rem 0.75rem;
-  align-items: center;
-  padding: 0.85rem 1rem;
   margin: 0 -1rem;
-  color: #edf6ff;
-  border-radius: inherit;
-}
-#extras > summary:hover {
-  background: #17283a;
-}
-#extras > summary::after {
-  content: '';
-  width: 0.5rem;
-  height: 0.5rem;
-  border: solid #93caff;
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
-}
-#extras[open] > summary::after {
-  transform: rotate(225deg);
-}
-#extras > summary span {
-  padding: 0.05rem 0.6rem;
-  background: #203449;
-  border-radius: 1rem;
-  font-weight: bold;
-  font-size: 0.85rem;
-}
-#extras > summary .included {
-  color: #78e8c1;
-  background: #143934;
+  padding: 0.85rem 1rem;
 }
 #extras > summary small {
-  grid-column: 1 / -1;
-  grid-row: 2;
+  flex-basis: 100%;
   font-size: 0.93rem;
 }
-#extras h3 {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+#extras > h3 {
   margin: 0.8rem 0 0.5rem;
   color: #a7c9ed;
   font-size: 0.95rem;
 }
-#extras svg {
+#extras summary h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #a7c9ed;
+}
+#extras h3 svg {
   width: 1.2rem;
   height: 1.2rem;
   fill: none;
@@ -283,8 +254,9 @@ button[aria-pressed='true'] {
 #sources {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
-  gap: 0 1rem;
+  gap: 0.85rem;
   border-top: 1px solid #34475e;
+  padding-top: 0.85rem;
 }
 #extras input[type='checkbox'] {
   accent-color: #78e8c1;
@@ -328,4 +300,83 @@ button[aria-pressed='true'] {
 #materials {
   padding: 0.75rem;
   overflow-wrap: anywhere;
+}
+
+/* 対象のタスクと送信先を1つのまとまりにし、送信内容の欄と区別する。 */
+#target-bar {
+  padding: 0.7rem 1rem;
+  background: #111c2b;
+  border: 1px solid #384961;
+  border-radius: 0.6rem;
+}
+#task-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  flex-basis: 100%;
+  min-width: 0;
+}
+#task-state:empty {
+  display: none;
+}
+#extras [data-kind] {
+  min-width: 0;
+  align-self: start;
+  padding: 0.2rem 0.85rem 0.4rem;
+  background: #111c2b;
+  border: 1px solid #354960;
+  border-radius: 0.55rem;
+}
+#extras > [data-kind] {
+  margin-top: 0.85rem;
+}
+#sources > [data-kind='タスク'] {
+  grid-column: 1 / -1;
+  border-color: #5b7796;
+}
+/* 共通の選択欄の指定より優先して、選んでいないタスクを隠す。 */
+#sources [data-kind] label[hidden],
+#task-picker[hidden] {
+  display: none;
+}
+#sources label > span:not(.task-badge) {
+  flex: 1;
+  min-width: 0;
+}
+#sources .task-badge {
+  flex: none;
+  font-size: 0.85rem;
+}
+#task-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+  padding-top: 0.35rem;
+}
+#sources #task-picker label,
+#sources #task-picker label:hover {
+  display: block;
+  flex: 1 1 14rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  color: #bbcada;
+  background: none;
+  border: 0;
+  cursor: default;
+}
+#task-picker button {
+  margin: 0;
+}
+#task-note,
+#task-hint {
+  color: #bbcada;
+}
+#task-hint {
+  flex-basis: 100%;
+}
+#task-hint:empty {
+  display: none;
 }

@@ -53,16 +53,28 @@
           </section>
           <section data-panel="branches" id="branches" aria-labelledby="branch-title">
             <div class="row">
-              <h2 id="branch-title">ブランチ計画</h2>
+              <h2 id="branch-title">ブランチツリー</h2>
               <button id="branch-open">GitHub の履歴と予定を表示</button>
             </div>
-            <p class="hint">
-              実線は GitHub の実績、破線はこの計画だけの予定です。ブランチ作成・外部割当・Bot
-              起動は行いません。
-            </p>
             <p id="branch-message" role="status"></p>
             <a id="branch-link" hidden>GitHub の接続を確認</a>
             <div id="branch-panel"></div>
+            <details id="branch-help" class="hint">
+              <summary>見方と取得範囲</summary>
+              <div id="branch-scope"></div>
+              <p>
+                ブランチ名を押すと、分かれた後のコミットが開きます。* は現在のブランチです。Git
+                は分岐元を記録しないため、親子は履歴からの推定です。決められない場合は親を示さず、開いた欄に理由を表示します。
+              </p>
+              <p>
+                「ローカルの履歴を表示」は取得済みの履歴だけを読みます。GitHub の履歴は Contents
+                読取権限のある独自 App 用です。
+              </p>
+              <p>
+                仮ブランチの計画は、実枝への紐付けと分けて保存します。ブランチ作成・外部割当・Bot
+                起動は行いません。
+              </p>
+            </details>
           </section>
           <div class="columns" data-panel="list pause">
             <section>
@@ -70,7 +82,17 @@
                 <h2>2. タスク一覧</h2>
                 <button data-panel="list" id="add">＋ 新規作成</button>
               </div>
-              <div id="list"></div>
+              <div id="task-tabs" aria-label="タスクの状態"></div>
+              <div id="task-panel">
+                <p id="elsewhere" class="hint" hidden></p>
+                <details id="list-fold">
+                  <summary>
+                    <h3 id="list-name" class="fold-title"></h3>
+                    <span id="list-note" class="fold-note"></span>
+                  </summary>
+                  <div id="list"></div>
+                </details>
+              </div>
             </section>
             <section>
               <h2 id="heading" tabindex="-1"></h2>
@@ -85,13 +107,24 @@
                 /></label>
                 <label>作業内容（任意）<textarea id="description" rows="4"></textarea></label>
                 <label id="state">状態（変更は任意）<select id="status"></select></label>
-                <fieldset>
-                  <legend>先行タスク（任意）</legend>
+                <details id="dependency-box">
+                  <summary>
+                    <span class="fold-title">先行タスク（任意）</span>
+                    <span id="dependency-count" class="fold-count"></span>
+                    <span id="dependency-done" class="fold-count" hidden></span>
+                  </summary>
                   <p class="hint">
-                    例：保存処理に着手する前に入力検証が必要なら、入力検証を選びます。
+                    例：保存処理に着手する前に入力検証が必要なら、入力検証を選びます。完了済みのタスクは候補に表示しません。
                   </p>
-                  <div id="dependencies"></div>
-                </fieldset>
+                  <div id="dependency-kept" hidden>
+                    <p id="dependency-kept-title">完了済みの先行タスク（保存しても関係は残ります）</p>
+                    <ul id="dependency-finished" aria-labelledby="dependency-kept-title"></ul>
+                    <p class="hint">
+                      外すには、そのタスクの状態を「未着手」に戻して保存し、この欄の候補で選択を外します。着手済みのタスクの先行タスクになっているときは、先に着手済みの側を「未着手」に戻します。
+                    </p>
+                  </div>
+                  <div id="dependencies" role="group" aria-label="先行タスクの候補"></div>
+                </details>
                 <div class="actions">
                   <button class="primary" id="save">保存</button>
                   <button type="button" id="remove">削除</button>

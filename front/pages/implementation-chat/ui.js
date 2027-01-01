@@ -1,4 +1,6 @@
 import { api as request } from '/static/api/client.js';
+import { bindFold, createFold } from '/static/shared/fold.js';
+import { stateOf, statusBadge } from '/static/shared/task-status.js';
 
 const $ = (id) => document.getElementById(id);
 const nav = $('app-nav');
@@ -160,9 +162,12 @@ function showDoubts({ cautions: rows, moreCautions: more }, action) {
 
 const count = node('summary', '');
 const badge = node('span', '');
+badge.className = 'fold-count';
 const included = node('small', '');
 included.setAttribute('aria-live', 'polite');
-count.append(node('b', '一緒に送信する内容'), badge, included);
+const extrasTitle = node('b', '一緒に送信する内容');
+extrasTitle.className = 'fold-title';
+count.append(extrasTitle, badge, included);
 const sources = node('div', '');
 sources.id = 'sources';
 const detail = node('pre', '');
@@ -170,8 +175,8 @@ detail.id = 'materials';
 detail.setAttribute('aria-live', 'polite');
 const clear = node('button', '全て解除');
 const sourceNotice = node('small', '');
-const fileSection = node('div', '');
-fileSection.append(groupHeading('追跡ファイル'));
+const fileFold = sourceFold('追跡ファイル');
+const fileSection = fileFold.element;
 extras.append(
   count,
   sourceNotice,
@@ -182,7 +187,16 @@ extras.append(
   detail,
 );
 
-function groupHeading(kind) {
+bindFold(extras, 'chat-extras', false);
+
+// 種類ごとの欄も開閉できる。閉じていても選択中の件数は見出しに残す。
+function sourceFold(kind) {
+  const fold = createFold('chat-' + kind, kind);
+  fold.element.dataset.kind = kind;
+  fold.label.prepend(groupIcon(kind));
+  return fold;
+}
+function groupIcon(kind) {
   const paths = {
     仕様変更: 'M4 7h16M4 17h16M15 2l5 5-5 5M9 12l-5 5 5 5',
     対応表: 'M3 4h18v16H3z M9 4v16 M3 10h18',
@@ -192,6 +206,7 @@ function groupHeading(kind) {
     仕様書: 'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4',
     観点表: 'M4 5h3v3H4z M10 6h10 M4 11h3v3H4z M10 12h10 M4 17h3v3H4z M10 18h10',
     規約: 'M12 2l8 4v6q0 6-8 10-8-4-8-10V6z M8 11l3 3 5-6',
+    工程: 'M4 4h6v6H4z M14 14h6v6h-6z M7 10v7h7',
     追跡ファイル: 'M2 5h7l2 3h11v12H2z',
   };
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -200,15 +215,89 @@ function groupHeading(kind) {
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.append(path);
-  const title = node('h3', kind);
-  title.prepend(svg);
-  return title;
+  return svg;
 }
 
 // 集計と提案は実装操作そのもので内容が変わる。実装依頼では版を固定できる資料だけを示す。
 const consultOnly = ['仕様変更', '対応表', '次の作業', '工程'];
 let sourceItems = [];
 let sourceTask;
+// 表示中の案件のタスクの状態。一覧を作り直すたびに置き換え、前の案件の値を残さない。
+let taskStates = new Map();
+const finished = (id) => taskStates.get(id) === 'done';
+// タスクは選んだものだけを並べる。ほかは候補欄から1件ずつ加える。
+const taskPicker = node('div', '');
+taskPicker.id = 'task-picker';
+const taskNote = node('p', '');
+taskNote.id = 'task-note';
+const taskChoice = Object.assign(document.createElement('select'), { id: 'task-choice' });
+const addTask = Object.assign(node('button', '追加'), { id: 'add-task', type: 'button' });
+const taskLabel = node('label', '追加するタスク');
+const taskHint = Object.assign(node('small', ''), { id: 'task-hint' });
+taskHint.setAttribute('aria-live', 'polite');
+taskLabel.append(taskChoice);
+taskPicker.append(taskLabel, addTask, taskHint);
+function showChoice() {
+  addTask.disabled = !taskChoice.value;
+  taskHint.textContent = taskChoice.value
+    ? 'まだ追加していません。「追加」を押すと送信内容に加わります。'
+    : '';
+}
+// 候補を選んだだけでは送信内容も確認表示も変わらない。「追加」で初めて反映する。
+taskPicker.oninput = (event) => {
+  event.stopPropagation();
+  showChoice();
+};
+const taskBoxes = () => [...sources.querySelectorAll('[data-kind="タスク"] input')];
+addTask.onclick = () => {
+  const box = taskBoxes().find((item) => item.value === taskChoice.value);
+  if (!box || box.checked) return;
+  box.checked = true;
+  box.dispatchEvent(new window.Event('input', { bubbles: true }));
+  box.focus();
+};
+function showSelected() {
+  for (const group of sources.querySelectorAll('[data-kind]')) {
+    const boxes = [...group.querySelectorAll('input')];
+    const size = boxes.filter((box) => box.checked).length;
+    const count = group.querySelector('.fold-count');
+    count.textContent = group.dataset.kind === 'タスク' ? size + '件を選択中' : size + ' / ' + boxes.length + '件';
+    count.classList.toggle('included', size > 0);
+  }
+  const boxes = taskBoxes();
+  if (!boxes.length) return;
+  for (const box of boxes) box.closest('label').hidden = !box.checked;
+  const previous = taskChoice.value;
+  // 完了したタスクは候補から外す。対象にしているタスクだけは、解除しても選び直せる。
+  const rest = boxes
+    .filter((box) => !box.checked && (box.value === sourceTask.id || !finished(box.value)))
+    .sort((a, b) => (b.value === sourceTask.id) - (a.value === sourceTask.id));
+  taskChoice.replaceChildren(
+    new window.Option('選んでください', ''),
+    ...rest.map(
+      (box) =>
+        new window.Option(
+          (box.value === sourceTask.id ? '現在のタスク · ' : '') +
+            box.dataset.title +
+            ' · ' +
+            box.value +
+            (finished(box.value) ? '（完了）' : ''),
+          box.value,
+        ),
+    ),
+  );
+  if (rest.some((box) => box.value === previous)) taskChoice.value = previous;
+  showChoice();
+  taskPicker.hidden = !rest.length;
+  const empty = boxes.every((box) => !box.checked);
+  taskNote.hidden = !empty;
+  taskNote.textContent = empty
+    ? (consulting
+        ? 'タスクは選択していません。'
+        : '追加で送るタスクは選択していません。現在のタスクは依頼に含まれます。') +
+      (rest.length ? '加える場合は、下の欄で選んで「追加」を押してください。' : '')
+    : '';
+}
 function renderSources(items, task, same) {
   sourceItems = items;
   sourceTask = task;
@@ -230,10 +319,12 @@ function renderSources(items, task, same) {
     if (!Object.hasOwn(tools, kind) || disabledTools.includes(tools[kind])) continue;
     if (!consulting && consultOnly.includes(kind)) continue;
     if (!groups.has(kind)) {
-      const group = node('div', '');
-      group.append(groupHeading(kind));
+      const group = sourceFold(kind).element;
       groups.set(kind, group);
-      sources.append(group);
+      if (kind === 'タスク') {
+        group.append(taskNote, taskPicker);
+        sources.prepend(group);
+      } else sources.append(group);
     }
     const current =
       kind === 'タスク' &&
@@ -252,9 +343,14 @@ function renderSources(items, task, same) {
     const caption = node('span', '');
     caption.append(node('b', title), node('small', (current ? '現在のタスク · ' : '') + id));
     box.dataset.name = kind + '「' + title + '」';
+    box.dataset.title = title;
     row.append(box, caption);
-    groups.get(kind).append(row);
+    if (kind === 'タスク') {
+      if (taskStates.has(id)) row.append(statusBadge(taskStates.get(id)));
+      taskNote.before(row);
+    } else groups.get(kind).append(row);
   }
+  showSelected();
 }
 
 function summarizeExtras(state = '') {
@@ -268,6 +364,7 @@ function summarizeExtras(state = '') {
       ? '質問のみを送信'
       : '追加の資料なし（タスク・仕様の抜粋・規約・対象ファイルは送信内容に含みます）';
   clear.disabled = !names.length;
+  showSelected();
 }
 $('request').parentElement.after(extras);
 let inspection = 0,
@@ -289,8 +386,8 @@ function resetExtras() {
   detail.textContent = noMaterials();
   for (const box of sources.querySelectorAll('input')) box.checked = false;
   files.clear();
+  taskChoice.replaceChildren();
   summarizeExtras();
-  extras.open = false;
 }
 // サーバーが未送信で拒否したときに選択を戻す。本文は再確認で取り直すまで送信できない。
 function restoreExtras({ sourceIds, targetPaths }) {
@@ -381,7 +478,16 @@ async function reinspect(id, redraw) {
     rejectMaterials();
   }
 }
-sources.oninput = inspect;
+sources.oninput = (event) => {
+  const removed = event.target.closest('[data-kind="タスク"]') && !event.target.checked;
+  inspect();
+  // 解除したタスクの行は消えるため、候補欄（候補がなければ見出し）へフォーカスを移す。
+  if (!removed) return;
+  (taskPicker.hidden
+    ? sources.querySelector('[data-kind="タスク"] > summary')
+    : taskChoice
+  ).focus();
+};
 
 function picker() {
   const container = node('div', '');
@@ -455,6 +561,8 @@ function picker() {
   }
   function summarize() {
     const set = selected();
+    fileFold.count.textContent = attachments.size + '件を選択中';
+    fileFold.count.classList.toggle('included', attachments.size > 0);
     summary.replaceChildren(
       node('strong', (set === attachments ? 'ファイルの選択 ' : '選択 ') + set.size + ' / 25 件'),
     );
@@ -704,6 +812,7 @@ function stop() {
   $('task').disabled = true;
   $('history').replaceChildren();
   $('project').textContent = $('connection').textContent = '';
+  $('task-state').replaceChildren();
   notice('作業対象を確認中…');
 }
 function resetDraft() {
@@ -751,7 +860,7 @@ function requirements() {
     const off = disabledTools.filter(
       (n) =>
         !optionalTools.includes(n) &&
-        !['generate_test_cases', 'get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
+        !['generate_test_cases', 'generate_uml', 'get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
     );
     if (off.length) missing.push('Tool設定で有効にしてください　' + off.join('、'));
     if (files.unavailable()) missing.push('追跡ファイル一覧の取得（履歴・設定を更新）');
@@ -1059,16 +1168,33 @@ async function verify(version, projectId, revision = active?.revision, status = 
 
 const taskRows = (data, impl) =>
   data.tasks.filter((t) => impl.tasks.some((i) => i.id === t.id));
-function listTasks(data, impl) {
+// 完了したタスクは一覧に出さない。選択中のタスクが完了した場合だけは残し、別のタスクに替えない。
+function listTasks(data, impl, selected) {
+  taskStates = new Map(
+    impl.tasks
+      .filter((task) => task.status || task.checkpoint)
+      .map((task) => [task.id, stateOf(task)]),
+  );
   $('task').replaceChildren(
-    ...taskRows(data, impl).map((t) => {
-      const option = new Option(t.title + ' · ' + t.id, t.id);
-      const plan = impl.tasks.find((item) => item.id === t.id)?.planId;
-      if (plan) option.dataset.planId = plan;
-      return option;
-    }),
+    ...taskRows(data, impl)
+      .filter((t) => t.id === selected || !finished(t.id))
+      .map((t) => {
+        const option = new Option(
+          t.title + ' · ' + t.id + (finished(t.id) ? '（完了）' : ''),
+          t.id,
+        );
+        const plan = impl.tasks.find((item) => item.id === t.id)?.planId;
+        if (plan) option.dataset.planId = plan;
+        return option;
+      }),
   );
   $('project').textContent = data.name;
+  const state = taskStates.get(selected);
+  $('task-state').replaceChildren(...(state ? [statusBadge(state)] : []));
+  if (finished(selected))
+    $('task-state').append(
+      node('span', 'このタスクは完了しています。選択はそのままです。別のタスクは一覧から選べます。'),
+    );
 }
 // 一覧だけが一時的に取得できない場合、選択を外さず再試行を待つ。
 const readListing = () =>
@@ -1144,7 +1270,7 @@ async function recheck() {
     let withdrawn = revised || displayed() !== before;
     if (revised) {
       clearComparison();
-      listTasks(data, impl);
+      listTasks(data, impl, taskId);
       $('task').value = taskId;
       const tracked =
         listing?.projectId === projectId && listing.selectionRevision === revision ? listing : null;
@@ -1247,15 +1373,21 @@ async function reload(wanted = selectedId, message = '') {
     }
     const wantedTask = requested[0] ?? $('task').value;
     const task =
-      requested.length || wantedTask ? tasks.find((t) => t.id && t.id === wantedTask) : tasks[0];
+      requested.length || wantedTask
+        ? tasks.find((t) => t.id && t.id === wantedTask)
+        : tasks.find((t) => impl.tasks.find((item) => item.id === t.id).status !== 'done');
     const same =
       active?.projectId === projectId &&
       active.taskId === task?.id &&
       active.revision === impl.selectionRevision;
     if (!same) resetDraft();
-    listTasks(data, impl);
+    listTasks(data, impl, task?.id);
     if (!task) {
-      if (tasks.length) {
+      if (tasks.length && !wantedTask) {
+        notice(
+          '完了していないタスクはありません。タスク管理で新しく作成するか、「完了」タブのタスクを選んで実装チャットを開いてください。',
+        );
+      } else if (tasks.length) {
         $('task').selectedIndex = -1;
         $('task').disabled = false;
         notice('指定したタスクが見つかりません。対象を選び直してください。');
@@ -1538,9 +1670,7 @@ async function run(kind, choice) {
         notice('まだ送信していません。示した箇所を確認してください。');
         return;
       }
-      const opened = extras.open;
       resetExtras();
-      extras.open = opened;
       dispatched = true;
       const result = await post(consultEndpoint, {
         ...question,

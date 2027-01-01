@@ -5,6 +5,16 @@ import { registerHooks } from 'node:module';
 import { JSDOM } from 'jsdom';
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+const node = {
+  parent: null,
+  same: [],
+  either: [],
+  unclear: [],
+  into: null,
+  commits: [{ sha: 'c'.repeat(40), subject: '<img>', date: null }],
+  total: 1,
+  merges: false,
+};
 async function fixture(t) {
   const root = new URL('../../../../front/', import.meta.url);
   const dom = new JSDOM(readFileSync(new URL('pages/tasks/tasks.html', root), 'utf8'), {
@@ -31,7 +41,8 @@ async function fixture(t) {
   t.mock.method(globalThis, 'fetch', async (path, options) => {
     assert.equal(options.headers.Authorization, 'Bearer sample');
     if (path === '/api/github/history?projectId=P') return Response.json(await state.data);
-    if (path === '/api/tasks/branches') return Response.json({ taskIds: [], rows: [], errors: [] });
+    if (path === '/api/tasks/branches')
+      return Response.json({ taskIds: [], rows: [], errors: [], ...state.model });
     throw new Error('unexpected');
   });
   panel.bind({
@@ -74,13 +85,17 @@ test('親が複数でも分岐元を推測せず範囲外を明示し、実名�
     branches: [{ name: '<img>', sha: 'a' }],
     commits: [{ sha: 'a', parents: ['b', 'c'] }],
     scope: { branchLimit: 30, commitsPerTip: 100 },
+    reason: 'truncated',
+    moreBranches: false,
+    tree: [{ ...node, id: '<img>', name: '<img>', reason: 'range', cut: true }],
   };
   get('open').click();
   await tick();
   const panel = get('panel');
-  assert.match(panel.textContent, /範囲外/);
-  assert.match(panel.textContent, /分岐元のブランチは不明/);
-  assert.equal(panel.querySelectorAll('.parent').length, 2);
+  assert.match(panel.textContent, /一部のみ取得/);
+  panel.querySelector('.branch-name').click();
+  assert.match(panel.textContent, /分岐元は決められません/);
+  assert.match(get('scope').textContent, /a\/b の 1 本/);
   assert.equal(panel.querySelector('img'), null);
   assert.equal(panel.querySelector('select').value, '');
   assert.equal(panel.querySelector('.anchor'), null);
@@ -102,7 +117,10 @@ test('Gitなし、計画なし、稼働中の案件往復・再選択による�
     current: null,
     head: 'c',
     branches: [{ ref: 'refs/remotes/test/<img>', sha: 'b' }],
-    commits: [{ sha: 'c', parents: ['a'], subject: '<img>' }],
+    trees: {
+      local: [{ ...node, id: 'HEAD', name: '(HEAD 分離)', reason: 'range', cut: true }],
+      remote: [{ ...node, id: 'refs/remotes/test/<img>', name: 'test/<img>', reason: 'range' }],
+    },
     links: [],
     truncated: true,
     limit: 1,
@@ -128,8 +146,11 @@ test('Gitなし、計画なし、稼働中の案件往復・再選択による�
   bind();
   await tick();
   assert.match(get('panel').textContent, /HEAD 分離/);
-  assert.match(get('panel').textContent, /親は表示範囲外/);
-  assert.match(get('panel').textContent, /履歴範囲外/);
+  assert.match(get('panel').textContent, /履歴の一部だけを読み取りました/);
+  assert.equal(get('panel').querySelector('.branch-tree button').textContent, '* (HEAD 分離)');
+  get('panel').querySelector('.branch-tree button').click();
+  assert.match(get('panel').textContent, /これより古い履歴は取得していません/);
+  assert.match(get('panel').textContent, /このコミットを直接開いています/);
   assert.equal(get('panel').querySelector('img'), null);
   delay = Promise.withResolvers();
   bind();
@@ -147,4 +168,117 @@ test('Gitなし、計画なし、稼働中の案件往復・再選択による�
   await tick();
   assert.equal(get('message').textContent, '');
   assert.equal(get('panel').textContent, '');
+});
+
+const section = (get, label) =>
+  [...get('panel').querySelectorAll('details')].find((d) =>
+    d.querySelector('summary').textContent.startsWith(label),
+  );
+const github = {
+  status: 'ok',
+  projectId: 'P',
+  fullName: 'a/b',
+  defaultBranch: 'main',
+  branches: [{ name: 'main', sha: 'a' }],
+  scope: { branchLimit: 30, commitsPerTip: 100 },
+  tree: [{ ...node, id: 'main', name: 'main', reason: 'trunk' }],
+};
+
+test('仮ブランチの計画は閉じておき、確認が必要なときだけ最初から開く', async (t) => {
+  const { state, get } = await fixture(t);
+  state.data = github;
+  for (const [model, open] of [
+    [{}, false],
+    [{ base: 'main' }, false],
+    [{ base: 'gone' }, true],
+    [{ revised: true }, true],
+    [{ errors: ['循環しています'] }, true],
+  ]) {
+    state.model = model;
+    get('open').click();
+    await tick();
+    assert.equal(section(get, '仮ブランチの計画').open, open, JSON.stringify(model));
+  }
+});
+
+test('既定のブランチを取得できないときと、別案件の応答を区別して示す', async (t) => {
+  const { state, get } = await fixture(t);
+  state.data = { ...github, tree: [{ ...node, id: 'a', name: 'a', reason: 'no-trunk' }] };
+  get('open').click();
+  await tick();
+  assert.match(get('panel').textContent, /既定のブランチ main を取得できないため/);
+  state.data = { ...github, projectId: 'Q' };
+  get('open').click();
+  await tick();
+  assert.equal(get('panel').textContent, '');
+  assert.notEqual(get('message').textContent, '');
+});
+
+async function localFixture(t, replies) {
+  const { panel, get } = await fixture(t);
+  const target = {
+    activeProjectId: 'P',
+    gitRoot: '/selected',
+    selectionRevision: 1,
+    revision: 'r',
+    titles: [['T', '検証']],
+  };
+  const ref = 'refs/heads/main';
+  const snapshot = {
+    current: ref,
+    branches: [{ ref, sha: 'c' }],
+    trees: { local: [{ ...node, id: ref, name: 'main', reason: 'trunk' }], remote: [] },
+    links: [],
+    ...replies.snapshot,
+  };
+  let targets = 0;
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, '/api/tasks/branches');
+    if (JSON.parse(options.body).action === 'localOpen') return Response.json(snapshot);
+    return Response.json({ ...target, ...replies.targets?.[targets++] });
+  });
+  panel.bind({
+    projectId: 'P',
+    planId: null,
+    tasks: [{ id: 'T', title: '検証' }],
+    active: () => true,
+    current: async () => ({ gitRoot: '/selected' }),
+  });
+  await tick();
+  return get;
+}
+
+for (const [state, open] of [
+  ['active', false],
+  ['snapshot', true],
+  ['uncertain', true],
+  ['missing', true],
+])
+  test('タスクとの紐付けは確認が必要なときだけ最初から開く ' + state, async (t) => {
+    const links = [{ taskId: 'T', ref: 'refs/heads/main', state, savedSha: 'c', sha: 'c' }];
+    const get = await localFixture(t, { snapshot: { links } });
+    const area = section(get, 'タスクとの紐付け');
+    assert.equal(area.open, open);
+    assert.equal(area.querySelector('summary').textContent.includes('確認が必要'), open);
+  });
+
+for (const [name, targets] of [
+  ['取得前に別案件', [{ activeProjectId: 'Q' }, { activeProjectId: 'Q' }]],
+  ['取得前に別の作業ツリー', [{ gitRoot: '/other' }, { gitRoot: '/other' }]],
+  ['取得中に別案件', [{}, { activeProjectId: 'Q' }]],
+  ['取得中に選択し直し', [{}, { selectionRevision: 2 }]],
+  ['取得中にタスクを変更', [{}, { titles: [] }]],
+])
+  test('照合が一致しない履歴を表示しない ' + name, async (t) => {
+    const get = await localFixture(t, { targets });
+    assert.equal(get('panel').textContent, '');
+    assert.match(get('message').textContent, /変わりました/);
+  });
+
+test('既定と違う起点を使うときは、ツリーの前に示す', async (t) => {
+  const tree = { ...node, id: 'refs/heads/main', name: 'main', reason: 'trunk' };
+  const local = [{ ...tree, assumed: { head: 'develop' } }];
+  const get = await localFixture(t, { snapshot: { trees: { local, remote: [] } } });
+  const notice = get('panel').firstElementChild;
+  assert.match(notice.textContent, /既定のブランチ develop が見つからないため、main を起点/);
 });

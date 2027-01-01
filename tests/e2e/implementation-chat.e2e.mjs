@@ -7,6 +7,7 @@ import { chromium } from 'playwright';
 import { setup, git } from '../helpers/review.mjs';
 import { reply } from '../helpers/ai-provider.mjs';
 import { answer, clear, attachSpec } from '../helpers/chat-candidates.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 import { context } from '../../app/integrations/git.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { server } from '../../app/server/web.mjs';
@@ -48,7 +49,7 @@ async function implementationChat(t, gateOff) {
     if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
   });
   const srv = server(c, 0);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const tasks = ['a', 'b'].map((id) => ({
     id: 'TASK-' + id,

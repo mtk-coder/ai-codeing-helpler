@@ -25,6 +25,8 @@
 
 ## 保存形式と制約
 
+UML の図は案件の JSON に `umlDiagrams` 配列（id、kind、title、content、revision）として加える。欄がない既存の案件は「未登録」と扱い、表や user_version の変更と移行は不要。
+
 標準 [node:sqlite](https://nodejs.org/api/sqlite.html) の DatabaseSync を使用する。22.5 で導入、22.13.0 からフラグ不要。[24.0.0 の API](https://nodejs.org/download/release/v24.0.0/docs/api/sqlite.html) でも利用できる。22.12.0 では通常起動の条件を満たさない。22.13.0 と 24.0.0 は保存・実 HTTP 試験で確認。開発依存を含む全件試験は 24.22.1 を使用。実験的機能の警告が出る版もある。Docker や外部 DB は不要。
 
 既定は `~/.coding-change-review/projects.sqlite`。user_version 1 の registry は版・選択・世代と案件全体の JSON 一行および SHA-256、originals は案件と添付 ID を主キーにメタデータ、BLOB、SHA-256、imports は移行記録。Git の state.json とレビュー履歴は Git 管理領域に残る。登録簿更新は共通ロック下の BEGIN IMMEDIATE で読み直して確定する。移行では案件数、登録簿全体の再読込一致、索引とリンク、仕様・計画・タスク参照、添付の所有者・件数・サイズ・内容を確認する。Git 自体の副作用は SQLite と別トランザクション。小規模ローカル利用向けで登録簿更新は全件再直列化、起動・移行・変更は添付を含む同期検証を行う。DB は暗号化されない。認証・セッション用の値は保存対象外。本文や添付に秘密を入れない。
