@@ -624,6 +624,13 @@ export function mountConflicts(container, { onRecheck, recheckHref } = {}) {
           .join('') + '矛盾が消えたかは、再照合するまで分かりません。',
       ),
     );
+    if (data.undone)
+      result.append(
+        el(
+          'p',
+          '前に照合したものと同じ依頼文と資料に戻ったときは、二重の送信を防ぐため再照合を送れません。依頼文に確かめたい点を書き加えてから照合してください。',
+        ),
+      );
     if (data.code) result.append(el('p', codeSteps('再照合の後、')));
     result.append(recheckNode());
   }
