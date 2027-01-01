@@ -215,6 +215,21 @@ test('取得範囲より古い位置で止まったブランチを、起点か�
   }
 });
 
+test('取得できていない履歴で取り込まれた可能性があるブランチは、起点の子と断定しない', () => {
+  const tips = { main: 'm3', b: 'b2', p: 'p2' };
+  const line = [...base, 'b2:b1', 'b1:m1'];
+  for (const [rest, lost] of [
+    // p が b の途中から分かれたことも、b を取り込んだことも取得範囲にない。
+    [['p2:p1'], 'p1:b1 b2'],
+    // 分かれた位置は分かるが、b を取り込んだことは取得範囲にない。
+    [['p2:p1', 'p1:b1 x'], 'x:b2'],
+  ]) {
+    assert.equal(build([...line, ...rest, lost], tips).b.parent, 'p');
+    const { b } = build([...line, ...rest], tips);
+    assert.deepEqual([b.parent, b.reason], [null, 'range']);
+  }
+});
+
 test('途中までの取得で決めた親子と件数は、全履歴の結果と必ず一致する', () => {
   let seed = 1;
   const pick = (n) => {

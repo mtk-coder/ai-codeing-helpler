@@ -159,9 +159,10 @@ test('既定ブランチが一覧の上限に入らないときは、本数を�
   assert.equal(calls[1], '/repos/team/repo/branches/topic%2Fmain');
   assert.equal(calls.length, 4);
   // 一覧に全件あるとき、既に含まれるときは要求しない。
-  const fail = () => assert.fail('不要な要求');
-  await read(rows.slice(0, 30), fail);
-  await read([branch('topic/main', topic), ...rows.slice(1)], fail);
+  for (const list of [rows.slice(0, 30), [branch('topic/main', topic), ...rows.slice(1)]]) {
+    const { calls } = await read(list, () => branch('topic/main', topic));
+    assert.equal(calls.filter((path) => path.includes('/branches/')).length, 0);
+  }
   const lost = await read(rows, () => Promise.reject(new Error('hidden')));
   assert.equal(lost.data.branches.at(-1).name, 'a29');
   await assert.rejects(
