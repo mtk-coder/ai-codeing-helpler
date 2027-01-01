@@ -87,7 +87,7 @@ node $tool propose $repo model "C:\dev\レビュー用パッチ\model.diff"
 
 実 Docker の試験は任意です。隔離可能な Python 3 入りの信頼済み Linux イメージを用意し、環境変数 `ACH_TEST_PYTHON_IMAGE` にローカルの完全な sha256 ID を設定して `npm test` を実行します。複数ファイルの展開は Node.js 入りの Linux イメージ（例 `node:22-alpine`）の完全な sha256 ID を `ACH_TEST_NODE_IMAGE` に指定して検査できます。各変数が未指定の場合は該当する実機試験を省略します。
 
-E2E テストには `npx playwright install chromium` でブラウザを用意します。既存の Edge などを使う場合は、環境変数 `CHROMIUM_PATH` にブラウザの実行ファイルを指定できます。Git を使うテストは専用の一時リポジトリで実行します。
+E2E テストには `npx playwright install chromium` でブラウザを用意します。`npm run test:e2e` は1件が3分を超えると、その試験名を示して失敗します。終わらない試験を検出するための上限です。既存の Edge などを使う場合は、環境変数 `CHROMIUM_PATH` にブラウザの実行ファイルを指定できます。Git を使うテストは専用の一時リポジトリで実行します。
 
 ## CI
 

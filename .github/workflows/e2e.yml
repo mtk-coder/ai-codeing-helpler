@@ -5,6 +5,7 @@ permissions:
 jobs:
   e2e:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -13,4 +14,6 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npx --no-install playwright install --with-deps chromium
-      - run: npm run test:e2e
+      # 通常は2〜4分で終わる。止まった試験は npm script の試験ごとの上限で名前を示して失敗する。
+      # 試験後にプロセスだけが残る場合は、ここで終了を求め、実行中のファイル名を表示させる。
+      - run: timeout --signal=TERM --kill-after=30s 12m npm run test:e2e
