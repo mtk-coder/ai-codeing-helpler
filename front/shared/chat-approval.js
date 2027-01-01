@@ -88,13 +88,20 @@ export function mountChatApproval(
   let version = 0;
   function dispose() {
     if (signal.aborted) return;
-    doc.removeEventListener('ach:project-state', dispose);
+    doc.removeEventListener('ach:project-state', projectChanged);
     controller.abort();
     mounts.delete(container);
     container.replaceChildren();
   }
+  // 同じ案件の再確認では選択を残す。取込・承認の直前に read() で最新の版と照合する。
+  function projectChanged() {
+    const { projectState, activeProjectId } = doc.getElementById('app-nav')?.dataset ?? {};
+    if (projectState === 'loading' || (projectState === 'ready' && activeProjectId === projectId))
+      return;
+    dispose();
+  }
   mounts.set(container, dispose);
-  doc.addEventListener('ach:project-state', dispose);
+  doc.addEventListener('ach:project-state', projectChanged);
   function el(tag, text) {
     const node = doc.createElement(tag);
     if (text !== undefined) node.textContent = text;

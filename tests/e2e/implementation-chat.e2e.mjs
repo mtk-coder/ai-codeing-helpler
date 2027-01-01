@@ -212,7 +212,16 @@ async function implementationChat(t, gateOff) {
     await $('preview').click();
     await $('payload').waitFor();
     await $('send').click();
-    await $('comparison').getByRole('button', { name: '差分生成を確認 C1', exact: true }).click();
+    const choice = $('comparison').getByRole('button', { name: '差分生成を確認 C1', exact: true });
+    await choice.waitFor();
+    await page.locator('#draft:enabled').waitFor();
+    // 照合の記録が増えた後に画面へ復帰しても、表示中の候補を作り直さない。
+    const card = await choice.elementHandle();
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('focus')));
+    await page.locator('#preview:disabled').waitFor();
+    await page.locator('#preview:enabled').waitFor();
+    assert.ok(await card.isVisible());
+    await choice.click();
     await $('payload').waitFor();
     await $('send').click();
     const approval = $('approval');

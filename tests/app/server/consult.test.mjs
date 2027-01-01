@@ -179,7 +179,7 @@ function setup(t) {
       undefined,
       client,
     );
-  return { run, input, c, calls };
+  return { run, input, c, calls, client };
 }
 
 test('次の作業は明示選択時だけ送信し、設定変更・候補変更で古い確認を拒否', async (t) => {
@@ -748,4 +748,34 @@ test('相談は機密の値を質問・資料・ファイルのどこからも�
   put('説明');
   const plain = await run(draft('パスワード検証の抜けを直したい'));
   assert.ok(!('cautions' in plain));
+});
+
+test('確認後に資料の本文・題名、選択した規約、接続が変わったら相談を送信しない', async (t) => {
+  const { c, input, calls, run, client } = setup(t);
+  updateProjects(c, (db) => {
+    const project = db.projects[0];
+    const rule = { id: 'RULE-consult', title: '規約', text: '短く書く' };
+    project.aiRules = { rules: [rule], templates: [], instructions: [] };
+    project.records.push(rule);
+  });
+  const body = { ...input, sourceIds: ['SPEC-a', 'RULE-consult'] };
+  const edit = (change) => () => updateProjects(c, (db) => change(db.projects[0]));
+  const changes = [
+    edit((p) => (p.documents[0].content += '改訂')),
+    edit((p) => (p.documents[0].title += '改題')),
+    edit((p) => (p.aiRules.rules[0].text += '改訂')),
+    () => (client.ticket = () => 'other'),
+  ];
+  for (const change of changes) {
+    const { confirmation } = await run(body);
+    change();
+    await assert.rejects(
+      run({ ...body, action: 'send', approved: true, confirmation }),
+      /今回は未送信です/,
+    );
+  }
+  assert.equal(calls.length, 0);
+  const { confirmation } = await run(body);
+  await run({ ...body, action: 'send', approved: true, confirmation });
+  assert.equal(calls.length, 1);
 });
