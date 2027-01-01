@@ -283,3 +283,30 @@ test('再照合中の破棄で遅延応答と古い選択を無効にする', as
   assert.equal(f.container.textContent, '');
   assert.equal(f.posts.length, 0);
 });
+
+test('許可した新規ファイルは全体を1ブロックで示し、許可の記録がなければ承認できない', async () => {
+  const added =
+    'diff --git a/n b/n\nnew file mode 100644\n--- /dev/null\n+++ b/n\n@@ -0,0 +1,2 @@\n+<img>\n+two\n';
+  for (const allowed of [true, false]) {
+    const f = fixture();
+    const combined = patch + added;
+    Object.assign(f.change, {
+      patch: combined,
+      digest: digest(combined),
+      blocks: describe(combined, ['安全', '統一', '作成']).map((b) => ({ ...b, itemId: 'q' })),
+      ...(allowed ? { newPaths: ['n'] } : {}),
+    });
+    f.mount();
+    if (!allowed) {
+      await f.wait(() => /確認できません/.test(f.container.textContent));
+      assert.equal(f.inputs().length, 0);
+      continue;
+    }
+    await f.wait(f.button);
+    assert.equal(f.inputs().length, 3);
+    assert.match(f.container.textContent, /新規ファイル n/);
+    const box = [...f.container.querySelectorAll('fieldset')].at(-1);
+    assert.match(box.textContent, /ファイル全体.*（なし）.*\+<img>/s);
+    assert.equal(f.container.querySelector('img'), null);
+  }
+});

@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { context } from '../../../../app/integrations/git.mjs';
 import {
   checkFunction,
+  edited,
   parseResponse,
   expectedTargets,
 } from '../../../../app/services/review/ai-result.mjs';
@@ -46,4 +50,37 @@ test('関数範囲は同一行の別関数・宣言・入れ子・不明な構�
     original.replace('return 1;', 'return ('),
   ])
     assert.throws(() => check(next));
+});
+
+test('許可した新規ファイルだけを全文で照合し、作成後は CRLF の作業ツリーも同じ版とみなす', (t) => {
+  const { repo } = setup(t);
+  const { root } = context(repo);
+  const path = 'added.txt';
+  const section =
+    'diff --git a/added.txt b/added.txt\nnew file mode 100644\n--- /dev/null\n+++ b/added.txt\n@@ -0,0 +1,2 @@\n+one\n+two\n';
+  assert.equal(edited('', section, path, true), 'one\ntwo\n');
+  assert.throws(() => edited('', section, path));
+  assert.throws(() => edited('', section.replace('100644', '100755'), path, true));
+  assert.throws(() => edited('initial\n', section, path, true));
+  const targets = (files, expected, newPaths = [path]) =>
+    expectedTargets(
+      root,
+      [path],
+      files.length ? section : '',
+      files,
+      expected,
+      undefined,
+      undefined,
+      undefined,
+      newPaths,
+    );
+  assert.throws(() => targets([{ path }], undefined, []));
+  const next = targets([{ path }]);
+  assert.deepEqual(next, [digest('one\ntwo\n')]);
+  writeFileSync(join(root, path), 'one\r\ntwo\r\n');
+  // 適用済みの版と一致するときだけ続行し、未作成のはずのファイルがあれば止める。
+  assert.throws(() => targets([{ path }]));
+  assert.throws(() => targets([{ path }], ['absent']));
+  writeFileSync(join(root, path), 'one\r\nchanged\r\n');
+  assert.throws(() => targets([{ path }], next));
 });

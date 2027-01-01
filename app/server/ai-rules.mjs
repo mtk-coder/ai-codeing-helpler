@@ -19,7 +19,7 @@ import {
   resolveRules,
   instruct,
 } from '../services/ai-rules/instructions.mjs';
-import { chat, finishChat, publicComparison } from '../services/ai-rules/chat.mjs';
+import { chat, finishChat, newTargets, publicComparison } from '../services/ai-rules/chat.mjs';
 
 const require = createRequire(import.meta.url);
 const base = '/api/ai-rules';
@@ -58,7 +58,18 @@ function currentChecks(db, project, resultId) {
   }
 }
 const failures = {
-  invalid: ['format', 'fields', 'empty', 'hidden', 'evidence', 'patch', 'stale', 'refused', 'truncated'],
+  invalid: [
+    'format',
+    'fields',
+    'empty',
+    'hidden',
+    'evidence',
+    'patch',
+    'stale',
+    'scope',
+    'refused',
+    'truncated',
+  ],
   failed: ['auth', 'billing', 'permission', 'model', 'size', 'rate', 'overloaded', 'request'],
   unknown: ['timeout', 'network', 'server'],
 };
@@ -87,7 +98,15 @@ function history(project, taskId, visibleIds, db) {
         status,
         analysisId,
         targetVersion,
-        targetPaths,
+        // 全ファイルの照合では件数だけを返し、履歴ごとに一覧を重複させない。
+        targetPaths: internal.targetScope && internal.chatStage === 'compare' ? [] : targetPaths,
+        ...(internal.targetScope
+          ? { targetScope: internal.targetScope, targetCount: targetPaths.length }
+          : {}),
+        ...(internal.newPaths ? { newPaths: internal.newPaths } : {}),
+        ...(internal.materials
+          ? { materials: [...internal.materials.labels, ...internal.materials.paths] }
+          : {}),
         endpoint,
         model,
         text: status === 'success' ? text : undefined,
@@ -97,6 +116,9 @@ function history(project, taskId, visibleIds, db) {
         ...(internal.toolReport ? { checks: internal.toolReport.results } : {}),
         ...(comparisonId ? currentChecks(db, project, resultId) : {}),
         ...(status === 'compared' ? publicComparison(internal) : {}),
+        ...(status === 'compared' && internal.allowNewFiles
+          ? { candidateNewPaths: newTargets({ ...internal, targetPaths }).newPaths }
+          : {}),
         ...(comparisonId && candidateId ? { comparisonId, candidateId } : {}),
         changeIds: project.records
           .filter((r) => r.id.startsWith('CHANGE-') && r.resultId === resultId)
@@ -209,7 +231,9 @@ export function handle(
       }
       ensure(
         !Object.keys(body).some((key) =>
-          /^(?:chat|candidate|comparison|evidence|snapshot|selectionRevision)/i.test(key),
+          /^(?:chat|candidate|comparison|evidence|snapshot|selectionRevision|targetScope|allowNew|sourceIds|attached)/i.test(
+            key,
+          ),
         ),
       );
     }

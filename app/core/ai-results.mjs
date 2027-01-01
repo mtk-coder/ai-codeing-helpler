@@ -1,12 +1,15 @@
+import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { assertCreatable, checkPathName, maxTargets, requireScope } from './new-file.mjs';
 import { checkChanges, validatePolicy } from './ai-rules.mjs';
 import { digest } from './patch.mjs';
 import { assertBase, context, git, gitHead } from '../integrations/git.mjs';
-import { checkPublic, checkText, checkPolicyPath } from '../integrations/claude.mjs';
+import { checkText, checkPolicyPath } from '../integrations/claude.mjs';
 import { chosen, ensure, fingerprint, validateSnapshot, generated } from './chat-plan.mjs';
 
 import { verifyReport } from '../services/review/tools.mjs';
+import { documentsVersion } from '../services/ai-rules/references.mjs';
 export function assertStoredPolicySafe(policy) {
   try {
     validatePolicy(policy);
@@ -61,16 +64,7 @@ function stale() {
 
 // 作業ツリー側は照合だけに使用し、送信内容は分析時の Git オブジェクトから読む。
 function safeFile(root, path) {
-  checkChanges({ allowedPaths: [path], deniedPaths: [], maxFiles: 1, maxLines: 1 }, [
-    { path, added: 0, removed: 0 },
-  ]);
-  if (
-    /(^|\/)(?:\.|id_(?:rsa|ed25519|ecdsa|dsa)|.*(?:vault|keyring|keystore))|\.(?:pem|key|crt|p12|pfx|jks|env|kdbx|der|p8|db|sqlite)$/i.test(
-      path,
-    )
-  )
-    stale();
-  checkPublic(path);
+  checkPathName(path);
   let full = root;
   for (const name of path.split('/')) {
     full = join(full, name);
@@ -125,6 +119,61 @@ function readSource(root, full, path, blob) {
   return { path, text };
 }
 
+// Git の blob と同じハッシュを計算し、ファイルごとに Git を起動せず内容を照合する。
+function blobId(bytes, id) {
+  return createHash(id.length === 64 ? 'sha256' : 'sha1')
+    .update('blob ' + bytes.length + '\0')
+    .update(bytes)
+    .digest('hex');
+}
+
+// 全ファイル指定でも、個別選択と同じ保護を通った追跡ファイルだけを返す。
+// AI には除外した名前も渡さない。利用者には、選択一覧でも見える名前だけを示す。
+function wholeFiles(root, tree, deniedPaths) {
+  const base = new Map();
+  for (const row of git(root, ['ls-tree', '-r', '-z', tree]).split('\0')) {
+    const match = /^100(?:644|755) blob ([a-f0-9]+)\t(.+)$/u.exec(row);
+    if (match) base.set(match[2], match[1]);
+  }
+  const files = [];
+  const excludedPaths = [];
+  let excluded = 0;
+  for (const row of git(root, ['ls-files', '--stage', '-z']).split('\0')) {
+    if (!row) continue;
+    let visible;
+    try {
+      const [, blob, path] = /^100(?:644|755) ([a-f0-9]+) 0\t(.+)$/u.exec(row);
+      if (base.get(path) !== blob) stale();
+      checkChanges({ allowedPaths: [path], deniedPaths, maxFiles: 1, maxLines: 1 }, [
+        { path, added: 0, removed: 0 },
+      ]);
+      const full = safeFile(root, path);
+      visible = path;
+      const bytes = readFileSync(full);
+      let text = new TextDecoder('utf8', { fatal: true }).decode(bytes);
+      if (blobId(bytes, blob) !== blob) {
+        const raw = new TextDecoder('utf8', { fatal: true, ignoreBOM: true }).decode(bytes);
+        if (blobId(Buffer.from(raw.replaceAll('\r\n', '\n')), blob) !== blob) stale();
+        text = text.replaceAll('\r\n', '\n');
+      }
+      checkText(text);
+      files.push({ path, text });
+    } catch {
+      excluded++;
+      if (visible) excludedPaths.push(visible);
+    }
+  }
+  files.sort((a, b) => (a.path < b.path ? -1 : 1));
+  return { files, excluded, excludedPaths };
+}
+
+const isWhole = (row) => row.targetScope === 'all' && row.chatStage === 'compare';
+// 新規ファイルは本文がないことも版に含める。作成済み・除外対象なら照合を止める。
+function newFiles(root, paths) {
+  assertCreatable(root, paths);
+  return new Map(paths.map((path) => [path, { path, text: '', newFile: true }]));
+}
+
 // MCP の読取時は作業ツリーに書き込む可能性のある status / write-tree を呼ばない。
 export function checkedFiles(project, row) {
   const analysis = project.impacts[row.taskId];
@@ -134,20 +183,78 @@ export function checkedFiles(project, row) {
       realpathSync(root) === root &&
       /^[0-9a-f]{40,64}$/.test(base.tree),
   );
-  ensure(
-    row.analysisId === analysis.id && row.targetPaths.length > 0 && row.targetPaths.length <= 25,
-  );
-  const files = row.targetPaths.map((path) => {
-    ensure(analysis.direct.some((d) => !d.newFile && d.file === path));
-    return source(root, base.tree, path);
-  });
+  const { newPaths = [] } = row;
+  ensure(row.analysisId === analysis.id && row.targetPaths.length > 0);
+  let files;
+  if (isWhole(row)) {
+    const wanted = new Set(row.targetPaths);
+    ensure(analysis.scope === 'all');
+    files = wholeFiles(root, base.tree, []).files.filter((f) => wanted.has(f.path));
+    ensure(files.length === wanted.size);
+  } else {
+    ensure(row.targetPaths.length <= maxTargets);
+    const created = newFiles(root, newPaths);
+    files = row.targetPaths.map((path) => {
+      if (created.has(path)) return created.get(path);
+      ensure(
+        row.targetScope === 'all'
+          ? analysis.scope === 'all'
+          : analysis.direct.some((d) => !d.newFile && d.file === path),
+      );
+      return source(root, base.tree, path);
+    });
+  }
   ensure(
     row.targetVersion === fingerprint([project.id, row.taskId, analysis.id, base, root, files]),
   );
   return files;
 }
 
-export function snapshotTargets(project, taskId, policy, paths) {
+// 影響範囲が未選択の依頼で、対象にできる全ファイルと除外件数を確定する。
+export function snapshotWhole(project, taskId, deniedPaths = []) {
+  const task = project.tasks?.find((t) => t.id === taskId);
+  const analysis = project.impacts?.[taskId];
+  if (!task || !analysis?.id || analysis.scope !== 'all' || analysis.stepId !== task.stepId)
+    stale();
+  let result;
+  try {
+    const repo = context(project.directory);
+    if (repo.root !== analysis.root || realpathSync(project.directory) !== repo.root) stale();
+    assertBase(repo, analysis);
+    const { files, ...protection } = wholeFiles(repo.root, analysis.base.tree, deniedPaths);
+    const targetVersion = digest(
+      JSON.stringify([project.id, taskId, analysis.id, analysis.base, repo.root, files]),
+    );
+    result = {
+      analysisId: analysis.id,
+      targetVersion,
+      targetPaths: files.map((f) => f.path),
+      files,
+      ...protection,
+    };
+  } catch {
+    stale();
+  }
+  if (!result.files.length)
+    throw new Error('対象にできる追跡ファイルがありません。Git 管理と除外条件を確認してください。');
+  return result;
+}
+
+// 保存した照合・生成記録と同じ範囲で版を取り直す。
+export function snapshotRow(project, row, policy) {
+  return isWhole(row)
+    ? snapshotWhole(project, row.taskId, policy.deniedPaths)
+    : snapshotTargets(project, row.taskId, policy, row.targetPaths, row);
+}
+
+export function snapshotTargets(
+  project,
+  taskId,
+  policy,
+  paths,
+  { newPaths = [], targetScope } = {},
+) {
+  const whole = targetScope === 'all';
   const task = project.tasks?.find((t) => t.id === taskId);
   const analysis = project.impacts?.[taskId];
   if (
@@ -156,27 +263,40 @@ export function snapshotTargets(project, taskId, policy, paths) {
     analysis.stepId !== task.stepId ||
     !Array.isArray(paths) ||
     !paths.length ||
-    paths.length > 25 ||
-    new Set(paths).size !== paths.length
+    paths.length > maxTargets ||
+    new Set(paths).size !== paths.length ||
+    newPaths.some((path) => !paths.includes(path)) ||
+    (whole && analysis.scope !== 'all')
   )
     stale();
+  requireScope(!newPaths.length || policy.allowNewFiles === true);
   const targetPaths = [...paths].sort();
   checkChanges(
     policy,
     targetPaths.map((path) => ({ path, added: 0, removed: 0 })),
   );
-  if (targetPaths.some((path) => !analysis.direct.some((t) => !t.newFile && t.file === path)))
+  if (
+    !whole &&
+    targetPaths.some(
+      (path) =>
+        !newPaths.includes(path) && !analysis.direct.some((t) => !t.newFile && t.file === path),
+    )
+  )
     stale();
   try {
     const repo = context(project.directory);
     if (repo.root !== analysis.root || realpathSync(project.directory) !== repo.root) stale();
     assertBase(repo, analysis);
-    const files = targetPaths.map((path) => source(repo.root, analysis.base.tree, path));
+    const created = newFiles(repo.root, newPaths);
+    const files = targetPaths.map(
+      (path) => created.get(path) ?? source(repo.root, analysis.base.tree, path),
+    );
     const targetVersion = digest(
       JSON.stringify([project.id, taskId, analysis.id, analysis.base, repo.root, files]),
     );
     return { analysisId: analysis.id, targetVersion, targetPaths, files };
-  } catch {
+  } catch (error) {
+    if (error.failure === 'scope') throw error;
     stale();
   }
 }
@@ -213,6 +333,8 @@ export function getAiResult(project, resultId) {
     targetPaths: [...row.targetPaths],
     text: row.text,
     ...(chat ? { evidenceRequired: true } : {}),
+    ...(row.newPaths ? { newPaths: [...row.newPaths] } : {}),
+    ...(row.candidateImpact ? { candidateImpact: structuredClone(row.candidateImpact) } : {}),
   };
 }
 
@@ -238,6 +360,9 @@ export function assertChatCandidateCurrent(db, { projectId, resultId }) {
       snapshot.projectId === projectId,
   );
   validateSnapshot(db, snapshot);
+  // 添付資料も、照合時に確認した版のまま承認する。
+  if (row.materials)
+    ensure(documentsVersion(project, row.materials.sourceIds) === row.materials.documents);
   verifyReport(project, review, review);
   verifyReport(project, review, row);
   const { patch } = JSON.parse(row.text);
@@ -270,6 +395,10 @@ export function candidateSeal(row, review) {
     row.text,
     row.chatBlocks,
     row.toolReport,
+    // 追加の条件がない記録の封印値は従来の形式を維持する。
+    ...(row.newPaths || row.candidateImpact || row.materials
+      ? [[row.targetScope, row.newPaths, row.candidateImpact, row.materials]]
+      : []),
   ]);
 }
 
@@ -339,6 +468,6 @@ export function assertAiInstructionCurrent(project, resultId) {
 
 export function assertAiResultCurrent(project, resultId) {
   const { record, row } = currentInstruction(project, resultId);
-  const now = snapshotTargets(project, row.taskId, record.policy, row.targetPaths);
+  const now = snapshotRow(project, row, record.policy);
   if (now.analysisId !== row.analysisId || now.targetVersion !== row.targetVersion) stale();
 }
