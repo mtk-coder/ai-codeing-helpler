@@ -850,13 +850,17 @@ body main .fold > summary > .fold-title {
   }
 }
 
-/* 短い確認では点滅させず、待ち時間が続くときだけ見せる。 */
+/* 移動欄の上に自分の場所を取り、本文の途中を見ている間だけ画面の下端に留まる。 */
 .move-notice:not([hidden]) {
-  position: fixed;
+  position: sticky;
   z-index: 20;
   bottom: 1rem;
-  left: calc(var(--rail) + var(--gutter));
-  right: var(--gutter);
+  box-sizing: border-box;
+  width: min(100% - 2 * var(--gutter), var(--frame) - 2 * var(--gutter));
+  max-height: 60vh;
+  margin: 1rem auto 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -868,23 +872,9 @@ body main .fold > summary > .fold-title {
   color: var(--text);
 }
 .move-notice p {
-  flex: 1 1 18rem;
+  flex: 1 1 min(100%, 18rem);
   margin: 0;
 }
 .move-notice button {
   padding: 0.5rem 0.8rem;
-}
-.move-notice.waiting {
-  pointer-events: none;
-  animation: move-notice 0.15s 0.3s both;
-}
-@keyframes move-notice {
-  from {
-    opacity: 0;
-  }
-}
-@media (max-width: 960px) {
-  .move-notice:not([hidden]) {
-    left: var(--gutter);
-  }
 }

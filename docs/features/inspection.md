@@ -49,7 +49,7 @@ POST は同じパスに projectId と action を含む JSON を渡す。
 | select | checklistId、purpose、targetId、targetHash（targets の hash） | 確認記録 |
 | record | inspectionId、itemId、status（pass または fail）、location、reason | 更新した確認記録 |
 
-taskChecklists は新旧すべてのタスクについて4用途を取得時に解決した配列。各要素は taskId、purpose、checklistId、title、source（manual / auto / missing）、reason、settingsUrl。missing では ID と表名が null。taskSettings にはタスク名、工程、手動指定と工程既定の設定情報を返す。用途別の ID は task.checklistIds、plan.steps 内の step.checklistIds、project.defaults.checklistIds に保持する。assign は同じ案件・用途の有効な表に限り、工程指定時はタスクの所属計画と工程 ID を照合する。確認記録や承認済みの変更案を再計算して書き換えない。
+taskChecklists は新旧すべてのタスクについて4用途を取得時に解決した配列。各要素は taskId、purpose、checklistId、title、source（manual / auto / missing）、reason、settingsUrl。missing では ID と表名が null。taskSettings にはタスク名、計画 ID（planId。共通ナビがタスク確認への移動に使う）、工程、手動指定と工程既定の設定情報を返す。用途別の ID は task.checklistIds、plan.steps 内の step.checklistIds、project.defaults.checklistIds に保持する。assign は同じ案件・用途の有効な表に限り、工程指定時はタスクの所属計画と工程 ID を照合する。確認記録や承認済みの変更案を再計算して書き換えない。
 
 purpose は implementation、review、security、test のいずれか。addItem は同じプロジェクトの type が knowledge の出典を照合する。前後の空白を除いた本文が同じ表にあれば出典を変更せず created を false にする。
 
