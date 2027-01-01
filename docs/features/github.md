@@ -36,7 +36,7 @@ SQLite の案件登録簿に githubIssueProgress[リポジトリID][Issue番号]
 
 POST /api/github の detail・link 応答の detail.issues.board に boardId、projectName、progress が入ります。進捗変更は同じ認証・Origin 制約で action=progress、version、boardId、number、status、revision を送ります。セッション内の直近32回の詳細に含まれた Issue だけが対象です。案件の切替世代と版を保存時に照合し、成功時は progress、失敗時は error または stale を返します。移動時の外部通信はありません。
 
-合成データの画面例（製品改名前）　[PC](../screens/github/progress-pc.png) ・ [狭幅](../screens/github/progress-mobile.png)
+合成データの画面例　[PC](../screens/github/progress-pc.png) ・ [完了タブ](../screens/github/progress-done-pc.png) ・ [狭幅](../screens/github/progress-mobile.png)
 
 ## 配布元の初回登録
 
