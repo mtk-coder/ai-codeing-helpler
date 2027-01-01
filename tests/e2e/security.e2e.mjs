@@ -121,7 +121,7 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
   await page.getByText('log.js（9 行目）').waitFor();
   assert.equal(inspections, 1);
   assert.equal(await page.locator('textarea').inputValue(), '');
-  assert.match(await field('results').innerText(), /再確認不要.*候補 2 件/);
+  assert.match(await field('results').innerText(), /現在の変更案の検査結果.*候補 2 件（解決は未確認）/);
   assert.ok(
     await page.evaluate(
       () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
@@ -172,7 +172,7 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
   await page.locator('.path').fill('app.js');
   await page.locator('textarea').fill('updateUser();');
   await field('inspect').click();
-  await page.getByText(/再確認不要.*候補 1 件/).waitFor();
+  await page.getByText(/現在の変更案の検査結果.*候補 1 件/).waitFor();
   assert.equal(inspections, 3);
   assert.equal(await page.locator('#results details').count(), 2);
   await verifyChangeRace(page, c, marker, tableId, () => inspections);

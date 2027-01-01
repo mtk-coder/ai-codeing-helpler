@@ -309,12 +309,14 @@ function createPanel(key) {
     const unsaved = panel.entries.filter((entry) => entry.dirty()).length;
     const shown = panel.entries.indexOf(panel.current);
     fold.count.textContent = panel.entries.length + '件';
-    fold.note.textContent = [
-      shown >= 0 && '表示中 ' + (panel.current.values().title.trim() || '図 ' + (shown + 1)),
-      unsaved && '未保存 ' + unsaved + '件',
-    ]
-      .filter(Boolean)
-      .join('・');
+    // 長い名前は省略表示にする。全文はタイトルの入力欄、一覧のボタン、ポインターを合わせた案内で読める。
+    const title = shown < 0 ? '' : panel.current.values().title.trim() || '図 ' + (shown + 1);
+    const current = el('span', title && '表示中 ' + title, 'uml-current');
+    current.title = title;
+    fold.note.replaceChildren(
+      ...(title ? [current] : []),
+      ...(unsaved ? [el('span', (title && '・') + '未保存 ' + unsaved + '件')] : []),
+    );
     fold.note.classList.toggle('attention', unsaved > 0);
     // 入力のたびに作り直すと、別のボタンに入れ替わったとみなされて直後の押下が無視される。
     const items = panel.entries.map((entry) => entry.item);

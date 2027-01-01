@@ -114,7 +114,10 @@ test('閉じた一覧の見出しに、確認や対応が必要なことを残�
   assert.equal(await at('history-note').textContent(), '要再確認 1件');
   await open('/security?view=history', 'security-results');
   await at('results-count').getByText('3件').waitFor();
-  assert.equal(await at('results-note').textContent(), '要再確認 1件');
+  assert.equal(
+    await at('results-note').textContent(),
+    '要再確認 1件・以前の検査に未確認の指摘か要再確認あり 1件',
+  );
 
   // 入力とエラーは一覧の外に残り、未保存の有無は閉じた見出しでも分かる。
   await open('/uml?view=class', 'uml-class');
@@ -125,6 +128,20 @@ test('閉じた一覧の見出しに、確認や対応が必要なことを残�
   assert.equal(await uml.locator('details .uml-entry, details .diagram-status').count(), 0);
   await uml.getByRole('button', { name: '＋ 図を追加' }).click();
   await note(uml.locator('details.fold', { hasText: '図の一覧' }), '表示中 図 2・未保存 1件');
+  // 長い名前は省略し、見出しを高くしない。未保存の件数は省略しない。
+  const long = '長い図の名前'.repeat(16);
+  const head = uml.locator('details.fold', { hasText: '図の一覧' }).locator(':scope > summary');
+  const title = uml.locator('.uml-entry:not([hidden]) input[type=text]').first();
+  for (const width of [1280, 360, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await title.fill(long);
+    await head.getByText('表示中 ' + long).waitFor();
+    assert.ok((await head.boundingBox()).height <= 100);
+    assert.equal(await head.locator('.uml-current').getAttribute('title'), long);
+    const unsaved = await head.getByText('未保存 2件').boundingBox();
+    assert.ok(unsaved.x + unsaved.width <= width);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
   page.once('dialog', (dialog) => dialog.accept());
 
   // 表示時に原本を読めなくても、閉じた欄は開かず、見出しで示す。
@@ -176,6 +193,43 @@ test('閉じた一覧の見出しに、確認や対応が必要なことを残�
   // 添付の欄は閉じて始まるため、外側の見出しにも残す。
   await open('/implementation-chat');
   await note(at('extras'), '追跡ファイルの一覧を取得できません');
+});
+
+test('別のファイルだけを検査しても、以前の指摘と要再確認を見出しに残す', async (t) => {
+  const { open, page, at, note, change } = await opened(t);
+  const earlier = (count) => '以前の検査に未確認の指摘か要再確認あり ' + count + '件';
+  async function scan(changeId) {
+    await open('/security?view=scan', 'security-results');
+    await at('table').selectOption({ index: 1 });
+    await at('target').selectOption(changeId);
+    await page.locator('#blocks .path').fill('other.js');
+    await page.locator('#blocks textarea').fill('const a = 1;');
+    await at('inspect').click();
+    await page.getByText('検査しました。').waitFor();
+    await open('/security?view=history', 'security-results');
+  }
+  await open('/security?view=history', 'security-results');
+  await note(at('results-fold'), /^最新の検査で指摘の候補あり 2件$/);
+
+  // 指摘を直さずに、別のファイルを検査する。
+  await scan('CHANGE-1');
+  await note(at('results-fold'), '最新の検査で指摘の候補あり 1件・' + earlier(1));
+  await at('results-fold').locator(':scope > summary').click();
+  await at('results')
+    .getByText(/候補 2 件（解決は未確認）/)
+    .first()
+    .waitFor();
+  assert.doesNotMatch(await at('results').textContent(), /再確認不要/);
+
+  // 変更案の版が変わり、以前のファイルを検査し直さずに別のファイルを検査する。
+  change((project) => {
+    project.records.find((row) => row.id === 'CHANGE-0').specIds = [];
+    project.security.results.find((row) => row.changeId === 'CHANGE-0').findings = [];
+  });
+  await open('/security?view=history', 'security-results');
+  await note(at('results-fold'), '要再確認 1件・' + earlier(1));
+  await scan('CHANGE-0');
+  await note(at('results-fold'), new RegExp('^' + earlier(2) + '$'));
 });
 
 test('頼んだ操作の結果と入力の不足は、閉じた一覧を開いて示す', async (t) => {

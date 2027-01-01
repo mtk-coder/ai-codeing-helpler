@@ -111,13 +111,16 @@ function showTarget() {
 
 function historyEntry(result, open) {
   const entry = el('details');
-  const status = result.needsRecheck ? '要再確認' : '再確認不要';
+  // 別のファイルを検査しても指摘は解決しない。解決したと読める言葉を使わない。
+  const status = result.needsRecheck ? '要再確認' : '現在の変更案の検査結果';
   const summary = el(
     'summary',
     status +
       ' ｜ 候補 ' +
       result.findings.length +
-      ' 件 ｜ ' +
+      ' 件' +
+      (result.findings.length ? '（解決は未確認）' : '') +
+      ' ｜ ' +
       result.table.name +
       ' ｜ ' +
       new Date(result.checkedAt).toLocaleString('ja-JP'),
@@ -324,7 +327,7 @@ async function refresh(body) {
     showTarget();
     const results = byId('results');
     results.replaceChildren();
-    // 検査し直した変更案は、同じ観点表での最新の結果だけを数える。結果は古い順に並ぶ。
+    // 変更案と観点表の組み合わせごとの最新の結果。結果は古い順に並ぶ。
     const latest = [
       ...new Map(
         data.results.map((row) => [JSON.stringify([row.changeId, row.table.id]), row]),
@@ -333,9 +336,14 @@ async function refresh(body) {
     const stale = latest.filter((row) => row.needsRecheck).length;
     byId('results-count').textContent = data.results.length + '件';
     const found = latest.filter((row) => !row.needsRecheck && row.findings.length).length;
+    // 結果には検査したファイルの記録がなく、新しい検査が以前の指摘を確かめたとは限らない。
+    const earlier = data.results.filter(
+      (row) => !latest.includes(row) && (row.needsRecheck || row.findings.length),
+    ).length;
     byId('results-note').textContent = [
       stale && '要再確認 ' + stale + '件',
       found && '最新の検査で指摘の候補あり ' + found + '件',
+      earlier && '以前の検査に未確認の指摘か要再確認あり ' + earlier + '件',
     ]
       .filter(Boolean)
       .join('・');
