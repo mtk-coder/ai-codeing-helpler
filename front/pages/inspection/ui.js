@@ -136,6 +136,7 @@ task.onchange = () => {
   }
   if (task.value) target.value = task.value;
   render();
+  document.dispatchEvent(new document.defaultView.Event('ach:selection'));
 };
 const endpoint = '/api/inspection';
 let data;
