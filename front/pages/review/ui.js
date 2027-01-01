@@ -615,6 +615,20 @@ function showTask(restore=false){
   showInstruction();
   showImpact(project.impacts[id]);
   showChange(project.changes.findLast(r=>r.taskId===id));
+  showConflicts();
+}
+// 意味照合で見つかった矛盾を、実装チャットと同じ部品で示す。
+let conflictPanel;
+const chatLink=()=>'/implementation-chat?'+new URLSearchParams({projectId:project.projectId,taskId:taskId()});
+async function showConflicts(){
+  const scope={projectId:project.projectId,taskId:taskId()};
+  $('conflict-link').href=chatLink()+location.hash;
+  try{
+    conflictPanel??=import('/static/shared/conflicts.js').then(({mountConflicts})=>mountConflicts($('conflicts'),{recheckHref:()=>chatLink()+'&recheck=1'}));
+    await (await conflictPanel).load(scope);
+  }catch{
+    conflictPanel=undefined;
+  }
 }
 function clearProject(keepDraft=false){
   reviewState();

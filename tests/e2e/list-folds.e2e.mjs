@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { once } from 'node:events';
 import { browserTest as test } from '../helpers/browser-test.mjs';
 import { allLists } from '../helpers/all-lists.mjs';
+import { reply } from '../helpers/ai-provider.mjs';
+import { conflictProject, conflicted } from '../helpers/conflicts.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
+import { server } from '../../app/server/web.mjs';
 import { reviewPage } from '../helpers/review-browser.mjs';
 import { updateProjects } from '../../app/storage/projects.mjs';
 import { route, screens } from '../../front/layouts/routes.js';
@@ -23,6 +28,8 @@ const exemptions = {
   '#branch-saved': 'Branch Tree に保存した枝の案内と操作',
   '#detail, #detail > .columns': '取得結果の枠。中の一覧は1つずつ閉じられる',
   '#approval *': '部分承認のブロックと承認ボタン',
+  '.conflict-output': '矛盾の修正案の差分と承認。閉じて見落とさないよう常に示す',
+  '.conflict-choose, .conflict-actions': '矛盾を選ぶ・案を作る・承認する短いボタンの並び',
 };
 
 const pick = (selector, value) => (page) => page.locator(selector).selectOption(value);
@@ -314,6 +321,61 @@ test('GitHub の検索結果と実装依頼の比較・承認も、確認と承�
   }
   for (const page of [github, chat]) page.setDefaultTimeout(12000);
   await Promise.all([search(github), implement(chat)]);
+  report(t, problems);
+});
+
+test('矛盾の詳細は、閉じても件数と残りが見出しに出て、警告と承認を隠さない', async (t) => {
+  const { c, compare } = await conflictProject(t);
+  await compare();
+  t.mock.method(globalThis, 'fetch', async () =>
+    reply({ ...conflicted, findings: [conflicted.findings[0]] }),
+  );
+  let url;
+  t.mock.method(console, 'log', (line) => {
+    if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
+  });
+  const srv = server(c, 0);
+  t.after(() => stopServer(srv));
+  await once(srv, 'listening');
+  const page = await reviewPage(t, { viewport: size });
+  page.setDefaultTimeout(12000);
+  const problems = [];
+  const panel = page.locator('#conflicts');
+  const visit = async (path) => {
+    await page.goto(url.origin + path + url.hash);
+    await panel.locator('article').first().waitFor();
+  };
+  const names = ['矛盾の詳細と直し方 3件 矛盾が残っています'];
+  await visit('/review?view=impact&taskId=TASK-a');
+  await inspect(page, '/review 矛盾', names, problems);
+  await visit('/implementation-chat?step=impact&taskId=TASK-a');
+  await inspect(page, '/implementation-chat 影響分析の矛盾', names, problems);
+  for (const i of [0, 1]) {
+    const card = panel.locator('.conflict-list article').nth(i);
+    const details = card.locator('details');
+    if (!(await details.evaluate((el) => el.open))) await details.locator('summary').click();
+    await card.getByRole('radio', { name: 'コードを直す' }).check();
+  }
+  await panel.getByRole('button', { name: '入力した内容で修正案を作る' }).click();
+  await panel.getByRole('checkbox', { name: /^変更 1/ }).check();
+  const fold = foldOf(page, '矛盾の詳細と直し方');
+  await fold.locator(':scope > summary').click();
+  assert.equal(await fold.evaluate((el) => el.open), false);
+  assert.match(await heading(fold), /3件 矛盾が残っています・未反映の修正案 2件・箇所が不明 1件/);
+  // 修正案の差分と承認は、一覧を閉じても見える。
+  const accept = panel.getByRole('button', { name: 'チェックした変更を反映' });
+  assert.ok(await accept.isVisible());
+  await inspect(page, '/implementation-chat 修正案', [], problems);
+  await accept.click();
+  await panel.getByRole('heading', { name: '再照合が必要です' }).waitFor();
+  await inspect(page, '/implementation-chat 反映後', ['反映した修正 1件'], problems);
+  await page.locator('#ai').selectOption('Claude');
+  await panel.getByRole('button', { name: '直した内容で再照合へ進む' }).click();
+  await page.locator('#send').click();
+  await panel.getByRole('heading', { name: '直した後の照合結果' }).waitFor();
+  await inspect(page, '/implementation-chat 再照合後', ['矛盾ごとの結果 3件'], problems);
+  const saved = await page.evaluate(() => globalThis.sessionStorage.getItem('ach-folds'));
+  for (const name of Object.keys(JSON.parse(saved))) assert.match(name, /^[a-z-]+$/);
   report(t, problems);
 });
 

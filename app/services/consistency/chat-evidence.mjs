@@ -54,8 +54,13 @@ function selectTable(project, task, step) {
   return { table, choice };
 }
 
+// 照合した根拠が後から変わったかを、資料ごとに確かめるための版。
+export const lineVersion = (source, content) => hash([source.title, source.version, content]);
+export const tableVersion = (table) =>
+  hash([table.title, table.version, list(table.items).map((i) => [i?.id, i?.text, i?.version])]);
+
 function addLines(evidence, kind, source, content) {
-  const version = hash([source.title, source.version, content]);
+  const version = lineVersion(source, content);
   let section = '';
   for (const [index, line] of content.split(/\r\n?|\n/).entries()) {
     if (!filled(line)) continue;
@@ -141,11 +146,7 @@ export function collectChatEvidence(db, { projectId, taskId, ruleIds } = {}) {
     else {
       const { table } = selection;
       const items = list(table.items);
-      const version = hash([
-        table.title,
-        table.version,
-        items.map((i) => [i?.id, i?.text, i?.version]),
-      ]);
+      const version = tableVersion(table);
       const seen = new Set();
       if (!items.length)
         issues.push(issue('unset', 'viewpoint', table.id, '確認項目が未設定です。'));

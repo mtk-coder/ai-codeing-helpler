@@ -26,6 +26,7 @@ import {
   generated,
   ensure,
   fingerprint,
+  locateQuotes,
   chosen,
   validateSnapshot,
 } from '../../core/chat-plan.mjs';
@@ -442,7 +443,8 @@ export function chat(db, project, data, task, input, trace, client) {
     ...(newPaths.length ? { newPaths } : {}),
     ...(candidateImpact ? { candidateImpact } : {}),
     ...(attached ? { materials: attached.record } : {}),
-    ...(compare ? { snapshot } : { comparisonId, candidateId, evidenceRequired: true }),
+    // 矛盾の該当箇所を後から示せるよう、照合した依頼文を組み立て前の形で残す。
+    ...(compare ? { snapshot, request: input.request } : { comparisonId, candidateId, evidenceRequired: true }),
   };
   if (review) {
     review.selectedResultId = row.resultId;
@@ -503,6 +505,7 @@ export function finishChat(db, project, row, result) {
             targets.map((t) => t.path).filter((path) => !known.has(path)),
           );
         row.comparison = decision;
+        row.places = locateQuotes(decision, row.request, current.files);
         row.comparisonHash = fingerprint([row.binding, row.snapshot, row.comparison]);
         row.toolReport = report(project, row, row, current.files);
         row.status = 'compared';

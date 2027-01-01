@@ -24,7 +24,7 @@ import { chat, finishChat, newTargets, publicComparison } from '../services/ai-r
 const require = createRequire(import.meta.url);
 const base = '/api/ai-rules';
 
-function edit(project, data, input, trace) {
+export function edit(project, data, input, trace) {
   const { action, kind, id } = input;
   if (!['RULE', 'TEMPLATE'].includes(kind)) throw new Error('種類が不正です。');
   const items = kind === 'RULE' ? data.rules : data.templates;

@@ -13,7 +13,7 @@ import {streamLimit,jsonLimit} from './request-size.mjs';
 
 // ルート名は固定し、未導入の機能だけをスキップする。
 const handlers=new Map([['projects',projects],['related',projects]]);
-for(const name of ['security','inspection','tasks','design','uml','spec-change','implementation','knowledge','ai-rules','ai-settings','draft-check','consistency','testing','traceability','github']){
+for(const name of ['security','inspection','tasks','design','uml','spec-change','implementation','knowledge','ai-rules','ai-settings','draft-check','consistency','testing','traceability','github','conflicts']){
  const file=new URL('./'+name+'.mjs',import.meta.url);
  if(existsSync(file))handlers.set(name,async args=>(await import(file.href)).handle(args));
 }
@@ -24,6 +24,8 @@ const front = new URL('../../front/', import.meta.url);
 const pages = new Map([
   ['/static/pages/design/spec-change.js', ['pages/design/spec-change.js','text/javascript']],
   ['/static/pages/testing/proposals.js', ['pages/testing/proposals.js','text/javascript']],
+  ['/static/shared/conflicts.js', ['shared/conflicts.js','text/javascript']],
+  ['/shared/conflicts.css', ['styles/conflicts.css','text/css']],
   ['/static/shared/fold.js', ['shared/fold.js','text/javascript']],
   ['/static/shared/task-status.js', ['shared/task-status.js','text/javascript']],
   ['/static/shared/draft-undo.js', ['shared/draft-undo.js','text/javascript']],
@@ -172,7 +174,7 @@ export function server(c,port,routes=handlers,apply=applyStep) {
         }
       }
       if(handle&&(method==='GET'||method==='POST')){
-        const result=await inSession(()=>handle(['github','draft-check','uml'].includes(name)?{c,method,url,body,session:srv}:{c,method,url,body,registrationId:req.headers['x-registration-id']}));
+        const result=await inSession(()=>handle(['github','draft-check','uml','conflicts'].includes(name)?{c,method,url,body,session:srv}:{c,method,url,body,registrationId:req.headers['x-registration-id']}));
         if(result!==undefined)return json(200,result);
       }
       return json(404,{error:'見つかりません。'});

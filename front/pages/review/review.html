@@ -6,6 +6,7 @@
   <title>差分確認・承認 | Waterfall Dev Assistant</title>
   <link rel="stylesheet" href="/shared/base.css">
   <link rel="stylesheet" href="/shared/nav.css">
+  <link rel="stylesheet" href="/shared/conflicts.css">
   <link rel="stylesheet" href="/ui.css">
   <script type="module" src="/shared/nav.js"></script>
   <!-- dashboard -->
@@ -68,6 +69,10 @@
 <h3 id="blocks-title" tabindex="-1">5. ブロックを確認して部分承認</h3>
 <p>削除行（−）と追加行（＋）を確認してください。選択しなかったブロックは承認待ちに残ります。</p>
 <div id="ai-review"></div>
+</div>
+<div data-panel="impact">
+<p>影響分析は、変更が及ぶファイルを調べます。指示・仕様書・観点表・規約との矛盾は、<a id="conflict-link" href="/implementation-chat">実装チャット</a>の意味照合で判定します。見つかった矛盾は、次に表示します。</p>
+<section id="conflicts" hidden></section>
 </div>
 </div>
 </div>

@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>実装チャット | Waterfall Dev Assistant</title>
     <link rel="stylesheet" href="/shared/nav.css" />
+    <link rel="stylesheet" href="/shared/conflicts.css" />
     <link rel="stylesheet" href="/static/pages/implementation-chat/ui.css" />
     <script type="module" src="/shared/nav.js"></script>
     <script type="module" src="/static/pages/implementation-chat/ui.js"></script>
@@ -77,7 +78,8 @@
                 ></textarea>
               </label>
               <small>再分析すると以前の提案を承認できなくなります。</small>
-              <button id="analyze">影響を分析して保存</button></div>
+              <button id="analyze">影響を分析して保存</button>
+              <p>影響分析は、変更が及ぶファイルを調べます。指示・仕様書・観点表・規約・コードの矛盾は、「実装チャット」で依頼を送ったときの意味照合で判定します。見つかった矛盾は、この画面の「矛盾の詳細と直し方」にも表示します。</p></div>
               <p id="impact"></p>
               <div data-panel="chat"><b>送信・変更を許可するファイル</b>
               <p id="target-scope" role="status"></p>
@@ -107,6 +109,7 @@
           </aside>
         </div>
         <section data-panel="chat" id="comparison" tabindex="-1" hidden></section>
+        <section data-panel="impact chat" id="conflicts" hidden></section>
         <section data-panel="chat" id="confirmation" hidden>
           <h2 id="stage">外部送信の確認</h2>
           <p id="references"></p>
