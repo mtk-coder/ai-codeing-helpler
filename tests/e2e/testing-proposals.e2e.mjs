@@ -275,7 +275,7 @@ test('矛盾した範囲を明示入力で回避できず、旧版の成功は�
   assert.match((await rejected.json()).error, /整数範囲.*矛盾/);
   assert.deepEqual(saved(), before);
   await page.reload();
-  await page.locator('.case summary').click();
+  await page.locator('.case > summary').click();
   assert.match(await page.locator('.case').innerText(), /整数範囲.*矛盾/);
   assert.match(await page.locator('.runs').innerText(), /成功/);
   assert.equal(await page.locator('.case [name=actual]').count(), 0);

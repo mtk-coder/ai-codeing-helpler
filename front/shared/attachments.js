@@ -1,4 +1,5 @@
 import { renderMarkdown as markdown } from '/static/components/markdown.js';
+import { createFold, reveal } from '/static/shared/fold.js';
 
 export function renderMarkdown(container, text) {
   // 長文ではDOMの増加を避け、全文をプレーンテキストで表示する。
@@ -29,7 +30,7 @@ function tsv(rows) {
 }
 export function mountAttachments(
   container,
-  { projectId, kind, ownerId, onImport, orphan = false },
+  { projectId, kind, ownerId, onImport, onList, orphan = false },
 ) {
   const token = location.hash.slice(1);
   const query = { projectId, kind };
@@ -46,6 +47,11 @@ export function mountAttachments(
     view = node('div'),
     status = node('p');
   status.setAttribute('role', 'status');
+  const fold = createFold('attachments-' + kind + (orphan ? '-orphan' : ''), '原本の一覧', {
+    heading: 'strong',
+  });
+  fold.element.append(list);
+  fold.note.classList.add('attention');
   const region = node('fieldset');
   region.append(
     node('legend', ownerId ? 'この項目の添付' : '案件共通の添付'),
@@ -58,17 +64,19 @@ export function mountAttachments(
         await request({ action: 'upload', name: data.name }, data);
         file.value = '';
         await refresh();
+        fold.element.open = true;
         status.textContent = '原本を保存しました。本文にはまだ反映していません。';
       }),
     ),
     status,
-    list,
+    fold.element,
     view,
   );
-  if (orphan) region.replaceChildren(node('legend', '削除済み対象の原本'), status, list);
+  if (orphan) region.replaceChildren(node('legend', '削除済み対象の原本'), status, fold.element);
   container.replaceChildren(region);
   let busy = false;
-  async function run(fn) {
+  // 表示時の読み込みは利用者が頼んだ操作ではないため、失敗しても欄を開かず、見出しで示す。
+  async function run(fn, asked = true) {
     if (busy || signal.aborted) return;
     busy = true;
     region.disabled = true;
@@ -81,6 +89,7 @@ export function mountAttachments(
     } finally {
       busy = false;
       region.disabled = false;
+      if (asked && status.textContent) reveal(status);
     }
   }
   async function request(params = {}, body) {
@@ -146,9 +155,18 @@ export function mountAttachments(
       );
   }
   async function refresh() {
-    const items = await request();
+    let items;
+    try {
+      items = await request();
+    } finally {
+      if (!signal.aborted) {
+        fold.note.textContent = items ? '' : '取得できません';
+        onList?.(Boolean(items));
+      }
+    }
     view.replaceChildren();
     list.replaceChildren();
+    fold.count.textContent = items.length + '件';
     if (orphan && !items.length) list.textContent = '該当する原本はありません。';
     for (const item of items) {
       const { id, name, size } = item;
@@ -183,7 +201,7 @@ export function mountAttachments(
       list.append(row);
     }
   }
-  run(refresh);
+  run(refresh, false);
   return () => {
     controller.abort();
     region.remove();

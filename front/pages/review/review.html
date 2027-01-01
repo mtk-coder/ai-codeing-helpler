@@ -41,7 +41,7 @@
 <textarea aria-describedby="target-help" rows="3" id="targets" placeholder="src/save.js&#9;save,validate"></textarea>
 <p id="analysis-note"></p>
 <button id="analyze" aria-describedby="analysis-note">影響を分析</button>
-<pre id="impact" tabindex="0"></pre>
+<details id="impact-fold" class="fold" open><summary><span class="fold-title">影響分析の結果</span><span id="impact-count" class="fold-count"></span><span id="impact-note" class="fold-note"></span></summary><pre id="impact" tabindex="0"></pre></details>
 </div><div data-panel="proposal">
 <h3>3. 規約と実装観点を確認</h3>
 <p>タスクの指示に保存された変更範囲と上限を確認してください。<a id="rules-link" href="/ai-rules.html">AI 指示・規約へ</a></p>
@@ -77,11 +77,12 @@
 <p>CLI の start と propose で準備した計画が対象です。承認前に反映先を確認してください。</p><p id="cli-target"></p>
 <div class="actions"><button id="refresh">表示を更新</button><button id="report">サマリーをダウンロード</button></div>
 <p id="message" role="status" aria-live="polite"></p>
-<details id="guide" open hidden><summary>計画の説明</summary><article id="description"></article></details>
+<details id="guide" class="fold" open hidden><summary>計画の説明</summary><article id="description"></article></details>
 </section>
 </div>
 <div class="review-row">
-<section data-panel="cli" aria-labelledby="flow-label"><h2 id="flow-label" tabindex="-1">工程フロー</h2><h3 id="title"></h3><ol id="flow"></ol>
+<section data-panel="cli" aria-labelledby="flow-label"><h2 id="flow-label" tabindex="-1">工程フロー</h2><h3 id="title"></h3>
+<details id="flow-fold" class="fold" open><summary><span class="fold-title">工程の一覧</span><span id="flow-count" class="fold-count"></span><span id="flow-note" class="fold-note"></span></summary><ol id="flow"></ol></details>
 <section id="review" aria-labelledby="review-label" hidden><h2 id="review-label" tabindex="-1">次の工程の差分</h2><div id="proposal"></div>
 <label class="gate"><input id="confirmed" type="checkbox"> この差分を作業ツリーと Git インデックスに適用してよい</label>
 <button id="apply" class="primary" disabled>承認してこの工程を適用</button></section>
@@ -89,8 +90,11 @@
 <section data-panel="git" id="summary" aria-labelledby="summary-label"><h2 id="summary-label" tabindex="-1">現在の Git 状態</h2>
 <p id="git-summary"></p>
 <button id="refresh-git">Git 状態と工程を更新</button>
-<h3>変更ファイル</h3><pre id="status"></pre><h3>ステージ済み</h3><pre id="staged"></pre><h3>未ステージ</h3><pre id="unstaged"></pre>
-<div class="actions"><button id="show-staged">ステージ済み差分を見る</button><button id="show-unstaged">未ステージ差分を見る</button></div><p id="current-diff-label"></p><pre id="current-diff" tabindex="0" class="diff" hidden></pre></section>
+<details id="status-fold" class="fold" open><summary><h3 class="fold-title">変更ファイル</h3><span id="status-count" class="fold-count"></span></summary><pre id="status"></pre></details>
+<details id="staged-fold" class="fold" open><summary><h3 class="fold-title">ステージ済み</h3><span id="staged-count" class="fold-count"></span></summary><pre id="staged"></pre></details>
+<details id="unstaged-fold" class="fold" open><summary><h3 class="fold-title">未ステージ</h3><span id="unstaged-count" class="fold-count"></span></summary><pre id="unstaged"></pre></details>
+<div class="actions"><button id="show-staged">ステージ済み差分を見る</button><button id="show-unstaged">未ステージ差分を見る</button></div><p id="current-diff-label"></p>
+<details id="diff-fold" class="fold" open><summary><span class="fold-title">差分の内容</span><span id="diff-count" class="fold-count"></span></summary><pre id="current-diff" tabindex="0" class="diff" hidden></pre></details></section>
 </div>
 <footer>公開しないローカルツールです。適用後も自動コミットは行いません。</footer>
 </main></body></html>

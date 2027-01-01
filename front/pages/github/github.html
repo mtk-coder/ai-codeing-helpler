@@ -40,7 +40,7 @@
           配布用 GitHub App の公開情報が未設定です。配布元にお問い合わせください。 ローカルの Git
           ツリー・履歴・差分は連携なしで使えます。
         </p>
-        <details data-panel="connect" id="setup">
+        <details data-panel="connect" id="setup" class="fold">
           <summary>インストールと本人認可の手順</summary>
           <ol>
             <li>
@@ -68,7 +68,14 @@
             />
             <button class="primary">検索</button><button id="refresh" type="button">更新</button>
           </form>
-          <div id="results"></div>
+          <details id="results-fold" class="fold" open hidden>
+            <summary>
+              <h2 class="fold-title">リポジトリ</h2>
+              <span id="results-count" class="fold-count"></span>
+              <span id="results-note" class="fold-note"></span>
+            </summary>
+            <div id="results"></div>
+          </details>
         </section>
         <div id="detail"></div>
       </div>

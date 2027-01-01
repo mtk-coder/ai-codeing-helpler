@@ -1,4 +1,5 @@
 import { api } from '../../api/client.js';
+import { bindFold, entryFolds } from '../../shared/fold.js';
 
 const post = (data) => ({
   method: 'POST',
@@ -42,7 +43,7 @@ function sources(records, inspection, security, testing) {
   return found;
 }
 
-function render(doc, entry, { lists, found, records, searchSource, confirm }) {
+function render(doc, entry, { lists, found, records, searchSource, confirm, folds }) {
   const section = doc.querySelector('main template').content.cloneNode(true);
   const get = (selector) => section.querySelector(selector);
   const form = get('form');
@@ -105,6 +106,7 @@ function render(doc, entry, { lists, found, records, searchSource, confirm }) {
     message.textContent = '';
     confirm(entry, destination, value, message, showItem);
   };
+  for (const name of ['trace', 'proposal']) folds(get('.' + name), entry.id + ' ' + name);
   return section;
 }
 
@@ -116,6 +118,8 @@ export async function start(doc, request) {
     status = get('status'),
     results = get('results');
   const dialog = doc.querySelector('main dialog');
+  bindFold(get('results-fold'), 'knowledge-results');
+  const folds = entryFolds();
   const { category, sourceId } = record.elements;
   const nav = get('app-nav').dataset;
   const recovery = get('recovery'),
@@ -136,6 +140,7 @@ export async function start(doc, request) {
     workspace.hidden = true;
     workspace.inert = true;
     results.replaceChildren();
+    get('results-count').textContent = '';
     record.reset();
     record.querySelector('[role=alert]').textContent = '';
     sourceId.replaceChildren();
@@ -326,6 +331,7 @@ export async function start(doc, request) {
   function searchSource(id) {
     search.elements.q.value = id;
     search.elements.q.focus();
+    get('results-fold').open = true;
     return run((version) => refresh(version, id), get('count'));
   }
   async function refresh(version, sourceFilter = '') {
@@ -370,9 +376,10 @@ export async function start(doc, request) {
       : data.entries;
     results.replaceChildren(
       ...entries.map((entry) =>
-        render(doc, entry, { lists, found, records, searchSource, confirm }),
+        render(doc, entry, { lists, found, records, searchSource, confirm, folds }),
       ),
     );
+    get('results-count').textContent = entries.length + '件';
     get('count').textContent = entries.length
       ? entries.length +
         ' 件の事例' +
@@ -385,6 +392,7 @@ export async function start(doc, request) {
   }
   search.onsubmit = (event) => {
     event.preventDefault();
+    get('results-fold').open = true;
     return run(refresh, get('count'));
   };
   get('clear').onclick = () => searchSource('');
@@ -408,6 +416,8 @@ export async function start(doc, request) {
     outcome.textContent = '保存結果を確認しています…';
     status.textContent = '';
     search.reset();
+    // 保存できたかを一覧で確かめる必要があるため、閉じていても開く。
+    if (!registration.saved) get('results-fold').open = true;
     let entries;
     try {
       if (await current(version)) entries = await refresh(version);

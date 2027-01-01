@@ -1,4 +1,5 @@
 import { api } from '/static/api/client.js';
+import { createFold, entryFolds } from '/static/shared/fold.js';
 import { el } from '/static/utils/dom.js';
 
 const $ = (id) => document.getElementById(id);
@@ -340,6 +341,7 @@ function readRow(row, index) {
   return { ...rule, code, toLine };
 }
 
+const documentFold = entryFolds();
 function renderRelated() {
   const list = el('ul');
   for (const doc of related) {
@@ -354,18 +356,17 @@ function renderRelated() {
           .join('\n'),
       ),
     );
-    item.append(details);
+    item.append(documentFold(details, doc.id));
     list.append(item);
   }
-  $('related').replaceChildren(
-    el(
-      'h3',
-      related.length
-        ? '関連資料　' + related.length + ' 件'
-        : '関連資料なし。仕様書とコードを比較できます。',
-    ),
-    list,
-  );
+  if (!related.length) {
+    $('related').replaceChildren(el('h3', '関連資料なし。仕様書とコードを比較できます。'));
+    return;
+  }
+  const fold = createFold('consistency-related', '関連資料');
+  fold.count.textContent = related.length + ' 件';
+  fold.element.append(list);
+  $('related').replaceChildren(fold.element);
 }
 
 function position(label, item) {
@@ -382,12 +383,27 @@ function position(label, item) {
 
 function renderResults({ results, uncheckedIds }, checks) {
   const output = $('results');
-  output.replaceChildren(el('h3', '未確認の資料　' + uncheckedIds.length + ' 件'));
+  const unchecked = createFold('consistency-unchecked', '未確認の資料');
+  unchecked.count.textContent = uncheckedIds.length + ' 件';
   if (uncheckedIds.length) {
     const list = el('ul');
     for (const id of uncheckedIds) list.append(el('li', name(documents.get(id))));
-    output.append(el('p', '有効な比較がない資料です。比較元が変更済みの照合は含めません。'), list);
-  }
+    unchecked.element.append(
+      el('p', '有効な比較がない資料です。比較元が変更済みの照合は含めません。'),
+      list,
+    );
+  } else unchecked.element.append(el('p', 'すべての資料に有効な比較があります。'));
+  const compared = createFold('consistency-results', '比較の結果');
+  compared.count.textContent = results.length + ' 件';
+  compared.note.classList.add('attention');
+  compared.note.textContent = ['different', 'missing', 'stale']
+    .map((key) => [states[key], results.filter((row) => row.status === key).length])
+    .filter(([, size]) => size)
+    .map(([label, size]) => label + ' ' + size + '件')
+    .join('・');
+  // 照合を頼んだ直後の結果を、閉じた中に出さない。
+  compared.element.open = true;
+  output.replaceChildren(unchecked.element, compared.element);
   results.forEach(({ status, source, target, difference, suggestion, expected }, i) => {
     const card = el('article');
     const pair = el('div', undefined, 'pair');
@@ -402,7 +418,7 @@ function renderResults({ results, uncheckedIds }, checks) {
     if (difference) card.append(el('p', difference));
     if (expected) card.append(el('strong', '期待する記述'), el('pre', expected));
     if (suggestion) card.append(el('strong', '更新案'), el('p', suggestion));
-    output.append(card);
+    compared.element.append(card);
   });
   $('report').hidden = false;
   $('heading').focus();

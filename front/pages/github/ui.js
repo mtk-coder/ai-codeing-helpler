@@ -1,9 +1,10 @@
 import { api } from '/static/api/client.js';
-import { createFold } from '/static/shared/fold.js';
+import { bindFold, createFold } from '/static/shared/fold.js';
 import { statusBadge, tabListTitle, tabOf, taskStatuses, taskTabBar } from '/static/shared/task-status.js';
 
 const el = (id) => document.getElementById(id);
 const channel = new BroadcastChannel('github-session');
+bindFold(el('results-fold'), 'github-repositories');
 let version,
   serial = 0,
   poll,
@@ -38,12 +39,17 @@ function time(value) {
   return value ? new Date(value).toLocaleString('ja-JP') : '未取得';
 }
 
+function clearResults() {
+  el('results').replaceChildren();
+  el('results-fold').hidden = true;
+  el('results-note').textContent = '';
+}
 function clear() {
   selected = null;
   page = 1;
   query = el('query').value = '';
   el('workspace').hidden = true;
-  el('results').replaceChildren();
+  clearResults();
   el('detail').replaceChildren();
   el('code').textContent = el('account').textContent = '';
   for (const id of ['device', 'login', 'logout']) el(id).hidden = true;
@@ -85,6 +91,8 @@ function results(list) {
   page = list.page;
   const target = el('results');
   target.replaceChildren();
+  el('results-fold').hidden = false;
+  el('results-count').textContent = list.rows.length + '件';
   if (!list.rows.length)
     target.append(
       '0 件。検索条件・App の対象リポジトリ・組織の承認待ちを確認し、承認後に再検索してください。',
@@ -110,20 +118,21 @@ function items(name, group, pulls) {
     return section;
   }
   const rows = group.rows;
-  section.append(node('h2', title + '　' + rows.length + ' 件'));
   if (pulls) {
-    section.append(
-      node(
-        'p',
-        'ドラフト ' +
-          rows.filter((r) => r.draft).length +
-          ' 件 ・ レビュー待ち ' +
-          rows.filter((r) => r.review).length +
-          ' 件',
-      ),
-    );
-    section.append(itemList(name, rows, true));
-  } else issueViews(section, name, rows, group.board);
+    const fold = createFold('github-pulls', title, { heading: 'h2' });
+    fold.count.textContent = rows.length + ' 件';
+    fold.note.textContent =
+      'ドラフト ' +
+      rows.filter((r) => r.draft).length +
+      ' 件 ・ レビュー待ち ' +
+      rows.filter((r) => r.review).length +
+      ' 件';
+    fold.element.append(itemList(name, rows, true));
+    section.append(fold.element);
+  } else {
+    section.append(node('h2', title + '　' + rows.length + ' 件'));
+    issueViews(section, name, rows, group.board);
+  }
   return section;
 }
 
@@ -315,7 +324,16 @@ function issueViews(section, name, issues, local) {
       active: issues.filter((issue) => tabOf(issue.localStatus) === 'active').length,
       done: issues.filter((issue) => issue.localStatus === 'done').length,
     });
-    if (mode === list) return content.replaceChildren(itemList(name, shown));
+    if (mode === list) {
+      // タブの直下では、名前と件数を繰り返さない。
+      const fold = createFold(
+        'github-issues' + (local ? '-' + tab : ''),
+        local ? tabListTitle(issueTabs[tab]) : 'Issue の一覧',
+      );
+      if (!local) fold.count.textContent = shown.length + '件';
+      fold.element.append(itemList(name, shown));
+      return content.replaceChildren(fold.element);
+    }
     const byProgress = mode === progress;
     if (byProgress && !local) return content.replaceChildren('作業案件を選択してください。');
     const columns = node('div');
@@ -383,10 +401,14 @@ function show(d) {
   cols.className = 'columns';
   cols.append(items(d.name, d.issues, false), items(d.name, d.pulls, true));
   const local = node('section');
-  local.append(node('h2', 'ローカル案件'));
-  if (!d.projects.length) local.append('一致する Git リモートがありません。');
+  const projects = createFold('github-projects', 'ローカル案件', { heading: 'h2' });
+  const unlinked = d.projects.filter((p) => !p.linked).length;
+  projects.count.textContent = d.projects.length + '件';
+  projects.note.textContent = unlinked ? '未紐付け ' + unlinked + '件' : '';
+  local.append(projects.element);
+  if (!d.projects.length) projects.element.append('一致する Git リモートがありません。');
   for (const p of d.projects) {
-    local.append(
+    projects.element.append(
       row(
         p.name,
         p.linked
@@ -410,7 +432,7 @@ async function request(action, fields = {}) {
   const n = ++serial;
   const auth = ['login', 'cancel', 'logout', 'poll'].includes(action);
   if (auth && action !== 'poll') clear();
-  if (action === 'list') el('results').replaceChildren();
+  if (action === 'list') clearResults();
   if (action !== 'poll') el('detail').replaceChildren();
   el('notice').textContent = '確認中…';
   try {
@@ -436,7 +458,7 @@ async function request(action, fields = {}) {
           : '');
     if (data.error) {
       selected = null;
-      el('results').replaceChildren();
+      clearResults();
     }
     if (data.list) results(data.list);
     if (data.automatic) {
@@ -466,8 +488,11 @@ function search(number) {
 }
 function select(id) {
   selected = id;
-  for (const b of document.querySelectorAll('[data-repo]'))
-    b.setAttribute('aria-pressed', String(Number(b.dataset.repo) === id));
+  for (const b of document.querySelectorAll('[data-repo]')) {
+    const chosen = Number(b.dataset.repo) === id;
+    b.setAttribute('aria-pressed', String(chosen));
+    if (chosen) el('results-note').textContent = '選択中 ' + b.firstChild.textContent;
+  }
   request('detail', { id });
 }
 el('login').onclick = () => request('login');
@@ -477,6 +502,7 @@ el('refresh').onclick = () => (selected ? select(selected) : search(page));
 el('search').onsubmit = (event) => {
   event.preventDefault();
   query = el('query').value;
+  el('results-fold').open = true;
   search(1);
 };
 // 共通ナビは同じ画面内の切替で HTML を再読込しない。

@@ -242,6 +242,7 @@ async function history() {
   if (taskId) $('review').href = '/review?' + new globalThis.URLSearchParams({view:'proposal',projectId:data.projectId,taskId}) + location.hash;
   const list = $('history');
   list.textContent = taskId ? '履歴を読込中…' : '先にタスクを登録してください。';
+  view.heading('history', '', taskId ? '読込中' : '');
   if (!taskId) return;
   try {
     const result = await api(base + log + '?taskId=' + encodeURIComponent(taskId));
@@ -251,7 +252,9 @@ async function history() {
     if (result.projectId !== data.projectId) return mismatch();
     view.renderHistory(list, result);
   } catch (error) {
-    if (version === historyVersion) report(error, 'history');
+    if (version !== historyVersion) return;
+    view.heading('history', '', '取得できません');
+    report(error, 'history');
   } finally {
     if (version === historyVersion) historyPending = false;
   }
@@ -414,6 +417,7 @@ async function preview(event) {
   }
   if (!selectedRules().length) {
     $('feedback').textContent = '適用する規約を選択してください。';
+    $('rules-fold').open = true;
     $('rules').querySelector('input').focus();
     return;
   }
@@ -523,12 +527,16 @@ $('copy').onclick = async () => {
   }
 };
 $('review').href = '/review?view=proposal' + location.hash;
-$('targets').onchange = clearDelivery;
+$('targets').onchange = () => {
+  clearDelivery();
+  view.countTargets();
+};
 $('prepare').onclick = async () => {
   if (!draft?.previewId || suspended || $('external').inert) return;
   clearDelivery();
   const targetPaths = Array.from($('targets').querySelectorAll(':checked'), (box) => box.value);
   if (!targetPaths.length) {
+    $('targets-fold').open = true;
     $('delivery').textContent = '送信するファイルを選択してください。';
     return;
   }

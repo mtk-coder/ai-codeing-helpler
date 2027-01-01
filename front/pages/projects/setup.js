@@ -1,5 +1,6 @@
 ﻿import { showGeneration } from '/static/utils/dom.js';
 import { api } from '/static/api/client.js';
+import { createFold } from '/static/shared/fold.js';
 
 const purposes = {
   implementation: '実装',
@@ -116,6 +117,7 @@ function choices(container, kind, rows, defaults) {
     for (const item of rows) {
       const box = field(container, item.title + ' ・ ' + item.id, element('input'));
       box.type = 'checkbox';
+      box.value = item.id;
       box.checked = original.has(item.id);
       box.onchange = () => {
         if (automatic) automatic.checked = false;
@@ -148,7 +150,7 @@ function choices(container, kind, rows, defaults) {
         : '未作成。必要なら下から追加してください。',
   );
   container.prepend(status);
-  return (out) => edits.forEach((edit) => edit(out));
+  return Object.assign((out) => edits.forEach((edit) => edit(out)), { missing: missing.length });
 }
 
 export function mountSetup(root, project, run) {
@@ -179,29 +181,48 @@ export function mountSetup(root, project, run) {
 
   function panel(kind, rows) {
     const [name, path, sample, example] = kinds[kind];
-    const block = element('details');
+    const { element: block, count, note } = createFold('projects-setup-' + kind, name, {
+      heading: 'span',
+      initial: false,
+    });
     block.dataset.kind = kind;
-    const summary = element(
-      'summary',
-      name + ' ・ ' + (rows.length ? '作成済み ' + rows.length + ' 件' : '未作成'),
-    );
     const list = element('div');
     const form = element('form');
-    block.append(summary, list, form);
+    block.append(list, form);
     forms.append(block);
-    let read;
+    let read,
+      unread = false;
+    // 閉じていても、選択した数と選び直しが必要な参照を見分けられるようにする。
+    function summarize() {
+      count.textContent = rows.length ? '作成済み ' + rows.length + ' 件' : '未作成';
+      const key = { spec: 'specIds', rule: 'ruleIds' }[kind];
+      const size = key
+        ? list.querySelectorAll('input[value]:checked').length
+        : Object.values(pending.checklistIds ?? {}).filter(Boolean).length;
+      note.textContent = [
+        kind !== 'design' && size && '選択 ' + size + '件',
+        read?.missing && '参照先なし ' + read.missing + '件',
+        unread && '原本を取得できません',
+      ]
+        .filter(Boolean)
+        .join('・');
+      note.classList.toggle('attention', unread || Boolean(read?.missing));
+    }
     function refresh() {
       list.replaceChildren();
       if (kind === 'design') {
         list.textContent = '出典の関連付けは作成後に設計画面で行えます。';
+        summarize();
         return;
       }
       read = choices(list, kind, rows, pending);
+      summarize();
     }
     refresh();
     list.onchange = () => {
       try {
         read(pending);
+        summarize();
         message.textContent = '初期設定は未保存です。';
       } catch (error) {
         message.textContent = error.message;
@@ -234,6 +255,7 @@ export function mountSetup(root, project, run) {
     text.required = true;
     const files = element('div');
     const preview = element('details');
+    preview.className = 'fold';
     const output = element('div');
     preview.append(element('summary', '下書きを確認'), output);
     const submit = element('button', name + 'を作成');
@@ -286,6 +308,10 @@ export function mountSetup(root, project, run) {
         module.mountAttachments(files, {
           projectId,
           kind,
+          onList(ok) {
+            unread = !ok;
+            summarize();
+          },
           onImport: ({ text: value }) => {
             if (closed || !form.isConnected) return;
             check?.reset();
@@ -363,7 +389,6 @@ export function mountSetup(root, project, run) {
             pending[key] = [...new Set([...(pending[key] ?? []), item.id])];
           }
           refresh();
-          summary.textContent = name + ' ・ 作成済み ' + rows.length + ' 件';
           form.reset();
           output.replaceChildren();
           status.textContent =

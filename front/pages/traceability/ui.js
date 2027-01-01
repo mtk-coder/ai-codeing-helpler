@@ -1,10 +1,13 @@
 import { api } from '/static/api/client.js';
+import { bindFold, createFold, entryFolds } from '/static/shared/fold.js';
 import { el } from '/static/utils/dom.js';
 const $ = (id) => document.getElementById(id);
 const nav = $('app-nav').dataset;
 let url = new URL(location.href);
 const dialog = $('detail');
 const table = $('rows').closest('table');
+bindFold($('table-fold'), 'trace-table');
+const entryFold = entryFolds();
 let data,
   generation = 0,
   focus;
@@ -49,7 +52,10 @@ function render() {
       : !rows.length
         ? '該当する要件はありません。'
         : '件数は自動・手動の対応の合計です。');
-  table.hidden = !rows.length;
+  table.hidden = $('table-fold').hidden = !rows.length;
+  const gaps = rows.filter((r) => Object.values(r.cells).some((c) => c.missing)).length;
+  $('table-count').textContent = rows.length + ' / ' + data.rows.length + '件';
+  $('table-note').textContent = gaps ? '不足あり ' + gaps + '件' : '';
   $('head').replaceChildren(
     ...['要件', ...Object.values(data.columns)].map((label) =>
       Object.assign(el('th', label), { scope: 'col' }),
@@ -93,7 +99,7 @@ function show(row, key) {
         t.column === key &&
         (!t.planId || data.plans.some((p) => p.id === t.planId && p.specIds?.includes(row.id))),
     );
-    function entry(t, item) {
+    function entry(fold, t, item) {
       const d = el('details');
       const s = el('summary', (item ? item.state + ' ／ ' : '') + t.title);
       const plan = data.plans.find((p) => p.id === t.planId);
@@ -117,23 +123,30 @@ function show(row, key) {
             load({ column: key, specId: row.id, targetId: t.id, action: item ? 'remove' : 'add' }),
           ),
         );
-      proof.append(d);
+      fold.element.append(entryFold(d, [row.id, key, t.id].join(' ')));
     }
+    const linked = createFold('trace-links', '対応の根拠');
+    linked.count.textContent = cell.items.length + '件';
+    if (!cell.items.length) linked.element.append(el('p', '対応はありません。'));
+    proof.append(linked.element);
     for (const item of cell.items)
       entry(
+        linked,
         data.targets.find((t) => t.column === key && t.id === item.id),
         item,
       );
-    proof.append(
-      el('h3', '対応を追加'),
+    const rest = candidates.filter((t) => !cell.items.some((i) => i.id === t.id));
+    const addable = createFold('trace-candidates', '対応を追加');
+    addable.count.textContent = rest.length + '件';
+    addable.element.append(
       el(
         'small',
         '資料を開いて登録できます。自動対応は元の資料で管理します。手動対応で他の要件の合格は引き継ぎません。',
       ),
     );
-    const rest = candidates.filter((t) => !cell.items.some((i) => i.id === t.id));
-    if (!rest.length) proof.append(el('p', '追加できる対象がありません。'));
-    for (const t of rest) entry(t);
+    if (!rest.length) addable.element.append(el('p', '追加できる対象がありません。'));
+    for (const t of rest) entry(addable, t);
+    proof.append(addable.element);
   }
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
@@ -148,7 +161,7 @@ function reset(text) {
   $('rows').replaceChildren();
   $('proof').replaceChildren();
   $('notice').textContent = text;
-  table.hidden = true;
+  table.hidden = $('table-fold').hidden = true;
 }
 async function load(edit = null, inspect = false) {
   const current = ++generation;
@@ -231,7 +244,10 @@ dialog.onclose = () => {
   (focus?.button?.isConnected ? focus.button : $('reload')).focus();
 };
 $('search').oninput = $('filter').onchange = () => {
-  if (data) render();
+  if (!data) return;
+  render();
+  // 探している要件を、閉じた表の中に隠さない。
+  if (!table.hidden) $('table-fold').open = true;
 };
 $('plan').onchange = $('reload').onclick = () => load();
 document.addEventListener('ach:project-state', () => load());

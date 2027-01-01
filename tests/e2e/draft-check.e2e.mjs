@@ -340,7 +340,8 @@ test('初期設定と個別画面の全下書きで確認後だけ送信し、�
   assert.equal(await undo.isVisible(), false);
   await go('/projects');
   const area = setupRoot.locator('[data-kind=design]');
-  await area.locator(':scope > summary').click();
+  // 前に開いた状態は、同じタブで再び表示しても保たれる。
+  await area.and(page.locator('[open]')).waitFor();
   await area.getByLabel('タイトル（必須）').fill('初期設計');
   await area.locator('textarea').fill('手編集した項目1');
   const design = area.locator('.draft-check');

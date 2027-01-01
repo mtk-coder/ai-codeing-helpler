@@ -24,7 +24,7 @@
       <a id="projects" href="/projects" hidden>プロジェクトを選択</a>
       <div id="workspace" hidden>
         <p>テストは手動で行い、結果を記録します。入力や実測値に秘密情報を含めないでください。</p>
-        <details data-panel="test" id="builder">
+        <details data-panel="test" id="builder" class="fold">
           <summary>ケースを生成</summary>
           <p id="missing"></p>
           <form id="generate" autocomplete="off">
@@ -48,7 +48,7 @@
                   </select></label
                 >
               </div>
-              <details>
+              <details class="fold">
                 <summary>資料の書き方</summary>
                 <p>
                   仕様と設計に次のように1項目ずつ記載します。不明・不一致は未確認になり、実測値を記録できません。
@@ -69,7 +69,14 @@
           <form id="register" hidden autocomplete="off">
             <h3>出典</h3>
             <pre id="evidence"></pre>
-            <div id="candidates"></div>
+            <details id="candidates-fold" class="fold" open>
+              <summary>
+                <h3 class="fold-title">作成した候補</h3>
+                <span id="candidates-count" class="fold-count"></span>
+                <span id="candidates-note" class="fold-note attention"></span>
+              </summary>
+              <div id="candidates"></div>
+            </details>
             <label
               ><input type="checkbox" name="confirmed" required />
               選択した条件・期待結果と出典を確認しました</label
@@ -77,7 +84,7 @@
             <button class="primary" disabled>選択を登録</button>
             <p role="alert"></p>
           </form>
-          <details>
+          <details class="fold">
             <summary>手入力・設計 JSON から直接登録</summary>
             <div id="direct">
               <label
@@ -141,14 +148,21 @@
             </div>
           </details>
         </details>
-        <h2 data-panel="record results">テストケース</h2>
         <div id="counts" class="actions"></div>
-        <div data-panel="record results" id="cases"></div>
+        <details data-panel="record results" id="cases-fold" class="fold" open>
+          <summary>
+            <h2 class="fold-title">テストケース</h2>
+            <span id="cases-count" class="fold-count"></span>
+            <span id="cases-note" class="fold-note attention"></span>
+          </summary>
+          <div id="cases"></div>
+        </details>
       </div>
       <template>
-        <details class="case">
+        <details class="case fold">
           <summary>
             <span class="badge"></span> <span class="kind"></span> <strong></strong>
+            <span class="fold-note attention"></span>
           </summary>
           <p class="meta"></p>
           <p class="point"></p>
@@ -175,8 +189,14 @@
             <button class="primary">実測値を記録</button>
             <p role="alert"></p>
           </form>
-          <h3>実行履歴</h3>
-          <div class="runs"></div>
+          <details class="runs-fold fold">
+            <summary>
+              <h3 class="fold-title">実行履歴</h3>
+              <span class="fold-count"></span>
+              <span class="fold-note attention"></span>
+            </summary>
+            <div class="runs"></div>
+          </details>
         </details>
       </template>
     </main>

@@ -1,4 +1,5 @@
 import { api } from '/static/api/client.js';
+import { bindFold, entryFolds, reveal } from '/static/shared/fold.js';
 const byId = (id) => document.getElementById(id);
 const choose = byId('choose-store'),
   folder = byId('store-folder'),
@@ -124,6 +125,20 @@ field('fields').oninput = (event) => {
   if (event.target !== field('approved')) field('approved').checked = false;
 };
 field('detect').onclick = () => tools(false, true);
+bindFold(byId('tools-fold'), 'settings-tools');
+bindFold(byId('sources-fold'), 'settings-sources');
+const toolFold = entryFolds();
+function countTools() {
+  for (const [name, id] of [
+    ['tools', 'tool-list'],
+    ['sources', 'tool-sources'],
+  ]) {
+    const boxes = Array.from(byId(id).querySelectorAll('input'));
+    byId(name + '-count').textContent =
+      'オン ' + boxes.filter((box) => box.checked).length + ' / ' + boxes.length + '件';
+  }
+}
+byId('tool-list').onchange = byId('tool-sources').onchange = countTools;
 async function tools(save = false, refresh = false) {
   const version = ++loadVersion;
   const fields = byId('tool-fields'),
@@ -190,9 +205,10 @@ async function tools(save = false, refresh = false) {
       summary.textContent = '処理内容';
       summary.setAttribute('aria-label', tool.name + ' の処理内容');
       details.append(summary, tool.detail);
-      row.append(label, details);
+      row.append(label, toolFold(details, tool.name));
       (data.tools.includes(tool) ? list : sources).append(row);
     }
+    countTools();
     byId('tool-tests').value = JSON.stringify(data.tests, null, 2);
     fields.disabled = false;
     status.textContent = save ? 'Tool設定を保存しました。' : '';
@@ -201,7 +217,10 @@ async function tools(save = false, refresh = false) {
     status.textContent =
       (save ? '保存を確認できません。再読込してください。' : '') +
       (error instanceof SyntaxError ? 'テスト定義の JSON を確認してください。' : error.message);
-    if (error instanceof SyntaxError) fields.disabled = false;
+    if (error instanceof SyntaxError) {
+      fields.disabled = false;
+      reveal(byId('tool-tests'));
+    }
   }
 }
 byId('save-tools').onclick = () => tools(true);

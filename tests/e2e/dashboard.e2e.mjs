@@ -89,9 +89,13 @@ test('案件の工程、試験差分・未試験・次の作業へのリンク�
     await page.locator('#implement[href*="taskId=TASK-1"]').waitFor();
     for (const [i, label] of ['未試験', '試験結果の不一致'].entries()) {
       await page.goto(url.href);
-      await page.getByText(label + ' 1件', { exact: true }).click();
-      await page.locator('.test-gaps a:visible').click();
-      const card = page.locator('#cases details[open]');
+      const gap = page.locator('.test-gaps details').filter({ hasText: label });
+      await gap.waitFor();
+      assert.match(await gap.locator('summary').innerText(), /1件/);
+      // 前の幅で開いた状態は、同じタブでは保たれる。
+      if (!(await gap.evaluate((el) => el.open))) await gap.locator('summary').click();
+      await gap.locator('a').click();
+      const card = page.locator('#cases .case[open]');
       await card.waitFor();
       assert.ok((await card.locator(':scope > .meta').innerText()).includes(cases[i].id));
       assert.equal(new URL(page.url()).hash, url.hash);
@@ -143,7 +147,7 @@ test('案件の工程、試験差分・未試験・次の作業へのリンク�
   const stages = page.locator('.stage-counts');
   assert.equal(await stages.getByText('0 / 1').count(), 1);
   assert.equal(await stages.getByText('0 / 2').count(), 1);
-  assert.equal(await page.locator('.test-gaps').getByText('未確認 2件').count(), 1);
+  assert.match(await page.locator('.test-gaps summary').innerText(), /^未確認\s*2件$/);
   const config = await api('implementation/tools');
   await api('implementation/tools', { ...config, disabled: ['suggest_next_task'] });
   await page.reload();

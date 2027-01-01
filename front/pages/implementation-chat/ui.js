@@ -1,5 +1,5 @@
 import { api as request } from '/static/api/client.js';
-import { bindFold, createFold } from '/static/shared/fold.js';
+import { bindFold, createFold, entryFolds } from '/static/shared/fold.js';
 import { stateOf, statusBadge } from '/static/shared/task-status.js';
 
 const $ = (id) => document.getElementById(id);
@@ -64,6 +64,7 @@ function outcome(result) {
 function unverified(entry, text) {
   if (!text) return;
   const details = node('details', '');
+  details.className = 'fold';
   details.append(
     node('summary', '未検証の回答を見る'),
     node('small', '閲覧専用。再送や変更は行いません。'),
@@ -124,9 +125,34 @@ implement.id = 'implement';
 const progress = node('small', '');
 progress.id = 'progress';
 modes.append(ask, implement, progress);
-$('history').before(modes);
+$('history-fold').before(modes);
+for (const name of ['history', 'targets', 'rules']) bindFold($(name + '-fold'), 'chat-' + name);
+const historyFold = entryFolds();
+// 閉じている間に増えた記録は、見出しに件数を出す。開いたら既読として消す。
+let seen;
+let unscrolled = false;
+function summarizeHistory() {
+  const list = $('history');
+  const size = list.querySelectorAll(':scope > article').length;
+  const stopped = list.querySelectorAll(':scope > [data-attention]').length;
+  if (seen === undefined || $('history-fold').open || size < seen) seen = size;
+  $('history-count').textContent = size + '件';
+  $('history-note').textContent = [
+    size > seen && '新しい記録 ' + (size - seen) + '件',
+    stopped && '要確認 ' + stopped + '件',
+  ]
+    .filter(Boolean)
+    .join('・');
+}
+$('history-fold').addEventListener('toggle', () => {
+  if (!$('history-fold').open) return;
+  summarizeHistory();
+  // 閉じている間に描いた履歴は、開いたときに最新の記録まで送る。
+  if (unscrolled) $('history').scrollTop = $('history').scrollHeight;
+  unscrolled = false;
+});
 const implementation = node('div', '');
-const heading = $('targets').previousElementSibling;
+const heading = $('targets-fold').previousElementSibling;
 for (let item = heading; item;) {
   const next = item.nextSibling;
   implementation.append(item);
@@ -138,6 +164,7 @@ chatPanel.append(implementation);
 const guide = node('button', '影響分析へ');
 guide.onclick = () => {
   document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'impact' }));
+  impactFold.element.open = true;
   $('files').focus();
 };
 $('missing').after(guide);
@@ -175,7 +202,9 @@ const included = node('small', '');
 included.setAttribute('aria-live', 'polite');
 const extrasTitle = node('b', '一緒に送信する内容');
 extrasTitle.className = 'fold-title';
-count.append(extrasTitle, badge, included);
+const extrasNote = node('span', '');
+extrasNote.className = 'fold-note attention';
+count.append(extrasTitle, badge, extrasNote, included);
 const sources = node('div', '');
 sources.id = 'sources';
 const detail = node('pre', '');
@@ -185,6 +214,8 @@ const clear = node('button', '全て解除');
 const sourceNotice = node('small', '');
 const fileFold = sourceFold('追跡ファイル');
 const fileSection = fileFold.element;
+const impactFold = createFold('chat-impact-files', '分析する追跡ファイル');
+for (const fold of [fileFold, impactFold]) fold.note.classList.add('attention');
 extras.append(
   count,
   sourceNotice,
@@ -534,6 +565,7 @@ function picker() {
         prefix += part + '/';
         if (!folders.has(prefix)) {
           const details = node('details', '');
+          details.className = 'fold';
           details.dataset.path = prefix;
           details.open = !!filter || open.has(prefix);
           details.append(node('summary', part + '/'));
@@ -565,12 +597,16 @@ function picker() {
       tree.textContent = unavailable
         ? '一覧を取得できません。履歴・設定を更新してください。'
         : '該当する追跡ファイルはありません。';
+    for (const fold of [fileFold, impactFold])
+      fold.note.textContent = unavailable ? '一覧を取得できません' : '';
+    extrasNote.textContent = unavailable ? '追跡ファイルの一覧を取得できません' : '';
     summarize();
   }
   function summarize() {
     const set = selected();
     fileFold.count.textContent = attachments.size + '件を選択中';
     fileFold.count.classList.toggle('included', attachments.size > 0);
+    impactFold.count.textContent = targets.size + ' / 25件を選択';
     summary.replaceChildren(
       node('strong', (set === attachments ? 'ファイルの選択 ' : '選択 ') + set.size + ' / 25 件'),
     );
@@ -639,8 +675,10 @@ function picker() {
     },
     show() {
       if (impactPanel) {
-        if (view === 'impact') impactPanel.prepend(container);
-        else fileSection.append(container);
+        if (view === 'impact') {
+          impactFold.element.append(container);
+          impactPanel.prepend(impactFold.element);
+        } else fileSection.append(container);
       }
       label.firstChild.textContent =
         selected() === attachments
@@ -703,7 +741,7 @@ function showScope() {
     : files.unavailable()
       ? '追跡ファイルの一覧を取得できないため、対象を確定できません。'
       : '影響範囲で選んだファイルに限定します。送信と変更を許可するものを選んでください。';
-  $('targets').hidden = whole;
+  $('targets').hidden = $('targets-fold').hidden = whole;
   $('all-files').hidden = whole || files.unavailable();
 }
 $('all-files').onclick = () => {
@@ -824,7 +862,7 @@ function stop() {
   notice('作業対象を確認中…');
 }
 function resetDraft() {
-  active = selectedId = undefined;
+  active = selectedId = seen = undefined;
   manual = false;
   clearFollow();
   files.reset();
@@ -844,7 +882,13 @@ function busy(value) {
   for (const id of ['ai', 'draft', 'scope', 'send', 'preview']) $(id).disabled = value;
   if (!value) requirements();
 }
+function summarizeChoices() {
+  for (const id of ['targets', 'rules'])
+    $(id + '-count').textContent =
+      checked(id).length + ' / ' + $(id).querySelectorAll('input').length + '件を選択';
+}
 function requirements() {
+  summarizeChoices();
   $('send').disabled = !outgoing || doubtful || $('draft').disabled || !!hold;
   const codex = $('ai').value === 'Codex';
   const connected = codex ? settings?.state === 'ready' : settings?.claudeConfigured;
@@ -978,6 +1022,7 @@ async function approval(row) {
 }
 function longText(title, text) {
   const details = node('details', '');
+  details.className = 'fold';
   details.append(node('summary', title), node('pre', text));
   return details;
 }
@@ -992,11 +1037,16 @@ function renderHistory(history, wanted) {
     entry.append(
       node('strong', 'YOU > ' + item.createdAt),
       item.instruction.length > 4000
-        ? longText('送信した指示（' + item.instruction.length + ' 文字）', item.instruction)
+        ? historyFold(
+            longText('送信した指示（' + item.instruction.length + ' 文字）', item.instruction),
+            item.id + ' instruction',
+          )
         : node('p', item.instruction),
       node('small', item.id),
     );
     entry.append(node('p', item.ai + ' > ' + (row ? outcome(row) : '手渡し')));
+    if (['failed', 'invalid', 'unknown', 'pending'].includes(row?.status))
+      entry.dataset.attention = 'true';
     if (row) {
       if (row.status === 'invalid' && row.resultId === lastFailure?.resultId && !consulting)
         unverified(entry, lastFailure.unverified);
@@ -1018,7 +1068,7 @@ function renderHistory(history, wanted) {
       if (row.checks) {
         const log = node('details', '');
         const failed = row.checks.some((r) => r.status !== 'passed') || row.stale;
-        log.open = Boolean(failed);
+        if (failed) entry.dataset.attention = 'true';
         log.append(
           node(
             'summary',
@@ -1034,7 +1084,6 @@ function renderHistory(history, wanted) {
         );
         for (const result of row.checks) {
           const info = node('details', '');
-          info.open = result.status !== 'passed';
           info.append(
             node(
               'summary',
@@ -1048,7 +1097,9 @@ function renderHistory(history, wanted) {
             ),
           );
           for (const line of result.details) info.append(node('p', line));
-          log.append(info);
+          log.append(
+            historyFold(info, [item.id, 'check', result.name].join(' '), result.status !== 'passed'),
+          );
         }
         if (row.comparisonId && !row.checks.some((r) => r.name === 'run_tests'))
           log.append(node('p', 'run_tests · 未実施（許可定義なし）'));
@@ -1056,7 +1107,7 @@ function renderHistory(history, wanted) {
           log.append(node('p', '設計照合 · 関連設計なし'));
         if (failed)
           log.append(node('p', 'Tool設定・根拠と依頼文を確認し、修正後に再照合してください。'));
-        entry.append(log);
+        entry.append(historyFold(log, item.id + ' checks', Boolean(failed)));
       }
       if (row.decision) {
         const log = node('details', '');
@@ -1071,7 +1122,7 @@ function renderHistory(history, wanted) {
           report,
         );
         log.append(node('summary', '照合記録 · ' + verdicts[row.decision.status]), report);
-        entry.append(log);
+        entry.append(historyFold(log, item.id + ' decision'));
       }
       if (row.status === 'success') {
         if (row.comparisonId)
@@ -1111,8 +1162,7 @@ function renderHistory(history, wanted) {
           document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'request' }));
           $('request').focus();
         };
-        details.open = row.resultId === wanted;
-        entry.append(details);
+        entry.append(historyFold(details, item.id + ' answer', row.resultId === wanted));
         if (!consulting) {
           select.disabled = row.checksPassed === false;
           follow.disabled = disabledTools.includes('get_history');
@@ -1138,7 +1188,9 @@ function renderHistory(history, wanted) {
     list.append(node('p', history.hiddenCount + ' 件の指示を安全のため非表示にしました。'));
   if (followId && !history.results.some((r) => r.resultId === followId && r.status === 'success'))
     clearFollow();
+  summarizeHistory();
   list.scrollTop = list.scrollHeight;
+  unscrolled = !$('history-fold').open;
   const row =
     rows.get(wanted) ??
     (history.results.some((r) => r.resultId === wanted && r.checksPassed === false)
@@ -1455,9 +1507,23 @@ function showComparison(
   panel.replaceChildren(
     node('h2', '意味照合　' + verdicts[comparison.status]),
     node('small', comparisonId),
-    node('pre', referenceText(references)),
-    cards,
   );
+  const evidence = node('pre', referenceText(references));
+  if (live) {
+    const fold = createFold('chat-evidence', '照合した根拠');
+    fold.count.textContent = references.length + '件';
+    fold.element.append(evidence);
+    panel.append(fold.element);
+  } else panel.append(evidence);
+  const size = comparison.findings.length + (comparison.status === 'clear' ? comparison.candidates.length : 0);
+  if (live) {
+    const fold = createFold('chat-comparison', comparison.status === 'clear' ? '生成の候補' : '照合の指摘');
+    fold.count.textContent = size + '件';
+    fold.element.append(cards);
+    // 照合を頼んだ直後の結果を、閉じた中に出さない。
+    fold.element.open = true;
+    panel.append(fold.element);
+  } else panel.append(cards);
   for (const f of comparison.findings) {
     const card = node('article', '');
     card.append(
@@ -1717,6 +1783,7 @@ async function run(kind, choice) {
                 : '自動では再送しません。')) +
           trace,
       );
+      $('history-fold').open = true;
       $('history').focus();
       return;
     }
@@ -1739,6 +1806,8 @@ async function run(kind, choice) {
         return;
       }
       lastFailure = result.status === 'invalid' ? result : undefined;
+      // 結果は履歴で確かめるよう案内するため、閉じていても開く。
+      $('history-fold').open = true;
       refresh(
         result.resultId,
         outcome(result) +

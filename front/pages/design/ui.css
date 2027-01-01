@@ -136,17 +136,10 @@ main input {
 #preview {
   margin: 12px 0;
 }
-#preview summary {
-  cursor: pointer;
-}
 #spec-change details {
   margin-top: 18px;
   border-top: 1px solid var(--border);
   padding-top: 14px;
-}
-#spec-change summary {
-  color: var(--accent);
-  cursor: pointer;
 }
 #spec-change :is(label,small,select) {
   display: block;
