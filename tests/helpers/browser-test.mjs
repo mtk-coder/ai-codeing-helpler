@@ -54,13 +54,18 @@ export async function withoutBrowserDetails(run) {
   try {
     await run();
   } catch (error) {
-    const line = /\.e2e\.mjs:(\d+):\d+/.exec(error?.stack)?.[1];
+    // 補助関数の行だけでは呼び出しを特定できないため、呼び出し元の行も内側から順に並べる。
+    const lines = String(error?.stack)
+      .split('\n')
+      .map((frame) => /^\s+at .*\.e2e\.mjs:(\d+):\d+\)?$/.exec(frame)?.[1])
+      .filter(Boolean);
     const reasons = [];
     for (let e = error; e && reasons.length < 4; e = e.cause) reasons.push(describe(e));
     // eslint-disable-next-line preserve-caught-error -- 元例外の URL やログを公開しない
     throw new Error(
       'ブラウザ操作の検証に失敗しました。' +
-        (line ? 'テスト行 ' + line : 'テスト行 不明') +
+        'テスト行 ' +
+        (lines.join(' ← ') || '不明') +
         '（' +
         (reasons.join(' ← ') || '不明な例外') +
         '）',

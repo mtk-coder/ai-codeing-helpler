@@ -18,10 +18,10 @@ test('ブラウザ試験の失敗は値を伏せ、元の種類・原因・行�
     `locator.click: Timeout 7000ms exceeded.\nCall log: http://127.0.0.1/#${secret}`,
   );
   click.name = 'TimeoutError';
-  click.stack = `TimeoutError: ${click.message}\n    at C:\\repo\\tests\\e2e\\sample.e2e.mjs:46:5`;
+  click.stack = `TimeoutError: ${click.message}\n    at C:\\repo\\tests\\e2e\\sample.e2e.mjs:39:80\n    at async file:///C:/repo/tests/e2e/${secret}/sample.e2e.mjs:46:5`;
   assert.match(
     await failure(click),
-    /テスト行 46（TimeoutError locator\.click Timeout 7000ms exceeded）$/,
+    /テスト行 39 ← 46（TimeoutError locator\.click Timeout 7000ms exceeded）$/,
   );
   const reset = Object.assign(new Error(secret), { code: 'ECONNRESET' });
   assert.match(
