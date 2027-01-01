@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
+import { localFetch } from './local-fetch.mjs';
 
 // Windows で一時作業ディレクトリを削除する前に子を終了させる。
 const stops = new WeakMap();
@@ -36,7 +37,7 @@ export async function serve(t, home, repo, cwd = undefined) {
   ]);
   const url = new URL(line.split('Dashboard: ')[1]);
   const request = (path, body) =>
-    fetch(new URL(path, url), {
+    localFetch(new URL(path, url), {
       method: body ? 'POST' : 'GET',
       headers: {
         Authorization: 'Bearer ' + url.hash.slice(1),
