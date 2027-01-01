@@ -8,7 +8,7 @@
     "node": "^22.13.0 || >=24"
   },
   "scripts": {
-    "build": "esbuild front/pages/review/dashboard.jsx --bundle --minify --format=esm --outfile=front/assets/dashboard.js && tailwindcss -i front/pages/review/dashboard.css -o front/assets/dashboard.css --minify",
+    "build": "esbuild front/pages/review/dashboard.jsx --bundle --minify --format=esm --outfile=front/assets/dashboard.js && tailwindcss -i front/pages/review/dashboard.css -o front/assets/dashboard.css --minify && esbuild front/pages/uml/worker.js --bundle --minify --format=iife --outfile=front/assets/uml-worker.js",
     "prestart": "node scripts/prepare-dashboard.mjs",
     "predemo": "node scripts/prepare-dashboard.mjs",
     "pretest:e2e": "npm run build",
@@ -28,6 +28,13 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@mermaid-js/core": "13.0.0",
+    "@mermaid-js/diagram-class": "13.0.0",
+    "@mermaid-js/diagram-flowchart": "13.0.0",
+    "@mermaid-js/diagram-sequence": "13.0.0",
+    "@mermaid-js/diagram-state": "13.0.0",
+    "@mermaid-js/diagram-usecase": "13.0.0",
+    "@mermaid-js/mermaid-base": "13.0.0",
     "@tailwindcss/cli": "^4.3.5",
     "acorn-walk": "^8.3.5",
     "axe-core": "^4.14.1",

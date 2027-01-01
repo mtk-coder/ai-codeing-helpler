@@ -9,6 +9,7 @@
 | `/` | ダッシュボード。ローカルビルド時は選択案件のタスク完了率・件数、検索と状態絞り込み、承認待ちを表示します。各タスクの編集、対象の部分承認、工程承認、Git 状態などを開けます。 |
 | `/projects` | `/projects?view=manage` 案件登録・切替・Git ルート、`/projects?view=materials` 資料の初期設定、`/projects?view=trace` 仕様から検証結果までの関連情報。 |
 | `/design` | `/design?view=documents` 仕様書・設計書・図、`/design?view=plans` 実装計画・依存関係、`/design?view=originals` 削除済み対象の原本管理。 |
+| `/uml` | [UML](features/uml.md)。`/uml?view=usecase` ユースケース図、`/uml?view=class` クラス図、`/uml?view=object` オブジェクト図、`/uml?view=sequence` シーケンス図、`/uml?view=activity` アクティビティ図、`/uml?view=state` ステートマシン図、`/uml?view=component` コンポーネント図、`/uml?view=deployment` 配置図。省略時はユースケース図を開きます。登録は任意です。 |
 | `/inspection` | `/inspection?view=tables` 観点表の編集・割当、`/inspection?view=check` 確認開始、`/inspection?view=history` 確認履歴と判定。 |
 | `/ai-rules.html` | `/ai-rules.html?view=rules` 規約・雛形、`/ai-rules.html?view=compose` 指示の作成・プレビュー・送信確認、`/ai-rules.html?view=history` タスク別の指示履歴。 |
 | `/traceability` | [要件対応表](features/traceability.md)。`projectId` と `planId` で作業案件と計画を指定できます。省略時は作業案件の全計画です。切替時に `planId` を更新し、全計画では削除します。 |
@@ -32,6 +33,7 @@ flowchart TD
     A[1 資料・規約の登録] --> B[2 タスク確認] --> C[3 影響分析]
     A --> D[設計資料・実装計画] --> B
     B --> BR[Branch Tree]
+    A -.->|任意| U[UML]
   end
   subgraph 実装
     C --> E[4 実装チャット]

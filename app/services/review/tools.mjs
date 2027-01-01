@@ -1,4 +1,5 @@
 import { proposalTool } from '../testing/proposals.mjs';
+import { umlTool } from '../design/uml.mjs';
 import { fingerprint, ensure } from '../../core/chat-plan.mjs';
 import { checkChanges } from '../../core/ai-rules.mjs';
 import { detect } from '../testing/detect.mjs';
@@ -165,7 +166,7 @@ catalog.push({
 });
 // 任意の照会と候補生成の変更で実装検査の証跡を失効させない。
 export const settingsRevision = (p) =>
-  (p.toolSettings?.revision ?? 0) + (p.specToolRevision ?? 0) + (p.traceToolRevision ?? 0) + (p.proposalToolRevision ?? 0) + (p.nextToolRevision ?? 0);
+  (p.toolSettings?.revision ?? 0) + (p.specToolRevision ?? 0) + (p.traceToolRevision ?? 0) + (p.proposalToolRevision ?? 0) + (p.umlToolRevision ?? 0) + (p.nextToolRevision ?? 0);
 catalog.push({
   name: 'check_phase_gate',
   description: '工程完了を確認',
@@ -210,7 +211,7 @@ export const sourceSwitches = [
     (name === 'get_history' ? '前案を使う追加指示を停止します。' : '実装依頼を停止します。') +
     (name === 'get_files' ? '相談でファイルを添付できません。' : ''),
 }));
-sourceSwitches.push(proposalTool);
+sourceSwitches.push(proposalTool, umlTool);
 // 以前は提案のオフも検査設定に保存した。その証跡を維持するため旧記録を残し、個別の状態を優先する。
 const nextDisabled = (project) =>
   project.nextToolDisabled ?? Boolean(project.toolSettings?.disabled.includes(nextTool));
@@ -219,6 +220,7 @@ export const enabled = (project, name) =>
   !(name === traceTool && project.traceToolDisabled) &&
   !(name === specTool && project.specToolDisabled) &&
   !(name === proposalTool.name && project.proposalToolDisabled) &&
+  !(name === umlTool.name && project.umlToolDisabled) &&
   !project.toolSettings?.disabled.includes(name);
 export function disabledTools(project) {
   return [
@@ -228,6 +230,7 @@ export function disabledTools(project) {
       ...(project.specToolDisabled ? [specTool] : []),
       ...(project.traceToolDisabled ? [traceTool] : []),
       ...(project.proposalToolDisabled ? [proposalTool.name] : []),
+      ...(project.umlToolDisabled ? [umlTool.name] : []),
     ]),
   ];
 }
@@ -324,7 +327,7 @@ export function settings(db, body) {
           throw new Error('再検出して内容を確認し、実行を明示許可してください。');
       }
     }
-    const checks = disabled.filter((name) => name !== specTool && name !== traceTool && name !== proposalTool.name && name !== nextTool);
+    const checks = disabled.filter((name) => name !== specTool && name !== traceTool && name !== proposalTool.name && name !== umlTool.name && name !== nextTool);
     if (disabled.includes(specTool) !== Boolean(project.specToolDisabled)) {
       project.specToolDisabled = disabled.includes(specTool);
       project.specToolRevision = (project.specToolRevision ?? 0) + 1;
@@ -332,6 +335,10 @@ export function settings(db, body) {
     if (disabled.includes(proposalTool.name) !== Boolean(project.proposalToolDisabled)) {
       project.proposalToolDisabled = disabled.includes(proposalTool.name);
       project.proposalToolRevision = (project.proposalToolRevision ?? 0) + 1;
+    }
+    if (disabled.includes(umlTool.name) !== Boolean(project.umlToolDisabled)) {
+      project.umlToolDisabled = disabled.includes(umlTool.name);
+      project.umlToolRevision = (project.umlToolRevision ?? 0) + 1;
     }
     if (disabled.includes(traceTool) !== Boolean(project.traceToolDisabled)) {
       project.traceToolDisabled = disabled.includes(traceTool);

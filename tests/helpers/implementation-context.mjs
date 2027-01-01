@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { fixture, reply } from './ai-provider.mjs';
 import { answer, candidate, clear, attachSpec } from './chat-candidates.mjs';
+import { stopServer } from './stop-server.mjs';
 import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { server } from '../../app/server/web.mjs';
 
@@ -68,7 +69,7 @@ export async function start(t, prepare = () => {}) {
     if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
   });
   const srv = server(c, 0);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const call = async (path, body, authorized = true) => {
     const response = await http(url.origin + path, {

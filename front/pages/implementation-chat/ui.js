@@ -860,7 +860,7 @@ function requirements() {
     const off = disabledTools.filter(
       (n) =>
         !optionalTools.includes(n) &&
-        !['generate_test_cases', 'get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
+        !['generate_test_cases', 'generate_uml', 'get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
     );
     if (off.length) missing.push('Tool設定で有効にしてください　' + off.join('、'));
     if (files.unavailable()) missing.push('追跡ファイル一覧の取得（履歴・設定を更新）');

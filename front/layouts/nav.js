@@ -173,7 +173,8 @@ if (root) {
   const originalTitle = document.title;
   const local = node('nav', 'screen-links');
   local.setAttribute('aria-label', '作業の切り替え');
-  if (screens.has(path)) main?.querySelector('h1')?.closest('header, .bar')?.after(local);
+  // 登録状況を示すタブを持つ画面では、同じ切替を二重に置かない。
+  if (screens.has(path) && !main?.querySelector('[role=tablist]')) main?.querySelector('h1')?.closest('header, .bar')?.after(local);
   const home = document.getElementById('destinations');
   const chat = '/implementation-chat';
   const stages = ['設計', '実装', 'テスト'];
@@ -227,6 +228,7 @@ if (root) {
   const stageSteps = [[0, 1, 2], [3], [4, 5, 6]];
   const tools = [
     ['/design', '設計資料・実装計画', 0],
+    ['/uml', 'UML', 0],
     ['/inspection', '観点表', 0],
     ['/ai-rules.html', 'AI指示・規約', 0],
     ['/traceability', 'トレーサビリティ', 0],
@@ -519,6 +521,8 @@ if (root) {
             ? field.checked !== field.defaultChecked
             : field.tagName === 'SELECT' || field.value !== field.defaultValue),
     );
+  // 送信済みの処理や確認待ちの結果がある欄には、各画面が印を付ける。
+  const unfinished = () => Boolean(main?.querySelector('[data-unfinished]'));
   document.querySelector('main')?.addEventListener('input', ({ target }) => {
     if (
       !home &&
@@ -534,6 +538,11 @@ if (root) {
     if (['/projects', '/tasks'].includes(location.pathname))
       return document.dispatchEvent(
         new view.CustomEvent('ach:before-leave', { cancelable: true, detail }),
+      );
+    if (unfinished())
+      return view.confirm(
+        (edited() ? '未保存の入力と、' : '') +
+          'AI が作成中の結果や確認待ちの結果は失われます。移動しますか？',
       );
     return !edited() || view.confirm('未保存の入力がある場合は失われます。移動しますか？');
   }
@@ -866,6 +875,7 @@ if (root) {
     if (!id || select.disabled) return;
     if (
       (edited() ||
+        unfinished() ||
         ['/projects', '/tasks'].includes(location.pathname) ||
         (location.pathname === chat && document.getElementById('request')?.value)) &&
       !leavePage('switch')

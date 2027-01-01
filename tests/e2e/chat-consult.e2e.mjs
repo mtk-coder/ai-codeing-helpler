@@ -10,6 +10,7 @@ import { attachSpec } from '../helpers/chat-candidates.mjs';
 import { openRegistry, readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { setImmediate as settle } from 'node:timers/promises';
 import { mockCodex } from '../helpers/codex.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 import { handle as rules } from '../../app/server/ai-rules.mjs';
 import { handle as aiSettings } from '../../app/server/ai-settings.mjs';
 import { handle as projects } from '../../app/server/projects.mjs';
@@ -61,7 +62,7 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
     if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
   });
   const srv = server(c, 0);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
@@ -350,7 +351,7 @@ test('模擬Codexの自由回答と検証失敗を一回ずつ受信し、閲覧
     if (String(line).startsWith('Dashboard: ')) url = new URL(line.slice(11));
   });
   const srv = server(c, 0, routes);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());

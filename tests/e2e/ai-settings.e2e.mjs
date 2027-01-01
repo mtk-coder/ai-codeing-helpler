@@ -5,6 +5,7 @@ import { chromium } from 'playwright';
 import { browserTest } from '../helpers/browser-test.mjs';
 import { fixture } from '../helpers/ai-provider.mjs';
 import { mockCodex } from '../helpers/codex.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 import { server } from '../../app/server/web.mjs';
 import { handle as settings } from '../../app/server/ai-settings.mjs';
 import { handle as rules } from '../../app/server/ai-rules.mjs';
@@ -46,7 +47,7 @@ browserTest('模擬Codexでブラウザー認証、確認送信、履歴参照�
       ['ai-rules', (args) => rules(args, undefined, undefined, undefined, client)],
     ]),
   );
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   assert.equal((await fetch(url.origin + '/api/ai-settings')).status, 403);
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
@@ -132,7 +133,7 @@ browserTest('未接続のチャットから詳細を開き、キー設定と復�
     throw new Error();
   });
   const srv = server(c, 0);
-  t.after(() => srv.close());
+  t.after(() => stopServer(srv));
   await once(srv, 'listening');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   t.after(() => browser.close());
