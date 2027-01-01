@@ -233,8 +233,7 @@ export async function start(doc, request) {
     status.textContent = message;
   }
   function load(saved, preserve = false) {
-    workspace.selectionReady = loadWorkspace(saved, preserve);
-    return workspace.selectionReady;
+    return (get('app-nav').selectionReady = loadWorkspace(saved, preserve));
   }
   async function loadWorkspace(saved, preserve) {
     clear('読み込み中…', preserve);

@@ -311,10 +311,14 @@ function impactText(report){
     ...report.edges.map(e=>e.from+':'+e.line+' → '+e.to+'  '+e.reference)
   ].join('\n'):'未分析';
 }
-async function runImplementation(action,focus){
+function runImplementation(action,focus){
+  if($('impl-work').inert)return;
+  // 共通ナビは、選択欄を作り直す間の移動を待つ。
+  return nav.selectionReady=execute(action,focus);
+}
+async function execute(action,focus){
   const version=selectionVersion;
   const panel=$('impl-work');
-  if(panel.inert)return;
   panel.inert=true;$('load-project').disabled=true;
   const message=$('impl-message');
   message.classList.remove('danger');
