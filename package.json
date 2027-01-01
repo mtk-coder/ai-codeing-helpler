@@ -21,7 +21,7 @@
     "test:app": "node --test \"tests/app/**/*.test.mjs\"",
     "test:front": "node --test \"tests/front/**/*.test.mjs\"",
     "test:integration": "node --test \"tests/integration/**/*.test.mjs\"",
-    "test:e2e": "node --test \"tests/e2e/**/*.e2e.mjs\"",
+    "test:e2e": "node --test --test-timeout=180000 \"tests/e2e/**/*.e2e.mjs\"",
     "demo": "node example/demo.mjs",
     "review": "node app/review.mjs",
     "start": "node app/review.mjs serve"

@@ -2,8 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { connect } from 'node:net';
 import { withoutBrowserDetails } from '../helpers/browser-test.mjs';
 import { localFetch } from '../helpers/local-fetch.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 
 const secret = 'synthetic-unshared-value';
 const failure = async (error) => {
@@ -60,4 +62,19 @@ test('試験用の要求は接続を再利用せず、通信失敗に呼び出�
   const error = await localFetch(url + '/reset', { method: 'POST' }).catch((e) => e);
   assert.equal(error.cause.code, 'ECONNRESET');
   assert.match(error.stack, /browser-failure\.test\.mjs:\d+/);
+});
+
+test('要求を送らない接続が残っていても、試験用のサーバーを止められる', { timeout: 10000 }, async (t) => {
+  const server = createServer().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const accepted = once(server, 'connection');
+  const unused = connect(server.address().port, '127.0.0.1');
+  t.after(() => unused.destroy());
+  // 切断の通知は環境により ECONNRESET になる。
+  unused.on('error', () => {});
+  const disconnected = new Promise((resolve) => unused.once('close', resolve));
+  await accepted;
+  await stopServer(server);
+  assert.equal(server.listening, false);
+  await disconnected;
 });

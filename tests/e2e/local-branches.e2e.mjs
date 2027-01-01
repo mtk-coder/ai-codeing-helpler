@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { browserTest } from '../helpers/browser-test.mjs';
 import { setup, git } from '../helpers/review.mjs';
+import { stopServer } from '../helpers/stop-server.mjs';
 import { change } from '../../app/services/projects/registry.mjs';
 import { server } from '../../app/server/web.mjs';
 import { openRegistry, readProjects, updateProjects } from '../../app/storage/projects.mjs';
@@ -302,7 +303,7 @@ browserTest(
     // 旧先端からの早送りでも、旧名で作り直した別の枝は関連付けない。
     run('branch', 'topic', 'HEAD');
     await page.goto('about:blank');
-    await new Promise((resolve) => srv.close(resolve));
+    await stopServer(srv);
     await start();
     await show();
     await area.getByText(/継続性を要確認/).waitFor();
