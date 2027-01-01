@@ -377,6 +377,11 @@ test('実装依頼は機密の値を送らず、判断できない値は確認�
     "await page.fill('#password', 'VdRpXxOCTKeN" + "HsV/rjZRSUqP');",
     'パスワードは下表のとおりです。\n\n| 環境 | 利用者 | 値 |\n|---|---|---|\n| 開発 | dev | 別途 |\n| 検証 | stg | 別途 |\n| 本番 | admin | Summer2024 |',
     'パスワードを 4821-3377-9910 に変えました',
+    // 語の隣の行、文の途中、3桁区切りの数字、末尾が == の鍵も確認に回す。
+    '管理者パスワードの件です。\n検証環境では Kx7v/' + 'Q2mZ を使ってください。',
+    '1. tanaka / Summer' + '73! を入力\n2. パスワード誤りと出る',
+    'パスワードを 482-133-907 に変えました',
+    'API_KEY の値\nnFq8ZkVtXw3L' + 'rPaYbHcD2g==',
     "CREATE USER app IDENTIFIED WITH caching_sha2_password BY 'release-2024';",
   ]) {
     let doubtful;

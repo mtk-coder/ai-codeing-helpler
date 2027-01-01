@@ -3,7 +3,7 @@
 
 // 数字や記号を含む、方式名・規格・製品の版。
 const standard =
-  /^(?:argon2(?:id?|d)?|pbkdf2|md5|sha-?\d{1,3}(?:[-/]\d{3})?|hmac-?sha-?\d{1,3}|[hrep]s\d{3}|aes-?\d{3}(?:-?(?:gcm|cbc|ctr))?|rsa-?\d{4}|ed25519|x25519|p-?256|secp\d+[kr]1|x\.?509|oauth-?2?(?:\.\d)?|base-?(?:32|58|64)(?:url)?|utf-?(?:8|16)|http\/?[123](?:\.\d)?|tls-?v?1(?:\.\d)?|e2e|i18n|l10n|a11y|k8s|es20\d\d|ipv[46]|h264|[12]fa|auth0|web3|c\+\+|[cf]#|800-\d{1,3}[a-z]?|(?:cve|cwe|rfc|iso|asvs|sp|owasp|nist|jis|pci)[-_]?[\d.:-]+)$/i;
+  /^(?:argon2(?:id?|d)?|pbkdf2|md5|sha-?\d{1,3}(?:[-/]\d{3})?|hmac-?sha-?\d{1,3}|[hrep]s\d{3}|aes-?\d{3}(?:-?(?:gcm|cbc|ctr))?|rsa-?\d{4}|ed25519|x25519|p-?256|secp\d+[kr]1|x\.?509|oauth-?2?(?:\.\d)?|base-?(?:32|58|64)(?:url)?|utf-?(?:8|16)|http\/?[123](?:\.\d)?|tls-?v?1(?:\.\d)?|e2e|i18n|l10n|a11y|k8s|es20\d\d|ipv[46]|h264|[12]fa|auth0|web3|c\+\+|[cf]#|800-(?:38|53|57|63|88|90|131|171|207|218)[a-z]?|(?:cve|cwe|rfc|iso|asvs|sp|owasp|nist|jis|pci)[-_]?[\d.:-]+)$/i;
 // 名前に短い版の番号が付いた製品。
 const release = /^(?:claude(?:-[a-z]+)?|gpt|gemini|llama)[-_ ]?\d{1,2}(?:[.-]\d{1,2})*$/i;
 const extension =
@@ -14,14 +14,47 @@ const file = new RegExp(
 );
 const quantity =
   /^[~<>=^]*\d+(?:\.\d+)?(?:ms|[smhdw]|px|r?em|vh|vw|%|[kmg]i?b|bits?|bytes?|st|nd|rd|th|xx?|k|days?|min|sec|hours?)$/i;
-// 日付と時刻、桁の少ない数の並び、版、IP アドレス。
-const figures =
-  /^(?:(?:19|20)\d\d[-/.](?:0?[1-9]|1[0-2])(?:[-/.][0-3]?\d)?(?:T[\d:.+-]*Z?)?|\d{1,3}(?:[-~:/,.x*]\d{1,3})*|\d{1,3}(?:,\d{3})+|[~^]?v?\d{1,3}(?:\.\d{1,3}){1,3}(?:-(?:alpha|beta|rc)[.\d]*)?|\d{1,3}(?:\.\d{1,3}){3}[:/]\d{1,5})$/;
+// 数字の並びのうち、形だけで別物と分かるもの。ほかの並びは暗証番号や確認コードかもしれない。
+const clock = '(?:[01]?\\d|2[0-4]):[0-5]\\d(?::[0-5]\\d)?';
+const code = '(?:20[0-6]|30[0-478]|4(?:0\\d|1[0-8]|2[2-9]|31|51|99)|50[0-5]|[1-5]00)';
+const octet = '(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)';
+const figures = new RegExp(
+  '^(?:' +
+    [
+      '\\d{1,3}',
+      '\\d{1,3}(?:,\\d{3})+',
+      // 日付、月日、時刻とその範囲。
+      '(?:19|20)\\d\\d[-/.](?:0?[1-9]|1[0-2])(?:[-/.](?:0?[1-9]|[12]\\d|3[01]))?(?:T[\\d:.+-]*Z?)?',
+      '(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\\d|3[01])',
+      clock + '(?:[-~]' + clock + ')?',
+      // 小数、版、IP アドレス。
+      '[~^]?v?\\d{1,3}\\.\\d{1,3}(?:-(?:alpha|beta|rc)[.\\d]*)?',
+      '[~^]?v?\\d{1,3}\\.\\d{1,2}\\.\\d{1,3}(?:-(?:alpha|beta|rc)[.\\d]*)?',
+      octet + '(?:\\.' + octet + '){3}(?:[:/]\\d{1,5})?',
+      // HTTP の応答番号、縦横の大きさ、掛け算、比率。
+      code + '(?:[~/]' + code + ')+',
+      '\\d{1,3}x\\d{1,3}',
+      '\\d{1,2}(?:\\*\\d{1,2})+',
+      '24/7|16[:/]9',
+    ].join('|') +
+    ')$',
+);
+// 8-12 や 100~200 のような、小さい数から大きい数への範囲。
+function ranged(run) {
+  const [, from, mark, to] = /^(\d{1,3})([-~])(\d{1,3})$/.exec(run) ?? [];
+  return Number(from) < Number(to) && (mark === '~' || to.length < 3);
+}
 const mark = /[!@#$%^&*+=?~|\\/]/;
 
 // familiar は、認証の説明に使う語かどうかを返す。
 export function referring(run, familiar) {
-  if (standard.test(run) || release.test(run) || quantity.test(run) || figures.test(run))
+  if (
+    standard.test(run) ||
+    release.test(run) ||
+    quantity.test(run) ||
+    figures.test(run) ||
+    ranged(run)
+  )
     return true;
   // 場所。拡張子、相対の記号、ドライブ名、または説明の語だけの区切りで示されたもの。
   if (/^\.env(?:\.[a-z]+)?$/.test(run)) return true;

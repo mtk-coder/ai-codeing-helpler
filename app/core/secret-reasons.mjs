@@ -171,7 +171,7 @@ function unmask(value) {
     .trim();
 }
 const located =
-  /^(?:\.{0,2}\/|~\/|@\/|[a-z][\w-]*:\/\/|#|\.|\[)[^\s=@]*$|^@?[\w.-]+(?:\/[\w.{}:*-]+)+$|^[\w-]+\.(?:[cm]?[jt]sx?|json|ya?ml|md|py|rb|go|rs|java|php|html|css|toml|lock|svg|png|test|example|local)$/i;
+  /^(?:\.{0,2}\/|~\/|@\/|[a-z][\w-]*:\/\/|#|\.|\[)[^\s=@]*$|^@?[\w.-]+(?:\/[\w.{}:*-]+)+$|^[\w-]+\.(?:[cm]?[jt]sx?|json|ya?ml|md|txt|py|rb|go|rs|java|php|html|css|toml|lock|svg|png|test|example|local)$/i;
 
 const japanese = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 // 1つの候補を調べ、通してよい理由の名前を返す。説明できなければ undefined。
@@ -755,7 +755,7 @@ function tables(head, own, line, next, previous) {
 // 構造が分からない文では、同じ行にある説明できない語をすべて候補とみなす。
 // コードの行は変数名が並ぶため対象にしない。直接書かれた文字列は literals が調べる。
 const statement =
-  /[;{}(,]\s*$|=>|[\w$]\([^)]*\)?|^\s*(?:import|export|const|let|var|def|func|fn|function|return|if|for|while|class|type|interface|public|private|protected|static|SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER)\b|<\/?[a-z][^<>]*>|^\s*[.#@][\w-]+/i;
+  /[;{}(,]\s*$|=>|[\w$]\([^)]*\)?|^\s*(?:import|export|const|let|var|def|func|fn|function|return|if|for|while|class|type|interface|public|private|protected|static|SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER)\b|<\/?[a-z][^<>]*>|^\s*[.#@][\w-]+(?!.*[^\x20-\x7e])/i;
 // 英語の文の中で、値が置かれやすい位置の直前にある語。
 const introducing = new RegExp(
   '(?:\\b(?:is|was|are|be|been|use|using|called|named|equals)|' + names + ')s?["\'`(]*\\s*$',
@@ -829,7 +829,12 @@ function distant(text, strong) {
 }
 
 // 文字種から値かもしれない文字列の位置を、語と同じ行、前後の行、表の欄から集める。
-const isValue = (run, near, index, own) => doubtful(run) || numeric(run, near, index, own);
+const isValue = (run, near, index, own) =>
+  (doubtful(run) && !(/^\+?\d[\d.()-]*$/.test(run) && headed.test(near.slice(0, index)))) ||
+  numeric(run, near, index, own);
+// 電話番号、版、規格などの見出しが付いた数字の並び。
+const headed =
+  /(?:電話|携帯|内線|FAX|TEL|phone|郵便|〒|バージョン|version|\bver\.?|版|規格|JIS|ISO|RFC|NIST)(?:番号)?\s*(?:は|[:：])?\s*$/iu;
 function sameLine(row, own, after) {
   // URL の中で、語の後ろに続く場所。
   const path = /^\/[^\s"'`<>]+/.exec(row.slice(after))?.[0];
@@ -845,7 +850,7 @@ function sameLine(row, own, after) {
     .filter(({ run, index }) => isValue(run, text, index, own))
     .map(({ run, index }) => [index, index + run.length]);
 }
-// 欄の全体、区切りの後ろ、行の最後に1語だけ置かれた値。
+// 前後の行は、表の欄、または文の途中を含むすべての語を調べる。行の最後の語は、区切りのある名前も候補にする。
 function units(text) {
   const found = [];
   const add = (run, index, label = '') => {
@@ -865,6 +870,12 @@ function units(text) {
     return found;
   }
   if (statement.test(text)) return found;
+  for (const { run, index } of runs(text)) {
+    const value = run.replace(/[.,:!?]+$/, '');
+    const label = /([\w-]+)["']?\s*[:：=→]\s*["']?$/u.exec(text.slice(0, index))?.[1] ?? '';
+    if ((neutral.test(label) || measured(label)) && !nameOnly.test(label)) continue;
+    if (isValue(value, text, index, label)) found.push([index, index + run.length]);
+  }
   const last = /^(.*?)([^\s:：=→]+)\s*$/u.exec(text);
   if (last) add(last[2], last[1].length, /([\w-]+)["']?\s*[:：=→]\s*["']?$/u.exec(last[1])?.[1]);
   return found;

@@ -92,6 +92,107 @@ export const contexts = {
   'code array': "const users = [['admin', '‖']]; // password",
 };
 
+// 別の担当者がレビューで使った文脈。
+export const reviewed = {
+  'ja mixed sentence': '昨日パスワードを再発行して、新しいものは ‖ になりました。',
+  'ja nospace': 'パスワードは‖です',
+  'ja nospace2': '新しいパスワード‖に切り替え済み',
+  'ja desu quote': 'パスワードは『‖』でした',
+  'ja bracket': 'パスワード【‖】で入れます',
+  'ja ticket': '件名: ログイン不可\n内容: 利用者 tanaka がパスワード ‖ を入れても 401 になる',
+  'ja repro': '再現手順\n1. /login を開く\n2. tanaka / ‖ を入力\n3. パスワード誤りと出る',
+  'ja after': '‖ というパスワードで入れません',
+  'ja after2': '‖ が管理者のパスワードです',
+  'ja key': 'APIキーは ‖ を使っています',
+  'ja token': 'トークンが ‖ のとき 500 になる',
+  'ja secret': 'シークレットは社内Wikiにある ‖ です',
+  'ja reply': '> パスワードを教えてください\n\n‖ です。よろしくお願いします。',
+  'ja two lines': '管理画面の認証情報\n\nadmin\n‖',
+  'ja bullets': '・ユーザー: admin\n・パスワード: ‖',
+  'ja bullets2': '認証情報\n* ID　admin\n* PW　‖',
+  'ja PW': 'PW：‖',
+  'ja pw paren': 'DB接続情報（user=app、pw=‖）',
+  'ja fullcolon': '接続用パスワード：「‖」',
+  'ja or': 'パスワードは ******** か ‖ のどちらかです',
+  'ja rotate': 'パスワードを ******** から ‖ へ変更',
+  'ja commit': 'fix: 初期パスワードを ‖ に固定',
+  'ja minutes': '議事録: 共有アカウントのパスワードは当面 ‖ とする。期限は来週。',
+  'ja def': '初期値\tパスワード\t‖',
+  'en set': 'I set the password to ‖ yesterday',
+  'en is': 'the api token is ‖ and it expires soon',
+  'en try': 'Try ‖ as the password',
+  'en bold': '**Password:** ‖',
+  'en bold2': 'Password is **‖**',
+  'en code': 'The password is `‖`.',
+  'en dash': 'password - ‖',
+  'en creds': 'Creds: admin:‖ (password for staging)',
+  'en reset': 'Your password has been reset.\n\nTemporary password:\n\n    ‖\n',
+  'en bug': 'Steps: sign in as bob with password ‖, observe 500',
+  'en curl': 'curl -u admin:‖ https://x.test/login # password',
+  'en curlH': "curl -H 'X-Auth-Token: ‖' https://x.test/",
+  'en curld': "curl -d 'username=a&password=‖' https://x.test/login",
+  kt: 'val password = "‖"',
+  go: 'password := "‖"',
+  'go struct': 'cfg := Config{User: "a", Password: "‖"}',
+  rust: 'let token = String::from("‖");',
+  cs: 'var password = "‖";',
+  php: "$password = '‖';",
+  'php arr': "'password' => '‖',",
+  rb: "password: '‖',",
+  'rb env': "ENV.fetch('API_TOKEN', '‖')",
+  swift: 'let apiKey: String = "‖"',
+  'sh export': 'export API_TOKEN=‖',
+  ps: '$password = ConvertTo-SecureString "‖" -AsPlainText -Force',
+  bat: 'set PASSWORD=‖',
+  tf: 'variable "db_password" {\n  default = "‖"\n}',
+  tf2: 'password = "‖"',
+  helm: 'auth:\n  rootPassword: ‖',
+  'k8s env': '- name: DB_PASSWORD\n  value: "‖"',
+  compose: 'environment:\n  - MYSQL_ROOT_PASSWORD=‖',
+  dsn: 'postgres://app:‖@db:5432/app # password',
+  jdbc: 'jdbc:mysql://h/db?user=a&password=‖',
+  odbc: 'Server=db;Uid=a;Pwd=‖;',
+  props: 'spring.datasource.password=‖',
+  cypress: "cy.get('#password').type('‖')",
+  selenium: 'driver.find_element(By.ID, "password").send_keys("‖")',
+  rtl: "await user.type(screen.getByLabelText('Password'), '‖');",
+  'jest each': "it.each([['admin', '‖']])('password %s', fn);",
+  mock: "mockUser({ name: 'a', credentials: ['a', '‖'] });",
+  verify: "expect(await verifyPassword('‖', hash)).toBe(true);",
+  seed: "await createUser('admin', '‖'); // 初期パスワード",
+  jsx: '<PasswordInput defaultValue="‖" />',
+  gql: 'mutation { login(user: "a", password: "‖") { token } }',
+  postman: '{"key":"password","value":"‖","type":"text"}',
+  'json rows': '[{"name":"admin","pw":"‖"}]',
+  htpasswd: 'htpasswd -b .htpasswd admin ‖',
+  redis: 'requirepass ‖',
+  netrc: 'machine x.test login a password ‖',
+  ssh: 'sshpass -p ‖ ssh a@h # password',
+  trace: 'AuthError: invalid password "‖" for user a',
+  'sql where': "SELECT * FROM users WHERE name='a' AND password='‖';",
+  grant: "GRANT ALL ON db.* TO 'a'@'%' IDENTIFIED BY '‖';",
+  'yaml list': 'tokens:\n  - ‖\n  - ********',
+  'md def': '- **token** — ‖',
+  'html td': '<tr><th>パスワード</th><td>‖</td></tr>',
+  'md row head': '| パスワード | ‖ |\n|---|---|',
+  'tsv head': 'user\tpassword\trole\na\t‖\tadmin',
+  'csv q': '"id","password"\n"1","‖"',
+  far5: 'パスワード\n\n以下の値を使う。\n検証環境のみ有効。\n本番では使わない。\n\n‖',
+};
+// 語の隣の行、文の途中、単独の行。
+export const neighbors = {
+  'next ja': '管理者パスワードの件です。\n検証環境では ‖ を使ってください。',
+  'next ja2': 'パスワードを変更しました。\n新しい値は ‖ になります。',
+  'next en': 'About the staging password:\nit is now ‖ for everyone.',
+  'prev ja': '1. tanaka / ‖ を入力\n2. パスワード誤りと出る',
+  'prev en': 'I typed ‖ and pressed enter.\nIt says the password is wrong.',
+  'prev ja2': '‖ を入れました。\nパスワードが違うと言われます。',
+  'own line': 'パスワード\n\n‖\n',
+  'own line2': 'パスワードは次の値です。\n\n‖\n',
+  'own line3': 'API_KEY の値\n‖',
+  'same line': 'パスワードを ‖ に変えました',
+};
+
 const digits = '0123456789';
 const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const symbols = '!@#$%^&*-_=+./?';
@@ -108,16 +209,20 @@ export const kinds = {
   数字4: [digits, 4],
   数字8: [digits, 8],
   数字区切り: [digits, 4, '-####-####'],
+  数字3桁区切り: [digits, 3, '-###-###'],
+  数字3桁2組: [digits, 3, '-###'],
+  数字の斜線区切り: [digits, 3, '/###/###'],
+  base64の24文字: [letters + digits + '+/', 22, '=='],
 };
 
-export function* randomInputs(seed, count) {
+export function* randomInputs(seed, count, templates = contexts) {
   let state = seed;
   const next = (size) => {
     state = (state * 1103515245 + 12345) % 2147483648;
     return Math.floor((state / 2147483648) * size);
   };
   for (const [kind, [alphabet, length, suffix = '']] of Object.entries(kinds))
-    for (const [context, template] of Object.entries(contexts))
+    for (const [context, template] of Object.entries(templates))
       for (let i = 0; i < count; i++) {
         let value = '';
         while (value.length < length) value += alphabet[next(alphabet.length)];
