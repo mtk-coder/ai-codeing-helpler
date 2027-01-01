@@ -181,10 +181,16 @@ browserTest('未接続のチャットから詳細を開き、キー設定と復�
   await detail.locator('#claude:text("設定済み")').waitFor();
   assert.equal(await detail.inputValue('#key'), '');
   assert.ok(!(await detail.content()).includes(key));
-  // 戻る操作でタブ自体が閉じる。遷移の完了ではなく、このタブの終了を待つ。
+  // 戻る操作でタブ自体が閉じる。クリックの完了通知より先に閉じることがあるため、
+  // タブの終了による中断だけを許し、必ずこのタブの終了を確かめる。
   await Promise.all([
     detail.waitForEvent('close', { timeout: 12000 }),
-    detail.getByRole('button', { name: '元のチャットに戻る' }).click({ noWaitAfter: true }),
+    detail
+      .getByRole('button', { name: '元のチャットに戻る' })
+      .click({ noWaitAfter: true })
+      .catch((error) => {
+        if (!/Target page, context or browser has been closed/.test(error.message)) throw error;
+      }),
   ]);
   assert.ok(detail.isClosed());
   await page.bringToFront();
