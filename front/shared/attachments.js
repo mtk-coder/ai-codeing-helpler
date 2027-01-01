@@ -1,5 +1,5 @@
 import { renderMarkdown as markdown } from '/static/components/markdown.js';
-import { createFold } from '/static/shared/fold.js';
+import { createFold, reveal } from '/static/shared/fold.js';
 
 export function renderMarkdown(container, text) {
   // 長文ではDOMの増加を避け、全文をプレーンテキストで表示する。
@@ -87,6 +87,7 @@ export function mountAttachments(
     } finally {
       busy = false;
       region.disabled = false;
+      if (status.textContent) reveal(status);
     }
   }
   async function request(params = {}, body) {

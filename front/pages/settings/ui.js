@@ -1,5 +1,5 @@
 import { api } from '/static/api/client.js';
-import { bindFold, entryFolds } from '/static/shared/fold.js';
+import { bindFold, entryFolds, reveal } from '/static/shared/fold.js';
 const byId = (id) => document.getElementById(id);
 const choose = byId('choose-store'),
   folder = byId('store-folder'),
@@ -217,7 +217,10 @@ async function tools(save = false, refresh = false) {
     status.textContent =
       (save ? '保存を確認できません。再読込してください。' : '') +
       (error instanceof SyntaxError ? 'テスト定義の JSON を確認してください。' : error.message);
-    if (error instanceof SyntaxError) fields.disabled = false;
+    if (error instanceof SyntaxError) {
+      fields.disabled = false;
+      reveal(byId('tool-tests'));
+    }
   }
 }
 byId('save-tools').onclick = () => tools(true);

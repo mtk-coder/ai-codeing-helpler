@@ -1,4 +1,4 @@
-import { createFold } from '../../shared/fold.js';
+import { createFold, reveal } from '../../shared/fold.js';
 
 function node(tag, text) {
   const el = document.createElement(tag);
@@ -58,6 +58,7 @@ export function mountImpact(root, doc, projectId, api, current) {
     lock(false);
     const visible = active();
     if (pending) status.textContent = visible ? '' : discarded;
+    reveal(status);
     if (!visible) return;
     try {
       finish();
@@ -78,7 +79,12 @@ export function mountImpact(root, doc, projectId, api, current) {
     }
     output.replaceChildren(changed.element);
     fold.count.textContent = '見直す対象 ' + targets.length + '件';
-    fold.note.textContent = missing.length ? '未確認 ' + missing.length + '件' : '';
+    fold.note.textContent = [
+      missing.length && '未確認 ' + missing.length + '件',
+      partial && '差分は一部省略',
+    ]
+      .filter(Boolean)
+      .join('・');
     if (partial) output.append(node('p', '長い差分は変更区間で表示、または一部省略しています。'));
     output.append(
       node(

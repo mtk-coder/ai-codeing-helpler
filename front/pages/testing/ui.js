@@ -6,6 +6,8 @@ const kinds = { unit: '単体', integration: '結合', regression: '回帰' };
 const labels = { pending: '未実施', passed: '成功', failed: '失敗', review: '要再確認' };
 const json = (value) => JSON.stringify(value, null, 2);
 const state = (row) => (row.needsReview ? 'review' : row.status);
+// 条件が未確認の候補から作ったケースは、実測値を記録できない。
+const blocked = (row) => Boolean(row.proposal?.incomplete) && !row.needsReview;
 
 function parse(field, label) {
   try {
@@ -140,6 +142,7 @@ function renderCase(doc, row, bind, folds) {
   card.querySelector('.badge').classList.add(state(row));
   put('.kind', kinds[row.kind]);
   put('strong', row.title);
+  put('.fold-note', blocked(row) ? '条件が未確認' : '');
   put(
     '.meta',
     [row.id, row.changeId, row.designId, ...row.specIds, row.checklistId, row.itemId].join(' / '),
@@ -165,7 +168,7 @@ function renderCase(doc, row, bind, folds) {
       form.before(reason);
     }
   }
-  if (row.proposal?.incomplete && !row.needsReview) {
+  if (blocked(row)) {
     form.replaceWith('未確認の条件があります。資料を補って候補を再作成してください。');
   } else if (row.needsReview) {
     const warning = doc.createElement('p');
@@ -195,10 +198,12 @@ export async function start(doc, request) {
   const folds = entryFolds();
   function summarizeCases(rows) {
     const size = (key) => rows.filter((row) => state(row) === key).length;
+    const unsure = rows.filter(blocked).length;
     get('cases-count').textContent = rows.length + '件';
     get('cases-note').textContent = ['failed', 'review']
       .filter(size)
       .map((key) => labels[key] + ' ' + size(key) + '件')
+      .concat(unsure ? '条件が未確認 ' + unsure + '件' : [])
       .join('・');
   }
   const projectsNow = () => request('/api/projects', { cache: 'no-store' });

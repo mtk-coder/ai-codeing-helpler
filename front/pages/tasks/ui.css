@@ -83,7 +83,10 @@ main textarea {
 #dependency-kept > p {
   margin-block: 8px 4px;
 }
+/* 下の候補欄を押し出さない。途中の行が見える高さにして、続きがあることを示す。 */
 #dependency-finished {
+  max-height: 11rem;
+  overflow: auto;
   margin: 0;
   padding: 0;
   list-style: none;

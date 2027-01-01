@@ -326,7 +326,13 @@ async function refresh(body) {
     results.replaceChildren();
     const stale = data.results.filter((row) => row.needsRecheck).length;
     byId('results-count').textContent = data.results.length + '件';
-    byId('results-note').textContent = stale ? '要再確認 ' + stale + '件' : '';
+    const found = data.results.filter((row) => !row.needsRecheck && row.findings.length).length;
+    byId('results-note').textContent = [
+      stale && '要再確認 ' + stale + '件',
+      found && '指摘の候補あり ' + found + '件',
+    ]
+      .filter(Boolean)
+      .join('・');
     if (body?.action === 'inspect') byId('results-fold').open = true;
     for (const [i, result] of data.results.slice().reverse().entries())
       results.append(historyEntry(result, i === 0));

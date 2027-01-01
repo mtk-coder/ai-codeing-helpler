@@ -176,12 +176,28 @@ test('要再確認では追加記録を許さず、過去の例外・差分・�
   ]);
   assert.equal(get('.case form'), null);
   assert.equal(get('.badge').textContent, '要再確認');
+  assert.equal(get('#cases-note').textContent, '要再確認 1件');
+  assert.equal(get('.runs-fold .fold-note').textContent, '失敗 2件');
   assert.match(get('.runs').textContent, /成功/);
   assert.match(get('.runs').textContent, /実行例外：例外/);
   assert.match(
     get('article').textContent,
     /\["a"\][\s\S]*null[\s\S]*欠落[\s\S]*余分な項目[\s\S]*原因候補：原因修正案：対策/,
   );
+});
+
+test('条件が未確認のケースは、一覧とケースを閉じた見出しにも示す', async (t) => {
+  const proposal = { incomplete: true, reason: '境界値がありません', sources: [] };
+  const { get } = await setup(t, [
+    { ...row, proposal },
+    { ...row, id: 'TEST-2', status: 'failed' },
+  ]);
+  assert.equal(get('#cases-note').textContent, '失敗 1件・条件が未確認 1件');
+  const notes = Array.from(
+    get('#cases').querySelectorAll('.case > summary .fold-note'),
+    (el) => el.textContent,
+  );
+  assert.deepEqual(notes.sort(), ['', '条件が未確認']);
 });
 
 test('未選択と切替直後は旧ケースを消し、旧フォームの送信を止める', async (t) => {

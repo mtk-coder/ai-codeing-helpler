@@ -36,6 +36,12 @@ export function bindFold(details, name, initial = true) {
     .addEventListener('click', () => saveFold(key(), !details.open));
 }
 
+// 結果やエラーは、応答を待つ間に閉じられても開いて示す。利用者が選んだ開閉の記録は変えない。
+export function reveal(element) {
+  for (let fold = element.closest('details'); fold; fold = fold.parentElement?.closest('details'))
+    fold.open = true;
+}
+
 // 履歴の1件のような、一覧の中の項目に使う。描画し直しても利用者が選んだ開閉を保つ。
 // 項目の ID を含むため、保存領域には書かない。
 export function entryFolds() {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { bindFold, createFold, entryFolds, savedFold } from '../../../front/shared/fold.js';
+import { bindFold, createFold, entryFolds, reveal, savedFold } from '../../../front/shared/fold.js';
 
 function page(t, options = { url: 'http://localhost/' }) {
   const dom = new JSDOM('<main></main>', options);
@@ -51,6 +51,26 @@ test('保存領域を使えないときも表示中は状態を保つ', (t) => {
   globalThis.document.querySelector('main').append(fold.element);
   fold.element.querySelector('summary').click();
   assert.equal(savedFold('sample-d'), false);
+});
+
+test('結果を示すときは外側の欄もすべて開き、閉じた記録は変えない', (t) => {
+  const window = page(t);
+  const [outer, inner, other] = ['outer', 'inner', 'other'].map((name) =>
+    createFold('sample-' + name, name),
+  );
+  const message = window.document.createElement('p');
+  inner.element.append(message);
+  outer.element.append(window.document.createElement('div'), other.element);
+  outer.element.querySelector('div').append(inner.element);
+  window.document.querySelector('main').append(outer.element);
+  for (const fold of [inner, other, outer]) fold.element.querySelector('summary').click();
+  assert.ok(!outer.element.open && !inner.element.open);
+  reveal(message);
+  assert.ok(outer.element.open && inner.element.open);
+  assert.equal(other.element.open, false);
+  assert.equal(savedFold('sample-outer'), false);
+  assert.equal(savedFold('sample-inner'), false);
+  reveal(window.document.createElement('p'));
 });
 
 test('一覧の中の項目は、作り直しても開閉を保ち、ID を保存しない', (t) => {

@@ -329,8 +329,14 @@ function impactText(report){
     ...report.edges.map(e=>e.from+':'+e.line+' → '+e.to+'  '+e.reference)
   ].join('\n'):'未分析';
 }
-function countImpact(report){
-  $('impact-count').textContent=report?'参照関係 '+report.edges.length+'件':'';
+// 閉じていても、やり直しが必要な分析とリスクは見出しで分かるようにする。
+function showImpact(report){
+  const moved=Boolean(report)&&report.root!==project.gitRoot;
+  $('impact').textContent=moved?
+    '以前の分析は承認先が異なります。現在の Git ルートで再分析してください。':impactText(report);
+  $('impact-count').textContent=report&&!moved?'参照関係 '+report.edges.length+'件':'';
+  $('impact-note').textContent=moved?'承認先が異なります・再分析が必要':report?'リスク '+report.risk:'';
+  $('impact-note').classList.toggle('attention',moved);
 }
 async function runImplementation(action,focus){
   const version=selectionVersion;
@@ -563,10 +569,7 @@ function showTask(restore=false){
   selectChecklist(restore);
   draft=null;
   showInstruction();
-  const analysis=project.impacts[id];
-  $('impact').textContent=analysis&&analysis.root!==project.gitRoot?
-    '以前の分析は承認先が異なります。現在の Git ルートで再分析してください。':impactText(analysis);
-  countImpact(analysis?.root===project.gitRoot?analysis:null);
+  showImpact(project.impacts[id]);
   showChange(project.changes.findLast(r=>r.taskId===id));
 }
 function clearProject(keepDraft=false){
@@ -655,8 +658,8 @@ $('analyze').onclick=()=>runImplementation(async()=>{
   });
   const report=await sendImplementation('impact',{targets});
   $('targets').defaultValue=$('targets').value;
-  project.impacts[taskId()]={...report,root:project.gitRoot};$('impact').textContent=impactText(report);
-  countImpact(report);
+  project.impacts[taskId()]={...report,root:project.gitRoot};
+  showImpact(project.impacts[taskId()]);
   $('impact-fold').open=true;
   showResults();
   showChange(project.changes.findLast(r=>r.taskId===taskId()));

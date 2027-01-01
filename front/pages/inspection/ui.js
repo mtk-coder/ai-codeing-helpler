@@ -168,10 +168,14 @@ function summarizeHistory() {
   const open = runs.filter(
     (run) => !run.needsReview && run.items.some((item) => item.status === 'pending'),
   ).length;
+  const failed = runs.filter(
+    (run) => !run.needsReview && run.items.some((item) => item.status === 'fail'),
+  ).length;
   byId('history-count').textContent = runs.length + '件';
   byId('history-note').textContent = [
     pending.size && '未保存の判定 ' + pending.size + '件',
     stale && '要再確認 ' + stale + '件',
+    failed && '不適合あり ' + failed + '件',
     open && '未確認の項目あり ' + open + '件',
   ]
     .filter(Boolean)

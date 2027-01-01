@@ -1,6 +1,6 @@
 ﻿import { mountUndo } from './draft-undo.js';
 import { api } from '/static/api/client.js';
-import { createFold } from './fold.js';
+import { createFold, reveal } from './fold.js';
 
 const path = '/api/draft-check';
 const post = (body) =>
@@ -104,6 +104,8 @@ function display(output, findings, apply) {
       label,
     );
   }
+  // 前の指摘を閉じていても、新しい結果は開いて示す。
+  reveal(findings.length ? fold.element : output);
   if (!options.length) return;
   output.append(message, submit);
   submit.onclick = async () => {
@@ -129,6 +131,7 @@ function display(output, findings, apply) {
       );
     } catch (error) {
       message.textContent = error.message;
+      reveal(message);
     } finally {
       for (const { box, proposal } of options) box.disabled = proposal.disabled = false;
       submit.disabled = !chosen().length;
@@ -228,6 +231,7 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
       preview.disabled = false;
       output.textContent =
         'チェックできませんでした。' + (error.status ? error.message : '接続を確認してください。');
+      reveal(output);
     }
     preview.disabled = true;
     output.textContent = '送信内容を準備しています…';
@@ -249,6 +253,7 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
         send,
         cancel,
       );
+      reveal(output);
       send.onclick = async () => {
         if (!valid() || !output.contains(send)) return;
         output.textContent = 'AIチェック中…';

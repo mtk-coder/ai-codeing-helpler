@@ -1,4 +1,4 @@
-import { bindFold } from '../../shared/fold.js';
+import { bindFold, reveal } from '../../shared/fold.js';
 
 export function evidence(row) {
   return row.proposal.sources
@@ -120,7 +120,7 @@ export function setupProposals(doc, records, enabled, request, projectId, curren
       }
       summarizeCandidates(doc);
       // 作成を頼んだ直後の結果を、閉じた中に出さない。
-      get('candidates-fold').open = true;
+      reveal(list);
       get('evidence').textContent = evidence(candidates[0]);
       status.textContent =
         candidates.length + '件の候補を作成しました。登録済みのケースは再利用します。';
@@ -134,7 +134,9 @@ export function setupProposals(doc, records, enabled, request, projectId, curren
       }));
       form.scrollIntoView?.({ block: 'nearest' });
     } catch (error) {
-      if (current() && revision === ticket) status.textContent = error.message;
+      if (!current() || revision !== ticket) return;
+      status.textContent = error.message;
+      reveal(status);
     } finally {
       if (current() && revision === ticket) preview.disabled = false;
     }

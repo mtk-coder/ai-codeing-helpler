@@ -194,7 +194,9 @@ const included = node('small', '');
 included.setAttribute('aria-live', 'polite');
 const extrasTitle = node('b', '一緒に送信する内容');
 extrasTitle.className = 'fold-title';
-count.append(extrasTitle, badge, included);
+const extrasNote = node('span', '');
+extrasNote.className = 'fold-note attention';
+count.append(extrasTitle, badge, extrasNote, included);
 const sources = node('div', '');
 sources.id = 'sources';
 const detail = node('pre', '');
@@ -205,6 +207,7 @@ const sourceNotice = node('small', '');
 const fileFold = sourceFold('追跡ファイル');
 const fileSection = fileFold.element;
 const impactFold = createFold('chat-impact-files', '分析する追跡ファイル');
+for (const fold of [fileFold, impactFold]) fold.note.classList.add('attention');
 extras.append(
   count,
   sourceNotice,
@@ -586,6 +589,9 @@ function picker() {
       tree.textContent = unavailable
         ? '一覧を取得できません。履歴・設定を更新してください。'
         : '該当する追跡ファイルはありません。';
+    for (const fold of [fileFold, impactFold])
+      fold.note.textContent = unavailable ? '一覧を取得できません' : '';
+    extrasNote.textContent = unavailable ? '追跡ファイルの一覧を取得できません' : '';
     summarize();
   }
   function summarize() {

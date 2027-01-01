@@ -53,6 +53,8 @@ const lists = {
     '未着手・作業中・承認待ちの一覧',
     '3. 観点表を確認 4件',
   ],
+  // Branch Tree は通信が終わった後に描くため、表示を待ってから調べる。
+  '/tasks?view=branches': [(page) => page.locator('#branches .graph > *').nth(1).waitFor()],
   '/tasks?view=pause': ['確認済みの項目 2件', '残作業 2件'],
   '/design?view=documents': ['設計資料 4件', '原本の一覧 2件', '仕様変更の影響'],
   '/design?view=plans': ['実装計画 2件', '工程と依存関係 2工程'],
@@ -254,6 +256,13 @@ test('GitHub の検索結果と実装依頼の比較・承認も、確認と承�
     await page.locator('#query').fill('team');
     await page.locator('#query').press('Enter');
     await page.locator('[data-repo="5"]').click();
+    // タブの直下の一覧は、見出しでタブの名前と件数を見た目に繰り返さない。
+    const title = foldOf(page, '未着手・作業中の一覧').locator(':scope > summary');
+    assert.equal(await title.locator('.fold-count').textContent(), '');
+    assert.equal(
+      await title.locator('.fold-title').evaluate((el) => el.lastChild.textContent),
+      '一覧',
+    );
     await inspect(
       page,
       '/github',

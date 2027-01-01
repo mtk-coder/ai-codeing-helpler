@@ -1,0 +1,324 @@
+import assert from 'node:assert/strict';
+import { browserTest as test } from '../helpers/browser-test.mjs';
+import { allLists } from '../helpers/all-lists.mjs';
+import { git, patch, run } from '../helpers/review.mjs';
+import { reviewPage } from '../helpers/review-browser.mjs';
+import { updateProjects } from '../../app/storage/projects.mjs';
+
+// 一覧を閉じたまま画面を開き、注意が見出しに残ることと、頼んだ結果が開いて示されることを確かめる。
+async function opened(t) {
+  const lists = await allLists(t);
+  const page = await reviewPage(t, { viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(10000);
+  const at = (id) => page.locator('#' + id);
+  return {
+    ...lists,
+    page,
+    at,
+    change: (edit) => updateProjects(lists.registry, (db) => edit(db.projects[0])),
+    async open(path, ...names) {
+      await page.goto(lists.url.origin + path + lists.url.hash);
+      await page.evaluate(
+        (closed) =>
+          globalThis.sessionStorage.setItem(
+            'ach-folds',
+            JSON.stringify(Object.fromEntries(closed.map((name) => [name, false]))),
+          ),
+        names,
+      );
+      await page.reload();
+      await page.locator('#app-nav[data-project-state=ready]').waitFor();
+      await page.waitForLoadState('networkidle');
+    },
+    // 見えていても、閉じていなければ確かめたことにならない。
+    async note(fold, text) {
+      await fold.locator(':scope > summary .fold-note:visible').getByText(text).waitFor();
+      assert.equal(await fold.evaluate((el) => el.open), false);
+    },
+    async closed(fold) {
+      await fold.waitFor({ state: 'attached' });
+      assert.equal(await fold.evaluate((el) => el.open), false);
+    },
+    shown: (fold) => fold.and(page.locator('[open]')).waitFor({ state: 'attached' }),
+    // 利用者が閉じた記録は、自動で開いても変えない。
+    async kept(...names) {
+      const saved = await page.evaluate(() => globalThis.sessionStorage.getItem('ach-folds'));
+      for (const name of names) assert.equal(JSON.parse(saved)[name], false);
+    },
+  };
+}
+
+const findings = [
+  {
+    kind: 'missing',
+    location: '1行目',
+    reason: '範囲の不足',
+    example: '範囲を書く',
+    before: '整数範囲',
+    after: '入力の範囲',
+  },
+];
+
+test('閉じた一覧の見出しに、確認や対応が必要なことを残す', async (t) => {
+  const { open, page, at, note, change, repo, aux } = await opened(t);
+  git(repo, 'checkout', 'HEAD', '--', 'second.txt');
+  run(repo, 'propose', 'prepare', patch(aux, repo, 'one\n', 'two\n', 'step.diff', 'second.txt'));
+  change((project) => {
+    project.impacts['TASK-1'].root = project.directory + '-old';
+    const [result] = project.aiResults;
+    project.aiResults.push({ ...result, resultId: 'RESULT-2', status: 'failed', text: '' });
+    project.records.find((row) => row.id === 'CHANGE-0').digest = 'f'.repeat(64);
+  });
+
+  await open('/review?view=impact', 'review-impact');
+  await at('task').selectOption('TASK-1');
+  await note(at('impact-fold'), '承認先が異なります・再分析が必要');
+
+  await open('/review?view=cli', 'review-flow');
+  await note(at('flow-fold'), '承認待ち 1件');
+
+  await open('/security?view=history', 'security-results');
+  await note(at('results-fold'), '要再確認 1件・指摘の候補あり 1件');
+
+  await open('/inspection?view=history', 'inspection-history');
+  await at('purpose').selectOption('review');
+  await note(at('history-fold'), /要再確認 1件・不適合あり 1件・未確認の項目あり 1件/);
+
+  await open('/inspection?view=tables', 'inspection-items');
+  await at('add').click();
+  await at('items-fold').locator(':scope > summary').click();
+  await note(at('items-fold'), '未入力 1件');
+
+  await open('/traceability', 'trace-table');
+  await note(at('table-fold'), /不足あり \d+件/);
+
+  await open('/tasks?view=list', 'tasks-checklists');
+  await note(at('checklist-fold'), /要確認 \d+件/);
+
+  await open('/ai-rules.html?view=history', 'ai-rules-history');
+  await at('task').selectOption('TASK-1');
+  await note(at('history-fold'), '成功以外の結果 1件');
+
+  await open('/design?view=plans', 'design-steps');
+  await at('add').click();
+  await note(at('steps-fold'), '工程名が未入力 1件');
+
+  await open('/testing?step=results', 'testing-cases');
+  await note(at('cases-fold'), /失敗 1件|要再確認/);
+  await at('cases-fold').locator(':scope > summary').click();
+  const card = page.locator('.case', { hasText: '二重送信' });
+  await card.locator(':scope > summary').click();
+  await card.locator('.runs-fold > summary').click();
+  await note(card.locator('.runs-fold'), '失敗 2件');
+
+  // 追跡ファイルを取得できないことは、対象を選ぶ欄を閉じていても分かる。
+  await page.route(/\?tracked$/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), paths: null } });
+  });
+  await open('/implementation-chat?step=impact', 'chat-impact-files');
+  await note(page.locator('details.fold', { has: at('files') }), '一覧を取得できません');
+  // 添付の欄は閉じて始まるため、外側の見出しにも残す。
+  await open('/implementation-chat');
+  await note(at('extras'), '追跡ファイルの一覧を取得できません');
+});
+
+test('頼んだ操作の結果と入力の不足は、閉じた一覧を開いて示す', async (t) => {
+  const { open, page, at, closed, shown, kept } = await opened(t);
+
+  await open('/review?view=impact', 'review-impact');
+  await at('task').selectOption('TASK-1');
+  await closed(at('impact-fold'));
+  await at('targets').fill('note.txt');
+  await at('analyze').click();
+  await shown(at('impact-fold'));
+  await kept('review-impact');
+
+  await open('/review?view=git', 'review-diff');
+  await closed(at('diff-fold'));
+  await at('show-staged').click();
+  await shown(at('diff-fold'));
+
+  await open('/consistency', 'consistency-results');
+  await at('extract').click();
+  await at('compare').click();
+  await shown(page.locator('details.fold', { hasText: '比較の結果' }));
+  await kept('consistency-results');
+
+  await open('/security?view=scan', 'security-results');
+  await at('table').selectOption({ index: 1 });
+  await at('target').selectOption('CHANGE-1');
+  await closed(at('results-fold'));
+  await page.locator('#blocks .path').fill('app.js');
+  await page.locator('#blocks textarea').fill('updateUser();');
+  await at('inspect').click();
+  await shown(at('results-fold'));
+
+  await open('/testing?step=test', 'testing-candidates');
+  await closed(at('candidates-fold'));
+  await at('preview').click();
+  await shown(at('candidates-fold'));
+  await kept('testing-candidates');
+
+  await open('/ai-rules.html?view=compose', 'ai-rules-rules', 'ai-rules-targets');
+  await at('task').selectOption('TASK-1');
+  await at('ai').selectOption('Claude');
+  await at('request').fill('空欄を拒否する');
+  await at('allowed').fill('note.txt');
+  const rules = page.locator('#rules input');
+  await rules.first().waitFor({ state: 'attached' });
+  await closed(at('rules-fold'));
+  const create = page.locator('#compose button:not([type=button])').first();
+  await create.click();
+  await shown(at('rules-fold'));
+  await rules.first().check();
+  await create.click();
+  await page.locator('#external:not([disabled])').waitFor();
+  await closed(at('targets-fold'));
+  await at('prepare').click();
+  await shown(at('targets-fold'));
+
+  await open('/inspection?view=tables', 'inspection-items');
+  await closed(at('items-fold'));
+  await at('attachments').getByRole('button', { name: 'プレビュー' }).first().click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await at('attachments').getByRole('button', { name: '下書きに取り込む' }).click();
+  await shown(at('items-fold'));
+
+  await open('/design?view=plans', 'design-sources', 'design-steps');
+  await at('add').click();
+  await at('title').fill('新しい計画');
+  const step = page.locator('#steps input').first();
+  const save = at('save');
+  const [sources, steps] = [at('choices-fold'), at('steps-fold')];
+  // 必須の空欄はブラウザーが、空白だけの名前は保存前の確認が見つける。
+  await save.click();
+  await shown(steps);
+  await step.fill(' ');
+  await closed(sources);
+  await save.click();
+  await shown(sources);
+  await page.locator('#choices input').first().check();
+  await steps.locator(':scope > summary').click();
+  await closed(steps);
+  await save.click();
+  await shown(steps);
+  await steps.locator(':scope > summary').click();
+  await page.getByRole('button', { name: /工程を追加/ }).click();
+  await shown(steps);
+});
+
+test('応答を待つ間に閉じた欄も、結果とエラーが届いたら開いて示す', async (t) => {
+  const { open, page, at, closed, shown, kept, change } = await opened(t);
+  change((project) => {
+    project.defaults = { draftCheck: true };
+  });
+  let answer;
+  await page.route('**/api/draft-check', async (route) => {
+    const body = route.request().postDataJSON();
+    if (!body) return route.fallback();
+    if (body.action === 'send') return route.fulfill(answer);
+    await route.fulfill({
+      json: { confirmation: 'abc', endpoint: 'mock', payload: { model: 'test' } },
+    });
+  });
+  // 前の指摘を閉じたままでも、新しい指摘は開く。
+  await open('/design?view=documents', 'draft-findings');
+  await page.locator('#list button').first().click();
+  const box = page.locator('.draft-check');
+  const fold = box.locator('details.fold');
+  answer = { json: { findings } };
+  await box.getByText('送信内容を確認').click();
+  await box.getByText('承認して送信').click();
+  await shown(fold);
+  await kept('draft-findings');
+  // 反映本文案が空なら、閉じていても開いて入力欄へ移る。
+  await box.getByRole('checkbox').check();
+  await box.locator('textarea').fill('');
+  await fold.locator(':scope > summary').click();
+  await closed(fold);
+  await box.getByText('選択した提案を反映').click();
+  await shown(fold);
+
+  // 添付は画面のほかの操作を止めないため、途中で外側の欄も閉じられる。
+  const responses = [];
+  await page.route(/\/api\/attachments\?.*action=upload/, async (route) => {
+    const response = Promise.withResolvers();
+    responses.push(response);
+    await route.fulfill(await response.promise);
+  });
+  await open('/projects?view=materials', 'attachments-rule');
+  const rule = page.locator('#setup [data-kind=rule]');
+  const originals = rule.locator('details.fold', { hasText: '原本の一覧' });
+  await rule.locator(':scope > summary').click();
+  for (const [status, text] of [
+    [409, '版が変わりました。'],
+    [200, '原本を保存しました。'],
+  ]) {
+    await rule.locator('input[type=file]').setInputFiles({
+      name: '追加.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from('# 見出し'),
+    });
+    const sent = page.waitForRequest(/action=upload/);
+    await rule.getByRole('button', { name: '原本を添付' }).click();
+    await sent;
+    await rule.locator(':scope > summary').click();
+    await closed(rule);
+    responses.at(-1).resolve({ status, json: status === 200 ? {} : { error: text } });
+    await shown(rule);
+    await rule.getByText(text).waitFor();
+  }
+  await shown(originals);
+  await kept('attachments-rule', 'projects-setup-rule');
+
+  // 候補の作成中に閉じても、作成できなかった理由を示す。
+  const failed = Promise.withResolvers();
+  await page.route('**/api/testing/generate_test_cases', async (route) => {
+    await failed.promise;
+    await route.fulfill({ status: 409, json: { error: '候補を作成できません。' } });
+  });
+  await open('/testing?step=test');
+  await at('preview').click();
+  await at('builder').locator(':scope > summary').click();
+  await closed(at('builder'));
+  failed.resolve();
+  await shown(at('builder'));
+  await at('proposal-status').getByText('候補を作成できません。').waitFor();
+
+  // 保存できない定義は、閉じた欄を開いて示す。
+  await open('/settings?view=tools');
+  const tests = page.locator('details', { has: at('tool-tests') });
+  await tests.locator(':scope > summary').click();
+  await at('tool-tests').fill('[');
+  await tests.locator(':scope > summary').click();
+  await closed(tests);
+  await at('save-tools').click();
+  await shown(tests);
+});
+
+test('送信した依頼と質問の結果は、閉じた会話履歴を開いて示す', async (t) => {
+  const { open, page, at, closed, shown } = await opened(t);
+  await page.route('**/api/ai-rules/instructions*', async (route) => {
+    const body = route.request().method() === 'POST' && route.request().postDataJSON();
+    if (body?.action !== 'send') return route.fallback();
+    await route.fulfill({
+      json: { resultId: 'RESULT-9', taskId: 'TASK-1', status: 'failed', references: [] },
+    });
+  });
+  for (const mode of ['consult', 'implement']) {
+    await open('/implementation-chat', 'chat-history');
+    await at(mode).click();
+    await at('ai').selectOption('Claude');
+    await at('request').fill('見出しを短くする');
+    if (mode === 'implement') {
+      await page.locator('#targets input').first().check();
+      await page.locator('#rules input').first().check();
+    }
+    await closed(at('history-fold'));
+    await at('preview').click();
+    // 相談は確認の操作でそのまま送り、実装依頼は全文を見てから送る。
+    if (mode === 'implement') await at('send').click();
+    await shown(at('history-fold'));
+  }
+});

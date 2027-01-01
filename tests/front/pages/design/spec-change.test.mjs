@@ -71,6 +71,43 @@ test('分析し直す間は選択済みの旧結果を消し、失敗時は理�
   assert.ok(root.querySelector('input'));
 });
 
+test('分析を待つ間に閉じても結果と失敗を開いて示し、省略と未確認は見出しに残す', async (t) => {
+  const dom = new JSDOM('<div></div>');
+  globalThis.document = dom.window.document;
+  t.after(() => {
+    dom.window.close();
+    delete globalThis.document;
+  });
+  const root = dom.window.document.querySelector('div');
+  let pending;
+  mountImpact(
+    root,
+    { id: 'SPEC-a', type: 'SPEC' },
+    'A',
+    () => pending.promise,
+    () => true,
+  );
+  const fold = root.querySelector('details');
+  async function analyze(finish) {
+    pending = Promise.withResolvers();
+    fold.open = true;
+    const done = root.querySelector('button').onclick();
+    fold.open = false;
+    finish();
+    await done;
+    assert.equal(fold.open, true);
+  }
+  await analyze(() =>
+    pending.resolve({ changes: [], missing: ['試験'], targets: [], plans: [], partial: true }),
+  );
+  assert.equal(
+    fold.querySelector('summary .fold-note').textContent,
+    '未確認 1件・差分は一部省略',
+  );
+  await analyze(() => pending.reject(new Error('作業対象を再確認してください。')));
+  assert.ok(root.textContent.includes('作業対象を再確認してください。'));
+});
+
 test('分析中の仕様切替後に応答を表示しない', async (t) => {
   const dom = new JSDOM('<div></div>');
   globalThis.document = dom.window.document;

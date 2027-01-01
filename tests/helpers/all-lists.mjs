@@ -319,5 +319,5 @@ export async function allLists(t) {
       );
   // 未ステージの変更があると影響分析の版が変わるため、Git の画面を確認する直前に加える。
   const edit = () => writeFileSync(join(repo, 'third.txt'), 'unstaged\n');
-  return { url, registry, cases, edit };
+  return { url, registry, cases, edit, repo, aux };
 }

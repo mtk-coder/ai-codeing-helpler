@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom';
 
 test('入力・AI変更・案件の往復・無効化で確認と遅延結果を破棄する', async (t) => {
   const dom = new JSDOM(
-    '<div id="app-nav" data-project-state="ready" data-active-project-id="A"></div><form><textarea></textarea></form>',
+    '<div id="app-nav" data-project-state="ready" data-active-project-id="A"></div><details open><form><textarea></textarea></form></details>',
     { url: 'http://localhost/design#sample' },
   );
   const hooks = registerHooks({
@@ -47,6 +47,7 @@ test('入力・AI変更・案件の往復・無効化で確認と遅延結果を
   }
   const { mountCheck } = await import('../../../front/shared/draft-check.js');
   let enabled = false,
+    broken = false,
     version = '1/1';
   const gate = Promise.withResolvers();
   const calls = [];
@@ -54,6 +55,7 @@ test('入力・AI変更・案件の往復・無効化で確認と遅延結果を
     if (!opts.body) return Response.json({ projectId: 'A', version, enabled });
     const { action } = JSON.parse(opts.body);
     calls.push(action);
+    if (action === 'send' && broken) throw new Error('切断');
     if (action === 'send') return gate.promise;
     return Response.json({ confirmation: 'abc', endpoint: 'mock', payload: { model: 'test' } });
   });
@@ -75,10 +77,14 @@ test('入力・AI変更・案件の往復・無効化で確認と遅延結果を
   await check.refresh();
   assert.ok(!box.hidden);
   assert.deepEqual(calls, []);
+  // 待つ間に外側の欄を閉じられても、送信の確認と失敗は開いて示す。
+  const fold = doc.querySelector('details');
   const start = async () => {
     preview.click();
+    fold.open = false;
     await tick();
     assert.ok(box.querySelector('pre'));
+    assert.equal(fold.open, true);
   };
   for (const change of [
     () => input.dispatchEvent(new dom.window.Event('input', { bubbles: true })),
@@ -106,6 +112,13 @@ test('入力・AI変更・案件の往復・無効化で確認と遅延結果を
   gate.resolve(Response.json({ findings: [] }));
   await tick();
   assert.doesNotMatch(box.textContent, /指摘なし/);
+  await start();
+  broken = true;
+  box.querySelector('[role=status] button').click();
+  fold.open = false;
+  await tick();
+  assert.match(box.textContent, /チェックできませんでした。/);
+  assert.equal(fold.open, true);
   await start();
   enabled = false;
   await check.refresh();
