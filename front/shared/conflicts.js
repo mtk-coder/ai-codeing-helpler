@@ -71,7 +71,7 @@ export function mountConflicts(container, { onRecheck, recheckHref } = {}) {
   root.append(title, summary, off, result, list, actions, message, output, proposal, history);
   container.setAttribute('aria-labelledby', id);
   container.replaceChildren(root);
-  guardPresses(root);
+  guardPresses(root, { own: true });
 
   let scope,
     data,

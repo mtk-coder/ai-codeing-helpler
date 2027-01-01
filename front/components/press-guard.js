@@ -4,10 +4,13 @@ const reach = 24;
 
 // 表示の変更でポインターの下の操作が入れ替わった直後は、その位置の押下を無視する。
 // 二重押しの2回目や結果が出た瞬間の押下が、移動・採用・削除などの別の操作になるのを防ぐ。
-export function guardPresses(area) {
+// own を指定すると、area の中を押した後の変化だけを見張る。ほかの欄がある画面で、裏の更新により
+// 無関係な操作を止めないために使う。
+export function guardPresses(area, { own = false } = {}) {
   const doc = area.ownerDocument;
   const view = doc.defaultView;
   let point, under, swapped, pressed;
+  let active = !own;
   const control = (node) => node?.closest?.(controls) ?? null;
   const far = (event, place) =>
     Math.hypot(event.clientX - place.x, event.clientY - place.y) > reach;
@@ -17,9 +20,16 @@ export function guardPresses(area) {
     if (swapped && far(event, swapped)) swapped = undefined;
   }
   view.addEventListener('pointermove', track, { capture: true, passive: true });
-  view.addEventListener('pointerdown', track, { capture: true, passive: true });
+  view.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (own) active = area.contains(event.target);
+      track(event);
+    },
+    { capture: true, passive: true },
+  );
   new view.MutationObserver(() => {
-    if (!point) return;
+    if (!point || !active) return;
     const next = control(doc.elementFromPoint(point.x, point.y));
     if (next === under) return;
     under = next;
