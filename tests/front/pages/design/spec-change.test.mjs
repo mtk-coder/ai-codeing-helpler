@@ -33,10 +33,16 @@ test('分析し直す間は選択済みの旧結果を消し、失敗時は理�
   const second = analyze();
   assert.equal(root.querySelector('input'), null);
   assert.ok(!root.textContent.includes('入力必須'));
-  assert.ok(root.textContent.includes('分析しています。'));
+  // 状態は、操作を止める範囲の外で読み取れる。
+  const status = root.querySelector('[role=status]');
+  assert.equal(status.textContent, '分析しています。');
+  const inert = (el) => !!el && (!!el.inert || inert(el.parentElement));
+  assert.ok(!inert(status));
+  assert.ok(inert(root.querySelector('button')));
   pending.resolve(result);
   await second;
   assert.equal(root.querySelector('input').checked, false);
+  assert.ok(!inert(root.querySelector('input')) && !inert(root.querySelector('button')));
   assert.ok(!root.textContent.includes('分析しています。'));
 
   pending = Promise.withResolvers();
@@ -46,14 +52,23 @@ test('分析し直す間は選択済みの旧結果を消し、失敗時は理�
   assert.ok(root.textContent.includes('作業対象を再確認してください。'));
   assert.ok(!root.textContent.includes('分析しています。'));
 
-  // 応答時に案件を確認中なら、結果も分析中の表示も出さない。
+  // 応答時に案件を確認中なら、結果を出さず、理由と次の操作を示す。
   pending = Promise.withResolvers();
   const fourth = analyze();
   current = false;
   pending.resolve(result);
   await fourth;
-  assert.ok(!root.textContent.includes('分析しています。'));
+  assert.match(status.textContent, /結果を表示していません。もう一度「影響を分析」/);
   assert.equal(root.querySelector('input'), null);
+  assert.ok(!root.textContent.includes('入力必須'));
+
+  current = true;
+  pending = Promise.withResolvers();
+  const fifth = analyze();
+  pending.resolve(result);
+  await fifth;
+  assert.equal(status.textContent, '');
+  assert.ok(root.querySelector('input'));
 });
 
 test('分析中の仕様切替後に応答を表示しない', async (t) => {

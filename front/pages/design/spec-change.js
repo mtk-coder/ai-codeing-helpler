@@ -10,35 +10,56 @@ function button(text, click) {
   return el;
 }
 
+const discarded =
+  '分析中に作業案件を確認したため、結果を表示していません。もう一度「影響を分析」を押してください。';
+
 export function mountImpact(root, doc, projectId, api, current) {
   root.replaceChildren();
   if (doc?.type !== 'SPEC') return;
   const panel = node('details', '');
   panel.append(node('summary', '仕様変更の影響'));
+  const controls = node('div', '');
   const output = node('div', '');
   output.setAttribute('aria-live', 'polite');
+  // 分析中も読み取れるように、操作を止める範囲の外に置く。
+  const status = node('p', '');
+  status.setAttribute('role', 'status');
+  const lock = (on) => {
+    controls.inert = output.inert = on;
+  };
   const active = () => panel.parentNode === root && current();
   let busy = false;
   async function send(action, data, show, pending) {
     if (!active() || busy) return;
     busy = true;
-    panel.inert = true;
+    lock(true);
     // 選択済みの旧結果を残すと、応答で置き換わるときに選択が黙って消える。
-    if (pending) output.replaceChildren(node('p', pending));
+    if (pending) {
+      output.replaceChildren();
+      status.textContent = pending;
+    }
+    const fail = (error) => output.replaceChildren(node('p', error.message));
+    let finish;
     try {
       const result = await api('/api/spec-change', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, projectId, specId: doc.id, ...data }),
       });
-      if (active()) show(result);
+      finish = () => show(result);
     } catch (error) {
-      if (active()) output.replaceChildren(node('p', error.message));
-    } finally {
-      // 案件の確認中などで結果を出せなければ、分析中の表示だけを残さない。
-      if (pending && !active()) output.replaceChildren();
-      busy = false;
-      panel.inert = false;
+      finish = () => fail(error);
+    }
+    // 操作を止めたまま表示すると読み上げられないため、先に再開する。
+    busy = false;
+    lock(false);
+    const visible = active();
+    if (pending) status.textContent = visible ? '' : discarded;
+    if (!visible) return;
+    try {
+      finish();
+    } catch (error) {
+      fail(error);
     }
   }
   function render({ changes, targets, missing, plans, partial, version, selectionRevision }) {
@@ -128,10 +149,10 @@ export function mountImpact(root, doc, projectId, api, current) {
     reset();
     output.append(label, preview, confirm);
   }
-  panel.append(
+  controls.append(
     node('p', '直前と現在の保存本文を比較します。下書きは含みません。分析だけでは変更しません。'),
     button('影響を分析', () => send('analyze', {}, render, '分析しています。')),
-    output,
   );
+  panel.append(controls, status, output);
   root.append(panel);
 }
