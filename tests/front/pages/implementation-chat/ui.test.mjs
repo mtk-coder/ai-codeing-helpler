@@ -346,6 +346,90 @@ test('任意の対応表・テスト候補は実装依頼を妨げず、必須�
   }
 });
 
+test('実装依頼は資料と新規許可を送り、未選択だけを全ファイルとして扱う', async (t) => {
+  const { $, w, handlers, calls } = setup(t, (path, body) => {
+    if (body?.action === 'inspect') return { materials: '本文' };
+    if (path === '/api/implementation/impact') return { id: 'whole', scope: 'all' };
+    if (body?.action === 'preview') return { previewId: 'v' };
+    if (body?.action === 'providerPreview')
+      return {
+        confirmation: 'ok',
+        analysisId: 'whole',
+        payload: { model: 'mock' },
+        targetPaths: ['a', 'b'],
+        coverage: { total: 2, included: 1, omitted: ['b'], excluded: 3, excludedPaths: ['c'] },
+      };
+  });
+  handlers['/api/ai-rules'].targets.a = [];
+  handlers['/api/implementation'].impacts = {};
+  handlers['/api/ai-rules/instructions?tracked'].choices = [
+    { id: 'SPEC-a', kind: '仕様書', title: '仕様' },
+    { id: 'CHECKLIST-a', kind: '観点表', title: '観点（実装）' },
+    { id: 'suggest_next_task:a', kind: '次の作業', title: '次' },
+    { id: 'check_phase_gate:p', kind: '工程', title: '工程' },
+  ];
+  await flush();
+  assert.equal($('sources').querySelectorAll('input').length, 4);
+  $('sources').querySelector('[value="SPEC-a"]').click();
+  await flush();
+  $('implement').click();
+  // 相談の添付は引き継がず、実装操作で内容が変わる集計は選択肢から外す。
+  assert.deepEqual(
+    [...$('sources').querySelectorAll('input')].map((box) => [box.value, box.checked]),
+    [
+      ['SPEC-a', false],
+      ['CHECKLIST-a', false],
+    ],
+  );
+  assert.equal($('extras').hidden, false);
+  assert.match($('target-scope').textContent, /すべてのファイルが対象/);
+  assert.ok($('targets').hidden);
+  assert.equal($('allow-new').checked, false);
+  assert.ok($('allow-new').parentElement.matches('label:has(> input[type="checkbox"])'));
+  $('request').value = '依頼';
+  $('request').dispatchEvent(new w.Event('input', { bubbles: true }));
+  $('sources').querySelector('[value="CHECKLIST-a"]').click();
+  $('tracked').querySelector('[value="b"]').click();
+  $('allow-new').click();
+  await flush();
+  assert.equal($('missing').textContent, '');
+  $('preview').click();
+  await flush();
+  await flush();
+  const [impact, preview, confirmation] = calls.filter((c) => c.action !== 'inspect');
+  assert.deepEqual(impact, { projectId: 'p', taskId: 'a', scope: 'all' });
+  assert.equal(preview.targetScope, 'all');
+  assert.deepEqual([preview.targetPaths, preview.policy.allowedPaths], [[], []]);
+  assert.deepEqual([preview.sourceIds, preview.attachedPaths], [['CHECKLIST-a'], ['b']]);
+  assert.equal(confirmation.allowNewFiles, true);
+  assert.match($('coverage').textContent, /追加\s許可.*対象 2 件.*省略 1 件.*除外 3 件/);
+  assert.match($('coverage').querySelector('pre').textContent, /^b$/);
+  assert.match($('coverage').textContent, /c\n名前を表示しないファイル 2 件/);
+  $('allow-new').click();
+  assert.ok($('confirmation').hidden);
+  assert.equal($('coverage').textContent, '');
+});
+
+test('範囲の選択・一覧の取得失敗・対象の消失では全ファイルに広げない', async (t) => {
+  for (const state of ['selected', 'failed', 'lost']) {
+    const { $, handlers } = setup(t);
+    const listing = handlers['/api/ai-rules/instructions?tracked'];
+    if (state === 'failed') listing.projectId = 'other';
+    if (state === 'lost') listing.paths = ['b'];
+    await flush();
+    $('implement').click();
+    $('request').value = '依頼';
+    $('rules').querySelector('input').checked = true;
+    assert.doesNotMatch($('target-scope').textContent, /すべてのファイル/, state);
+    assert.ok($('preview').disabled, state);
+    if (state !== 'selected') continue;
+    assert.equal($('all-files').hidden, false);
+    $('all-files').click();
+    assert.match($('target-scope').textContent, /すべてのファイルが対象/);
+    assert.ok($('all-files').hidden);
+  }
+});
+
 test('両モードで復帰時の再確認中も画面・入力・選択を残し、変更がなければ履歴を作り直さない', async (t) => {
   for (const mode of ['consult', 'implement']) {
     const { $, w, handlers } = setup(t);
@@ -691,10 +775,14 @@ test('復帰時に資料本文だけの変更を表示し、変更なしでは�
 
 test('送信や確認の準備中に内容が変わったら送らず、入力と選択を残してやり直せる', async (t) => {
   const listingPath = '/api/ai-rules/instructions?tracked';
-  for (const mode of ['consult', 'implement'])
-    for (const at of ['準備前の照合', '内容の作成'])
+  for (const scene of ['consult', 'implement', 'implement・資料添付'])
+    for (const at of ['準備前の照合', '内容の作成', 'サーバーの拒否'])
       for (const kind of ['本文', '題名と本文', '規約', '接続', '変更なし']) {
-        const name = [mode, at, kind].join('・');
+        const [mode, attached = mode === 'consult'] = scene.split('・');
+        const name = [scene, at, kind].join('・');
+        // 相談の拒否は理由の区分を返すため、別のテストで確かめる。
+        if (at === 'サーバーの拒否' && (mode === 'consult' || kind === '変更なし')) continue;
+        if (at === 'サーバーの拒否' && !attached && kind === '本文') continue;
         let text = '初版';
         let gate;
         let armed = false;
@@ -716,6 +804,10 @@ test('送信や確認の準備中に内容が変わったら送らず、入力�
           });
           if (body?.action === 'inspect') return { materials: text };
           if (making && armed && at === '内容の作成' && !gate) return wait(review);
+          if (making && armed && at === 'サーバーの拒否' && !gate)
+            return wait(() =>
+              Promise.reject(Object.assign(new Error('再照合してください。'), { status: 409 })),
+            );
           if (body && body.action !== 'send') return review();
           if (body) return { status: 'answered', delivery: 'received', answer: '回答' };
           if (armed && at === '準備前の照合' && path === '/api/implementation' && !gate)
@@ -731,6 +823,11 @@ test('送信や確認の準備中に内容が変わったら送らず、入力�
         const selected = () =>
           $(mode === 'consult' ? 'sources' : 'targets').querySelector('input');
         selected().click();
+        const spec = () => $('sources').querySelector('input');
+        if (mode === 'implement') {
+          $('allow-new').click();
+          if (attached) spec().click();
+        }
         await settle();
         armed = true;
         $('preview').click();
@@ -758,8 +855,8 @@ test('送信や確認の準備中に内容が変わったら送らず、入力�
         gate.resolve();
         await settle();
         const sends = () => calls.filter((c) => c.action === 'send');
-        // 実装依頼は資料本文を確認欄に表示するため、本文だけの変更は確認欄で利用者が判断する。
-        const proceeds = kind === '変更なし' || (mode === 'implement' && kind === '本文');
+        // 資料を添付していなければ、資料の本文は送信内容に関係しない。
+        const proceeds = kind === '変更なし' || (!attached && kind === '本文');
         assert.equal(sends().length, proceeds && mode === 'consult' ? 1 : 0, name);
         assert.equal(!$('confirmation').hidden, proceeds && mode === 'implement', name);
         assert.equal($('request').value, '入力', name);
@@ -770,9 +867,11 @@ test('送信や確認の準備中に内容が変わったら送らず、入力�
         }
         assert.match($('status').textContent, /未送信です。.*もう一度押してください/, name);
         assert.ok(selected().checked, name);
+        if (attached) assert.ok(spec().checked, name);
+        assert.equal($('allow-new').checked, mode === 'implement', name);
         // 表示が最新になった後は、同じボタンでやり直せる。
         assert.ok(!$('preview').disabled, name);
-        if (mode === 'consult') assert.equal($('materials').textContent, text, name);
+        if (attached) assert.equal($('materials').textContent, text, name);
         $('preview').click();
         await settle();
         if (mode === 'consult') assert.equal(sends().at(-1)?.confirmation, '確認 ' + text, name);
@@ -918,4 +1017,143 @@ test('意味照合の記録が増えただけなら比較を残し、条件が�
   await settle();
   assert.ok($('comparison').hidden);
   assert.ok($('confirmation').hidden);
+});
+
+test('実装依頼の添付は、復帰を伴わない本文の変更でも確認へ進めず最新を表示する', async (t) => {
+  let text = '初版';
+  const ui = setup(t, (_, body) => {
+    if (body?.action === 'inspect') return { materials: text };
+    if (body?.action === 'preview') return { previewId: 'v' };
+    if (body?.action === 'providerPreview')
+      return {
+        confirmation: 'ok',
+        analysisId: 'current',
+        payload: { model: 'mock', text },
+        targetPaths: ['a'],
+      };
+  });
+  const { $, handlers } = ui;
+  handlers['/api/ai-rules/instructions?tracked'].choices = [
+    { id: 'SPEC-1', kind: '仕様書', title: '仕様' },
+  ];
+  await settle();
+  $('implement').click();
+  write(ui, '依頼');
+  $('targets').querySelector('input').click();
+  $('sources').querySelector('input').click();
+  await settle();
+  text = '改訂';
+  $('preview').click();
+  await settle();
+  assert.match($('status').textContent, /未送信です/);
+  assert.ok($('confirmation').hidden);
+  assert.equal($('materials').textContent, '改訂');
+  assert.ok($('sources').querySelector('input').checked);
+  assert.ok($('targets').querySelector('input').checked);
+  $('preview').click();
+  await settle();
+  assert.ok(!$('confirmation').hidden);
+  assert.match($('payload').textContent, /改訂/);
+});
+
+test('全ファイルの確認で自分が記録した影響分析は変更と扱わず、別の分析では止める', async (t) => {
+  const path = '/api/implementation';
+  for (const at of ['復帰なし', '記録の応答前', '記録前の内容の取得中', '記録の応答後', '別の分析']) {
+    const gates = {};
+    const wait = (key, value) => {
+      gates[key] = Promise.withResolvers();
+      return gates[key].promise.then(() => value);
+    };
+    let recording = false;
+    let old = false;
+    const ui = setup(t, (url, body) => {
+      if (body?.action === 'inspect') return { materials: '本文' };
+      if (url === path + '/impact') {
+        const { handlers } = ui;
+        recording = true;
+        const before = handlers[path];
+        const record = () =>
+          (handlers[path] = { ...before, impacts: { a: { id: 'whole', scope: 'all' } } });
+        if (at === '記録前の内容の取得中')
+          return wait('impact').then(() => record() && { id: 'whole', scope: 'all' });
+        record();
+        const report = { id: 'whole', scope: 'all' };
+        return at === '記録の応答前' ? wait('impact', report) : report;
+      }
+      if (old && url === path && !body) {
+        old = false;
+        return wait('old', ui.handlers[path]);
+      }
+      if (body?.action === 'preview') return { previewId: 'v' };
+      if (body?.action === 'providerPreview') {
+        const review = {
+          confirmation: 'ok',
+          analysisId: 'whole',
+          payload: { model: 'mock' },
+          targetPaths: ['a', 'b'],
+        };
+        return ['記録の応答後', '別の分析'].includes(at) && !gates.review
+          ? wait('review', review)
+          : review;
+      }
+      if (body?.action === 'send')
+        return {
+          status: 'compared',
+          comparisonId: 'COMPARISON-1',
+          references: [],
+          comparison: { status: 'clear', findings: [], candidates: [] },
+        };
+    });
+    const { $, handlers } = ui;
+    handlers['/api/ai-rules'].targets.a = [];
+    handlers[path].impacts = {};
+    handlers['/api/ai-rules/instructions?tracked'].choices = [
+      { id: 'SPEC-1', kind: '仕様書', title: '仕様' },
+    ];
+    const publish = publisher(ui);
+    const resume = async () => {
+      publish('loading');
+      publish('ready', 'p');
+      await settle();
+    };
+    await settle();
+    $('implement').click();
+    write(ui, '依頼');
+    $('sources').querySelector('input').click();
+    await settle();
+    $('preview').click();
+    await settle();
+    assert.ok(recording, at);
+    if (at === '記録の応答前') await resume();
+    if (at === '記録前の内容の取得中') {
+      old = true;
+      await resume();
+      assert.ok(gates.old);
+    }
+    if (at === '記録の応答後') await resume();
+    if (at === '別の分析') {
+      handlers[path] = { ...handlers[path], impacts: { a: { id: 'foreign' } } };
+      await resume();
+    }
+    gates.impact?.resolve();
+    await settle();
+    gates.old?.resolve();
+    gates.review?.resolve();
+    await settle();
+    await settle();
+    assert.ok($('sources').querySelector('input').checked, at);
+    assert.equal($('request').value, '依頼', at);
+    if (at === '別の分析') {
+      assert.match($('status').textContent, /未送信です/, at);
+      assert.ok($('confirmation').hidden, at);
+      continue;
+    }
+    assert.ok(!$('confirmation').hidden, at + $('status').textContent);
+    assert.match($('impact').textContent, /whole · すべてのファイル/, at);
+    $('send').click();
+    await settle();
+    assert.ok(!$('comparison').hidden, at);
+    await resume();
+    assert.ok(!$('comparison').hidden, at);
+  }
 });

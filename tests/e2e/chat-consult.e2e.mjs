@@ -206,7 +206,8 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   await $('implement').click();
   assert.ok(await $('confirmation').isHidden());
   assert.ok(await $('preview').isDisabled());
-  assert.match(await $('missing').innerText(), /影響分析/);
+  assert.match(await $('missing').innerText(), /規約を選択/);
+  assert.match(await $('target-scope').innerText(), /すべてのファイルが対象/);
   assert.match(await $('history').innerText(), /変更案 <img>/);
   const routed = await page.locator('[data-panel="impact"]').count();
   const step = (key) => page.locator('.screen-links a[data-screen="' + key + '"]').click();

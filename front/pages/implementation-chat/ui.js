@@ -19,6 +19,8 @@ const failures = {
   evidence: '仕様・観点表との照合結果や根拠の参照が不正です。',
   patch: '選択案と差分、変更理由、根拠の対応を検証できません。',
   stale: '対象または仕様の版が変わり、回答を使用できません。',
+  scope:
+    '許可していない新規ファイル、または対象外のファイルを含むため拒否しました。必要なら「新規ファイルの追加を許可」か影響範囲を見直して再照合してください。',
   hidden: '安全性を確認できないため本文を非表示にしました。',
 };
 function outcome(result) {
@@ -137,6 +139,7 @@ function groupHeading(kind) {
     タスク: 'M5 3h14v18H5z M8 11l3 3 5-6',
     設計書: 'M3 4h18v16H3z M10 4v16 M10 11h11',
     仕様書: 'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4',
+    観点表: 'M4 5h3v3H4z M10 6h10 M4 11h3v3H4z M10 12h10 M4 17h3v3H4z M10 18h10',
     規約: 'M12 2l8 4v6q0 6-8 10-8-4-8-10V6z M8 11l3 3 5-6',
     追跡ファイル: 'M2 5h7l2 3h11v12H2z',
   };
@@ -151,7 +154,13 @@ function groupHeading(kind) {
   return title;
 }
 
+// 集計と提案は実装操作そのもので内容が変わる。実装依頼では版を固定できる資料だけを示す。
+const consultOnly = ['仕様変更', '対応表', '次の作業', '工程'];
+let sourceItems = [];
+let sourceTask;
 function renderSources(items, task, same) {
+  sourceItems = items;
+  sourceTask = task;
   const selected = same ? checked('sources') : [];
   sources.replaceChildren();
   const tools = {
@@ -161,12 +170,14 @@ function renderSources(items, task, same) {
     タスク: 'get_task',
     仕様書: 'search_spec',
     設計書: 'search_design',
+    観点表: 'get_viewpoints',
     規約: 'get_rules',
     工程: 'check_phase_gate',
   };
   const groups = new Map();
   for (const { id, kind, title } of items) {
     if (!Object.hasOwn(tools, kind) || disabledTools.includes(tools[kind])) continue;
+    if (!consulting && consultOnly.includes(kind)) continue;
     if (!groups.has(kind)) {
       const group = node('div', '');
       group.append(groupHeading(kind));
@@ -200,12 +211,18 @@ function summarizeExtras(state = '') {
   names.push(...files.attachments());
   badge.textContent = names.length + '件';
   badge.classList.toggle('included', names.length > 0);
-  included.textContent = names.length ? state + names.join('、') : '質問のみを送信';
+  included.textContent = names.length
+    ? state + names.join('、')
+    : consulting
+      ? '質問のみを送信'
+      : '追加の資料なし（タスク・仕様の抜粋・規約・対象ファイルは送信内容に含みます）';
   clear.disabled = !names.length;
 }
 $('request').parentElement.after(extras);
 let inspection = 0,
   materials = '';
+const noMaterials = () =>
+  consulting ? '質問だけを送信します。' : '追加の資料は送信しません。';
 function attachments() {
   return {
     ...scope(),
@@ -218,7 +235,7 @@ function attachments() {
 function resetExtras() {
   inspection++;
   materials = '';
-  detail.textContent = '質問だけを送信します。';
+  detail.textContent = noMaterials();
   for (const box of sources.querySelectorAll('input')) box.checked = false;
   files.clear();
   summarizeExtras();
@@ -243,7 +260,7 @@ async function inspect() {
   const n = input.sourceIds.length + input.targetPaths.length;
   summarizeExtras('確認中 · ');
   materials = n ? undefined : '';
-  detail.textContent = n ? '本文を取得中…' : '質問だけを送信します。';
+  detail.textContent = n ? '本文を取得中…' : noMaterials();
   requirements();
   if (!n) return;
   try {
@@ -283,9 +300,17 @@ function rejectMaterials() {
     '本文を取得できません。機密情報、容量、変更の有無を確認し、選び直してください。';
 }
 // 本文だけの変更は一覧に現れないため、復帰時に取り直す。変更がなければ表示に触れない。
-async function reinspect(id) {
+async function reinspect(id, redraw) {
   const input = attachments();
-  if (!(input.sourceIds.length + input.targetPaths.length)) return;
+  if (!(input.sourceIds.length + input.targetPaths.length)) {
+    if (redraw) {
+      inspection++;
+      materials = '';
+      detail.textContent = noMaterials();
+      summarizeExtras();
+    }
+    return;
+  }
   const current = inspection;
   const live = () => id === recheckId && current === inspection;
   try {
@@ -294,7 +319,7 @@ async function reinspect(id) {
     if (typeof result.materials !== 'string' || !result.materials) throw new Error();
     // 復帰前に始めた取得の古い本文で上書きさせない。
     inspection++;
-    if (result.materials !== materials) showMaterials(result.materials, input);
+    if (redraw || result.materials !== materials) showMaterials(result.materials, input);
   } catch (error) {
     if (!live()) return;
     // 通信の失敗は再確認の失敗として扱い、更新ボタンでやり直せるようにする。
@@ -325,7 +350,9 @@ function picker() {
   let unavailable = false;
   let attachments = new Set();
   let targets = new Set();
-  const selected = () => (consulting && view !== 'impact' ? attachments : targets);
+  let cleared = false;
+  let lost = false;
+  const selected = () => (view === 'impact' ? targets : attachments);
   function render() {
     const set = selected();
     const filter = search.value.toLowerCase();
@@ -398,6 +425,8 @@ function picker() {
     invalidate();
     if (selected() === attachments) inspect();
     if (selected() === targets) {
+      cleared = !targets.size;
+      lost = false;
       for (const box of $('targets').querySelectorAll('input'))
         if (!targets.has(box.value)) box.checked = false;
     }
@@ -422,6 +451,7 @@ function picker() {
       paths = [];
       attachments.clear();
       targets.clear();
+      cleared = lost = false;
       tree.replaceChildren();
       search.value = '';
     },
@@ -433,29 +463,40 @@ function picker() {
           ? []
           : [...attachments].filter((path) => paths.includes(path)),
       );
-      targets = new Set([...(same ? targets : analyzed)].filter((path) => paths.includes(path)));
+      const previous = same ? targets : new Set(analyzed);
+      targets = new Set([...previous].filter((path) => paths.includes(path)));
+      if (previous.size) lost = !targets.size;
       render();
     },
     show() {
       if (impactPanel) {
         if (view === 'impact') impactPanel.prepend(container);
         else fileSection.append(container);
-        container.hidden = view !== 'impact' && !consulting;
       }
       label.firstChild.textContent =
         selected() === attachments
-          ? '相談に添付するファイル（任意）'
-          : '分析する追跡ファイル（1〜25件）';
+          ? consulting
+            ? '相談に添付するファイル（任意）'
+            : '参考に添付するファイル（任意。変更は許可しません）'
+          : '分析する追跡ファイル（最大25件。未選択ならすべてのファイルが対象）';
       render();
     },
     paths: () => [...selected()],
+    // 一覧の取得失敗や分析済みファイルの消失を「未選択」とみなして範囲を広げない。
+    whole: () => !unavailable && !targets.size && (cleared || (!lost && !analyzed.length)),
+    unavailable: () => unavailable,
+    useWhole() {
+      targets.clear();
+      cleared = true;
+      for (const box of $('targets').querySelectorAll('input')) box.checked = false;
+      render();
+    },
     matches: () => analyzed.length === targets.size && analyzed.every((path) => targets.has(path)),
   };
 }
 const files = picker();
 
 function showMode() {
-  extras.hidden = !consulting;
   $('draft').querySelector(':scope > small').textContent = consulting
     ? '送信先・権限・機密・利用料金を確認してください。Enter で改行します。'
     : 'Enter で改行 · Ctrl / ⌘ + Enter で確認。シェル実行はしません。秘密情報を入力しないでください。';
@@ -484,11 +525,30 @@ function showMode() {
     $('analyze').previousElementSibling.hidden = consulting;
   }
   files.show();
+  showScope();
 }
+function showScope() {
+  const whole = files.whole();
+  $('target-scope').textContent = whole
+    ? '影響範囲は未選択です。すべてのファイルが対象です。機密ファイル・Git 管理外・除外対象は含みません。送信内容の確認で対象の版を記録し直した場合、以前の提案は承認できなくなります。'
+    : files.unavailable()
+      ? '追跡ファイルの一覧を取得できないため、対象を確定できません。'
+      : '影響範囲で選んだファイルに限定します。送信と変更を許可するものを選んでください。';
+  $('targets').hidden = whole;
+  $('all-files').hidden = whole || files.unavailable();
+}
+$('all-files').onclick = () => {
+  clearComparison();
+  invalidate();
+  files.useWhole();
+  requirements();
+};
 function switchMode(value) {
   if (consulting === value || !active || $('workspace').hidden) return;
   consulting = value;
+  renderSources(sourceItems, sourceTask, true);
   resetExtras();
+  $('allow-new').checked = false;
   for (const box of $('targets').querySelectorAll('input')) box.checked = false;
   lastFailure = undefined;
   transcript = transcript.filter((turn) => turn.answer);
@@ -547,6 +607,7 @@ function invalidate() {
   $('send').disabled = true;
   $('payload').textContent = $('destination').textContent = '';
   $('references').textContent = '';
+  $('coverage').replaceChildren();
 }
 function clearComparison() {
   $('comparison').hidden = true;
@@ -602,6 +663,7 @@ function resetDraft() {
   historyData = undefined;
   for (const id of ['files', 'request']) $(id).value = '';
   $('limit').value = '100';
+  $('allow-new').checked = false;
   $('targets').replaceChildren();
   $('template').replaceChildren();
   $('rules').replaceChildren();
@@ -626,10 +688,12 @@ function requirements() {
       ? 'AI接続設定で Codex にログインしてください'
       : settings?.claudeRejected ? '認証失敗・Claude を再設定してください' : 'AI接続設定で Claude のキーを設定してください';
   const missing = [];
-  if (consulting && materials === undefined) missing.push('添付内容の確認');
+  if (materials === undefined) missing.push('添付内容の確認');
   if (!connected) missing.push('AI接続設定');
   if (!$('request').value.trim()) missing.push(consulting ? '質問を入力' : '依頼文を入力');
-  guide.hidden = consulting || (active?.analysisId && files.matches() && analyzed.length);
+  showScope();
+  const whole = files.whole();
+  guide.hidden = consulting || whole || (active?.analysisId && files.matches() && analyzed.length);
   if (!consulting) {
     const off = disabledTools.filter(
       (n) =>
@@ -637,8 +701,9 @@ function requirements() {
         !['generate_test_cases', 'get_history', 'search_design', 'compare_design', 'run_tests'].includes(n),
     );
     if (off.length) missing.push('Tool設定で有効にしてください　' + off.join('、'));
-    if (!guide.hidden) missing.push('影響分析で追跡ファイルを選んで分析を保存');
-    else if (!checked('targets').length) missing.push('送信ファイルの選択');
+    if (files.unavailable()) missing.push('追跡ファイル一覧の取得（履歴・設定を更新）');
+    else if (!guide.hidden) missing.push('影響分析で追跡ファイルを選んで分析を保存');
+    else if (!whole && !checked('targets').length) missing.push('送信ファイルの選択');
     if (!$('template').value) missing.push('規約・雛形で雛形を登録して選択');
     if (!checked('rules').length) missing.push('規約を選択');
     if (followId && !$('context').value.trim()) missing.push('前案の文脈');
@@ -664,6 +729,7 @@ function choices(id, items, values) {
     }),
   );
 }
+const wholeText = (id) => id + ' · すべてのファイルを対象に記録済み';
 function configure(data, task, impact, same, tracked, revision) {
   disabledTools = data.disabledTools ?? [];
   optionalTools = data.optionalTools ?? ['analyze_spec_change', 'check_traceability', 'check_phase_gate', 'suggest_next_task'];
@@ -693,15 +759,17 @@ function configure(data, task, impact, same, tracked, revision) {
     analyzed.filter((id) => tracked?.paths?.includes(id)).map((id) => ({ id, title: id })),
     unchanged ? checked('targets') : [],
   );
-  $('impact').textContent = impact
-    ? [
-        impact.id,
-        'リスク ' + (impact.risk ?? '未評価'),
-        ...(impact.reasons ?? []),
-        ...(impact.features ?? []),
-        ...(impact.tests ?? []),
-      ].join(' · ')
-    : '未分析';
+  if (impact?.scope === 'all') $('impact').textContent = wholeText(impact.id);
+  else
+    $('impact').textContent = impact
+      ? [
+          impact.id,
+          'リスク ' + (impact.risk ?? '未評価'),
+          ...(impact.reasons ?? []),
+          ...(impact.features ?? []),
+          ...(impact.tests ?? []),
+        ].join(' · ')
+      : '未分析';
   active = {
     ...scope(),
     title: task.title,
@@ -709,7 +777,6 @@ function configure(data, task, impact, same, tracked, revision) {
     analysisId: impact?.id,
     toolRevision: tracked?.toolRevision,
   };
-  if (consulting) inspect();
 }
 
 async function approval(row) {
@@ -739,6 +806,11 @@ async function approval(row) {
         '承認機能が未導入、または読み込めないため承認できません。履歴と追加指示は利用できます。';
   }
 }
+function longText(title, text) {
+  const details = node('details', '');
+  details.append(node('summary', title), node('pre', text));
+  return details;
+}
 function renderHistory(history, wanted) {
   historyData = history;
   const list = $('history');
@@ -749,7 +821,9 @@ function renderHistory(history, wanted) {
     const entry = node('article', '');
     entry.append(
       node('strong', 'YOU > ' + item.createdAt),
-      node('p', item.instruction),
+      item.instruction.length > 4000
+        ? longText('送信した指示（' + item.instruction.length + ' 文字）', item.instruction)
+        : node('p', item.instruction),
       node('small', item.id),
     );
     entry.append(node('p', item.ai + ' > ' + (row ? outcome(row) : '手渡し')));
@@ -759,11 +833,18 @@ function renderHistory(history, wanted) {
       entry.append(
         node(
           'small',
-          [row.resultId, row.analysisId, row.model, ...row.targetPaths, ...row.changeIds].join(
-            ' · ',
-          ),
+          [
+            row.resultId,
+            row.analysisId,
+            row.model,
+            ...(row.targetPaths.length || !row.targetCount
+              ? row.targetPaths.map((path) => (row.newPaths?.includes(path) ? '新規 ' : '') + path)
+              : ['すべてのファイル ' + row.targetCount + ' 件']),
+            ...row.changeIds,
+          ].join(' · '),
         ),
       );
+      if (row.materials) entry.append(node('p', '添付した資料　' + row.materials.join('、')));
       if (row.checks) {
         const log = node('details', '');
         const failed = row.checks.some((r) => r.status !== 'passed') || row.stale;
@@ -811,7 +892,12 @@ function renderHistory(history, wanted) {
         const log = node('details', '');
         const report = node('div', '');
         showComparison(
-          { comparisonId: row.resultId, comparison: row.decision, references: row.references },
+          {
+            comparisonId: row.resultId,
+            comparison: row.decision,
+            references: row.references,
+            newPaths: row.candidateNewPaths,
+          },
           report,
         );
         log.append(node('summary', '照合記録 · ' + verdicts[row.decision.status]), report);
@@ -938,11 +1024,20 @@ const readListing = () =>
     return null;
   });
 // 指示・結果・変更案は照合や送信そのもので増える。条件の変更とは分け、履歴の更新として扱う。
-const signatures = (data, impl, listing, history) => {
+// 全ファイルの送信確認は影響分析も記録するため、現在のタスクの分析は版だけを別に比べる。
+const impactVersion = (impact, targets = []) => JSON.stringify([impact?.id ?? null, targets]);
+const signatures = (data, impl, listing, history, taskId) => {
   const { instructions, aiResults, changes, ...conditions } = impl;
+  const { [taskId]: impact, ...impacts } = impl.impacts;
+  const { [taskId]: targets, ...otherTargets } = data.targets;
   return {
     listed: !!listing,
-    config: JSON.stringify([data, conditions, listing]),
+    impact: impactVersion(impact, targets),
+    config: JSON.stringify([
+      { ...data, targets: otherTargets },
+      { ...conditions, impacts },
+      listing,
+    ]),
     history: JSON.stringify([history, instructions, aiResults, changes]),
   };
 };
@@ -979,20 +1074,20 @@ async function recheck() {
       return;
     }
     settings = connection;
-    const next = signatures(data, impl, listing, history);
-    if (next.config !== shown.config) {
+    const next = signatures(data, impl, listing, history, taskId);
+    const revised = next.config !== shown.config || next.impact !== shown.impact;
+    if (revised) {
       clearComparison();
       listTasks(data, impl);
       $('task').value = taskId;
       const tracked =
         listing?.projectId === projectId && listing.selectionRevision === revision ? listing : null;
       configure(data, task, impl.impacts[taskId], true, tracked, revision);
-    } else {
-      await reinspect(id);
-      if (id !== recheckId) return;
     }
+    await reinspect(id, revised);
+    if (id !== recheckId) return;
     // 承認欄は分析・資料の版にも依存するため、どちらが変わっても組み立て直す。
-    if (next.config !== shown.config || next.history !== shown.history) {
+    if (revised || next.history !== shown.history) {
       const list = $('history');
       const top = list.scrollTop;
       const latest = top + list.clientHeight >= list.scrollHeight - 1;
@@ -1111,9 +1206,10 @@ async function refresh(wanted = selectedId, message = '') {
         ? listing
         : null;
     configure(data, task, impl.impacts[task.id], same, tracked, impl.selectionRevision);
+    inspect();
     $('workspace').hidden = false;
     renderHistory(history, same ? wanted : undefined);
-    shown = signatures(data, impl, listing, history);
+    shown = signatures(data, impl, listing, history, task.id);
     const pending = sending.has(deliveryKey());
     busy(pending);
     notice(pending ? '送信中です。再送しないでください。' : message || '履歴を確認しました。');
@@ -1134,7 +1230,11 @@ function referenceText(references) {
     .map((r) => [r.ref, r.location, r.sourceId, r.itemId, r.id].filter(Boolean).join(' · '))
     .join('\n');
 }
-function showComparison({ comparisonId, comparison, references }, panel = $('comparison')) {
+function showComparison(
+  { comparisonId, comparison, references, newPaths = [] },
+  panel = $('comparison'),
+) {
+  const isNew = (path) => newPaths.includes(path);
   const live = panel === $('comparison');
   const cards = node('div', '');
   cards.className = 'cards';
@@ -1170,7 +1270,12 @@ function showComparison({ comparisonId, comparison, references }, panel = $('com
       };
       card.append(
         node('strong', candidateId + ' · ' + c.approach),
-        node('p', c.targets.map((t) => t.path + ' › ' + t.functionName).join(' / ')),
+        node(
+          'p',
+          c.targets
+            .map((t) => (isNew(t.path) ? '新規 ' : '') + t.path + ' › ' + t.functionName)
+            .join(' / '),
+        ),
         node('p', '根拠　' + c.evidenceIds.join(' / ')),
         node('p', '理由　' + c.reason),
         node('p', 'リスク　' + c.risk),
@@ -1197,6 +1302,62 @@ function resync() {
   if (nav.dataset.projectState === 'ready' && active && !$('workspace').hidden) recheck();
 }
 
+// 上限による省略と保護による除外を、送信前に件数と名前で示す。機密を疑う名前は件数だけにする。
+function showCoverage({ coverage, impact }, draft, reference) {
+  const panel = $('coverage');
+  panel.replaceChildren(
+    node('p', draft.allowNewFiles ? '新規ファイルの追加　許可' : '新規ファイルの追加　禁止'),
+  );
+  const names = [...sources.querySelectorAll('input:checked')].map((box) => box.dataset.name);
+  names.push(...reference.targetPaths);
+  if (names.length) panel.append(node('p', '添付する資料　' + names.join('、')));
+  if (coverage) {
+    panel.append(
+      node(
+        'p',
+        '対象 ' +
+          coverage.total +
+          ' 件 · 本文を送信 ' +
+          coverage.included +
+          ' 件 · 上限（128 KiB）のため本文を省略 ' +
+          coverage.omitted.length +
+          ' 件 · 機密・形式・サイズなどの保護で除外 ' +
+          coverage.excluded +
+          ' 件',
+      ),
+    );
+    if (coverage.omitted.length)
+      panel.append(
+        node(
+          'p',
+          '省略したファイルもパスは送信し、案の対象に選べます。その場合は差分生成で全文を送ります。本文を必ず照合したいファイルは、依頼文にパスを書くか参考ファイルとして添付してください。',
+        ),
+        longText('本文を省略したファイル', coverage.omitted.join('\n')),
+      );
+    if (coverage.excluded)
+      panel.append(
+        longText(
+          '保護のため対象から除外したファイル',
+          [
+            ...coverage.excludedPaths,
+            '名前を表示しないファイル ' + (coverage.excluded - coverage.excludedPaths.length) + ' 件',
+          ].join('\n'),
+        ),
+        node('small', '除外したファイルは AI に名前も送らず、変更の対象にもできません。'),
+      );
+  }
+  if (impact)
+    panel.append(
+      node(
+        'p',
+        '採用案の影響　リスク ' +
+          [impact.risk, ...impact.reasons, ...impact.features, ...impact.documents, ...impact.tests].join(
+            ' · ',
+          ),
+      ),
+    );
+}
+
 async function run(kind, choice) {
   if ($('workspace').hidden || $('draft').disabled) return;
   if (hold) {
@@ -1213,20 +1374,27 @@ async function run(kind, choice) {
   let dispatched = false,
     evidence = '',
     trace = '';
-  const question = asking
-    ? { ...attachments(), ai: $('ai').value, request: $('request').value }
-    : null;
+  const reference = attachments();
+  const question = asking ? { ...reference, ai: $('ai').value, request: $('request').value } : null;
   // 押した時点の内容を控える。再確認で画面が更新されても、控えと違うものは送らない。
   const pinned = displayed();
   const pinnedMaterials = materials;
-  const intact = () => displayed() === pinned && materials === pinnedMaterials;
+  const pinnedImpact = shown.impact;
+  let recorded;
+  const intact = () =>
+    displayed() === pinned &&
+    materials === pinnedMaterials &&
+    [pinnedImpact, recorded].includes(shown.impact);
   function changed() {
+    // 復帰を伴わない変更はまだ表示していないため、最新の内容に更新する。
+    const stale = intact();
     notice(
       '未送信です。準備中に資料・設定・接続のいずれかが変わりました。入力は残しています。表示を確認し、「' +
         $('preview').textContent +
         '」をもう一度押してください。' +
         trace,
     );
+    if (stale) resync();
   }
   const draft = asking || !['preview', 'generate'].includes(kind) ? null : implementationDraft(choice);
   const body = outgoing;
@@ -1260,8 +1428,6 @@ async function run(kind, choice) {
       trace = ' 追跡ID ' + review.traceId;
       if (!review.confirmation || review.materials !== pinnedMaterials || !intact()) {
         changed();
-        // 復帰を伴わない変更はまだ表示していないため、最新の内容に更新する。
-        if (intact()) resync();
         return;
       }
       const opened = extras.open;
@@ -1307,6 +1473,9 @@ async function run(kind, choice) {
       if (result.status === 'success' && result.checksPassed !== false) {
         document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'approve' }));
         $('request').value = '';
+        // 添付と新規作成の許可は、送信ごとに選び直す。
+        $('allow-new').checked = false;
+        resetExtras();
         clearFollow();
       }
       if (result.status === 'compared') {
@@ -1322,13 +1491,29 @@ async function run(kind, choice) {
       );
       return;
     }
+    if (draft.targetScope === 'all' && !choice) {
+      // 個別の影響分析の代わりに、対象の版だけをサーバーで記録する。
+      const report = await post('/api/implementation/impact', { ...ids, scope: 'all' });
+      if (version !== generation || view === 'impact') return;
+      active.analysisId = report.id;
+      analyzed = [];
+      $('impact').textContent = wholeText(report.id);
+      // 自分の記録は内容の変更と扱わない。記録前の内容を読んだ再確認はやり直す。
+      recorded = shown.impact = impactVersion(report);
+      if (hold) resync();
+    }
     const { previewId } = await post(chatEndpoint, { ...draft, action: 'preview' });
     if (version !== generation || view === 'impact') return;
     const input = { ...draft, previewId };
     const review = await post(chatEndpoint, { ...input, action: 'providerPreview' });
+    // 確認内容を作った後に取り直し、選択時に表示した資料と同じ本文であることを確かめる。
+    const latest =
+      reference.sourceIds.length + reference.targetPaths.length
+        ? await post(consultEndpoint, { ...reference, action: 'inspect' }).catch(() => ({}))
+        : { materials: '' };
     if (!(await verify(version, ids.projectId)) || version !== generation) return;
     if (view === 'impact') return;
-    if (!intact()) {
+    if (latest.materials !== pinnedMaterials || !intact()) {
       changed();
       return;
     }
@@ -1344,8 +1529,13 @@ async function run(kind, choice) {
       review.payload.model,
       review.analysisId,
       review.targetVersion,
-      ...review.targetPaths,
+      ...(review.coverage
+        ? ['すべてのファイル ' + review.coverage.total + ' 件']
+        : review.targetPaths.map(
+            (path) => (review.newPaths?.includes(path) ? '新規 ' : '') + path,
+          )),
     ].join(' · ');
+    showCoverage(review, draft, reference);
     $('payload').textContent = JSON.stringify(review.payload, null, 2);
     const stage = choice
       ? '選択案 ' + choice.candidateId + ' の差分生成'
@@ -1388,6 +1578,15 @@ async function run(kind, choice) {
         );
       return;
     }
+    if (draft && error.status === 409) {
+      // 途中の変更はサーバーも拒否する。再確認の結果を待ち、変わっていれば理由とやり直し方を示す。
+      if (hold) await hold.promise;
+      if (version !== generation) return;
+      if (!intact()) {
+        changed();
+        return;
+      }
+    }
     notice(
       sendingNow
         ? error.status === 409
@@ -1414,7 +1613,9 @@ async function run(kind, choice) {
   }
 }
 function implementationDraft(choice) {
-  const targetPaths = checked('targets');
+  const whole = files.whole();
+  const targetPaths = whole ? [] : checked('targets');
+  const reference = attachments();
   return {
     ...scope(),
     ai: $('ai').value,
@@ -1426,9 +1627,13 @@ function implementationDraft(choice) {
     policy: {
       allowedPaths: targetPaths,
       deniedPaths: [],
-      maxFiles: targetPaths.length,
+      maxFiles: targetPaths.length || 25,
       maxLines: Number($('limit').value),
     },
+    ...(whole ? { targetScope: 'all' } : {}),
+    ...($('allow-new').checked ? { allowNewFiles: true } : {}),
+    ...(reference.sourceIds.length ? { sourceIds: reference.sourceIds } : {}),
+    ...(reference.targetPaths.length ? { attachedPaths: reference.targetPaths } : {}),
     targetPaths,
     chatStage: choice ? 'generate' : 'compare',
     ...choice,

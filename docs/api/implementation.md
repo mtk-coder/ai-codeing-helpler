@@ -72,7 +72,7 @@
 
 ### AI 応答の形式
 
-応答形式は JSON オブジェクト `{"patch":"…","blocks":[{"reason":"…"}]}` のみ。既存の追跡ファイルを編集する UTF-8 の Git 統一差分（512 KiB 以下、パスは引用符やエスケープなしの同一相対パス）とし、差分の @@ 順に理由を1件ずつ指定する。改名、追加・削除、モード変更、余分なキー、コードフェンス、実行指示のフィールドは受け付けない。新規ファイルやファイル削除は手動登録で扱う。
+応答形式は JSON オブジェクト `{"patch":"…","blocks":[{"reason":"…"}]}` のみ。既存の追跡ファイルを編集する UTF-8 の Git 統一差分（512 KiB 以下、パスは引用符やエスケープなしの同一相対パス）とし、差分の @@ 順に理由を1件ずつ指定する。改名、追加・削除、モード変更、余分なキー、コードフェンス、実行指示のフィールドは受け付けない。ファイル削除は手動登録で扱う。新規ファイルは手動登録か、[実装チャット](../features/implementation-chat.md)で追加を許可した依頼で扱う。実装チャットの変更案は newPaths に作成を許可したパスを持ち、取込と各承認で許可・未作成・除外設定を再確認する。
 
 ## API
 
@@ -83,6 +83,7 @@ GET /api/implementation はアクティブプロジェクトのタスク、指�
 | パス | 追加入力 | 結果 |
 | --- | --- | --- |
 | /api/implementation/impact | targets に {file, symbols} を1〜25件。新規は newFile を true にする | 直接対象、参照辺、候補とリスク根拠を保存 |
+| /api/implementation/impact | targets の代わりに scope を `all` にする。実装チャット専用 | 全ファイルの版を保存。同じ版なら既存の記録を返す。手動の変更案には使えない |
 | /api/implementation/propose | instructionId, checklistId, patch, annotations に {itemId, reason} を差分順に指定 | 最大512 KiBのパッチを検査し CHANGE を登録 |
 | /api/implementation/propose | instructionId, resultId と利用者が選んだ checklistId, itemId | 保存済み成功結果を参照し CHANGE を登録。patch、annotations 等との併用不可 |
 | /api/implementation/apply | gitRoot, selectionRevision, changeId, digest, blockIds, approved が true | 承認した差分のファイル別増減を規約と照合し CHANGE を更新 |

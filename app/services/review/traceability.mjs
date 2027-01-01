@@ -2,6 +2,7 @@ import { trackedFiles } from '../../core/ai-results.mjs';
 import { needsReview } from '../inspection/checklists.mjs';
 import { reviewCase, replacementKey, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
+import { absent } from '../../core/new-file.mjs';
 
 export const columns = {
   basic: '基本設計',
@@ -37,8 +38,12 @@ function outdated(project, r, docs) {
   if (r.expectedTargets) {
     try {
       if (!r.targetPaths?.length || r.expectedTargets.length !== r.targetPaths.length) return true;
-      return trackedFiles(project, r.targetPaths).some(
-        (f, i) => digest(f.text) !== r.expectedTargets[i],
+      // 部分承認で保留中の新規ファイルは、まだ存在しないことが正しい版になる。
+      const applied = r.targetPaths.filter((_, i) => r.expectedTargets[i] !== absent);
+      const expected = r.expectedTargets.filter((value) => value !== absent);
+      return (
+        applied.length > 0 &&
+        trackedFiles(project, applied).some((f, i) => digest(f.text) !== expected[i])
       );
     } catch {
       return true;

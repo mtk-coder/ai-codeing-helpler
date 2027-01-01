@@ -73,10 +73,14 @@
               <button id="analyze">影響を分析して保存</button></div>
               <p id="impact"></p>
               <div data-panel="chat"><b>送信・変更を許可するファイル</b>
+              <p id="target-scope" role="status"></p>
+              <button type="button" id="all-files" hidden>選択を解除してすべてを対象にする</button>
               <div id="targets"></div>
               <label
                 >変更行数の上限（追加＋削除）<input type="number" id="limit" min="1" value="100"
               /></label>
+              <label><input type="checkbox" id="allow-new" autocomplete="off" />新規ファイルの追加を許可</label>
+              <small id="allow-new-note">オフでは新規ファイルを含む変更案を拒否します。オンでも機密名・隠しパス・Git 除外対象は作成できません。</small>
               <label>雛形<select id="template"></select></label>
               <b>規約</b> <small id="source"></small>
               <div id="rules"></div></div>
@@ -89,8 +93,9 @@
           <p id="references"></p>
           <p id="destination"></p>
           <p>
-            以下が送信全文です。選択したファイルの全文を含みます。履歴や前案の差分は自動添付しません。権限・機密・料金や利用枠を確認してください。
+            以下が送信全文です。対象ファイルの全文を含みます。省略した場合は次に示します。履歴や前案の差分は自動添付しません。権限・機密・料金や利用枠を確認してください。
           </p>
+          <div id="coverage"></div>
           <pre id="payload" tabindex="0"></pre>
           <button id="send" aria-describedby="stage" class="primary"></button> <button id="back">編集に戻る</button>
         </section>

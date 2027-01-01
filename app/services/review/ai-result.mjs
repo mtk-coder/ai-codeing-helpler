@@ -1,6 +1,7 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { languageFor } from '../testing/candidate.mjs';
 import { join } from 'node:path';
+import { absent, assertCreatable } from '../../core/new-file.mjs';
 import { digest, normalizePatch } from '../../core/patch.mjs';
 
 function requireValid(ok) {
@@ -35,14 +36,17 @@ export function parseResponse(text) {
 
 // Git が読み飛ばす前置きや余分なパッチを許さず、各 hunk を指定位置で照合する。
 // 適用前の内容から次の期待値を計算し、適用後の実ファイルを基準に採用しない。
-export function edited(source, section, path) {
+export function edited(source, section, path, creating = false) {
   const [header, ...hunks] = section.split(/(?=^@@ -)/m);
   const lines = header.split('\n');
   requireValid(lines.shift() === 'diff --git a/' + path + ' b/' + path);
+  // 新規作成は許可されたパスだけに限り、通常ファイル1件の全文として照合する。
+  if (creating)
+    requireValid(source === '' && lines.shift() === 'new file mode 100644' && hunks.length === 1);
   if (/^index [a-f0-9]+\.\.[a-f0-9]+(?: 100(?:644|755))?$/.test(lines[0])) lines.shift();
   requireValid(
     lines.length === 3 &&
-      lines[0].replace(/\t$/, '') === '--- a/' + path &&
+      lines[0].replace(/\t$/, '') === (creating ? '--- /dev/null' : '--- a/' + path) &&
       lines[1].replace(/\t$/, '') === '+++ b/' + path &&
       lines[2] === '' &&
       hunks.length,
@@ -92,7 +96,17 @@ export function checkFunction(before, after, names, path = '', tests = []) {
   }
 }
 
-export function expectedTargets(root, paths, patch, files, expected, candidate, selected, tests) {
+export function expectedTargets(
+  root,
+  paths,
+  patch,
+  files,
+  expected,
+  candidate,
+  selected,
+  tests,
+  newPaths = [],
+) {
   const sections = patch.split(/(?=^diff --git )/m);
   requireValid(sections.length === files.length && files.every((f) => paths.includes(f.path)));
   return paths.map((path, i) => {
@@ -104,9 +118,23 @@ export function expectedTargets(root, paths, patch, files, expected, candidate, 
           .every((part) => part && part !== '.' && part !== '..' && part.toLowerCase() !== '.git'),
     );
     const file = join(root, path);
+    if (newPaths.includes(path) && (!expected || expected[i] === absent)) {
+      assertCreatable(root, [path]);
+      const index = files.findIndex((f) => f.path === path);
+      if (index < 0) return absent;
+      const next = edited('', sections[index], path, true);
+      candidate?.set(path, next);
+      return digest(next);
+    }
     requireValid(realpathSync.native(file) === file && lstatSync(file).isFile());
     const raw = readFileSync(file);
-    if (expected) requireValid(expected[i] === digest(raw));
+    if (expected)
+      requireValid(
+        expected[i] === digest(raw) ||
+          // core.autocrlf が作業ツリーを CRLF で書いた場合も、作成済みの同じ内容として扱う。
+          (newPaths.includes(path) &&
+            expected[i] === digest(raw.toString('utf8').replaceAll('\r\n', '\n'))),
+      );
     const index = files.findIndex((f) => f.path === path);
     if (index < 0 && !candidate) return digest(raw);
     const source = new TextDecoder('utf8', { fatal: true, ignoreBOM: true }).decode(raw);

@@ -290,3 +290,82 @@ for (const mode of ['consult', 'implement'])
     await $('history').getByText('模擬の回答').waitFor();
     assert.equal(ai.calls, 1);
   });
+
+browserTest('資料を添付した実装依頼は、自分の影響分析の記録後に復帰しても確認へ進み、資料の変更では止まる', async (t) => {
+  const { page, $, ai, c } = await open(t);
+  updateProjects(c, (db) => {
+    const [project] = db.projects;
+    delete project.impacts;
+    const table = {
+      id: 'CHECKLIST-a',
+      purpose: 'implementation',
+      title: '実装観点',
+      items: [{ id: 'ITEM-a', text: '範囲を確認する' }],
+    };
+    project.checklists = [table];
+    project.records.push(table);
+  });
+  await page.reload();
+  await $('workspace').waitFor();
+  await $('ai').selectOption('Claude');
+  await $('implement').click();
+  await $('request').fill('入力した本文');
+  await $('rules').locator('input').first().check();
+  await $('extras').locator('summary').first().click();
+  const spec = $('sources').locator('input[value="SPEC-a"]');
+  await spec.check();
+  await $('allow-new').check();
+  await $('materials').filter({ hasText: '見出しを短くする' }).waitFor();
+  await page.locator('#preview:enabled').waitFor();
+  const focus = async () => {
+    const checked = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === '/api/ai-settings' && r.ok(),
+    );
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('focus')));
+    await checked;
+  };
+  // 送信内容の作成を止め、その間に画面へ復帰する。
+  const target = (url) => url.search === '?chat';
+  const prepare = async (during) => {
+    const released = Promise.withResolvers();
+    const providerPreview = (request) => request.postDataJSON()?.action === 'providerPreview';
+    const hold = async (route) => {
+      if (!providerPreview(route.request())) return route.fallback();
+      await released.promise;
+      await route.continue();
+    };
+    await page.route(target, hold);
+    const reached = page.waitForRequest(providerPreview);
+    await $('preview').click();
+    await reached;
+    during?.();
+    await focus();
+    released.resolve();
+    return () => page.unroute(target, hold);
+  };
+  let done = await prepare();
+  await page.locator('#confirmation:visible').waitFor();
+  await done();
+  assert.match(await $('coverage').innerText(), /新規ファイルの追加\s許可/);
+  assert.match(await $('impact').textContent(), /すべてのファイル/);
+
+  done = await prepare(() =>
+    updateProjects(c, (db) => {
+      const [project] = db.projects;
+      for (const row of [...project.documents, ...project.records])
+        if (row.id === 'SPEC-a') row.content = '見出しを長くする';
+    }),
+  );
+  await $('status').filter({ hasText: '未送信です' }).waitFor();
+  await done();
+  await page.locator('#preview:enabled').waitFor();
+  assert.ok(await $('confirmation').isHidden());
+  assert.match(await $('materials').textContent(), /見出しを長くする/);
+  assert.ok(await spec.isChecked());
+  assert.ok(await $('allow-new').isChecked());
+  assert.equal(await $('request').inputValue(), '入力した本文');
+  await $('preview').click();
+  await page.locator('#confirmation:visible').waitFor();
+  assert.match(await $('payload').textContent(), /見出しを長くする/);
+  assert.equal(ai.calls, 0);
+});
