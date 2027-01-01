@@ -4,6 +4,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 
+const inline = (_, names, name) =>
+  'const ' + names + '=(()=>{' +
+  readFileSync(new URL('../../../../front/shared/' + name, import.meta.url), 'utf8').replace(/^export /gm, '') +
+  ';return ' + names + ';})();';
+const source = (text) =>
+  text
+    .replace(/^import .*client.js';$/m, '')
+    .replace(/^import (.*) from '\/static\/shared\/(.*)';$/gm, inline);
+
 test('設定案内と遅延した一覧の破棄', async (t) => {
   const read = (name) =>
     readFileSync(new URL('../../../../front/pages/github/' + name, import.meta.url), 'utf8');
@@ -20,7 +29,7 @@ test('設定案内と遅延した一覧の破棄', async (t) => {
           resolve = r;
         })
       : state;
-  window.eval(read('ui.js').replace(/^import .*$/m, ''));
+  window.eval(source(read('ui.js')));
   await setImmediate();
   const get = (id) => window.document.getElementById(id);
   assert.equal(get('account').textContent, 'GitHub App 未設定', get('notice').textContent);
@@ -68,7 +77,7 @@ test('リポジトリ画面だけで許可済み候補の照合を依頼し、�
     actions.push(JSON.parse(options.body).action);
     return { ...state, candidates: true, list: { rows: [{ id: 5, name: 'team/repo' }], page: 1 } };
   };
-  window.eval(read('ui.js').replace(/^import .*$/m, ''));
+  window.eval(source(read('ui.js')));
   await setImmediate();
   assert.deepEqual(actions, []);
   window.document.body.dataset.view = 'repositories';

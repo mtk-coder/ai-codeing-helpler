@@ -1,14 +1,19 @@
 import { api } from '/static/api/client.js';
 import { buttonRow, el } from '/static/utils/dom.js';
+import { bindFold, savedFold } from '/static/shared/fold.js';
+import {
+  stateOf,
+  statusBadge,
+  tabListTitle,
+  tabOf,
+  taskStates,
+  taskStatuses as statuses,
+  taskTabBar,
+  taskTabs,
+} from '/static/shared/task-status.js';
 import { branchPanel } from './branches.js';
 
 const $ = (id) => document.getElementById(id);
-const statuses = {
-  pending: '未着手',
-  in_progress: '作業中',
-  awaiting_approval: '承認待ち',
-  done: '完了',
-};
 const option = (value, label) => Object.assign(el('option', label), { value });
 for (const [key, label] of Object.entries(statuses)) $('status').append(option(key, label));
 $('projects').href = '/projects' + location.hash;
@@ -30,6 +35,65 @@ let revision = 0,
   resyncRequested = false,
   displayed,
   pending;
+
+// 完了側の行も一覧に残して隠す。共通ナビとブランチの選択は、表示中のタブに関係なく行を参照する。
+let tab = 'active';
+const tabs = taskTabBar($('task-tabs'), $('task-panel'), showTab);
+const foldName = () => 'tasks-' + tab;
+bindFold($('list-fold'), foldName);
+bindFold($('dependency-box'), 'tasks-dependencies', false);
+// reveal は、リンクや操作で指定したタスクを見せるときに使う。閉じた一覧も開く。
+function showTab(next = tab, reveal = false) {
+  const changed = tab !== next;
+  tab = next;
+  if (changed) $('list-fold').open = savedFold(foldName());
+  if (reveal) $('list-fold').open = true;
+  const counts = { active: 0, done: 0 };
+  for (const task of tasks) counts[tabOf(stateOf(task))]++;
+  for (const row of $('list').querySelectorAll(':scope > [data-task-status]'))
+    row.hidden = tabOf(row.dataset.taskStatus) !== tab;
+  $('list').querySelector('#list-empty')?.remove();
+  if (!counts[tab]) {
+    const other = tab === 'done' ? 'active' : 'done';
+    const empty = el(
+      'p',
+      !tasks.length
+        ? 'タスクはありません。工程から生成するか、新規作成してください。'
+        : '「' + taskTabs[tab] + '」のタスクはありません。「' + taskTabs[other] + '」タブに' + counts[other] + '件あります。',
+    );
+    empty.id = 'list-empty';
+    $('list').append(empty);
+  }
+  tabs.update(tab, counts);
+  $('list-name').replaceChildren(tabListTitle(taskTabs[tab]));
+  showElsewhere();
+}
+// 編集中のタスクが隠れたタブにあるときは、どこにあるかを示す。
+function showElsewhere() {
+  const home = selected && tabOf(stateOf(selected));
+  const shown = tasks.filter((task) => tabOf(stateOf(task)) === tab);
+  const approvals = shown.filter((task) => task.status === 'awaiting_approval').length;
+  const blocked = shown.filter((task) => task.blockedBy.length).length;
+  $('list-note').replaceChildren(
+    [home === tab && '編集中 1件', approvals && '承認待ち ' + approvals + '件']
+      .filter(Boolean)
+      .join('・'),
+    ...(blocked ? [' ', el('span', '完了待ち ' + blocked + '件', 'blocked')] : []),
+  );
+  $('elsewhere').hidden = !home || home === tab;
+  $('elsewhere').replaceChildren();
+  if ($('elsewhere').hidden) return;
+  const show = el('button', '「' + taskTabs[home] + '」タブを表示');
+  show.type = 'button';
+  show.onclick = () => {
+    showTab(home, true);
+    $('list').querySelector('button[aria-current=true]')?.focus();
+  };
+  $('elsewhere').append(
+    '編集中の「' + selected.title + '」は「' + taskTabs[home] + '」タブにあります。 ',
+    show,
+  );
+}
 
 function matches() {
   return nav.projectState === 'ready' && nav.activeProjectId === projectId;
@@ -274,31 +338,64 @@ function edit(task, resumed) {
     : '';
   $('state').hidden = !task;
   $('status').value = task?.status ?? 'pending';
+  $('status').dataset.taskStatus = $('status').value;
   $('status').disabled = !!task?.checkpoint;
   $('remove').hidden = !task;
   $('dependencies').replaceChildren();
   for (const other of tasks) {
-    if (other === task) continue;
+    if (other === task || other.status === 'done') continue;
     const box = Object.assign(el('input'), {
       type: 'checkbox',
       value: other.id,
       checked: task?.dependsOn.includes(other.id) ?? false,
     });
     const label = el('label');
-    label.append(box, ' ' + other.title + '（' + statuses[other.status] + '） ' + other.id);
+    label.append(box, el('span', other.title + ' ' + other.id), statusBadge(stateOf(other)));
     $('dependencies').append(label);
   }
   if (!$('dependencies').childElementCount)
     $('dependencies').textContent = '選択できるタスクはありません。';
+  countDependencies();
   $('pause').reset();
   $('pause').hidden = task?.status !== 'in_progress' || !!task.checkpoint;
   showNotes(task?.checkpoint ?? resumed, !!task?.checkpoint);
   guidance(task);
+  showElsewhere();
+}
+// 完了済みの先行タスクは候補に出さないため、保存で消さないように別に扱う。
+const finishedDependencies = () =>
+  tasks.filter((task) => task.status === 'done' && selected?.dependsOn.includes(task.id));
+function countDependencies() {
+  const rows = finishedDependencies();
+  const finished = rows.length;
+  $('dependency-count').textContent =
+    '選択 ' + $('dependencies').querySelectorAll(':checked').length + '件';
+  $('dependency-done').textContent = finished ? '完了済みの先行タスク ' + finished + '件' : '';
+  $('dependency-done').hidden = $('dependency-kept').hidden = !finished;
+  $('dependency-finished').replaceChildren(
+    ...rows.map((task) => {
+      const row = el('li');
+      row.append(el('span', task.title + ' ' + task.id), statusBadge('done'));
+      return row;
+    }),
+  );
+}
+// 保存済みの並びを保ち、追加した分だけを後ろに付ける。
+function chosenDependencies() {
+  const checked = Array.from(
+    $('dependencies').querySelectorAll(':checked'),
+    (box) => box.value,
+  );
+  const keep = new Set([...finishedDependencies().map((task) => task.id), ...checked]);
+  const saved = (selected?.dependsOn ?? []).filter((id) => keep.has(id));
+  return [...saved, ...checked.filter((id) => !saved.includes(id))];
 }
 function choose(task) {
   if (busy || !verified || !matches() || !$('recovery').hidden || !discard()) return;
   notify('');
   edit(task);
+  // ブランチ側から選んだタスクが、隠れたタブにある場合も一覧で見えるようにする。
+  if (task) showTab(tabOf(stateOf(task)), true);
   document.dispatchEvent(new document.defaultView.Event('ach:selection'));
   $(task ? 'heading' : 'title').focus();
 }
@@ -319,9 +416,9 @@ function bindBranches(reopen) {
     reopen,
   );
 }
-function render(data, id) {
-  const reopen =
-    branches.open && displayed?.projectId === projectId && displayed?.planId === planId;
+function render(data, id, reveal) {
+  const same = displayed?.projectId === projectId && displayed?.planId === planId;
+  const reopen = branches.open && same;
   branches.reset();
   displayed = { projectId, planId };
   tasks = data.tasks;
@@ -329,15 +426,13 @@ function render(data, id) {
   $('summary').textContent =
     '完了 ' + data.counts.done + ' / ' + data.total + ' 件（' + data.percent + '%）';
   document.querySelector('#content progress').value = data.percent;
-  $('counts').textContent =
-    Object.entries(statuses)
-      .map(([key, label]) => {
-        const paused = key === 'in_progress' ? data.resume.length : 0;
-        return label + ' ' + (data.counts[key] - paused);
-      })
-      .join('　') +
-    '　中断中 ' +
-    data.resume.length;
+  const paused = data.resume.length;
+  const counts = { ...data.counts, in_progress: data.counts.in_progress - paused, paused };
+  $('counts').replaceChildren(
+    ...[...Object.keys(statuses), 'paused'].map((key) =>
+      statusBadge(key, taskStates[key] + ' ' + counts[key]),
+    ),
+  );
   const names = new Map(tasks.map((t) => [t.id, t.title]));
   $('list').replaceChildren();
   for (const [index, task] of tasks.entries()) {
@@ -347,12 +442,9 @@ function render(data, id) {
       button,
       'task-detail-' + index,
       el('small', task.id),
-      el(
-        'span',
-        task.checkpoint ? '中断中' : statuses[task.status],
-        'task-badge ' + (task.checkpoint ? 'paused' : task.status),
-      ),
+      statusBadge(stateOf(task)),
     );
+    row.dataset.taskStatus = stateOf(task);
     if (task.blockedBy.length)
       row.lastElementChild.append(
         el(
@@ -364,9 +456,17 @@ function render(data, id) {
     button.onclick = () => choose(task);
     $('list').append(row);
   }
-  if (!tasks.length)
-    $('list').textContent = 'タスクはありません。工程から生成するか、新規作成してください。';
-  edit(tasks.find((t) => t.id === id) ?? tasks.find((t) => t.checkpoint) ?? tasks[0], data.resumed);
+  const target = tasks.find((t) => t.id === id);
+  edit(
+    target ??
+      tasks.find((t) => t.checkpoint) ??
+      tasks.find((t) => t.status !== 'done') ??
+      tasks[0],
+    data.resumed,
+  );
+  // 保存後は見ていたタブに留まる。リンクで指定したタスクと新規作成だけは、そのタブを開く。
+  const show = Boolean(reveal && target);
+  showTab(show ? tabOf(stateOf(target)) : same ? tab : 'active', show);
   $('content').hidden = false;
 }
 
@@ -438,7 +538,11 @@ async function loadTasks(version) {
     return;
   }
   if (!unchanged)
-    render(result, requestedTask ?? (displayed?.planId === planId ? selected?.id : undefined));
+    render(
+      result,
+      requestedTask ?? (displayed?.planId === planId ? selected?.id : undefined),
+      requestedTask !== null,
+    );
   else {
     if (!$('branch-open').onclick) bindBranches(false);
     guidance(selected);
@@ -584,12 +688,21 @@ function save(action, fields = {}, message = '保存しました。') {
     try {
       result = await request;
       if (!(await current(version))) return;
-      render(result, action === 'create' ? result.tasks.at(-1).id : taskId);
+      const before = selected && tabOf(stateOf(selected));
+      const creating = action === 'create';
+      render(result, creating ? result.tasks.at(-1).id : taskId, creating);
+      if (action === 'update' && selected?.id === taskId) {
+        const after = tabOf(stateOf(selected));
+        if (after !== before)
+          message += '「' + selected.title + '」は「' + taskTabs[after] + '」タブに移りました。';
+      }
       pending = undefined;
     } catch (error) {
       if (version !== revision) return;
       if (!result && error.status >= 400 && error.status < 500) {
         pending = undefined;
+        // 先行タスクの変更を保存できなかったときは、閉じたまま原因を隠さない。
+        if (fields.dependsOn) $('dependency-box').open = true;
         if (await current(version)) throw error;
         return;
       }
@@ -625,6 +738,10 @@ $('plan').onchange = () => {
 $('edit').oninput = () => {
   dirty = edited = true;
 };
+$('dependencies').addEventListener('change', countDependencies);
+$('status').onchange = () => {
+  $('status').dataset.taskStatus = $('status').value;
+};
 $('pause').oninput = () => {
   dirty = true;
 };
@@ -636,7 +753,7 @@ $('edit').onsubmit = (event) => {
     $('title').focus();
     return;
   }
-  const dependsOn = Array.from($('dependencies').querySelectorAll(':checked'), (box) => box.value);
+  const dependsOn = chosenDependencies();
   const description = $('description').value;
   if (!selected)
     return save('create', { title, dependsOn, ...(description ? { description } : {}) });

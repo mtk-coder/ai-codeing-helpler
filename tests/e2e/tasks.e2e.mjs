@@ -267,6 +267,7 @@ browserTest('計画から生成し、循環を修正して中断・再開し、�
   await at('generate').press('Enter');
   await wait('list', '完了待ち：入力');
   const box = at('dependencies').locator('input');
+  await page.locator('#dependency-box > summary').click();
   await box.check();
   await click('save');
   await wait('message', '循環');

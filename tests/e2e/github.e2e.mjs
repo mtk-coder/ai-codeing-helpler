@@ -141,10 +141,10 @@ browserTest('GitHub 模擬接続・Issue 表示切替・案件切替と失効', 
   await page.keyboard.press('Space');
   assert.equal(await board.getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await links(), expected);
-  assert.deepEqual(await page.locator('.issue-board h3').allTextContents(), [
-    '担当者なし　2 件',
-    '担当者あり　1 件',
-    '割り当て不明　1 件',
+  assert.deepEqual(await page.locator('.issue-board summary').allTextContents(), [
+    '担当者なし2件',
+    '担当者あり1件',
+    '割り当て不明1件',
   ]);
   await page.setViewportSize({ width: 360, height: 800 });
   assert.ok(
@@ -166,6 +166,8 @@ browserTest('GitHub 模擬接続・Issue 表示切替・案件切替と失効', 
   const card = page.locator('[data-number="1"]');
   const active = page.locator('[data-status="in_progress"]');
   const done = page.locator('[data-status="done"]');
+  const doneTab = page.getByRole('tab', { name: /^完了/ });
+  const activeTab = page.getByRole('tab', { name: /^未着手・作業中/ });
   const notice = page.locator('#detail [role=status]');
   const saved = () =>
     readProjects(openRegistry(null, aux)).projects[0].githubIssueProgress?.[5]?.[1];
@@ -186,24 +188,34 @@ browserTest('GitHub 模擬接続・Issue 表示切替・案件切替と失効', 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.locator('.issue-board').evaluate((el) => el.scrollIntoView({ block: 'center' }));
 
+  if (process.env.ACH_BOARD_CAPTURE)
+    await page.locator('.board-view').screenshot({ path: 'docs/screens/github/progress-pc.png' });
   const source = await card.locator('a').boundingBox();
-  const dest = await done.boundingBox();
+  const dest = await doneTab.boundingBox();
 
   await page.mouse.move(source.x + 5, source.y + 3);
   await page.mouse.down();
-  await page.mouse.move(dest.x + 20, dest.y + 30, { steps: 15 });
-  await page.mouse.move(dest.x + 25, dest.y + 32);
+  await page.mouse.move(dest.x + 20, dest.y + 20, { steps: 15 });
+  await page.mouse.move(dest.x + 25, dest.y + 22);
 
   await page.locator('.drop-target').waitFor();
   await page.keyboard.press('Escape');
   await page.mouse.up();
   await page.locator('.drop-target').waitFor({ state: 'detached' });
   assert.equal(saved().status, 'in_progress');
-  await card.dragTo(done);
-  await done.locator('[data-number="1"]').waitFor();
+  await card.dragTo(doneTab);
+  await notice.filter({ hasText: '「完了」タブに表示します' }).waitFor();
   assert.match(await notice.innerText(), /作業中 → 完了/);
+  assert.equal(await card.count(), 0);
+  await doneTab.click();
+  await done.locator('[data-number="1"]').waitFor();
+  // 列が1つだけのタブでは、列の見出しにタブの名前と件数を重ねない。
+  await done.getByRole('heading', { name: /^完了の\s?一覧$/ }).waitFor();
+  assert.doesNotMatch(await done.locator('summary').innerText(), /1件/);
   if (process.env.ACH_BOARD_CAPTURE)
-    await page.locator('.board-view').screenshot({ path: 'docs/screens/github/progress-pc.png' });
+    await page
+      .locator('.board-view')
+      .screenshot({ path: 'docs/screens/github/progress-done-pc.png' });
   await page.route('**/api/github', (route) => route.abort(), { times: 1 });
   await card.locator('select').press('ArrowUp');
   await notice.filter({ hasText: '保存結果' }).waitFor();
@@ -211,7 +223,9 @@ browserTest('GitHub 模擬接続・Issue 表示切替・案件切替と失効', 
   assert.equal(saved().status, 'done');
   await list.click();
   assert.match(await page.locator('#detail li').first().innerText(), /ローカル・完了/);
-  assert.deepEqual(await links(), expected);
+  assert.deepEqual(await links(), expected.slice(0, 1));
+  await activeTab.click();
+  assert.deepEqual(await links(), expected.slice(1));
   assert.equal(mock.calls.length, before);
   assert.equal(await page.inputValue('#query'), 'team');
   assert.equal(await page.locator('[data-repo="5"]').getAttribute('aria-pressed'), 'true');
@@ -221,8 +235,11 @@ browserTest('GitHub 模擬接続・Issue 表示切替・案件切替と失効', 
   mock.delay = Response.json(issues);
   await page.click('[data-repo="5"]');
   await progress.click();
+  await doneTab.click();
   await done.locator('[data-number="1"]').waitFor();
   await card.locator('select').press('ArrowUp');
+  await notice.filter({ hasText: '完了 → 作業中' }).waitFor();
+  await activeTab.click();
   await active.locator('[data-number="1"]').waitFor();
   mock.delay = Promise.resolve(Response.json([]));
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -238,7 +255,9 @@ browserTest('GitHub 模擬接続・Issue 表示切替・案件切替と失効', 
   await progress.click();
   await page.setViewportSize({ width: 360, height: 900 });
   await page.locator('.issue-board').evaluate((el) => el.scrollIntoView({ block: 'center' }));
-  await card.dragTo(done);
+  await card.dragTo(doneTab);
+  await notice.filter({ hasText: '作業中 → 完了' }).waitFor();
+  await doneTab.click();
   await done.locator('[data-number="1"]').waitFor();
   assert.equal(saved().status, 'done');
   assert.deepEqual(

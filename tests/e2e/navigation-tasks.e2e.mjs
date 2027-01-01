@@ -248,6 +248,7 @@ for (const width of [1366, 320])
     assert.equal(await page.locator('#task').inputValue(), tasks[2].id);
     await step('tasks');
     await restored();
+    await page.getByRole('tab', { name: '完了 1件' }).click();
     await page.locator('#list button').filter({ hasText: 'B完了' }).click();
     await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('focus')));
     await page.locator('#workspace:not([inert]) #title').waitFor();

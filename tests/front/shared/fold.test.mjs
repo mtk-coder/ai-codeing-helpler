@@ -1,0 +1,54 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import { bindFold, createFold, savedFold } from '../../../front/shared/fold.js';
+
+function page(t, options = { url: 'http://localhost/' }) {
+  const dom = new JSDOM('<main></main>', options);
+  globalThis.document = dom.window.document;
+  t.after(() => {
+    dom.window.close();
+    delete globalThis.document;
+  });
+  return dom.window;
+}
+
+test('見出しを押した開閉だけを一覧名で記録し、作り直しても戻さない', (t) => {
+  const window = page(t);
+  const first = createFold('sample-a', '<img>');
+  window.document.querySelector('main').append(first.element);
+  assert.ok(first.element.open);
+  assert.equal(first.label.textContent, '<img>');
+  first.element.open = false;
+  assert.equal(savedFold('sample-a'), true);
+  first.element.open = true;
+  first.element.querySelector('summary').click();
+  assert.equal(savedFold('sample-a'), false);
+  assert.equal(createFold('sample-a', '名前').element.open, false);
+  assert.equal(window.sessionStorage.getItem('ach-folds'), '{"sample-a":false}');
+});
+
+test('最初に閉じる欄と、名前を切り替える欄を分けて記録する', (t) => {
+  const window = page(t);
+  const main = window.document.querySelector('main');
+  main.innerHTML = '<details><summary>一覧</summary><input></details>';
+  const details = main.firstChild;
+  let name = 'sample-b';
+  bindFold(details, () => name, false);
+  assert.equal(details.open, false);
+  details.querySelector('input').value = '入力';
+  details.querySelector('summary').click();
+  name = 'sample-c';
+  assert.equal(savedFold('sample-b', false), true);
+  assert.equal(savedFold(name, false), false);
+  details.querySelector('summary').click();
+  assert.equal(details.querySelector('input').value, '入力');
+});
+
+test('保存領域を使えないときも表示中は状態を保つ', (t) => {
+  page(t, {});
+  const fold = createFold('sample-d', '一覧');
+  globalThis.document.querySelector('main').append(fold.element);
+  fold.element.querySelector('summary').click();
+  assert.equal(savedFold('sample-d'), false);
+});

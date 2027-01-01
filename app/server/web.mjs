@@ -22,6 +22,8 @@ const front = new URL('../../front/', import.meta.url);
 const pages = new Map([
   ['/static/pages/design/spec-change.js', ['pages/design/spec-change.js','text/javascript']],
   ['/static/pages/testing/proposals.js', ['pages/testing/proposals.js','text/javascript']],
+  ['/static/shared/fold.js', ['shared/fold.js','text/javascript']],
+  ['/static/shared/task-status.js', ['shared/task-status.js','text/javascript']],
   ['/static/shared/draft-undo.js', ['shared/draft-undo.js','text/javascript']],
   ['/static/shared/draft-check.js', ['shared/draft-check.js','text/javascript']],
   ['/shared/chat-approval.js', ['shared/chat-approval.js','text/javascript']],

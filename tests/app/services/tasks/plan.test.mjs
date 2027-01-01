@@ -64,5 +64,14 @@ test('先行作業完了後だけ着手でき、承認待ちを完了に含め�
   const view = progress(rows);
   assert.deepEqual(view.tasks[2].blockedBy, ['TASK-1']);
   assert.equal(view.percent, 33);
+  const percent = (done, total) =>
+    progress(
+      Array.from({ length: total }, (_, i) => ({
+        id: String(i),
+        status: i < done ? 'done' : 'pending',
+        dependsOn: [],
+      })),
+    ).percent;
+  assert.deepEqual([percent(0, 300), percent(1, 300), percent(299, 300), percent(300, 300)], [0, 1, 99, 100]);
   assert.deepEqual(view.counts, { pending: 1, in_progress: 0, awaiting_approval: 1, done: 1 });
 });
