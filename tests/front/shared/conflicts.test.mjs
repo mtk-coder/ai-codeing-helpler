@@ -17,7 +17,7 @@ const finding = (id, more = {}) => ({
 });
 const state = (more = {}) => ({
   comparisonId: 'C1', status: 'conflict', enabled: true, findings: [finding('F1'), finding('F2')],
-  proposal: null, applied: 0, undone: 0, code: false, history: [], request: '20%', previous: null, conditions: {}, ...more,
+  editLimit: 20, proposal: null, applied: 0, undone: 0, code: false, history: [], request: '20%', previous: null, conditions: {}, ...more,
 });
 const seen = { created: [], tasks: [], digest: 'D' };
 const proposalOf = (...edits) => ({ id: 'X', origin: 'ai', provider: 'Claude', unresolved: [], edits });
@@ -105,6 +105,7 @@ test('複数をまとめて選べ、Tool がオフなら AI だけを止めて�
   const ui = await panel(t, state({ enabled: false }));
   ui.button('すべて選ぶ').click();
   assert.match(ui.box.textContent, /2件を選択中/);
+  assert.match(ui.box.textContent, /一度に反映できる変更は20か所まで/);
   assert.ok(ui.button('AI に修正案を作らせる').disabled);
   assert.ok(!ui.button('入力した内容で修正案を作る').disabled);
   assert.match(ui.box.textContent, /propose_conflict_fix がオフ/);
@@ -288,12 +289,12 @@ test('反映の記録を後から開き、差分を承認したときだけ元�
   assert.match(ui.box.querySelector('.conflict-history').textContent, /反映した修正2件元に戻した修正 1件/);
   const backs = () => [...ui.box.querySelectorAll('.conflict-history button')];
   assert.equal(backs().length, 1);
-  const plan = { ...past(), kind: 'rule', possible: true, version: 'V', changed: true, remaining: ['要確認：命名'], impact: seen };
+  const plan = { ...past(), kind: 'rule', possible: true, version: 'V', remaining: ['要確認：命名'], impact: seen };
   ui.reply = (body) => (body.action === 'undoCheck' ? plan : {});
   backs()[0].click();
   await ui.wait();
   const area = () => ui.box.querySelector('[aria-label="元に戻す前の確認"]');
-  assert.match(area().textContent, /別の変更が入っています.*長くする.*短くする.*増えたタスクは消えません.*要確認：命名/);
+  assert.match(area().textContent, /まだ戻していません.*長くする.*短くする.*増えたタスクは消えません.*要確認：命名/);
   const accept = () => ui.button('チェックした修正を元に戻す');
   assert.ok(accept().disabled);
   assert.equal(ui.actions('undo').length, 0);
@@ -306,11 +307,11 @@ test('反映の記録を後から開き、差分を承認したときだけ元�
   await ui.wait();
   const [sent] = ui.actions('undo');
   assert.deepEqual([sent.recordId, sent.version, sent.impact, sent.approved], ['R1', 'V', 'D', true]);
-  // 安全に戻せないときは、理由と変更前の文と直す画面を示す。
-  ui.reply = () => ({ ...past(), kind: 'rule', possible: false, reason: '同じ行が変わりました。' });
+  // 自動で戻せないときは、理由、変更前と反映後の文、直す画面を示す。
+  ui.reply = () => ({ ...past(), kind: 'rule', possible: false, reason: '別の変更が入っています。' });
   backs()[0].click();
   await ui.wait();
-  assert.match(area().textContent, /同じ行が変わりました.*手で戻すときは.*短くする/);
+  assert.match(area().textContent, /別の変更が入っています.*手で戻すときは.*変更前短くする.*反映後長くする/);
   assert.equal(accept(), undefined);
   assert.match(area().querySelector('a').getAttribute('href'), /^\/ai-rules\.html\?view=rules/);
 });

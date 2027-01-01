@@ -99,6 +99,7 @@ async function view(c, projectId, taskId) {
   return {
     ...base,
     comparisonId: row.resultId,
+    editLimit: conflicts.limits.edits,
     status: row.comparison.status,
     createdAt: row.createdAt,
     // 後の照合が終わっていない間も、確認済みの結果がどれかを示す。

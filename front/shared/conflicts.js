@@ -384,6 +384,12 @@ export function mountConflicts(container, { onRecheck, recheckHref } = {}) {
         'p',
         'どちらも差分を示すだけです。チェックして承認するまで、資料もファイルも変わりません。',
       ),
+      el(
+        'p',
+        '一度に反映できる変更は' +
+          data.editLimit +
+          'か所までです。超えるときは、分けて反映し、残りは続けて直してください。',
+      ),
     );
     showActions();
   }
@@ -643,7 +649,7 @@ export function mountConflicts(container, { onRecheck, recheckHref } = {}) {
     const undone = data.history.filter((r) => r.undoneAt).length;
     past.note.textContent = undone ? '元に戻した修正 ' + undone + '件' : '';
     past.element.append(
-      el('p', 'このタスクで反映した修正です。再照合の後も、変更前の文を確かめて元に戻せます。'),
+      el('p', 'このタスクで反映した修正です。今の文が反映した直後と同じなら、新しい順に元に戻せます。後から別の変更が入ったときは、変更前と反映後の文を見て手で戻してください。'),
     );
     const when = (value) => new Date(value).toLocaleString('ja-JP');
     for (const row of data.history) {
@@ -688,16 +694,16 @@ export function mountConflicts(container, { onRecheck, recheckHref } = {}) {
       });
       if (!plan.possible) {
         nodes.push(el('p', name + '　' + plan.reason, 'conflict-warning'));
-        if (plan.before)
-          nodes.push(
-            el('p', '変更前の文です。手で戻すときは、この文を写してください。'),
-            quote(plan.before, 'conflict-before'),
-          );
-        else
-          nodes.push(
-            el('p', '次の文を依頼文に加えた修正です。手で戻すときは、依頼文からこの文を消してください。'),
-            quote(plan.after.trim(), 'conflict-after'),
-          );
+        nodes.push(
+          el(
+            'p',
+            plan.before
+              ? '手で戻すときは、反映後の文を探し、変更前の文に直してください。'
+              : '文を加えた修正です。手で戻すときは、反映後の文を探して消してください。',
+          ),
+        );
+        if (plan.before) nodes.push(el('p', '− 変更前'), quote(plan.before, 'conflict-before'));
+        nodes.push(el('p', '＋ 反映後'), quote(plan.after.replace(/^\n/, ''), 'conflict-after'));
         const page = sourcePages[plan.kind];
         nodes.push(
           page
@@ -718,14 +724,6 @@ export function mountConflicts(container, { onRecheck, recheckHref } = {}) {
           accept.disabled = busy || !check.input.checked;
         };
         nodes.push(el('p', 'まだ戻していません。差分を確かめ、チェックを入れて承認してください。'));
-        if (plan.changed)
-          nodes.push(
-            el(
-              'p',
-              '反映の後に、この資料へ別の変更が入っています。その変更は残し、次の文だけを戻します。',
-              'conflict-warning',
-            ),
-          );
         nodes.push(
           check.label,
           el('p', '− 今の文'),

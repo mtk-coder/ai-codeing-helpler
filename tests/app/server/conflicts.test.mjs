@@ -413,7 +413,7 @@ test('規約と観点表は、再照合した後も変更前の文を見て、�
   for (const { id, before, after } of history) {
     const current = JSON.stringify(s.project());
     const plan = await s.post({ action: 'undoCheck', recordId: id });
-    assert.deepEqual([plan.possible, plan.changed, plan.before, plan.after], [true, false, before, after]);
+    assert.deepEqual([plan.possible, plan.before, plan.after], [true, before, after]);
     assert.ok(plan.impact.tasks.some((x) => x.current));
     await assert.rejects(s.undo(id, { approved: false }), /承認/);
     await assert.rejects(s.undo(id, { version: 'x' }), /内容が変わりました/);
@@ -429,7 +429,7 @@ test('規約と観点表は、再照合した後も変更前の文を見て、�
   assert.ok(after.history.every((r) => r.undoneAt));
 });
 
-test('反映後に別の変更が入っていたら、その変更を残して戻すか、戻さずに変更前の文を示す', async (t) => {
+test('反映後に別の変更が入っていたら自動では戻さず、反映した直後の文に戻れば元に戻せる', async (t) => {
   const s = await start(t);
   await s.fix('F1', item('spec:SPEC-a', '', { [specSlot]: '10個以上の注文は20%引きにする。' }));
   const [record] = (await s.view()).history;
@@ -441,23 +441,30 @@ test('反映後に別の変更が入っていたら、その変更を残して�
       delete project.draftUndos;
     });
   const fixed = s.project().documents[0].content;
-  // 同じ行が変わった場合と、同じ行が2か所になった場合は、どこも書き換えない。
-  for (const text of [fixed.replace('20%引き', '30%引き'), fixed + '\n10個以上の注文は20%引きにする。']) {
+  // 同じ行でも離れた行でも、反映した直後の文と1字でも違えば、どこも書き換えない。
+  for (const text of [
+    fixed.replace('20%引き', '30%引き'),
+    fixed + '\n10個以上の注文は20%引きにする。',
+    '前書き\n' + fixed,
+    fixed.replace('切り捨てる', '切り上げる'),
+    fixed.replace('\n\n', '\n'),
+    fixed + '\n',
+  ]) {
     change(() => text);
     const plan = await s.post({ action: 'undoCheck', recordId: record.id });
-    assert.deepEqual([plan.possible, plan.before], [false, specLine]);
+    assert.deepEqual([plan.possible, plan.before, plan.after], [false, specLine, '10個以上の注文は20%引きにする。']);
     assert.match(plan.reason, /自動では戻しません/);
     await assert.rejects(s.undo(record.id), /自動では戻しません/);
     assert.equal(s.project().documents[0].content, text);
   }
-  change(() => '前書き\n' + fixed.replace('切り捨てる', '切り上げる'));
+  change(() => fixed);
   const plan = await s.post({ action: 'undoCheck', recordId: record.id });
-  assert.deepEqual([plan.possible, plan.changed, plan.line], [true, true, 5]);
+  assert.deepEqual([plan.possible, plan.line], [true, 4]);
   await s.undo(record.id);
-  assert.equal(s.project().documents[0].content, '前書き\n' + spec.replace('切り捨てる', '切り上げる'));
+  assert.equal(s.project().documents[0].content, spec);
 });
 
-test('同じ資料へ順に反映した修正は、順番を問わず1件ずつ元に戻せる', async (t) => {
+test('同じ資料へ順に反映した修正は、新しい順に1件ずつ元に戻せる', async (t) => {
   const s = await start(t);
   await s.items({ F1: item('request'), F2: item('request') });
   await s.ask(['F1', 'F2'], {
@@ -466,11 +473,12 @@ test('同じ資料へ順に反映した修正は、順番を問わず1件ずつ�
   });
   await s.apply([(await s.view()).proposal.edits[0].id]);
   await s.applyAll();
-  const first = (await s.view()).history.find((r) => r.before === '20%引き');
-  await s.undo(first.id);
-  assert.equal((await s.view()).request, request.replace('3,000円以上で', '5,000円以上なら'));
-  const second = (await s.view()).history.find((r) => !r.undoneAt);
+  const [second, first] = (await s.view()).history;
+  assert.equal(first.before, '20%引き');
+  await assert.rejects(s.undo(first.id), /新しい順に先に元に戻してください/);
   await s.undo(second.id);
+  assert.equal((await s.view()).request, request.replace('20%引き', '10%引き'));
+  await s.undo(first.id);
   const view = await s.view();
   assert.deepEqual([view.request, view.applied, view.undone], [request, 0, 2]);
 });

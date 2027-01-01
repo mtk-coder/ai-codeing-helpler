@@ -2,18 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { locate } from '../../core/chat-plan.mjs';
 import { digest } from '../../core/patch.mjs';
 import { lineVersion, tableVersion } from '../consistency/chat-evidence.mjs';
-import {
-  block,
-  findBlock,
-  fits,
-  lineAt,
-  lineEdits,
-  lineHunks,
-  meets,
-  plain,
-  rebase,
-  replace,
-} from './conflict-text.mjs';
+import { checkedEdits, fits, lineAt, lineHunks, plain, rebase, replace } from './conflict-text.mjs';
 
 export const limits = { edits: 20, text: 20000, note: 4000 };
 export const labels = {
@@ -52,9 +41,10 @@ function source(project, { kind, sourceId, itemId }) {
     const index = table?.items.findIndex((i) => i.id === itemId) ?? -1;
     if (index < 0) return null;
     // 観点は前後の空白を除いて保存される。表示と位置もその文に合わせる。
-    const raw = table.items[index].text.trim();
+    const { text } = table.items[index];
+    const raw = text.trim();
     const title = table.title + ' / 項目' + (index + 1);
-    return { key, kind, sourceId, itemId, title, raw, version: tableVersion(table) };
+    return { key, kind, sourceId, itemId, title, raw, text, version: tableVersion(table) };
   }
   const rule = kind === 'rule';
   const found = (rule ? project.aiRules?.rules : project.documents)?.find((d) => d.id === sourceId);
@@ -85,6 +75,8 @@ export function recorded(project, row, record) {
 }
 export const keyOf = ({ kind, sourceId, itemId }) =>
   kind === 'viewpoint' ? 'item:' + sourceId + ':' + itemId : kind + ':' + sourceId;
+// 保存されている文そのものの照合値。観点は、保存で除く前後の空白も含めて比べる。
+export const textDigest = ({ raw, text = raw }) => digest(text);
 export const stamp = ({ title, content }) => digest(JSON.stringify([title, content]));
 
 function evidenceSide(project, row, evidence) {
@@ -135,7 +127,7 @@ function quoteSide(project, row, place, readFile) {
 }
 
 const shared =
-  '同じ資料を使うタスクの照合結果と、まだ承認していない差分の候補は古くなり、再照合が必要です。影響するタスクは反映の前に示します。変更前の文は「反映した修正」に残り、元に戻せます。';
+  '同じ資料を使うタスクの照合結果と、まだ承認していない差分の候補は古くなり、再照合が必要です。影響するタスクは反映の前に示します。変更前の文は「反映した修正」に残り、後から別の変更が入っていなければ元に戻せます。';
 
 function options(project, row, sides, originals) {
   const rows = [];
@@ -352,7 +344,11 @@ function propose(project, row, all, details) {
   const edits = unite(all);
   requireValid(
     edits.length <= limits.edits,
-    '一度に反映できる変更は' + limits.edits + '件までです。矛盾を分けてください。',
+    '変更が' +
+      edits.length +
+      'か所あります。一度に反映できるのは' +
+      limits.edits +
+      'か所までです。直す箇所を減らして反映し、残りは続けて直してください。',
   );
   const digests = {};
   const sorted = new Map();
@@ -424,13 +420,14 @@ export function draft(project, row, findings, ids) {
         .slice(0, slot.line - 1)
         .reduce((n, text) => n + text.length + 1, 0);
       requireValid(content.startsWith(slot.before, start), moved);
-      const whole = { start, before: slot.before, after: value };
       // 依頼文は全文を直せるため、変えた行だけを変更にする。
-      const parts = slot.target === 'request' ? lineEdits(content, value) : [whole];
+      const parts =
+        slot.target === 'request'
+          ? checkedEdits(content, value)
+          : [{ start, before: slot.before, after: value }];
       // 分けた変更をすべて反映した結果が、入力した文と違うものは案にしない。
       requireValid(
-        fits(content, parts) &&
-          replace(content, parts).content === replace(content, [whole]).content,
+        parts,
         '「' +
           finding.part +
           '」の修正案が、入力した文と一致しません。何も反映していません。直す箇所を分けて入力してください。',
@@ -652,81 +649,15 @@ export function publicProposal(project, row) {
   };
 }
 
-// 記録した箇所に、後から重ねて反映した修正のうち、まだ元に戻していないもの。
-export const later = (project, record) =>
-  Object.values(project.conflictFixes ?? {})
-    .flatMap((fix) => fix.applied)
-    .filter((r) => record.over?.includes(r.id) && !r.undoneAt);
-
-// 先の反映でずれた記録の位置を直す。後の修正が同じ箇所に重なった記録には、その修正を残す。
-// 重なった修正を残したまま戻すと、行の順番を確定できない。
-function shift(project, row, found, group, content) {
-  const old = stamp(found);
-  const now = stamp({ title: found.title, content });
-  const fixes = Object.values(project.conflictFixes ?? {}).filter(
-    (f) => found.kind !== 'request' || f.taskId === row?.taskId,
-  );
-  const moved = (position) =>
-    position +
-    group
-      .filter((e) => e.start + e.before.length <= position)
-      .reduce((n, e) => n + e.after.length - e.before.length, 0);
-  for (const record of fixes.flatMap((f) => f.applied)) {
-    if (record.target !== found.key || record.undoneAt) continue;
-    const { length } = record.after;
-    if (record.span?.stamp !== old) {
-      // 別の画面での変更の後は、行の全文で位置を取り直す。重なった修正が残る間は推測しない。
-      const at = later(project, record).length ? -1 : findBlock(found.content, record.block);
-      if (at >= 0) {
-        record.span = { start: at, end: at + length, lead: 0, stamp: old };
-        record.changed = true;
-      }
-    }
-    const { span } = record;
-    const known = span?.stamp === old;
-    const region = known && { start: span.start, before: found.content.slice(span.start, span.end) };
-    const over = group.filter((e) => !known || meets(found.content, region, e));
-    const ids = over.flatMap((e) => e.recordId ?? []);
-    if (ids.length) record.over = [...(record.over ?? []), ...ids];
-    if (!known) continue;
-    // 重なった範囲まで広げ、広げた分を引けば元の位置が分かるようにする。
-    const first = Math.min(span.start, ...over.map((e) => e.start));
-    const last = Math.max(span.end, ...over.map((e) => e.start + e.before.length));
-    const grown = over.reduce((n, e) => n + e.after.length - e.before.length, 0);
-    const start = moved(first);
-    const lead = span.lead + span.start - first;
-    record.span = { start, end: start + last - first + grown, lead, stamp: now };
-    // 重なった修正が残っていなければ、この修正だけの正確な位置に戻す。
-    const at = start + lead;
-    if (ids.length || later(project, record).length || !content.startsWith(record.after, at))
-      continue;
-    const exact = { start: at, stamp: now, block: block(content, at, length) };
-    Object.assign(record, exact, { span: { start: at, end: at + length, lead: 0, stamp: now } });
-  }
-}
-
-// 1つの対象へ変更をまとめて書く。反映と取り消しで同じ手順を使う。
-export function write(project, row, found, group, save) {
-  const edge = (edit) => {
-    if (found.kind !== 'viewpoint') return edit;
-    // 観点は前後の空白を除いて保存されるため、記録する文もそろえる。
-    let { after } = edit;
-    if (!edit.start) after = after.trimStart();
-    if (edit.start + edit.before.length === found.content.length) after = after.trimEnd();
-    return { ...edit, after };
-  };
-  const edits = group.map(edge);
-  // 承認した差分と違う文を書かない。変更前の文が示した位置になければ、何も保存しない。
-  requireValid(
-    fits(found.content, edits),
-    '変更前の文が、示した位置にありません。何も保存していません。修正案を作り直してください。',
-  );
-  const { content, raw, changes } = replace(found.raw, edits);
-  requireValid(plain(raw) === content, '反映する文を確認できません。何も保存していません。');
+const unwritten = '反映した内容を確認できません。何も保存していません。';
+// 1つの対象へ書き、保存された文が書いた文と完全に同じことを確かめる。反映と取り消しで使う。
+// edits は found.content での変更。依頼文の続きの入力を、反映した後の文へ重ね直すために使う。
+export function write(project, row, found, { raw, changes, edits }, save) {
+  const content = plain(raw);
   if (found.kind === 'request') {
     const fix = fixOf(project, row);
-    fix.request = content;
-    // 続けて直す矛盾の入力を、反映した後の依頼文に重ね直す。重ねられない入力は元のまま残す。
+    fix.request = raw;
+    // 続けて直す矛盾の入力を重ね直す。重ねられない入力は元のまま残し、入力し直してもらう。
     for (const item of Object.values(fix.items)) {
       const typed = item.slots.request;
       if (!typed || plain(typed.base) !== found.content) continue;
@@ -736,9 +667,39 @@ export function write(project, row, found, group, save) {
     }
   } else save(found, raw, changes);
   const saved = recorded(project, row, { ...found, target: found.key });
-  requireValid(saved?.content === content, '反映した内容を確認できません。何も保存していません。');
-  shift(project, row, found, edits, content);
-  return { content, changes };
+  requireValid(saved && textDigest(saved) === digest(raw), unwritten);
+}
+
+// 承認した変更を1件ずつ順に重ね、それぞれの直前と直後の文の照合値を残す。
+// 元に戻すときは、今の文が直後の文と完全に同じ場合だけ、記録した直前の文へ戻す。
+function steps(found, group) {
+  let current = found.raw;
+  let moved = 0;
+  let from = textDigest(found);
+  return {
+    records: group.map(({ start, before, after }) => {
+      const { raw, changes } = replace(current, [{ start: start + moved, before, after }]);
+      const [{ raw: place }] = changes;
+      moved += after.length - before.length;
+      current = raw;
+      const to = digest(raw);
+      const record = { from, to, start: place.start, length: place.length };
+      // 改行の形が本文の記録と違うときだけ、元の形の文も残す。
+      if (place.before !== before) record.before = place.before;
+      from = to;
+      return record;
+    }),
+    raw: current,
+  };
+}
+
+// 観点は前後の空白を除いて保存されるため、反映する文もそろえる。
+function trimmed(found, edit) {
+  if (found.kind !== 'viewpoint') return edit;
+  let { after } = edit;
+  if (!edit.start) after = after.trimStart();
+  if (edit.start + edit.before.length === found.content.length) after = after.trimEnd();
+  return { ...edit, after };
 }
 
 // 承認した変更だけを、対象ごとにまとめて保存する。1件でも古ければ何も保存しない。
@@ -757,6 +718,8 @@ export function apply(project, row, { proposalId, edits: ids, approved }, save) 
   const selected = ids.map((id) => proposal.edits.find((e) => e.id === id));
   requireValid(selected.every(Boolean), 'この変更は反映済みか、修正案にありません。画面を更新してください。');
   const at = new Date().toISOString();
+  const all = Object.values(project.conflictFixes).flatMap((f) => f.applied);
+  let order = 1 + Math.max(0, ...all.map((r) => r.order ?? 0));
   for (const key of new Set(selected.map((e) => e.target))) {
     const found = target(project, row, key);
     requireValid(
@@ -766,15 +729,24 @@ export function apply(project, row, { proposalId, edits: ids, approved }, save) 
     const group = proposal.edits
       .filter((e) => e.target === key && ids.includes(e.id))
       .sort((a, b) => a.start - b.start)
-      .map((e) => ({ ...e, recordId: randomUUID() }));
+      .map((edit) => trimmed(found, edit));
+    // 承認した差分と違う文を書かない。変更前の文が示した位置になければ、何も保存しない。
+    requireValid(
+      fits(found.content, group),
+      '変更前の文が、示した位置にありません。何も保存していません。修正案を作り直してください。',
+    );
     const known = new Set((project.tasks ?? []).map((t) => t.id));
-    const { changes, content } = write(project, row, found, group, save);
+    const { content, changes } = replace(found.raw, group);
+    const { raw, records } = steps(found, group);
+    requireValid(plain(raw) === content, unwritten);
+    write(project, row, found, { raw, changes, edits: group }, save);
     const created = (project.tasks ?? []).filter((t) => !known.has(t.id));
     group.forEach((edit, i) => {
-      const { start, after } = changes[i];
       fix.applied.push({
-        id: edit.recordId,
+        id: randomUUID(),
         at,
+        // 時計に頼らず、反映した順番を決める。
+        order: order++,
         origin: proposal.origin,
         target: key,
         kind: found.kind,
@@ -785,15 +757,11 @@ export function apply(project, row, { proposalId, edits: ids, approved }, save) 
         line: lineAt(found.content, edit.start) + (edit.before ? 0 : 1),
         conflicts: edit.conflicts,
         before: edit.before,
-        after,
+        after: edit.after,
         reason: edit.reason,
         ...(edit.code ? { code: true } : {}),
         ...(created.length ? { created: created.map(({ id, title }) => ({ id, title })) } : {}),
-        // 元に戻すときに、位置と後からの変更を確かめるための記録。
-        start,
-        stamp: stamp({ title: found.title, content }),
-        block: block(content, start, after.length),
-        span: { start, end: start + after.length, lead: 0, stamp: stamp({ title: found.title, content }) },
+        exact: records[i],
       });
     });
     // 承認しなかった変更は残し、反映でずれた位置だけを直す。

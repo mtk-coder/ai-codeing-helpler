@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { block, findBlock, fits, lineEdits, lineHunks, rebase, replace } from '../../../../app/services/review/conflict-text.mjs';
+import { checkedEdits, fits, lineEdits, lineHunks, rebase, replace } from '../../../../app/services/review/conflict-text.mjs';
 
 const lines = (...rows) => rows.join('\n');
 const base = lines('一', '二', '三', '四');
@@ -56,16 +56,34 @@ test('改行の形が混ざっていても、変えていない行の改行を�
   assert.equal(replace('一行', [{ start: 2, before: '', after: '\n次' }]).raw, '一行\n次');
 });
 
-test('記録した行の全文が1か所だけに残るときだけ位置を返す', () => {
-  const found = block(base, 2, 1);
-  assert.deepEqual(found, { lines: '二', offset: 0 });
-  assert.equal(findBlock('前\n' + base, found), 4);
-  assert.equal(findBlock(base + '\n二', found), -1);
-  assert.equal(findBlock(base.replace('二', '二の後'), found), -1);
-  // はじめから同じ行が2つあれば、後で1つになっても元の行とは見なさない。
-  assert.equal(findBlock('二\n三', block('二\n三\n二', 0, 1)), -1);
-  assert.deepEqual(block('\n一', 0, 0), { lines: '', offset: 0 });
-  assert.equal(findBlock('前\n一の二\n三', block('一の二\n三', 2, 1)), 4);
+test('同じ空行を含む2つの変更は重なりとし、文字のある行の隣どうしは重なりにしない', () => {
+  const content = 'a\n\nb';
+  const edit = (start, before) => ({ start, before, after: 'x' });
+  // 端が接するだけでも、両方が2行目の空行を含む。
+  assert.equal(fits(content, [edit(0, 'a\n'), edit(2, '\nb')]), false);
+  assert.equal(fits(content, [edit(2, '\nb'), edit(0, 'a\n')]), false);
+  assert.equal(fits(content, [edit(0, 'a'), edit(2, '\nb')]), true);
+  assert.equal(fits('a\nb', [edit(0, 'a\n'), edit(2, 'b')]), true);
+  assert.equal(fits(content, [edit(0, 'b')]), false);
+});
+
+test('分けた変更を反映した文が、入力した文と違えば使わない', () => {
+  const after = lines('一', '二2', '三', '四');
+  const right = { start: 2, before: '二', after: '二2' };
+  assert.deepEqual(checkedEdits(base, after), [right]);
+  for (const wrong of [[], [{ ...right, after: '二3' }], [{ ...right, start: 0 }], [right, right]])
+    assert.equal(checkedEdits(base, after, () => wrong), null);
+});
+
+test('隣の行や段落の別々の修正は、続けて重ねられる', () => {
+  const text = lines('一', '', '二', '', '三');
+  const merge = (mine, done) => rebase(text, mine, lineEdits(text, done));
+  assert.equal(merge(lines('一', '', '三'), lines('一2', '', '二', '', '三')), lines('一2', '', '三'));
+  assert.equal(merge(lines('一2', '', '二', '', '三'), lines('一', '', '三')), lines('一2', '', '三'));
+  // 重ねると文がすべて消える。
+  assert.equal(rebase(lines('一', '二'), '二', lineEdits(lines('一', '二'), '一')), null);
+  // 同じ間への追加は、どちらを先にするか決められない。
+  assert.equal(merge(lines('一', 'あ', '', '二', '', '三'), lines('一', 'い', '', '二', '', '三')), null);
 });
 
 // 元の文は、空行・同じ行の繰り返し・末尾の改行を含む短い文のすべてから選ぶ。

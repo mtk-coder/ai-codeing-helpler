@@ -17,9 +17,9 @@ const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.mi
 const shots = process.env.CONFLICT_SHOTS;
 
 const desktop = { width: 1280, height: 900 };
-async function workspace(t, viewport = desktop, answer = conflicted) {
+async function workspace(t, viewport = desktop, answer = conflicted, text = request) {
   const { c, file, compare } = await conflictProject(t);
-  await compare(answer);
+  await compare(answer, text);
   const provider = { answer: () => reply(resolved) };
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (_, options) => {
@@ -335,5 +335,71 @@ test('別の窓から戻った後の入力も残り、規約の修正は再照�
   await named(area, 'チェックした修正を元に戻す').click();
   await panel.getByText('1件の修正を元に戻しました。', { exact: false }).waitFor();
   assert.equal(text(), '短くする');
+  assert.deepEqual(problems, []);
+});
+
+test('修正の後に空行を消して続けて直しても、元に戻す操作は行をつなげず、戻せない修正は前後の文を示す', async (t) => {
+  const answer = { ...conflicted, findings: [{ ...conflicted.findings[0], quotes: [] }] };
+  const original = '# 割引\n\n- 20%引き\n- 端数切捨\n\n送料は3,000円以上で無料にします。';
+  const s = await workspace(t, desktop, answer, original);
+  const { page, open, project, provider, problems, shot } = s;
+  provider.answer = () => reply(answer);
+  await open(chat);
+  const panel = page.locator('#conflicts');
+  const now = () => Object.values(project().conflictFixes).at(-1).request;
+  async function fix(text) {
+    const first = cards(page).first();
+    await first.getByRole('radio', { name: 'チャットの指示を直す' }).check();
+    await first.getByLabel(/^直した後の文/).fill(text);
+    await named(panel, '入力した内容で修正案を作る').click();
+    await panel.getByRole('checkbox', { name: /^変更 1/ }).check();
+    await named(panel, 'チェックした変更を反映').click();
+    await panel.getByText('1件の修正を反映しました', { exact: false }).waitFor();
+    assert.equal(now(), text);
+  }
+  await panel.getByText('一度に反映できる変更は20か所まで', { exact: false }).waitFor();
+  await fix(original.replace('- 20%引き\n', ''));
+  await page.locator('#ai').selectOption('Claude');
+  await named(panel, '直した内容で再照合へ進む').click();
+  await page.locator('#send').waitFor();
+  // 別に空行を1つ消してから照合し、近くをもう一度直す。
+  const outside = '# 割引\n- 端数切捨\n\n送料は3,000円以上で無料にします。';
+  await page.locator('#request').fill(outside);
+  await page.locator('#preview').click();
+  await page.locator('#send').click();
+  await panel.getByText('1件の修正を反映しました', { exact: false }).waitFor({ state: 'detached' });
+  assert.equal(project().aiResults.at(-1).request, outside);
+  await fix(outside.replace('- 端数切捨\n', ''));
+
+  const fold = panel.locator('.conflict-history details').first();
+  const area = panel.getByRole('group', { name: '元に戻す前の確認' });
+  const backs = panel.getByRole('button', { name: /^元に戻す\s/ });
+  const openFold = async () => {
+    if (!(await fold.evaluate((node) => node.open))) await fold.locator('summary').first().click();
+  };
+  // 先の修正は戻せない。後の修正は、反映した直前の文に完全に戻る。
+  await openFold();
+  await backs.nth(1).click();
+  await area.getByText('別の変更が入っています', { exact: false }).waitFor();
+  await backs.nth(0).click();
+  await area.getByRole('checkbox').check();
+  await named(area, 'チェックした修正を元に戻す').click();
+  await panel.getByText('1件の修正を元に戻しました。', { exact: false }).waitFor();
+  assert.equal(now(), outside);
+
+  await openFold();
+  assert.equal(await backs.count(), 1);
+  await backs.first().click();
+  await area.getByText('自動では戻しません', { exact: false }).waitFor();
+  assert.equal(await area.getByRole('checkbox').count(), 0);
+  const shown = await area.innerText();
+  assert.match(shown, /変更前[\s\S]*- 20%引き[\s\S]*反映後[\s\S]*実装チャットの入力欄で直せます/);
+  await shot('12-自動で戻せないとき');
+  await checkAxe(page);
+  await page.setViewportSize({ width: 360, height: 800 });
+  assert.ok((await wide(page)) <= 0);
+  await named(area, '取り消す').press('Enter');
+  assert.ok(await area.isHidden());
+  assert.equal(now(), outside);
   assert.deepEqual(problems, []);
 });

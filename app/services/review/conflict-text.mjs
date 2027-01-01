@@ -98,7 +98,7 @@ export function lineEdits(before, after) {
 }
 
 // 2つの変更が同じ箇所に重なるか。空行は文字がないため、同じ空行を含む変更は端が接するだけになる。
-export function meets(content, x, y) {
+function meets(content, x, y) {
   const [first, next] = x.start <= y.start ? [x, y] : [y, x];
   const end = first.start + first.before.length;
   if (next.start < end && first.start < next.start + next.before.length) return true;
@@ -113,16 +113,71 @@ export const fits = (content, edits) =>
       content.startsWith(e.before, e.start) && edits.slice(i + 1).every((other) => !meets(content, e, other)),
   );
 
+// 反映した結果が直した全文と一致する変更だけを返す。一致しない分け方は使わない。
+export function checkedEdits(before, after, divide = lineEdits) {
+  const edits = divide(before, after);
+  return fits(before, edits) && replace(before, edits).content === after ? edits : null;
+}
+
+// 位置の決まった変更を、変わる行だけの範囲に直す。同じ行の中の変更は1つにまとめる。
+function rowChanges(content, edits) {
+  const spans = [];
+  for (const edit of edits.toSorted((a, b) => a.start - b.start)) {
+    const from = edit.start ? content.lastIndexOf('\n', edit.start - 1) + 1 : 0;
+    const end = content.indexOf('\n', edit.start + edit.before.length);
+    const to = end < 0 ? content.length : end;
+    const last = spans.at(-1);
+    if (last && from <= last.to) {
+      last.to = Math.max(last.to, to);
+      last.edits.push(edit);
+    } else spans.push({ from, to, edits: [edit] });
+  }
+  return spans.flatMap(({ from, to, edits: inside }) => {
+    const before = content.slice(from, to);
+    const moved = inside.map((e) => ({ ...e, start: e.start - from }));
+    const after = replace(before, moved).content;
+    const row = lineAt(content, from) - 1;
+    const rows = after.split('\n');
+    return lineHunks(before, after).map((h) => ({
+      from: row + h.a0,
+      to: row + h.a1,
+      rows: rows.slice(h.b0, h.b1),
+    }));
+  });
+}
+
 // base をもとに直した text の変更を、base へ別に反映した変更 others の上に重ねる。
-// 行を見比べて位置を推測せず、反映した位置をそのまま使う。同じ箇所に重なるときは null を返す。
+// 反映した位置をそのまま使い、行の単位で組み立てる。重ねた文を1つに決められないときは null を返す。
 export function rebase(base, text, others) {
-  const same = (x) => (o) => o.start === x.start && o.before === x.before && o.after === x.after;
+  const key = (value) => JSON.stringify(value);
+  const pick = ({ start, before, after }) => key([start, before, after]);
+  const done = new Set(others.map(pick));
+  const applied = rowChanges(base, others);
+  const same = new Set(applied.map(key));
   // すでに反映した変更は、二重に加えない。
-  const mine = lineEdits(base, text).filter((edit) => !others.some(same(edit)));
-  // 空の文への追加どうしは、順番を決められない。
-  if (mine.some((edit) => others.some((other) => meets(base, edit, other) || !(edit.before || other.before))))
-    return null;
-  return replace(base, [...others, ...mine]).content;
+  const mine = rowChanges(
+    base,
+    lineEdits(base, text).filter((edit) => !done.has(pick(edit))),
+  ).filter((change) => !same.has(key(change)));
+  const rows = base.split('\n');
+  const empty = (x) => x.from === x.to;
+  const blocked = (x, y) => {
+    if (x.from < y.to && y.from < x.to) return true;
+    if (!empty(x) && !empty(y)) return false;
+    // 行の間への追加が相手の端に接すると、順番を決められない。全文の末尾への追加だけは最後に置ける。
+    if (empty(x) !== empty(y) && (empty(x) ? x : y).from === rows.length) return false;
+    return x.from <= y.to && y.from <= x.to;
+  };
+  if (mine.some((x) => applied.some((y) => blocked(x, y)))) return null;
+  const merged = [];
+  let position = 0;
+  for (const change of [...applied, ...mine].sort((x, y) => x.from - y.from || x.to - y.to)) {
+    merged.push(...rows.slice(position, change.from), ...change.rows);
+    position = change.to;
+  }
+  const result = [...merged, ...rows.slice(position)].join('\n');
+  // 重ねると文がすべて消える入力は、どちらの意図とも言えない。
+  return result.trim() ? result : null;
 }
 
 // 変更を、改行をそろえた文と元の改行の文の両方へ同じように反映する。変更していない行の改行は変えない。
@@ -150,7 +205,12 @@ export function replace(raw, edits) {
     text += after;
     const begin = rawAt(start);
     const end = rawAt(start + before.length);
-    original += raw.slice(from, begin) + after.replaceAll('\n', style(begin, end));
+    const written = after.replaceAll('\n', style(begin, end));
+    original += raw.slice(from, begin);
+    Object.assign(changes.at(-1), {
+      raw: { start: original.length, length: written.length, before: raw.slice(begin, end) },
+    });
+    original += written;
     position = start + before.length;
     from = end;
   }
@@ -159,21 +219,4 @@ export function replace(raw, edits) {
     raw: original + raw.slice(from),
     changes,
   };
-}
-
-// 変更を含む行の全文。後から別の変更が入っても、同じ行が残っているかを確かめるために記録する。
-export function block(content, start, length) {
-  const from = start ? content.lastIndexOf('\n', start - 1) + 1 : 0;
-  const end = content.indexOf('\n', start + length);
-  const found = { lines: content.slice(from, end < 0 ? undefined : end), offset: start - from };
-  // はじめから同じ行が複数あると、後で1か所になっても元の行とは限らない。
-  return findBlock(content, found) < 0 ? { ...found, repeated: true } : found;
-}
-// 行の全文がちょうど1か所にあるときだけ、変更の位置を返す。
-export function findBlock(content, { lines, offset, repeated }) {
-  if (repeated) return -1;
-  const whole = '\n' + content + '\n';
-  const wanted = '\n' + lines + '\n';
-  const at = whole.indexOf(wanted);
-  return at >= 0 && whole.indexOf(wanted, at + 1) < 0 ? at + offset : -1;
 }

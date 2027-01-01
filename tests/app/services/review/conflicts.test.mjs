@@ -58,7 +58,7 @@ test('重なる変更と件数の超過は案にせず、順不同の部分反�
   const { project, row } = sample();
   const make = (edits) => proposeAnswer(project, row, [], { edits, unresolved: [] }, 'Claude');
   assert.throws(() => make([change('20%引き', 'a'), change('0%引き', 'b')]), /重なって/);
-  assert.throws(() => make(Array.from({ length: 21 }, (_, i) => change('20%', 'a' + i))), /20件/);
+  assert.throws(() => make(Array.from({ length: 21 }, (_, i) => change('20%', 'a' + i))), /21か所.*20か所まで/);
   const first = make([change('3個', '5個'), change('20%引き', '10パーセント引き')]);
   const { id } = first;
   const all = first.edits.map((e) => e.id);
@@ -149,4 +149,29 @@ test('変更前の文が示した位置になければ、理由を示して何�
     const body = { proposalId: proposal.id, edits: [proposal.edits[0].id], approved: true };
     assert.throws(() => apply(project, row, body, () => assert.fail('保存した')), /示した位置にありません/);
   }
+});
+
+test('保存された文が、反映した文と少しでも違えば止める', () => {
+  for (const [kind, { key, at }] of Object.entries(kinds)) {
+    const { project, row } = registered(kind, 'a');
+    const proposal = typed(project, row, key, 1, 'a', 'x');
+    const body = { proposalId: proposal.id, edits: [proposal.edits[0].id], approved: true };
+    const save = (_, text) => {
+      const [owner, name] = at(project);
+      owner[name] = text + '\n';
+    };
+    assert.throws(() => apply(project, row, body, save), /反映した内容を確認できません/);
+  }
+});
+
+test('今の文をもとにしていない入力は、反映の後も重ねずそのまま残す', () => {
+  const { project, row } = sample();
+  const slot = (text, base) => ({ option: 'request', note: '', selected: true, slots: { request: { text, base } } });
+  const items = { F1: slot('別の文\n続き', '古い文\n続き'), F2: slot(content + '\n追記', content) };
+  project.conflictFixes = { R: { taskId: 'T', items, applied: [] } };
+  const { id, edits } = proposeAnswer(project, row, [], { edits: [change('20%引き', '10%引き')], unresolved: [] }, 'Claude');
+  const fix = apply(project, row, { proposalId: id, edits: [edits[0].id], approved: true });
+  const now = content.replace('20%引き', '10%引き');
+  assert.deepEqual(fix.items.F1.slots.request, { text: '別の文\n続き', base: '古い文\n続き' });
+  assert.deepEqual(fix.items.F2.slots.request, { text: now + '\n追記', base: now });
 });

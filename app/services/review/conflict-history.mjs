@@ -1,8 +1,8 @@
 import { digest } from '../../core/patch.mjs';
 import { selection } from '../ai-rules/instructions.mjs';
 import { overview } from '../inspection/checklists.mjs';
-import { active, comparisons, keyOf, later, recorded, requireValid, stamp, write } from './conflicts.mjs';
-import { findBlock, lineAt, plain } from './conflict-text.mjs';
+import { active, comparisons, keyOf, recorded, requireValid, textDigest, write } from './conflicts.mjs';
+import { lineAt, plain } from './conflict-text.mjs';
 
 // 照合の条件。同じ条件で再照合するときと、前回と比べられるかの判断に使う。
 export function conditions(project, row) {
@@ -88,7 +88,7 @@ export const history = (project, taskId) =>
   Object.values(project.conflictFixes ?? {})
     .filter((fix) => fix.taskId === taskId)
     .flatMap((fix) => fix.applied)
-    .toSorted((a, b) => b.at.localeCompare(a.at));
+    .toSorted((a, b) => b.at.localeCompare(a.at) || (b.order ?? 0) - (a.order ?? 0));
 export const publicRecord = (record) => {
   const { id, at, origin, label, title, line, before, after, reason, created, undoneAt } = record;
   return { id, at, origin, label, title, line, before, after, reason, created, undoneAt };
@@ -148,36 +148,60 @@ function find(project, taskId, recordId) {
   requireValid(!record.undoneAt, 'この修正は、すでに元に戻しています。');
   return record;
 }
-// 戻す位置。反映の後に別の変更があれば、行の全文が1か所だけに残るときに限って戻す。
-function locate(project, row, record) {
+// 同じ対象へ、この修正より後に反映し、まだ元に戻していない修正。新しい順に返す。
+function following(project, record) {
+  const fixes = Object.values(project.conflictFixes);
+  const { taskId } = fixes.find((fix) => fix.applied.includes(record));
+  // 依頼文はタスクごとに違う。資料は、ほかのタスクからの反映も同じ本文を変える。
+  return fixes
+    .filter((fix) => record.target !== 'request' || fix.taskId === taskId)
+    .flatMap((fix) => fix.applied)
+    .filter((r) => r.target === record.target && !r.undoneAt && (r.order ?? 0) > record.order)
+    .toSorted((a, b) => b.order - a.order);
+}
+// 自動で戻すのは、今の文が反映の直後の文と完全に同じときだけ。位置を推測して一部だけを戻さない。
+function restore(project, row, record) {
   const found = recorded(project, row, record);
   if (!found) return { reason: '対象が削除されているか、見つかりません。' };
-  const over = later(project, record).length;
-  if (over)
+  const { exact } = record;
+  if (!exact) return { reason: '反映した直後の文を確かめる記録がないため、自動では戻しません。' };
+  const version = textDigest(found);
+  const newer = following(project, record);
+  // 直した文が一巡して同じ文に戻っていても、先に戻せる後の修正を残したまま、先の修正を戻さない。
+  const sooner = newer.some((r) => r.exact?.to === version);
+  if (version !== exact.to || sooner) {
+    // 後の修正を新しい順に戻せば、この修正の直後の文になるか。
+    const last = newer.reduce((state, r) => (r.exact?.to === state ? r.exact.from : null), version);
+    const rest = newer.length ? '同じ対象へ後から反映した修正が' + newer.length + '件残っています。' : '';
     return {
       reason:
-        'この修正の後に、同じ箇所を直した修正が' +
-        over +
-        '件あります。行の順番を確かめられないため、自動では戻しません。「反映した修正」で、後から反映した修正を先に元に戻してください。別のタスクで反映した修正は、そのタスクの画面で戻せます。',
+        last === exact.to || (sooner && version === exact.to)
+          ? rest +
+            '「反映した修正」で、新しい順に先に元に戻してください。別のタスクで反映した修正は、そのタスクの画面で戻せます。'
+          : 'この修正の後に、別の変更が入っています。' +
+            rest +
+            '今の文が反映した直後の文と同じではないため、自動では戻しません。',
     };
-  const version = stamp(found);
-  if (version === record.stamp) return { found, version, start: record.start, changed: Boolean(record.changed) };
-  const start = findBlock(found.content, record.block);
-  return start < 0
-    ? { reason: '反映した行が、その後に変わったか、同じ行が複数あります。上書きを避けるため、自動では戻しません。' }
-    : { found, version, start, changed: true };
+  }
+  const { start, length, before = record.before } = exact;
+  const raw = found.raw.slice(0, start) + before + found.raw.slice(start + length);
+  if (digest(raw) !== exact.from)
+    return {
+      reason: '保存の形が変わるため、反映する前の文と完全に同じ文には戻せません。自動では戻しません。',
+    };
+  return { found, version, raw, start: plain(found.raw.slice(0, start)).length };
 }
 function revert(project, row, record, save) {
-  const { found, start } = locate(project, row, record);
-  // 位置の記録を直すときに、この修正をもう残っていないものとして扱う。
+  const { found, raw, start } = restore(project, row, record);
+  const edits = [{ start, before: record.after, after: record.before }];
+  write(project, row, found, { raw, changes: edits, edits }, save);
   record.undoneAt = new Date().toISOString();
-  write(project, row, found, [{ start, before: record.after, after: record.before }], save);
 }
 
-// 元に戻す前に、差分、後からの変更の有無、影響するタスクを示す。
+// 元に戻す前に、差分と影響するタスクを示す。戻せないときは理由を示す。
 export function undoPlan(project, row, taskId, recordId, save) {
   const record = find(project, taskId, recordId);
-  const { found, version, start, changed, reason } = locate(project, row, record);
+  const { found, version, start, reason } = restore(project, row, record);
   const base = { ...publicRecord(record), kind: record.kind };
   if (reason) return { ...base, possible: false, reason };
   const kept = new Set((project.tasks ?? []).map((t) => t.id));
@@ -185,7 +209,6 @@ export function undoPlan(project, row, taskId, recordId, save) {
     ...base,
     possible: true,
     version,
-    changed,
     title: found.title,
     line: lineAt(found.content, start) + (record.before ? 0 : 1),
     remaining: (record.created ?? []).filter((t) => kept.has(t.id)).map((t) => t.title),
