@@ -210,19 +210,22 @@ body main.home {
   font-variant-numeric: tabular-nums;
 }
 .completion {
+  --ring: 6.75em;
   position: relative;
   display: grid;
   place-items: center;
 }
-.completion strong {
+/* 円の内径は --ring の 80%。幅の広いメイリオの「100%」も収まる比率にする。 */
+.metrics .completion strong {
   position: absolute;
-  font-size: 1.9em;
+  font-size: calc(var(--ring) * 0.23);
+  white-space: nowrap;
 }
 .completion small {
   font-size: 0.7em;
 }
 .completion canvas {
-  width: 6.75em;
+  width: var(--ring);
 }
 .home .stages {
   margin: 0 0 1.4em;
@@ -421,11 +424,8 @@ body .home .task-tools select {
   .home-grid aside {
     min-height: 0;
   }
-  .completion canvas {
-    width: 5em;
-  }
-  .completion strong {
-    font-size: 1.4em;
+  .completion {
+    --ring: 6em;
   }
   .metrics strong {
     font-size: 2em;
@@ -439,9 +439,6 @@ body .home .task-tools select {
   }
   .completion {
     grid-column: 1/-1;
-  }
-  .completion canvas {
-    width: 6em;
   }
   .metrics > div:nth-child(even) {
     border: 0;
