@@ -19,10 +19,12 @@ export function mountImpact(root, doc, projectId, api, current) {
   output.setAttribute('aria-live', 'polite');
   const active = () => panel.parentNode === root && current();
   let busy = false;
-  async function send(action, data, show) {
+  async function send(action, data, show, pending) {
     if (!active() || busy) return;
     busy = true;
     panel.inert = true;
+    // 選択済みの旧結果を残すと、応答で置き換わるときに選択が黙って消える。
+    if (pending) output.replaceChildren(node('p', pending));
     try {
       const result = await api('/api/spec-change', {
         method: 'POST',
@@ -33,6 +35,8 @@ export function mountImpact(root, doc, projectId, api, current) {
     } catch (error) {
       if (active()) output.replaceChildren(node('p', error.message));
     } finally {
+      // 案件の確認中などで結果を出せなければ、分析中の表示だけを残さない。
+      if (pending && !active()) output.replaceChildren();
       busy = false;
       panel.inert = false;
     }
@@ -126,7 +130,7 @@ export function mountImpact(root, doc, projectId, api, current) {
   }
   panel.append(
     node('p', '直前と現在の保存本文を比較します。下書きは含みません。分析だけでは変更しません。'),
-    button('影響を分析', () => send('analyze', {}, render)),
+    button('影響を分析', () => send('analyze', {}, render, '分析しています。')),
     output,
   );
   root.append(panel);

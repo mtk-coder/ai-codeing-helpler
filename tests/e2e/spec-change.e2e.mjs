@@ -50,7 +50,21 @@ test('設計画面で保存版を比較し、確認後だけ修正タスクを�
         () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
       ),
     );
-    if (width === 1280) await click('戻る');
+    if (width === 1280) {
+      await click('戻る');
+      // 分析し直す間は、選択済みの旧結果を残さず、応答後に選び直す。
+      const held = Promise.withResolvers();
+      await page.route('**/api/spec-change', (route) => held.resolve(route), { times: 1 });
+      await click('影響を分析');
+      const route = await held.promise;
+      await panel.getByText('分析しています。').waitFor();
+      assert.equal(await panel.locator('input, .revision-lines').count(), 0);
+      await route.continue();
+      await panel.getByRole('checkbox').waitFor();
+      assert.equal(await panel.getByRole('checkbox').isChecked(), false);
+      assert.ok(await panel.getByRole('button', { name: '選択を確認' }).isDisabled());
+      await panel.getByRole('checkbox').check();
+    }
   }
   await click('作成する');
   await panel.getByText('1件を作成しました。').waitFor();
