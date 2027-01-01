@@ -35,9 +35,9 @@ test('client reads Markdown reports and propagates API errors', async t => {
 
 test('未整理のファイルで止まったことを、ほかの409と区別して渡す', async t => {
   const api = await loadClient(t, '#sample');
-  const bodies = [{ error: '案内', unsettled: true }, { error: '版違い' }];
+  const bodies = [{ error: '案内', unsettled: true, files: '原因' }, { error: '版違い' }];
   t.mock.method(globalThis, 'fetch', async () => Response.json(bodies.shift(), { status: 409 }));
-  await assert.rejects(api('/api/apply'), { message: '案内', status: 409, unsettled: true });
+  await assert.rejects(api('/api/apply'), { message: '案内', status: 409, unsettled: true, files: '原因' });
   await assert.rejects(api('/api/apply'), error => error.message === '版違い' && !('unsettled' in error));
 });
 

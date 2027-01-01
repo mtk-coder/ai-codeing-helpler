@@ -2,11 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseStatus, unsettledText, UnsettledError } from '../../../app/core/working-tree.mjs';
 
-const rows = (...list) => parseStatus(list.join('\0') + '\0');
+// 読みやすい「状態 名前」の並びから、Git の v2 形式を作る。
+const hash = '0'.repeat(40);
+const line = (row, sub = 'N...') => {
+  const state = row.slice(0, 2);
+  const path = row.slice(3);
+  if (state === '??') return '? ' + path;
+  const type = /U/.test(state) ? 'u' : /[RC]/.test(state) ? '2' : '1';
+  const more = { u: [hash], 2: ['R100'], 1: [] }[type];
+  const modes = Array(type === 'u' ? 4 : 3).fill('100644');
+  return [type, state.replaceAll(' ', '.'), sub, ...modes, hash, hash, ...more, path].join(' ');
+};
+const raw = (...list) => parseStatus(list.join('\0') + '\0');
+const rows = (...list) => raw(...list.map((row) => (/^(?:\?\?|[ A-Z]{2}) /.test(row) ? line(row) : row)));
 
 test('状態を未登録・編集後・ステージ済みに分け、改名の元の名前を別の変更と数えない', () => {
   assert.deepEqual(
-    rows('A  new.txt', ' M edit.txt', 'AM both.txt', ' D gone.txt', 'R  to.txt', '?? from.txt', '?? x y.txt'),
+    rows('A  new.txt', ' M edit.txt', 'AM both.txt', ' D gone.txt', 'R  to.txt', 'from.txt', '?? x y.txt', ' M a  b.txt'),
     [
       { kind: 'staged', path: 'new.txt' },
       { kind: 'edited', path: 'edit.txt' },
@@ -14,6 +26,7 @@ test('状態を未登録・編集後・ステージ済みに分け、改名の�
       { kind: 'edited', path: 'gone.txt' },
       { kind: 'staged', path: 'to.txt' },
       { kind: 'untracked', path: 'x y.txt' },
+      { kind: 'edited', path: 'a  b.txt' },
     ],
   );
   assert.deepEqual(parseStatus(''), []);
@@ -68,4 +81,30 @@ test('別の Git リポジトリは除外だけを勧め、実際の除外ファ
   assert.ok(error instanceof Error && error.unsettled);
   assert.equal(error.files, text);
   assert.equal(error.message, '前置き\n\n' + text + '\n\n続き');
+});
+
+test('サブモジュールは、中の変更と版の違いを分けて直し方を示す', () => {
+  const entries = raw(
+    line(' M dirty', 'S.M.'),
+    line(' M memo', 'S..U'),
+    line(' M both', 'SC.U'),
+    line(' M moved', 'SC..'),
+    line('M  ready', 'S...'),
+  );
+  assert.deepEqual(
+    entries.map(({ kind }) => kind),
+    ['inside', 'inside', 'inside', 'moved', 'staged'],
+  );
+  const text = unsettledText(entries);
+  assert.match(text, /サブモジュールの中に未コミットの変更（3 件）/);
+  assert.match(text, /サブモジュールの版が未ステージ（1 件）\n・「moved」\n直し方.*git submodule update/);
+  assert.doesNotMatch(text, /編集後に未ステージ|ready/);
+});
+
+test('除外の書き方で意味が変わる名前だけに、記号の注意を加える', () => {
+  for (const path of ['memo[1].txt', 'a*b', 'a?b', '#memo', '!memo', 'tail ', '.claude/[x].md'])
+    assert.match(unsettledText(rows('?? ' + path)), /記号.*直前に「\\」/, path);
+  for (const path of ['memo.txt', 'a#b!c.txt', '設定 メモ.txt'])
+    assert.doesNotMatch(unsettledText(rows('?? ' + path)), /記号/, path);
+  assert.doesNotMatch(unsettledText(rows(' M memo[1].txt')), /記号/);
 });

@@ -643,8 +643,7 @@ export async function handle({ c, method, url, body }, injected) {
         root: repo.root,
         base,
       };
-      const caution = unsettledCaution(repo, base.status);
-      return caution ? { ...report, caution } : report;
+      return { ...report, ...unsettledCaution(repo, base.status) };
     }
     return url.pathname.endsWith('/propose')
       ? proposal(repo, project, task, body, tools)

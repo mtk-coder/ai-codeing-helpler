@@ -51,9 +51,9 @@ export function context(dir) {
 }
 
 export const diffArgs=['--no-ext-diff','--no-textconv','--ignore-submodules=none'];
-const statusArgs=['status','--porcelain=v1','--untracked-files=all','--ignore-submodules=none'];
+const statusArgs=version=>['status','--porcelain='+version,'--untracked-files=all','--ignore-submodules=none'];
 export function changed(c) {
-  try {return git(c.root,statusArgs).trimEnd();}
+  try {return git(c.root,statusArgs('v1')).trimEnd();}
   catch(e) {
     // 一覧が取得の上限を超えるほど多い場合も、読めた範囲から原因を示す。
     const text=e.cause?.code==='ENOBUFS'&&unsettled(c);
@@ -63,17 +63,21 @@ export function changed(c) {
 }
 // 止まる原因になるファイルの名前と直し方。なければ空文字を返す。利用者のファイルや除外設定は変更しない。
 export function unsettled(c,options) {
-  const {text,truncated}=gitHead(c.root,[...statusArgs,'-z'],outputLimit);
+  const {text,truncated}=gitHead(c.root,[...statusArgs('v2'),'-z'],outputLimit);
   const entries=parseStatus(truncated?text.slice(0,text.lastIndexOf('\0')+1):text);
   // 別の作業ツリーでは、除外ファイルは .git の中ではなく共通の管理領域にある。
   const exclude=entries.some(e=>e.kind==='untracked')?gitPath(c.root,['--git-path','info/exclude']):'';
   return unsettledText(entries,{...options,truncated,exclude:exclude==='.git/info/exclude'?undefined:exclude});
 }
 const blocking=status=>status.split('\n').some(l=>l && (l[1]!==' '||l[0]==='?'));
+// 画面に残した案内を新しくするため、今も止まる原因だけを返す。なければ空文字を返す。
+export function remaining(c,status) {
+  return blocking(status)?unsettled(c)||'競合など、解決していない変更があります。Git の状態を確認してください。':'';
+}
 // 分析は止めず、次の操作で止まることを先に伝える。
 export function unsettledCaution(c,status) {
-  const text=blocking(status)&&unsettled(c);
-  return text?'分析は保存しました。ただし、次のファイルがあるため、このままでは送信内容の確認・取込・承認で止まります。\n\n'+text+'\n\n'+after(resume.analysis):undefined;
+  const files=blocking(status)&&unsettled(c);
+  return files?{cautionFiles:files,caution:'分析は保存しました。ただし、次のファイルがあるため、このままでは送信内容の確認・取込・承認で止まります。\n\n'+files+'\n\n'+after(resume.analysis)}:{};
 }
 const stopped='Git に未登録のファイル、または編集後に未ステージのファイルがあるため、止めました。送信・適用はしていません。';
 // 直した後の続け方。コミットするとステージの内容が変わり、以前の分析や計画とは一致しなくなる。

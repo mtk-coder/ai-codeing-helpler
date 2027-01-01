@@ -210,3 +210,86 @@ test('別の作業ツリーが案件の場合も、有効な除外ファイル�
   run(linked, 'start', planFile(aux));
   assert.equal(execFileSync('git', ['-C', linked, 'status', '--porcelain'], { encoding: 'utf8' }), '');
 });
+
+test('サブモジュールの変更は、その中で直す方法と、版を登録する方法を状態ごとに示す', async (t) => {
+  const source = setup(t);
+  const app = await start(t, (root) => {
+    git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source.repo, 'vendor/sub');
+    commit(root, 'vendor/sub', '.gitmodules');
+  });
+  const sub = join(app.root, 'vendor/sub');
+  await analyze(app, selected);
+  const stop = async () => {
+    const { status, body } = await preview(app, selected);
+    assert.equal(status, 409);
+    assert.match(body.error, /サブモジュール[^\n]*（1 件）\n・「vendor\/sub」/);
+    assert.doesNotMatch(body.error, /編集後に未ステージ（/);
+    return body.error;
+  };
+  const passes = async () => assert.equal((await preview(app, selected)).status, 200);
+  // 中の編集は、中で元に戻せば続けられる。
+  put(sub, 'note.txt');
+  assert.match(await stop(), /サブモジュールの中で/);
+  git(sub, 'restore', 'note.txt');
+  await passes();
+  // 中の未登録は、中の除外に加えれば続けられる。
+  put(sub, 'memo.txt');
+  const inside = await stop();
+  assert.match(inside, /サブモジュールの中で.*除外/);
+  assert.ok(!inside.includes('memo.txt') && !inside.includes(secret));
+  appendFileSync(git(sub, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude').trim(), 'memo.txt\n');
+  await passes();
+  // 中でコミットすると版が変わる。登録した版に戻すか、案件側でもコミットする。
+  put(sub, 'note.txt', 'next\n');
+  commit(sub, 'note.txt');
+  const moved = await stop();
+  assert.match(moved, /git submodule update/);
+  assert.doesNotMatch(moved, /サブモジュールの中で/);
+  const next = git(sub, 'rev-parse', 'HEAD').trim();
+  git(app.root, 'submodule', 'update', '-q', '--', 'vendor/sub');
+  await passes();
+  git(sub, 'checkout', '-q', next);
+  commit(app.root, 'vendor/sub');
+  await analyze(app, selected);
+  await passes();
+});
+
+test('記号を含む名前は、案内どおりに \\ を付けて除外に書くと続けられる', async (t) => {
+  const app = await start(t);
+  await analyze(app, selected);
+  const exclude = join(app.root, '.git/info/exclude');
+  put(app.root, 'memo[1].txt');
+  const { body } = await preview(app, selected);
+  assert.match(body.error, /記号[^\n]*直前に「\\」/);
+  appendFileSync(exclude, 'memo[1].txt\n');
+  assert.equal((await preview(app, selected)).status, 409);
+  appendFileSync(exclude, 'memo\\[1].txt\n');
+  for (const name of ['#memo', '!memo']) {
+    put(app.root, name);
+    assert.match((await preview(app, selected)).body.error, /記号/);
+    appendFileSync(exclude, '\\' + name + '\n');
+  }
+  assert.equal((await preview(app, selected)).status, 200);
+  put(app.root, 'plain#.txt');
+  assert.doesNotMatch((await preview(app, selected)).body.error, /記号/);
+});
+
+test('状態の取得は今も止まる原因だけを返し、競合を解消済みと扱わない', async (t) => {
+  const app = await start(t);
+  const now = async () => (await app.ok('/api/state')).unsettled;
+  assert.equal(await now(), '');
+  put(app.root, settings);
+  assert.match(await now(), guides.untracked);
+  git(app.root, 'add', '-f', settings);
+  assert.equal(await now(), '');
+  git(app.root, 'reset', '-q', '--hard');
+  const main = git(app.root, 'branch', '--show-current').trim();
+  git(app.root, 'switch', '-qc', 'side');
+  put(app.root, 'note.txt', 'side\n');
+  commit(app.root, 'note.txt');
+  git(app.root, 'switch', '-q', main);
+  put(app.root, 'note.txt', 'main\n');
+  commit(app.root, 'note.txt');
+  assert.throws(() => git(app.root, '-c', 'user.name=T', '-c', 'user.email=t@example.test', 'merge', 'side'));
+  assert.match(await now(), /競合/);
+});

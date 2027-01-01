@@ -1337,7 +1337,7 @@ function projectChanged() {
 function refresh(...args) {
   return (nav.selectionReady = reload(...args));
 }
-async function reload(wanted = selectedId, message = '') {
+async function reload(wanted = selectedId, message = '', caution = '') {
   stop();
   const version = generation;
   const { projectId } = scope();
@@ -1422,7 +1422,9 @@ async function reload(wanted = selectedId, message = '') {
     shown = signatures(data, impl, listing, history, task.id);
     const pending = sending.has(deliveryKey());
     busy(pending);
-    notice(pending ? '送信中です。再送しないでください。' : message || '履歴を確認しました。');
+    if (pending) notice('送信中です。再送しないでください。');
+    else if (caution) showUnsettled(message + '\n\n' + caution);
+    else notice(message || '履歴を確認しました。');
   } catch {
     if (version === generation)
       notice('履歴・設定を取得できません。起動URLと案件を確認し、更新してください。');
@@ -1643,11 +1645,7 @@ async function run(kind, choice) {
       const report = await post('/api/implementation/impact', { ...ids, targets });
       if (hold) await hold.promise;
       if (version === generation)
-        refresh(
-          selectedId,
-          '分析しました。対象ファイルを選択してください。' +
-            (report.caution ? '\n\n' + report.caution : ''),
-        );
+        refresh(selectedId, '分析しました。対象ファイルを選択してください。', report.caution);
       return;
     }
     if (!intact()) {
@@ -1744,8 +1742,8 @@ async function run(kind, choice) {
         outcome(result) +
           ' · ' +
           result.resultId +
-          '。履歴を確認してください。' +
-          (result.caution ? '\n\n' + result.caution : ''),
+          '。履歴を確認してください。',
+        result.caution,
       );
       return;
     }

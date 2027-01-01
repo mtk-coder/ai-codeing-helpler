@@ -23,24 +23,36 @@ function visible(path) {
     );
 }
 
-// git status --porcelain=v1 -z の出力。改名とコピーは、次の項目に元の名前が続く。
+// git status --porcelain=v2 -z の出力。v1 では、サブモジュールの中の変更を区別できない。
+// 改名とコピー（種類 2）は、次の項目に元の名前が続く。
 export function parseStatus(text) {
   const entries = [];
   const fields = text.split('\0');
   for (let i = 0; i < fields.length; i++) {
     if (!fields[i]) continue;
-    const state = fields[i].slice(0, 2);
-    const path = fields[i].slice(3);
+    const [type, state, sub] = fields[i].split(' ', 3);
     // 競合の解決は別の操作になるため、ほかのファイルを原因として示さない。
-    if (/U|AA|DD/.test(state)) return [];
-    if (/[RC]/.test(state)) i++;
-    const kind = state === '??' ? 'untracked' : state[1] === ' ' ? 'staged' : 'edited';
-    entries.push({ kind, path });
+    if (type === 'u') return [];
+    if (type === '?') {
+      entries.push({ kind: 'untracked', path: fields[i].slice(2) });
+      continue;
+    }
+    const path = fields[i].split(' ').slice(type === '2' ? 9 : 8).join(' ');
+    if (type === '2') i++;
+    entries.push({ kind: kindOf(state[1], sub), path });
   }
   return entries;
 }
+// sub は S と、版の変化 C、中の編集 M、中の未登録 U の有無を表す。通常のファイルは N で始まる。
+function kindOf(work, sub) {
+  if (work === '.') return 'staged';
+  if (/[MU]/.test(sub)) return 'inside';
+  return sub[1] === 'C' ? 'moved' : 'edited';
+}
 
 const nested = (path) => path.endsWith('/');
+// .gitignore の書式では、これらの記号を名前の一部と扱わない。
+const pattern = (path) => /[*?[\]\\]|^[#!]| $/.test(path);
 
 export function unsettledText(entries, { staged = false, truncated = false, exclude } = {}) {
   const more = truncated ? ' 件以上' : ' 件';
@@ -54,12 +66,27 @@ export function unsettledText(entries, { staged = false, truncated = false, excl
         '。' +
         (rows.some(({ path }) => nested(path))
           ? '別の Git リポジトリはコミットせず、除外に加えてください。'
+          : '') +
+        (rows.some(({ path }) => pattern(path))
+          ? '名前に記号がある場合は、除外に書くとき、* ? [ ] \\ と、先頭の # !、末尾の空白の直前に「\\」を付けます。'
           : ''),
     ],
     [
       'edited',
       '編集後に未ステージ',
       () => 'コミットするか、元に戻してください。元に戻すと、編集した内容は消えます。',
+    ],
+    [
+      'inside',
+      'サブモジュールの中に未コミットの変更',
+      () =>
+        'サブモジュールの中で、コミットするか、元に戻してください。元に戻すと、編集した内容は消えます。未登録のファイルは、サブモジュールの中で除外に加えることもできます。サブモジュールの中でコミットした場合は、この案件でもサブモジュールをコミットしてください。',
+    ],
+    [
+      'moved',
+      'サブモジュールの版が未ステージ',
+      () =>
+        'この案件でサブモジュールをコミットするか、git submodule update で登録済みの版に戻してください。',
     ],
     ...(staged ? [['staged', 'ステージ済みで未コミット', () => 'コミットしてください。']] : []),
   ];
