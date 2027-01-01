@@ -530,7 +530,20 @@ export function finishChat(db, project, row, result) {
       if (verifiedScope && error.failure === 'scope' && detail.failure !== 'hidden')
         detail.failure = 'scope';
       row.failure = detail.failure;
-      return { status: row.status, resultId: row.resultId, ...detail };
+      return {
+        status: row.status,
+        resultId: row.resultId,
+        ...detail,
+        // ファイル名は画面への応答だけに含め、履歴には保存しない。
+        ...(error.unsettled
+          ? {
+              caution:
+                '回答は届きましたが、次のファイルが原因で使用できません。\n\n' +
+                error.files +
+                '\n\n直した後　依頼をやり直してください。影響範囲を選んだ場合は、先に影響分析をやり直します。「同じ依頼は送信手続き済みです」と出た場合は、依頼文を変えてください。',
+            }
+          : {}),
+      };
     }
   }
   return {

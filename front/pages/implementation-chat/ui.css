@@ -170,8 +170,13 @@ small {
   border-radius: 0.6rem;
 }
 #references,
-#status {
+#status,
+#approval .unsettled {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#approval .unsettled {
+  color: #ffcf78;
 }
 @media (max-width: 760px) {
   .layout {
