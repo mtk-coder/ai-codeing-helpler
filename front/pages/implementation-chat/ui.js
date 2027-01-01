@@ -260,11 +260,22 @@ const taskNote = node('p', '');
 taskNote.id = 'task-note';
 const taskChoice = Object.assign(document.createElement('select'), { id: 'task-choice' });
 const addTask = Object.assign(node('button', '追加'), { id: 'add-task', type: 'button' });
-const taskLabel = node('label', '一緒に送信するタスクを選ぶ');
+const taskLabel = node('label', '追加するタスク');
+const taskHint = Object.assign(node('small', ''), { id: 'task-hint' });
+taskHint.setAttribute('aria-live', 'polite');
 taskLabel.append(taskChoice);
-taskPicker.append(taskLabel, addTask);
+taskPicker.append(taskLabel, addTask, taskHint);
+function showChoice() {
+  addTask.disabled = !taskChoice.value;
+  taskHint.textContent = taskChoice.value
+    ? 'まだ追加していません。「追加」を押すと送信内容に加わります。'
+    : '';
+}
 // 候補を選んだだけでは送信内容も確認表示も変わらない。「追加」で初めて反映する。
-taskPicker.oninput = (event) => event.stopPropagation();
+taskPicker.oninput = (event) => {
+  event.stopPropagation();
+  showChoice();
+};
 const taskBoxes = () => [...sources.querySelectorAll('[data-kind="タスク"] input')];
 addTask.onclick = () => {
   const box = taskBoxes().find((item) => item.value === taskChoice.value);
@@ -290,6 +301,7 @@ function showSelected() {
     .filter((box) => !box.checked && (box.value === sourceTask.id || !finished(box.value)))
     .sort((a, b) => (b.value === sourceTask.id) - (a.value === sourceTask.id));
   taskChoice.replaceChildren(
+    new window.Option('選んでください', ''),
     ...rest.map(
       (box) =>
         new window.Option(
@@ -303,6 +315,7 @@ function showSelected() {
     ),
   );
   if (rest.some((box) => box.value === previous)) taskChoice.value = previous;
+  showChoice();
   taskPicker.hidden = !rest.length;
   const empty = boxes.every((box) => !box.checked);
   taskNote.hidden = !empty;
@@ -496,10 +509,12 @@ async function reinspect(id, redraw) {
 sources.oninput = (event) => {
   const removed = event.target.closest('[data-kind="タスク"]') && !event.target.checked;
   inspect();
-  // 解除したタスクの行は消えるため、選び直せる欄へフォーカスを移す。
+  // 解除したタスクの行は消えるため、候補欄（候補がなければ見出し）へフォーカスを移す。
   if (!removed) return;
-  taskChoice.value = event.target.value;
-  taskChoice.focus();
+  (taskPicker.hidden
+    ? sources.querySelector('[data-kind="タスク"] > summary')
+    : taskChoice
+  ).focus();
 };
 
 function picker() {

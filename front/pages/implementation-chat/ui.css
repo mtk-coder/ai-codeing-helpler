@@ -370,6 +370,13 @@ button[aria-pressed='true'] {
 #task-picker button {
   margin: 0;
 }
-#task-note {
+#task-note,
+#task-hint {
   color: #bbcada;
+}
+#task-hint {
+  flex-basis: 100%;
+}
+#task-hint:empty {
+  display: none;
 }

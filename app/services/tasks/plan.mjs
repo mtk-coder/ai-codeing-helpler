@@ -49,7 +49,8 @@ export function progress(tasks) {
     tasks: rows,
     total: rows.length,
     counts,
-    percent: rows.length ? Math.floor((100 * counts.done) / rows.length) : 0,
+    // 100% は全件完了のときだけ、0% は完了が1件もないときだけにする。画面側の completionRate と同じ。
+    percent: counts.done ? Math.max(1, Math.floor((100 * counts.done) / rows.length)) : 0,
     resume: rows.filter((task) => task.checkpoint),
   };
 }

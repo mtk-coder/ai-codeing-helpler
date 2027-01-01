@@ -76,7 +76,6 @@
                 <details id="list-fold">
                   <summary>
                     <h3 id="list-name" class="fold-title"></h3>
-                    <span id="list-count" class="fold-count"></span>
                     <span id="list-note" class="fold-note"></span>
                   </summary>
                   <div id="list"></div>
@@ -105,9 +104,13 @@
                   <p class="hint">
                     例：保存処理に着手する前に入力検証が必要なら、入力検証を選びます。完了済みのタスクは候補に表示しません。
                   </p>
-                  <p id="dependency-kept" class="hint" hidden>
-                    完了済みの先行タスクとの関係は、保存しても残ります。
-                  </p>
+                  <div id="dependency-kept" hidden>
+                    <p id="dependency-kept-title">完了済みの先行タスク（保存しても関係は残ります）</p>
+                    <ul id="dependency-finished" aria-labelledby="dependency-kept-title"></ul>
+                    <p class="hint">
+                      外すには、そのタスクの状態を「未着手」に戻して保存し、この欄の候補で選択を外します。着手済みのタスクの先行タスクになっているときは、先に着手済みの側を「未着手」に戻します。
+                    </p>
+                  </div>
                   <div id="dependencies" role="group" aria-label="先行タスクの候補"></div>
                 </details>
                 <div class="actions">

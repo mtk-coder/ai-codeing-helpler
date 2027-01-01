@@ -1,6 +1,6 @@
 import { api } from '/static/api/client.js';
 import { bindFold, createFold } from '/static/shared/fold.js';
-import { statusBadge, tabOf, taskStatuses, taskTabBar } from '/static/shared/task-status.js';
+import { statusBadge, tabListTitle, tabOf, taskStatuses, taskTabBar } from '/static/shared/task-status.js';
 
 const el = (id) => document.getElementById(id);
 const channel = new BroadcastChannel('github-session');
@@ -325,8 +325,12 @@ function issueViews(section, name, issues, local) {
       done: issues.filter((issue) => issue.localStatus === 'done').length,
     });
     if (mode === list) {
-      const fold = createFold('github-issues' + (local ? '-' + tab : ''), local ? issueTabs[tab] : 'Issue の一覧');
-      fold.count.textContent = shown.length + '件';
+      // タブの直下では、名前と件数を繰り返さない。
+      const fold = createFold(
+        'github-issues' + (local ? '-' + tab : ''),
+        local ? tabListTitle(issueTabs[tab]) : 'Issue の一覧',
+      );
+      if (!local) fold.count.textContent = shown.length + '件';
       fold.element.append(itemList(name, shown));
       return content.replaceChildren(fold.element);
     }
@@ -341,6 +345,8 @@ function issueViews(section, name, issues, local) {
           [true, '担当者あり'],
           [null, '割り当て不明'],
         ];
+    // 列が1つだけのタブでは、列の名前と件数がタブと同じになる。
+    const sole = groups.length === 1;
     for (const [status, label] of groups) {
       const matches = shown.filter(
         (issue) => (byProgress ? issue.localStatus : (issue.assigned ?? null)) === status,
@@ -349,9 +355,9 @@ function issueViews(section, name, issues, local) {
       const column = node('div');
       const fold = createFold(
         byProgress ? 'issues-' + status : 'issues-assigned-' + status,
-        byProgress ? statusBadge(status) : label,
+        sole ? tabListTitle(label) : byProgress ? statusBadge(status) : label,
       );
-      fold.count.textContent = matches.length + '件';
+      if (!sole) fold.count.textContent = matches.length + '件';
       // 動かしたカードを、閉じた列の中に見失わせない。
       if (matches.some((issue) => issue.number === moved)) fold.element.open = true;
       column.append(fold.element);

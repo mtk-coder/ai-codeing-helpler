@@ -209,6 +209,9 @@ browserTest('GitHub 模擬接続・Issue 表示切替・案件切替と失効', 
   assert.equal(await card.count(), 0);
   await doneTab.click();
   await done.locator('[data-number="1"]').waitFor();
+  // 列が1つだけのタブでは、列の見出しにタブの名前と件数を重ねない。
+  await done.getByRole('heading', { name: /^完了の\s?一覧$/ }).waitFor();
+  assert.doesNotMatch(await done.locator('summary').innerText(), /1件/);
   if (process.env.ACH_BOARD_CAPTURE)
     await page
       .locator('.board-view')

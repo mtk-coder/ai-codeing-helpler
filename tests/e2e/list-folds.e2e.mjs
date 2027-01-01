@@ -32,7 +32,7 @@ const click =
   };
 // 各画面の見出しに示す名前・件数と、途中で一覧を表示する操作。
 const lists = {
-  '/': ['未試験 2件', '試験結果の不一致 1件', '未着手・作業中・承認待ち 4件', '承認待ち 2件'],
+  '/': ['未試験 2件', '試験結果の不一致 1件', '未着手・作業中・承認待ちの一覧', '承認待ち 2件'],
   '/consistency': [click('#extract', '#compare'), '比較の結果 1 件', '関連資料'],
   '/traceability': [
     '対応表 2 / 2件',
@@ -50,7 +50,7 @@ const lists = {
   '/projects?view=trace': ['資料・作業', '関連付け'],
   '/tasks?view=list': [
     click('#check-phase'),
-    '未着手・作業中・承認待ち 4件',
+    '未着手・作業中・承認待ちの一覧',
     '3. 観点表を確認 4件',
   ],
   '/tasks?view=pause': ['確認済みの項目 2件', '残作業 2件'],
@@ -177,7 +177,7 @@ const foldOf = (page, name) =>
     .locator('details.fold:visible')
     .filter({
       has: page.locator(':scope > summary').filter({
-        hasText: new RegExp('^\\s*' + name.replace(/[()（）/.]/g, '\\$&').replaceAll(' ', '\\s*')),
+        hasText: new RegExp('^\\s*' + name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&').replaceAll(' ', '\\s*')),
       }),
     })
     .first();
@@ -257,7 +257,7 @@ test('GitHub の検索結果と実装依頼の比較・承認も、確認と承�
     await inspect(
       page,
       '/github',
-      ['リポジトリ', '未着手・作業中 2件', '未解決 PR 2 件', 'ローカル案件 1件'],
+      ['リポジトリ', '未着手・作業中の一覧', '未解決 PR 2 件', 'ローカル案件 1件'],
       problems,
     );
   }

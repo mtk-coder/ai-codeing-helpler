@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
+import { progress } from '../../../app/services/tasks/plan.mjs';
 import {
+  completionRate,
   nextTab,
   stateOf,
   statusBadge,
@@ -53,6 +55,23 @@ test('作業中・承認待ち・完了の色は互いに、また警告・エ�
   states.forEach((value, i) => {
     for (const other of [...states.slice(i + 1), ...others]) assert.ok(gap(value, other) >= 40);
   });
+});
+
+test('完了率は全件完了だけを100%、完了なしだけを0%とし、保存側の計算と一致する', () => {
+  for (const total of [0, 1, 2, 3, 8, 101, 200, 1000])
+    for (let done = 0; done <= total; done++) {
+      const rate = completionRate(done, total);
+      const rows = Array.from({ length: total }, (_, i) => ({
+        id: String(i),
+        status: i < done ? 'done' : 'pending',
+        dependsOn: [],
+      }));
+      assert.equal(rate === 100, total > 0 && done === total, done + '/' + total);
+      assert.equal(rate === 0, done === 0, done + '/' + total);
+      assert.ok(Number.isInteger(rate));
+      if (total <= 200 || done < 12 || done > 988) assert.equal(progress(rows).percent, rate);
+    }
+  assert.equal(completionRate(3, 8), 37);
 });
 
 test('中断中と未確認も作業中側に置き、どのタブにも出ないタスクを作らない', () => {
