@@ -101,9 +101,12 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   assert.match(await summary.textContent(), /0件質問のみ/);
   await summary.focus();
   await page.keyboard.press('Enter');
-  await page.keyboard.press('Tab');
+  assert.ok(await source('TASK-a').isHidden());
+  // 送信内容の見出し、タスクの見出し、候補欄、追加の順に進む。
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Tab');
   await page.keyboard.press('Space');
   assert.ok(await source('TASK-a').isChecked());
+  assert.ok(await source('TASK-a').isVisible());
   await source('TASK-a').uncheck();
   await summary.press('Space');
   assert.ok(await $('sources').isHidden());
@@ -138,7 +141,7 @@ test('相談の確認と実装切替、追跡ファイル検索・選択・分�
   assert.ok(!(await source('TASK-a').isChecked()));
   await submit(question);
   await summary.click();
-  await source('TASK-a').check();
+  await $('add-task').click();
   const suggestion = source('suggest_next_task:TASK-a');
   assert.equal(await suggestion.isChecked(), false);
   await suggestion.check();

@@ -9,8 +9,14 @@ const file = (name) =>
     new URL('../../../../front/pages/implementation-chat/' + name, import.meta.url),
     'utf8',
   );
+// 共通部品は import の代わりに同じ実装を埋め込む。
+const inline = (_, names, name) =>
+  'const ' + names + '=(()=>{' +
+  readFileSync(new URL('../../../../front/shared/' + name, import.meta.url), 'utf8').replace(/^export /gm, '') +
+  ';return ' + names + ';})();';
 const source = file('ui.js')
   .replace(/^import .*;/, 'const request=window.request;')
+  .replace(/^import (.*) from '\/static\/shared\/(.*)';/gm, inline)
   .replace("import('/shared/chat-approval.js')", 'window.approval()');
 function history(id) {
   return {
@@ -261,13 +267,13 @@ test('初回の添付検査が遅れても切替先と手動解除を上書き�
   await flush();
   assert.deepEqual(calls[1].sourceIds, ['TASK-b']);
   assert.match($('extras').querySelector('summary').textContent, /次の説明/);
-  $('sources').querySelector(':checked').click();
+  $('sources').querySelector('input:checked').click();
   $('reload').click();
   await flush();
   late.resolve({ materials: '旧本文' });
   await flush();
   assert.equal(calls.length, 2);
-  assert.equal($('sources').querySelector(':checked'), null);
+  assert.equal($('sources').querySelector('input:checked'), null);
   assert.match($('extras').querySelector('summary').textContent, /質問のみ/);
   assert.doesNotMatch($('materials').textContent, /旧本文|次の説明/);
 });
@@ -282,7 +288,7 @@ test('Tool オフ・一覧の世代違い・別種別・不正リンクでは自
     if (state === 'invalid') w.history.replaceState(null, '', '?taskId=TASK-none');
     if (state === 'missing') handlers['/api/implementation'].tasks = [];
     await flush();
-    assert.equal($('sources').querySelector(':checked'), null, state);
+    assert.equal($('sources').querySelector('input:checked'), null, state);
     assert.equal(calls.length, 0, state);
     if (state === 'invalid' || state === 'missing') assert.ok($('workspace').hidden);
   }
@@ -301,7 +307,7 @@ test('案件の再同期中は送信を止め、同じ世代だけ下書きと�
   };
   await flush();
   $('request').value = '保持する質問';
-  $('sources').querySelector(':checked').click();
+  $('sources').querySelector('input:checked').click();
   assert.ok(!$('preview').disabled);
   publish('loading', '');
   assert.ok($('preview').disabled);
@@ -309,7 +315,7 @@ test('案件の再同期中は送信を止め、同じ世代だけ下書きと�
   publish('ready', 'p');
   await flush();
   assert.equal($('request').value, '保持する質問');
-  assert.equal($('sources').querySelector(':checked'), null);
+  assert.equal($('sources').querySelector('input:checked'), null);
   assert.deepEqual(
     calls.map((body) => body.action),
     ['inspect'],
@@ -803,7 +809,7 @@ test('照合の通信中に復帰しても、完了順によらず入力・選�
         assert.equal($('request').value, '', name);
         assert.doesNotMatch($('history').textContent, /届いた回答/, name);
         assert.ok($('confirmation').hidden, name);
-        assert.equal($('sources').querySelector(':checked'), null, name);
+        assert.equal($('sources').querySelector('input:checked'), null, name);
         assert.equal(
           calls.filter((c) => c.action === 'send').length,
           scene === '回答受信後' ? 1 : 0,
