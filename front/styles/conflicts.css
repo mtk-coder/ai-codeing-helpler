@@ -1,0 +1,103 @@
+#conflicts[hidden] {
+  display: none;
+}
+.conflicts {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.conflicts article {
+  min-width: 0;
+  margin: 0.8rem 0;
+  padding: 0.8rem;
+  border: 1px solid #384961;
+  border-radius: 0.6rem;
+  background: #111c2b;
+}
+.conflicts label {
+  display: block;
+  margin: 0.4rem 0;
+}
+.conflicts input[type='checkbox'],
+.conflicts input[type='radio'] {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0 0.4rem 0 0;
+  vertical-align: -0.2rem;
+  accent-color: #74e6bb;
+}
+.conflicts textarea {
+  display: block;
+  width: 100%;
+  font: inherit;
+  resize: vertical;
+}
+.conflicts fieldset {
+  min-width: 0;
+  margin: 0.8rem 0;
+  padding: 0.8rem;
+  border: 1px solid #384961;
+  border-radius: 0.6rem;
+}
+.conflicts pre {
+  max-height: 24rem;
+  margin: 0.3rem 0;
+  padding: 0.5rem;
+  overflow: auto;
+  background: #0b1119;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.conflicts dl {
+  margin: 0.4rem 0;
+}
+.conflicts dt {
+  color: #b3bfd2;
+}
+.conflicts dd {
+  margin: 0 0 0.5rem;
+}
+.conflict-side {
+  margin: 0.5rem 0;
+  padding-left: 0.7rem;
+  border-left: 3px solid #384961;
+}
+.conflict-side p,
+.conflict-option p {
+  margin: 0.2rem 0;
+}
+.conflict-option {
+  margin: 0.6rem 0;
+}
+.conflict-option p {
+  padding-left: 1.6rem;
+  color: #b3bfd2;
+  font-size: 0.92rem;
+}
+.conflict-option p.conflict-warning,
+.conflict-warning {
+  color: #ffcf8a;
+}
+.conflict-before {
+  border-left: 3px solid #ff9a8f;
+}
+.conflict-after {
+  border-left: 3px solid #74e6bb;
+}
+.conflict-tag {
+  display: inline-block;
+  padding: 0 0.5rem;
+  border: 1px solid #384961;
+  border-radius: 1rem;
+  font-size: 0.85rem;
+}
+.conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  margin: 0.8rem 0;
+}
+.conflict-output:focus {
+  outline: 2px solid #74e6bb;
+  outline-offset: 3px;
+}

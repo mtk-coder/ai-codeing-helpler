@@ -94,6 +94,26 @@ function remember(project, doc, previous, body) {
   };
 }
 
+// 資料画面と矛盾の修正で、直前の版・反映記録・作業の生成を同じ手順で保存する。
+export function saveDocument(project, body, trace) {
+  const previous = project.documents?.find((row) => row.id === body.id);
+  const doc = editDocument(project, body, trace);
+  if (previous?.type === 'SPEC') {
+    if (body.action === 'delete') {
+      if (project.specRevisions) delete project.specRevisions[doc.id];
+    } else if (normalizeSpec(previous.content) !== normalizeSpec(doc.content)) {
+      (project.specRevisions ??= {})[doc.id] = {
+        projectId: project.id,
+        id: doc.id,
+        revision: randomUUID(),
+        content: previous.content,
+      };
+    }
+  }
+  remember(project, doc, previous, body);
+  return doc.type === 'SPEC' ? generateSpec(project, doc, previous, trace) : doc;
+}
+
 export function handle({ c, method, url, body, registrationId }, dependencies = {}) {
   if (url.pathname !== '/api/design' || !['GET', 'POST'].includes(method)) return;
   const storage = dependencies.storage ?? require('../storage/projects.mjs');
@@ -134,24 +154,7 @@ export function handle({ c, method, url, body, registrationId }, dependencies = 
       throw new Error('作業中のプロジェクトが変わりました。再読み込みしてください。');
     const project = select(db, body?.projectId);
     if (body.action === 'plan') return createPlan(project, body, trace);
-    function save() {
-      const previous = project.documents?.find((row) => row.id === body.id);
-      const doc = editDocument(project, body, trace);
-      if (previous?.type === 'SPEC') {
-        if (body.action === 'delete') {
-          if (project.specRevisions) delete project.specRevisions[doc.id];
-        } else if (normalizeSpec(previous.content) !== normalizeSpec(doc.content)) {
-          (project.specRevisions ??= {})[doc.id] = {
-            projectId: project.id,
-            id: doc.id,
-            revision: randomUUID(),
-            content: previous.content,
-          };
-        }
-      }
-      remember(project, doc, previous, body);
-      return doc.type === 'SPEC' ? generateSpec(project, doc, previous, trace) : doc;
-    }
+    const save = () => saveDocument(project, body, trace);
     return body.type === 'SPEC'
       ? registerOnce(project, 'spec', body, registrationId, save)
       : save();

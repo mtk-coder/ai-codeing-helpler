@@ -1,45 +1,20 @@
-import { randomUUID } from 'node:crypto';
-import { claudeKey, claudeTicket } from '../integrations/ai-session.mjs';
-import {
-  callClaude,
-  checkText,
-  endpoint as claudeEndpoint,
-  maxTokens,
-  model,
-} from '../integrations/claude.mjs';
-import { codex, codexMessage, endpoint as codexEndpoint } from '../integrations/codex.mjs';
-import { digest } from '../core/patch.mjs';
+import { checkText, maxTokens, model } from '../integrations/claude.mjs';
 import { reviewCautions } from '../core/secret-text.mjs';
 import { documentRows } from '../services/ai-rules/references.mjs';
 import { contentLimit, editDiagram, kindOf, kinds, umlTool } from '../services/design/uml.mjs';
 import { enabled, requireTool, settingsRevision } from '../services/review/tools.mjs';
 import { readProjects, updateProjects } from '../storage/projects.mjs';
-import { locked } from '../storage/state.mjs';
+import { confirmedSend, requireValid } from './confirmed-send.mjs';
 
-const sessions = new WeakMap();
 const limit = 128 * 1024;
 const sourceTools = { 仕様書: 'search_spec', 設計書: 'search_design' };
 const switched = '作業中のプロジェクトが変わりました。再読み込みしてください。';
-const changed = '資料・設定・接続が変わりました。もう一度送信内容を確認してください。';
-// 接続先のエラー本文は受け取らない。分類だけから次の操作を案内する。
-const failures = {
-  auth: 'API キーが無効です。AI接続設定でキーを設定し直してください。',
-  billing: '支払い設定または残高に問題があります。Claude Console を確認してください。',
-  permission: 'この API キーには利用権限がありません。',
-  model: '指定のモデルを利用できません。',
+const guidance = {
   size: '送信内容が大きすぎます。材料にする資料を減らしてください。',
-  rate: '利用量の上限に達しています。時間をおいてやり直してください。',
-  overloaded: '接続先が混雑しています。時間をおいてやり直してください。',
   timeout: '時間内に回答が届きませんでした。材料にする資料を減らしてください。',
-  network: '接続先と通信できませんでした。ネットワークを確認してください。',
-  server: '接続先で障害が発生しています。時間をおいてください。',
   refused: 'AI の提供元が回答を見送りました。作ってほしい内容を具体的に書いてください。',
   truncated: '回答が長さの上限に達しました。図の範囲を狭めてください。',
 };
-
-function requireValid(ok, message = changed) {
-  if (!ok) throw new Error(message);
-}
 
 function current(c, projectId) {
   const db = readProjects(c);
@@ -157,71 +132,28 @@ function requestBody(project, body) {
   };
 }
 
-async function generate({ c, body, session }, { connection, request } = {}) {
-  const { projectId, version, action, provider, confirmation } = body ?? {};
-  requireValid(['Claude', 'Codex'].includes(provider) && ['preview', 'send'].includes(action));
-  const client = provider === 'Codex' ? (connection ?? codex(c)) : null;
-  const key = claudeKey();
-  requireValid(client || key?.trim(), 'AI接続設定で Claude のキーを設定してください。');
-  requireValid(
-    !client || client.ready !== false,
-    'AI接続設定で Codex にログインしてください。',
-  );
-  const endpoint = client ? codexEndpoint : claudeEndpoint;
-  function prepare() {
-    const state = current(c, projectId);
-    requireValid(state.version === version);
-    const { message, review } = requestBody(state.project, body);
-    const payload = client ? codexMessage(message) : message;
-    requireValid(
-      Buffer.byteLength(JSON.stringify(payload)) <= limit,
-      '送信全体を128 KiB以内にしてください。材料にする資料を減らしてください。',
-    );
-    const ticket = client ? client.ticket() : claudeTicket();
-    return {
-      payload,
-      review,
+async function generate({ c, body, session }, services) {
+  const { projectId, version } = body ?? {};
+  requireValid(body);
+  const { preview, text } = await confirmedSend(
+    {
+      c,
+      body,
+      session,
+      purpose: ['uml', projectId, version],
       validate,
-      binding: digest(JSON.stringify([projectId, version, provider, ticket, endpoint, payload])),
-    };
-  }
-
-  // 本文を保持せず、サーバーごとに短命で一度だけ使える確認番号を発行する。
-  if (!sessions.has(session)) sessions.set(session, new Map());
-  const pending = sessions.get(session);
-  const now = Date.now();
-  for (const [id, entry] of pending) if (entry.expires <= now) pending.delete(id);
-  const previous = pending.get(confirmation);
-  pending.delete(confirmation);
-  const { payload, binding, review } = prepare();
-  if (action === 'preview') {
-    const id = randomUUID();
-    if (pending.size >= 256) pending.delete(pending.keys().next().value);
-    pending.set(id, { binding, expires: now + 300000 });
-    return { confirmation: id, endpoint, payload: review.hidden(payload), ...review.notice };
-  }
-  requireValid(previous?.binding === binding);
-  requireValid(body.approved === true, '明示的な承認が必要です。');
-  requireValid(
-    !review.notice.cautions || body.acknowledged === true,
-    '機密かどうかを判断できない記述があります。確認してから送信してください。',
+      prepare() {
+        const state = current(c, projectId);
+        requireValid(state.version === version);
+        return requestBody(state.project, body);
+      },
+      tooLarge: '送信全体を128 KiB以内にしてください。材料にする資料を減らしてください。',
+      failed: '図を作成できませんでした。',
+      guidance,
+    },
+    services,
   );
-  const reserve = () =>
-    locked(c, () => {
-      const ready = prepare();
-      requireValid(ready.binding === binding && previous.expires > Date.now());
-      return ready;
-    });
-  const result = client
-    ? (await client.send(reserve)).result
-    : await callClaude(reserve().payload, key, request, validate);
-  requireValid(
-    result.status === 'success',
-    '図を作成できませんでした。' +
-      (failures[result.failure] ?? '応答の形式または内容を確認できません。自動で再送はしません。'),
-  );
-  requireValid(prepare().binding === binding, '作成中に' + changed);
-  return JSON.parse(result.text);
+  return preview ?? JSON.parse(text);
 }
 
 export async function handle({ c, method, url, body, session = c }, services) {

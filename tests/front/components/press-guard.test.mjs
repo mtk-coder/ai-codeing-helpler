@@ -52,3 +52,30 @@ test('表示が入れ替わった直後の別の操作だけを無視し、押�
   assert.equal(press(b, 90, 1, now - 5400), '');
   assert.equal(press(b, 90), 'B');
 });
+
+test('own を指定すると、中を押した後の変化だけを見張り、裏の更新ではほかの欄の操作を止めない', async (t) => {
+  const { window } = frontPage(t, '<main><button>A</button><p></p></main><button>B</button>');
+  const { document } = window;
+  const [a, b] = document.querySelectorAll('button');
+  let under = b;
+  document.elementFromPoint = () => under;
+  window.requestAnimationFrame = () => {};
+  const done = [];
+  for (const node of [a, b]) node.onclick = () => done.push(node.textContent);
+  guardPresses(document.querySelector('main'), { own: true });
+  const press = async (node, next) => {
+    for (const type of ['pointerdown', 'click'])
+      node.dispatchEvent(
+        new window.MouseEvent(type, { bubbles: true, cancelable: true, clientX: 10, clientY: 10, detail: 1 }),
+      );
+    under = next;
+    document.querySelector('p').textContent += '変';
+    await new Promise((resolve) => setTimeout(resolve));
+    return done.splice(0).join();
+  };
+  // 外を押した後に中が変わっても、次の押下を止めない。
+  assert.equal(await press(b, a), 'B');
+  assert.equal(await press(a, b), 'A');
+  // 中を押した後に変わったときは、二重押しの2回目を止める。
+  assert.equal(await press(b, b), '');
+});

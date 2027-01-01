@@ -25,7 +25,8 @@ const instructions = rules + '/instructions';
 export function streamLimit(path) {
   if (path === '/api/implementation/tools') return 128 * 1024;
   if (path === '/api/tasks/branches') return MiB;
-  if (path === '/api/uml' || path === '/api/uml/generate') return MiB;
+  if (['/api/uml', '/api/uml/generate', '/api/conflicts', '/api/conflicts/propose'].includes(path))
+    return MiB;
   if (path === '/api/inspection') return 32 * MiB;
   if (['/api/design', '/api/projects', '/api/tasks'].includes(path)) return 16 * MiB + 53;
   if (path === rules) return MiB + 53;
