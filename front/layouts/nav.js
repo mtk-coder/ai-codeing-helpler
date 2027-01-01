@@ -169,7 +169,8 @@ if (root) {
   const originalTitle = document.title;
   const local = node('nav', 'screen-links');
   local.setAttribute('aria-label', '作業の切り替え');
-  if (screens.has(path)) main?.querySelector('h1')?.closest('header, .bar')?.after(local);
+  // 登録状況を示すタブを持つ画面では、同じ切替を二重に置かない。
+  if (screens.has(path) && !main?.querySelector('[role=tablist]')) main?.querySelector('h1')?.closest('header, .bar')?.after(local);
   const home = document.getElementById('destinations');
   const chat = '/implementation-chat';
   const stages = ['設計', '実装', 'テスト'];
@@ -223,6 +224,7 @@ if (root) {
   const stageSteps = [[0, 1, 2], [3], [4, 5, 6]];
   const tools = [
     ['/design', '設計資料・実装計画', 0],
+    ['/uml', 'UML', 0],
     ['/inspection', '観点表', 0],
     ['/ai-rules.html', 'AI指示・規約', 0],
     ['/traceability', 'トレーサビリティ', 0],

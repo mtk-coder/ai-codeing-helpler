@@ -2,7 +2,15 @@
 import { execFileSync } from 'node:child_process';
 
 // 開発依存を入れずに使う従来の npm start / demo も維持する。
-const tools = ['esbuild', '@tailwindcss/cli', 'tailwindcss', 'react', 'react-dom', 'lucide-react'];
+const tools = [
+  'esbuild',
+  '@tailwindcss/cli',
+  'tailwindcss',
+  'react',
+  'react-dom',
+  'lucide-react',
+  '@mermaid-js/mermaid-base',
+];
 if (
   tools.every((name) =>
     existsSync(new URL('../node_modules/' + name + '/package.json', import.meta.url)),
