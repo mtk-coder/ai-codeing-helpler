@@ -1,6 +1,7 @@
 import { api } from '/static/api/client.js';
 import { el } from '/static/utils/dom.js';
 import { createPreview, createRenderer } from '/static/components/diagram.js';
+import { createFold } from '/static/shared/fold.js';
 import { guardPresses } from '/static/components/press-guard.js';
 import { resolveScreen, route, screens } from '/static/layouts/routes.js';
 import { mountGenerate } from '/static/pages/uml/generate.js';
@@ -258,6 +259,9 @@ function createPanel(key) {
   const list = el('div', undefined, 'uml-list');
   list.setAttribute('role', 'group');
   list.setAttribute('aria-label', names[key] + 'の一覧');
+  // 閉じていても、表示中の図と未保存の有無は見出しに残す。入力欄とエラーは外に置く。
+  const fold = createFold('uml-' + key, '図の一覧');
+  fold.element.append(list);
   const forms = el('div');
   const panel = { key, tab, section, entries: [], current: undefined, kind: undefined };
   const open = (entry) => {
@@ -302,8 +306,20 @@ function createPanel(key) {
       if (entry.item.textContent !== name) entry.item.textContent = name;
       entry.item.setAttribute('aria-pressed', String(entry === panel.current));
     }
+    const unsaved = panel.entries.filter((entry) => entry.dirty()).length;
+    const shown = panel.entries.indexOf(panel.current);
+    fold.count.textContent = panel.entries.length + '件';
+    // 長い名前は省略表示にする。全文はタイトルの入力欄、一覧のボタン、ポインターを合わせた案内で読める。
+    const title = shown < 0 ? '' : panel.current.values().title.trim() || '図 ' + (shown + 1);
+    const current = el('span', title && '表示中 ' + title, 'uml-current');
+    current.title = title;
+    fold.note.replaceChildren(
+      ...(title ? [current] : []),
+      ...(unsaved ? [el('span', (title && '・') + '未保存 ' + unsaved + '件')] : []),
+    );
+    fold.note.classList.toggle('attention', unsaved > 0);
     // 入力のたびに作り直すと、別のボタンに入れ替わったとみなされて直後の押下が無視される。
-    const items = [...panel.entries.map((entry) => entry.item), more];
+    const items = panel.entries.map((entry) => entry.item);
     if (items.length === list.children.length && items.every((item, i) => item === list.children[i]))
       return;
     const focused = list.contains(document.activeElement) ? document.activeElement : undefined;
@@ -339,7 +355,7 @@ function createPanel(key) {
     if (!panel.entries.length) add();
     section.append(el('h2', kind.name));
     if (kind.note) section.append(el('p', kind.note, 'uml-note'));
-    section.append(list, forms, panel.generator.box);
+    section.append(fold.element, more, forms, panel.generator.box);
     open(panel.entries[0]);
   };
   tab.onclick = (event) => {

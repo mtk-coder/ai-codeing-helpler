@@ -142,6 +142,7 @@ export function mountChatApproval(
   function evidence(block) {
     const { functionName, references, impact, tests, beforeFlow, afterFlow } = block.chat;
     const details = el('details');
+    details.className = 'fold';
     const creating = block.range === 'ファイル全体';
     const [, oldStart, oldCount = '1', newStart, newCount = '1'] =
       block.range.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/) ?? [];
@@ -268,6 +269,20 @@ export function mountChatApproval(
           onChange?.({ resultId, changeId: updated.id });
           if (active()) load();
         } catch (error) {
+          // 何も適用していない。選択を残し、次の操作でも最新の状態と照合し直す。
+          if (active() && error?.unsettled) {
+            version = current;
+            const stop = el('p', error.message);
+            stop.className = 'unsettled';
+            stop.setAttribute('role', 'alert');
+            panel.querySelector('.unsettled')?.remove();
+            panel.prepend(stop);
+            container.replaceChildren(panel);
+            stop.tabIndex = -1;
+            stop.focus();
+            stop.scrollIntoView?.({ block: 'nearest' });
+            return;
+          }
           if (
             active() &&
             error?.status === 409 &&

@@ -38,7 +38,7 @@ test('初期設定のMarkdownと個別画面のExcelから登録。再送・導�
     });
     await area.getByText('原本を添付', { exact: true }).click();
     await area
-      .locator('fieldset > div > div')
+      .locator('fieldset > details > div > div')
       .filter({ hasText: name })
       .getByText('プレビュー', { exact: true })
       .last()

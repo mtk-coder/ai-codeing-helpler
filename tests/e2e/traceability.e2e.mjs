@@ -104,13 +104,13 @@ test('計画直リンクのレビュー根拠を確認し、全計画への切�
   await reviewSequence(write, plan, project.tasks[0].id, async (state, count, failed) => {
     await page.reload();
     await review.filter({ hasText: state + ' · ' + count }).click();
-    const entries = page.locator('#proof details');
+    const entries = page.locator('#proof details details');
     await entries.first().waitFor();
     assert.equal(await entries.count(), count);
     for (const id of failed) {
       const entry = entries.filter({ hasText: id });
-      assert.match(await entry.locator('summary').innerText(), /失敗/);
-      await entry.locator('summary').press('Enter');
+      assert.match(await entry.locator(':scope > summary').innerText(), /失敗/);
+      await entry.locator(':scope > summary').press('Enter');
       assert.match(await entry.locator('pre').innerText(), /注文条件が不足/);
     }
     await page.keyboard.press('Escape');

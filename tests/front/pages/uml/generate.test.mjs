@@ -110,6 +110,12 @@ test('Toolのオフ・資料のオフ・未接続では理由と設定への行�
   panel.update({ ...info, sources: [{ ...info.sources[0], allowed: false }] }, {});
   assert.equal(start.disabled, true);
   assert.match(panel.box.textContent, /search_spec がオフ.*Codex は未接続/s);
+  const materials = panel.box.querySelector('details.fold');
+  assert.equal(materials.open, false);
+  assert.equal(
+    materials.querySelector('summary').textContent,
+    '材料にする資料0 / 0件を選択Tool がオフで使えない資料 1件',
+  );
   assert.ok(panel.box.querySelector('a[href="/ai-settings?view=codex#sample"]'));
   const off = panel.box.querySelector('.uml-off');
   assert.equal(off.hidden, true);

@@ -1,3 +1,5 @@
+import { bindFold, entryFolds } from '../../shared/fold.js';
+
 export const statuses = {
   pending: '送信中または結果不明',
   success: '成功',
@@ -9,6 +11,22 @@ export const statuses = {
 // DOM の描画と入力の読み取りだけを担当する。案件・世代の照合は呼び出し側で行う。
 export function createView(document) {
   const $ = (id) => document.getElementById(id);
+
+  for (const name of ['rules', 'targets', 'history'])
+    if ($(name + '-fold')) bindFold($(name + '-fold'), 'ai-rules-' + name);
+  const entryFold = entryFolds();
+  // 閉じていても件数と注意が必要な状態を見出しに残す。
+  function heading(name, count, note = '') {
+    const put = (key, text) => {
+      if ($(name + '-' + key)) $(name + '-' + key).textContent = text;
+    };
+    put('count', count);
+    put('note', note);
+  }
+  function countTargets() {
+    const boxes = Array.from($('targets').querySelectorAll('input'));
+    heading('targets', boxes.filter((box) => box.checked).length + ' / ' + boxes.length + '件を選択');
+  }
 
   function options(id, items) {
     const previous = $(id).value;
@@ -56,6 +74,7 @@ export function createView(document) {
         '直接送信には AI接続設定 でログインし、指示を再確認してください。';
     if (draft) $('deliver').textContent = draft.ai + ' に送信';
     $('targets').replaceChildren();
+    countTargets();
     if ($('external').disabled) return;
     const { allowedPaths, deniedPaths } = draft.policy;
     const key = (s) => s.normalize('NFC').toLowerCase();
@@ -73,6 +92,7 @@ export function createView(document) {
       label.append(box, path);
       $('targets').append(label);
     }
+    countTargets();
     $('prepare').disabled = !$('targets').childElementCount;
     if ($('prepare').disabled)
       $('delivery').textContent =
@@ -104,6 +124,17 @@ export function createView(document) {
 
   function renderHistory(list, result) {
     list.textContent = 'このタスクの記録はありません。';
+    const unsure = (result.results ?? []).filter((row) => row.status !== 'success').length;
+    heading(
+      'history',
+      result.instructions.length + '件',
+      [
+        unsure && '成功以外の結果 ' + unsure + '件',
+        result.hiddenCount && '非表示 ' + result.hiddenCount + '件',
+      ]
+        .filter(Boolean)
+        .join('・'),
+    );
     if (result.instructions.length)
       list.replaceChildren(
         ...result.instructions.toReversed().map((item) => {
@@ -122,7 +153,7 @@ export function createView(document) {
             summary.textContent += ' · ' + statuses[row.status];
             showResult(details, row);
           }
-          return details;
+          return entryFold(details, item.id);
         }),
       );
     if (result.hiddenCount) {
@@ -163,6 +194,10 @@ export function createView(document) {
   }
 
   function describeRules(task, source, selected) {
+    heading(
+      'rules',
+      selectedRules().length + ' / ' + $('rules').querySelectorAll('input').length + '件を選択',
+    );
     const missing = !Array.isArray(selected) || selected.length !== selectedRules().length;
     $('reason').textContent =
       sources[source] +
@@ -182,6 +217,8 @@ export function createView(document) {
     options,
     renderDraft,
     renderTargets,
+    countTargets,
+    heading,
     renderHistory,
     selectedRules,
     renderRules,

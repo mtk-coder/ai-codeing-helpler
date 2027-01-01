@@ -71,6 +71,88 @@ test('分析し直す間は選択済みの旧結果を消し、失敗時は理�
   assert.ok(root.querySelector('input'));
 });
 
+test('分析を待つ間に閉じても結果と失敗を開いて示し、省略と未確認は見出しに残す', async (t) => {
+  const dom = new JSDOM('<div></div>');
+  globalThis.document = dom.window.document;
+  t.after(() => {
+    dom.window.close();
+    delete globalThis.document;
+  });
+  const root = dom.window.document.querySelector('div');
+  let pending;
+  mountImpact(
+    root,
+    { id: 'SPEC-a', type: 'SPEC' },
+    'A',
+    () => pending.promise,
+    () => true,
+  );
+  const fold = root.querySelector('details');
+  async function analyze(finish) {
+    pending = Promise.withResolvers();
+    fold.open = true;
+    const done = root.querySelector('button').onclick();
+    fold.open = false;
+    finish();
+    await done;
+    assert.equal(fold.open, true);
+  }
+  await analyze(() =>
+    pending.resolve({ changes: [], missing: ['試験'], targets: [], plans: [], partial: true }),
+  );
+  assert.equal(
+    fold.querySelector('summary .fold-note').textContent,
+    '未確認 1件・差分は一部省略',
+  );
+  await analyze(() => pending.reject(new Error('作業対象を再確認してください。')));
+  assert.ok(root.textContent.includes('作業対象を再確認してください。'));
+});
+
+test('作成後と失敗後は、前の分析の件数と注意を見出しに残さない', async (t) => {
+  const dom = new JSDOM('<div></div>');
+  globalThis.document = dom.window.document;
+  t.after(() => {
+    dom.window.close();
+    delete globalThis.document;
+  });
+  const root = dom.window.document.querySelector('div');
+  const replies = {
+    analyze: {
+      changes: [],
+      missing: ['試験'],
+      targets: [{ id: 'DESIGN-1', kind: '設計', certainty: '確定', title: '確認欄' }],
+      plans: [{ id: 'PLAN-1', title: '計画' }],
+    },
+    preview: { targets: ['確認欄'], plan: '計画', confirmation: 'abc' },
+    create: { created: ['TASK-1'] },
+  };
+  const api = async (_, { body }) => {
+    const reply = replies[JSON.parse(body).action];
+    if (reply instanceof Error) throw reply;
+    return reply;
+  };
+  mountImpact(root, { id: 'SPEC-a', type: 'SPEC' }, 'A', api, () => true);
+  const click = (name) =>
+    [...root.querySelectorAll('button')].find((el) => el.textContent === name).onclick();
+  const heading = () =>
+    ['.fold-count', '.fold-note'].map((name) => root.querySelector('summary ' + name).textContent);
+  async function choose() {
+    await click('影響を分析');
+    assert.deepEqual(heading(), ['見直す対象 1件', '未確認 1件']);
+    const input = root.querySelector('input');
+    input.checked = true;
+    input.onchange();
+    await click('選択を確認');
+  }
+  await choose();
+  await click('作成する');
+  assert.deepEqual(heading(), ['作成済み 1件', '']);
+  replies.preview = new Error('選択を確認できません。');
+  await choose();
+  assert.deepEqual(heading(), ['', '処理できませんでした']);
+  assert.match(root.textContent, /選択を確認できません。/);
+});
+
 test('分析中の仕様切替後に応答を表示しない', async (t) => {
   const dom = new JSDOM('<div></div>');
   globalThis.document = dom.window.document;

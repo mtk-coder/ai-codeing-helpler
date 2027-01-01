@@ -182,7 +182,7 @@ export function server(c,port,routes=handlers,apply=applyStep) {
           return json(e.event.reason==='unexpected'?500:409,{error:e.message,consultation:e.event});
         return json(500,{error:'相談の状態を確認できません。'});
       }
-      return json(409,{error:e.message});
+      return json(409,{error:e.message,...(e.unsettled?{unsettled:true,files:e.files}:{})});
     }
   });
   const inSession = aiSession(srv);

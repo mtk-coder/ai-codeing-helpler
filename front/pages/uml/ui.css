@@ -21,6 +21,20 @@ main a {
   padding-left: 12px;
   color: var(--muted);
 }
+.fold-note:has(> .uml-current) {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.fold-note > .uml-current {
+  min-width: 0;
+  max-width: 30em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fold-note:has(> .uml-current) > span {
+  white-space: nowrap;
+}
 .uml-list {
   display: flex;
   flex-wrap: wrap;

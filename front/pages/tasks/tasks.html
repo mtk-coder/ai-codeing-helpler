@@ -118,9 +118,9 @@
                   </p>
                   <div id="dependency-kept" hidden>
                     <p id="dependency-kept-title">完了済みの先行タスク（保存しても関係は残ります）</p>
-                    <ul id="dependency-finished" aria-labelledby="dependency-kept-title"></ul>
+                    <ul id="dependency-finished" tabindex="0" aria-labelledby="dependency-kept-title"></ul>
                     <p class="hint">
-                      外すには、そのタスクの状態を「未着手」に戻して保存し、この欄の候補で選択を外します。着手済みのタスクの先行タスクになっているときは、先に着手済みの側を「未着手」に戻します。
+                      外すには、そのタスクの状態を「未着手」に戻して保存し、この欄の候補で選択を外します。着手済みのタスクの先行タスクになっているときは、先に着手済みの側を「未着手」に戻します。その側が中断中なら、「中断・再開」で作業を再開してから状態を変えます。
                     </p>
                   </div>
                   <div id="dependencies" role="group" aria-label="先行タスクの候補"></div>
@@ -132,8 +132,14 @@
               </form>
               <div data-panel="list" id="guidance">
                 <p id="rules"></p>
-                <h3>3. 観点表を確認</h3>
-                <div id="checklists" aria-live="polite"></div>
+                <details id="checklist-fold" class="fold" open>
+                  <summary>
+                    <h3 class="fold-title">3. 観点表を確認</h3>
+                    <span id="checklist-count" class="fold-count"></span>
+                    <span id="checklist-note" class="fold-note attention"></span>
+                  </summary>
+                  <div id="checklists" aria-live="polite"></div>
+                </details>
                 <a id="implement" hidden>次へ：実装支援でこのタスクを開く</a>
               </div>
               <p data-panel="pause">作業中のタスクを選ぶと中断を記録できます。中断中のタスクは記録から再開できます。</p>

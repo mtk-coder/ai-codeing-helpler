@@ -15,11 +15,6 @@ main a {
   margin-block: 1rem;
   overflow-wrap: anywhere;
 }
-#credentials summary {
-  cursor: pointer;
-  color: var(--accent);
-  font-weight: 700;
-}
 #key {
   width: 100%;
   box-sizing: border-box;

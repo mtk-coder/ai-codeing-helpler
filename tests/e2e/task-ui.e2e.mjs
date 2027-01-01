@@ -171,6 +171,49 @@ test('先行タスクは閉じて始まり、完了済みを候補に出さず�
   assert.deepEqual(stored()[1].dependsOn, []);
 });
 
+test('完了済みの先行タスクが多くても候補を押し出さず、中断中の外し方も案内する', async (t) => {
+  const done = Array.from({ length: 40 }, (_, i) => [i % 9 ? '完了 ' + i : long, 'done']);
+  const paused = { checkpoint: { checked: [], remaining: ['確認'] } };
+  const dependsOn = done.map((_, i) => 'TASK-a' + i);
+  const tasks = make('a', [
+    ...done,
+    ['中断した作業', 'in_progress', { ...paused, dependsOn }],
+    ['候補の作業', 'pending'],
+  ]);
+  const { page, stored, open } = await workspace(t, tasks);
+  await open('/tasks?projectId=PROJECT-a&planId=PLAN-1&taskId=TASK-a40');
+  await page.locator('#dependency-box > summary').click();
+  const finished = page.locator('#dependency-finished');
+  assert.equal(await finished.locator('li').count(), 40);
+  for (const width of [1366, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok((await finished.boundingBox()).height <= 200);
+    assert.ok(await fits(page));
+  }
+  // 上限を超えた分は、キーボードだけで最後まで読める。
+  await page.locator('#dependency-box > summary').focus();
+  await page.keyboard.press('Tab');
+  assert.ok(await finished.evaluate((el) => el === el.ownerDocument.activeElement));
+  await page.keyboard.press('End');
+  await finished.locator('li').last().waitFor();
+  await page.waitForFunction(() => {
+    const list = globalThis.document.querySelector('#dependency-finished');
+    return list.scrollTop + list.clientHeight >= list.scrollHeight - 2;
+  });
+  await readable(page, '#dependency-box');
+  // 案内どおり、中断中の側を再開してから「未着手」に戻す。
+  assert.match(await page.locator('#dependency-kept').innerText(), /中断中なら、「中断・再開」で/);
+  assert.ok(await page.locator('#status').isDisabled());
+  await open('/tasks?view=pause&projectId=PROJECT-a&planId=PLAN-1&taskId=TASK-a40');
+  await page.locator('#resume').click();
+  await page.locator('#checkpoint').filter({ hasText: '再開時の記録' }).waitFor();
+  await open('/tasks?view=list&projectId=PROJECT-a&planId=PLAN-1&taskId=TASK-a40');
+  await page.locator('#status').selectOption('pending');
+  await page.locator('#save').click();
+  await page.locator('#message').filter({ hasText: '保存しました' }).waitFor();
+  assert.equal(stored()[40].status, 'pending');
+});
+
 test('一覧の開閉は再読込でも保ち、URLで完了タスクを開くとタブと一覧を開く', async (t) => {
   const { page, open } = await workspace(t);
   await open('/tasks');

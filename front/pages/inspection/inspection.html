@@ -45,7 +45,7 @@
               <button id="reset">自動に戻す</button>
               <button id="new">新しい表を作成</button>
             </div>
-            <details id="step">
+            <details id="step" class="fold">
               <summary id="stepName"></summary>
               <p>同じ計画・工程のタスクで使います。タスクの固定が優先されます。</p>
               <button id="assignStep">選択した表を工程の既定にする</button>
@@ -63,7 +63,14 @@
               作成は送信 JSON 全体で16 MiBまで。更新は発行済みIDなどの分を加算し最大32
               MiBです。作成・項目追加時は全項目を再編集できるよう、大きな表は用途や対象別に分けてください。
             </p>
-            <div id="items"></div>
+            <details id="items-fold" class="fold" open>
+              <summary>
+                <h3 class="fold-title">観点一覧</h3>
+                <span id="items-count" class="fold-count"></span>
+                <span id="items-note" class="fold-note attention"></span>
+              </summary>
+              <div id="items"></div>
+            </details>
             <div class="actions">
               <button type="button" id="add">＋ 項目を追加</button>
               <button class="primary">表を保存</button>
@@ -84,9 +91,17 @@
           <p id="hint"></p>
           <button id="start" aria-describedby="hint" class="primary">保存済みの項目で開始</button>
         </section>
-        <div data-panel="history"><h2>確認履歴</h2>
-        <p role="status" id="count"></p>
-        <div id="history"></div></div>
+        <div data-panel="history">
+          <details id="history-fold" class="fold" open>
+            <summary>
+              <h2 class="fold-title">確認履歴</h2>
+              <span id="history-count" class="fold-count"></span>
+              <span id="history-note" class="fold-note attention"></span>
+            </summary>
+            <p role="status" id="count"></p>
+            <div id="history"></div>
+          </details>
+        </div>
       </fieldset>
     </main>
   </body>

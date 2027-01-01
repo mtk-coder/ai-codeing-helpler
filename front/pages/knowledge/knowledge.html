@@ -27,7 +27,7 @@
         <button type="button" id="acknowledge" hidden>保存結果を確認しました</button>
       </aside>
       <div id="workspace" hidden>
-        <details data-panel="create" id="create">
+        <details data-panel="create" id="create" class="fold">
           <summary>事例を登録</summary>
           <form id="record" autocomplete="off">
             <label
@@ -60,13 +60,19 @@
         </form>
         <p id="warning" role="alert"></p>
         <p id="count" role="status"></p>
-        <div id="results"></div></div>
+        <details id="results-fold" class="fold" open>
+          <summary>
+            <h2 class="fold-title">事例</h2>
+            <span id="results-count" class="fold-count"></span>
+          </summary>
+          <div id="results"></div>
+        </details></div>
       </div>
       <template>
         <section>
           <p class="eyebrow"></p>
           <h2></h2>
-          <details class="trace">
+          <details class="trace fold">
             <summary></summary>
             <p class="source"></p>
             <button type="button">同じ出典の事例を検索</button>
@@ -76,7 +82,7 @@
           <h3>対策</h3>
           <p class="solution"></p>
           <div class="added"></div>
-          <details class="proposal">
+          <details class="proposal fold">
             <summary>再発防止の観点を追加</summary>
             <form autocomplete="off">
               <label>確認項目案<textarea required name="text" rows="3"></textarea></label>

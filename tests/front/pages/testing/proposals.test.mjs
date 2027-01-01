@@ -19,7 +19,9 @@ test('案件の変更後に遅延応答の本文を表示しない。オフな�
   const pending = get('preview').onclick();
   active = false;
   resetProposals(doc);
+  get('builder').open = false;
   await pending;
+  assert.equal(get('builder').open, false);
   assert.equal(get('candidates').textContent, '');
   assert.equal(get('register').hidden, true);
   setupProposals(doc, records, false, request, 'B', () => true);

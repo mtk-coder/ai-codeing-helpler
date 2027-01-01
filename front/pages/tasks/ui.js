@@ -1,6 +1,6 @@
 import { api } from '/static/api/client.js';
 import { buttonRow, el } from '/static/utils/dom.js';
-import { bindFold, savedFold } from '/static/shared/fold.js';
+import { bindFold, createFold, savedFold } from '/static/shared/fold.js';
 import {
   stateOf,
   statusBadge,
@@ -42,6 +42,7 @@ const tabs = taskTabBar($('task-tabs'), $('task-panel'), showTab);
 const foldName = () => 'tasks-' + tab;
 bindFold($('list-fold'), foldName);
 bindFold($('dependency-box'), 'tasks-dependencies', false);
+bindFold($('checklist-fold'), 'tasks-checklists');
 // reveal は、リンクや操作で指定したタスクを見せるときに使う。閉じた一覧も開く。
 function showTab(next = tab, reveal = false) {
   const changed = tab !== next;
@@ -169,13 +170,16 @@ function showNotes(notes, paused) {
   $('checkpoint').textContent = paused ? '中断中' : '再開時の記録';
   $('resume').hidden = !paused;
   $('notes').replaceChildren();
-  for (const [label, items] of [
-    ['確認済みの項目', notes.checked],
-    ['残作業', notes.remaining],
+  for (const [key, label, items] of [
+    ['checked', '確認済みの項目', notes.checked],
+    ['remaining', '残作業', notes.remaining],
   ]) {
     const list = el('ul');
     for (const text of items) list.append(el('li', text));
-    $('notes').append(el('strong', label), items.length ? list : el('p', 'なし'));
+    const fold = createFold('tasks-notes-' + key, label, { heading: 'strong' });
+    fold.count.textContent = items.length + '件';
+    fold.element.append(items.length ? list : el('p', 'なし'));
+    $('notes').append(fold.element);
   }
 }
 const purposes = {
@@ -191,6 +195,7 @@ function clearGuidance() {
   guidanceVersion++;
   $('rules').textContent = '';
   $('checklists').replaceChildren();
+  $('checklist-count').textContent = $('checklist-note').textContent = '';
   $('implement').hidden = true;
   $('implement').removeAttribute('href');
 }
@@ -220,6 +225,7 @@ document.addEventListener('ach:before-leave', (event) => {
 function showChecklists(taskId, rows) {
   const list = $('checklists');
   list.replaceChildren();
+  let attention = 0;
   for (const [purpose, label] of Object.entries(purposes)) {
     const row = rows.find((item) => item?.taskId === taskId && item.purpose === purpose);
     const group = el('div');
@@ -231,9 +237,11 @@ function showChecklists(taskId, rows) {
       (row.source !== 'missing' && (!row.title || !row.checklistId))
     ) {
       group.append(el('strong', label + '：判定結果を確認できません。'));
+      attention++;
       continue;
     }
     const missing = row.source === 'missing';
+    if (missing) attention++;
     const title = missing ? '' : ' ・ ' + row.title;
     group.append(
       el('strong', label + '：' + sources[row.source] + title, missing ? 'blocked' : ''),
@@ -245,6 +253,8 @@ function showChecklists(taskId, rows) {
     link.onclick = follow;
     group.append(link);
   }
+  $('checklist-count').textContent = Object.keys(purposes).length + '件';
+  $('checklist-note').textContent = attention ? '要確認 ' + attention + '件' : '';
 }
 
 async function showRules(taskId, version) {
@@ -301,16 +311,20 @@ async function guidance(task) {
     if (version !== guidanceVersion || !matches()) return;
     if (data.projectId !== projectId) {
       list.textContent = '観点表のプロジェクトを確認できません。再読込してください。';
+      $('checklist-note').textContent = '確認できません';
       return;
     }
     if (!Array.isArray(data.taskChecklists)) {
       list.textContent = '観点表の判定結果がありません。サーバーの対応状況を確認してください。';
+      $('checklist-note').textContent = '確認できません';
       return;
     }
     showChecklists(taskId, data.taskChecklists);
   } catch {
-    if (version === guidanceVersion && matches())
+    if (version === guidanceVersion && matches()) {
       list.textContent = '観点表を取得できませんでした。入力を保存してから再読込してください。';
+      $('checklist-note').textContent = '取得できません';
+    }
   }
 }
 
@@ -800,7 +814,7 @@ $('check-phase').onclick = () => run(async (version) => {
     return;
   }
   for (const { phase, counts, evidence, href, action } of data.phases) {
-    const group = el('details');
+    const group = el('details', undefined, 'fold');
     const summary = el('summary', phase + '　' + counts.join('、'));
     const list = el('ul');
     for (const { state, reason, ids } of evidence)

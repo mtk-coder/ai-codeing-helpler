@@ -38,9 +38,14 @@
             <form data-panel="tables" id="editor" autocomplete="off">
               <label>観点表名<input id="name" required maxlength="100" /></label>
               <p class="hint">表名は保存されます。秘密値を含めないでください。</p>
-              <fieldset>
-                <legend>確認項目（1件以上）</legend>
-                <div id="checks"></div>
+              <fieldset aria-label="確認項目（1件以上）">
+                <details id="checks-fold" class="fold" open>
+                  <summary>
+                    <h3 class="fold-title">確認項目（1件以上）</h3>
+                    <span id="checks-count" class="fold-count"></span>
+                  </summary>
+                  <div id="checks"></div>
+                </details>
               </fieldset>
               <div class="actions">
                 <button id="save" class="primary">作成</button>
@@ -71,7 +76,14 @@
           <p>
             候補がなくても安全性は保証されません。要再確認の記録は最新の表と変更案で再検査してください。
           </p>
-          <div id="results"></div>
+          <details id="results-fold" class="fold" open>
+            <summary>
+              <h3 class="fold-title">検査の記録</h3>
+              <span id="results-count" class="fold-count"></span>
+              <span id="results-note" class="fold-note attention"></span>
+            </summary>
+            <div id="results"></div>
+          </details>
         </section>
       </fieldset>
       <template id="block">
