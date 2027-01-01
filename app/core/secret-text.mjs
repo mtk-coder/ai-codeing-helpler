@@ -531,10 +531,13 @@ export function reviewCautions(parts) {
     })),
   );
   // 長い値から順に伏せる。短い値は、ほかの語や番号の一部まで伏せない。
-  const values = [...new Set(found.map((c) => c.value))]
+  // ファイルの本文は JSON の文字列として送るため、引用符などを変換した形も伏せる。
+  const values = [
+    ...new Set(found.flatMap(({ value }) => [value, JSON.stringify(value).slice(1, -1)])),
+  ]
     .sort((a, b) => b.length - a.length)
     .map((value) => {
-      const literal = value.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&');
+      const literal = value.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
       return value.length < 4 ? '(?<![\\p{L}\\p{N}])' + literal + '(?![\\p{L}\\p{N}])' : literal;
     });
   const pattern = values.length ? new RegExp(values.join('|'), 'gu') : undefined;

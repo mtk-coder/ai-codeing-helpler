@@ -627,6 +627,18 @@ test('確認が20件を超えても残りの件数を示し、すべての値を
   assert.deepEqual(reviewCautions([['依頼文', '本文']]).notice, {});
 });
 
+test('記号を含む値も例外を出さずに伏せ、JSON に変換した本文でも表示しない', () => {
+  for (const value of ['correct-horse-x', 'horse[abc]', 'horse+abc', 'horse?abc', 'horse\\abc']) {
+    const text = 'password ' + value;
+    const review = reviewCautions([['依頼文', text]]);
+    assert.equal(review.rows.length, 1, value);
+    const content = JSON.stringify([{ path: 'a', text }]);
+    const shown = review.hidden({ messages: [{ content }] }).messages[0].content;
+    assert.match(shown, /password .*●●●●/);
+    assert.ok(!/horse|abc/.test(shown), shown);
+  }
+});
+
 test('短い値を伏せても、モデル名やほかの番号は変えない', () => {
   const review = reviewCautions([['依頼文', 'password=5']]);
   assert.equal(review.rows.length, 1);

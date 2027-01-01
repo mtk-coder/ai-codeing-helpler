@@ -172,6 +172,102 @@ test('影響範囲が未選択なら保護対象を除く全ファイル、選�
   assert.deepEqual(limited.shown.targetPaths, ['note.txt']);
   assert.equal(limited.shown.coverage, undefined);
   assert.deepEqual([limited.status, limited.failure], ['invalid', 'scope']);
+  // 再読込した履歴でも、範囲違反の理由を失わない。
+  const reloaded = await app.ok('/api/ai-rules/instructions?taskId=TASK-a');
+  assert.deepEqual(
+    [reloaded.results.at(-1).status, reloaded.results.at(-1).failure],
+    ['invalid', 'scope'],
+  );
+});
+
+test('添付した資料と参考ファイルの判断できない記述は、確認するまで送信しない', async (t) => {
+  const app = await start(t, (root) => {
+    writeFileSync(join(root, 'guide.txt'), '説明\nトークンは 4821\n');
+    writeFileSync(join(root, 'leak.txt'), 'user,password\nadmin,hunter2x9\n');
+    git(root, 'add', 'guide.txt', 'leak.txt');
+  });
+  const design = (content) =>
+    updateProjects(app.c, (db) => {
+      db.projects[0].documents.find((d) => d.id === 'DESIGN-z').content = content;
+    });
+  design('概要\nトークンは 4821');
+  await app.impact({ targets: [{ file: 'note.txt' }] });
+  const base = { targetPaths: ['note.txt'] };
+  const document = { place: '設計書　別設計', line: 2, name: 'トークン' };
+  const file = { place: 'ファイル guide.txt', line: 2, name: 'トークン' };
+  for (const [extra, cautions] of [
+    [{ sourceIds: ['DESIGN-z'] }, [document]],
+    [{ attachedPaths: ['guide.txt'] }, [file]],
+    [{ sourceIds: ['DESIGN-z'], attachedPaths: ['guide.txt'] }, [document, file]],
+  ]) {
+    const [draft, shown] = await app.review({ ...base, ...extra });
+    assert.deepEqual(shown.cautions, cautions);
+    assert.doesNotMatch(content(shown), /4821/);
+    const { confirmation } = shown;
+    const send = { ...draft, action: 'send', approved: true, confirmation };
+    for (const more of [{}, { acknowledged: false }, { acknowledged: 'true' }]) {
+      const refused = await app.call(chat, { ...send, ...more });
+      assert.equal(refused.status, 409);
+      assert.match(refused.body.error, /判断できない/);
+    }
+  }
+  assert.equal(app.sent.length, 0);
+
+  // 差分生成の段階でも、同じ資料をもう一度確認する。
+  const both = { ...base, sourceIds: ['DESIGN-z'], attachedPaths: ['guide.txt'] };
+  const compared = await app.send(both, clear, { acknowledged: true });
+  assert.match(app.sent[0].messages[0].content, /トークンは 4821/);
+  const next = { ...both, comparisonId: compared.comparisonId, candidateId: 'C1' };
+  const [draft, shown] = await app.review(next);
+  assert.deepEqual(shown.cautions, [document, file]);
+  const { confirmation } = shown;
+  const refused = await app.call(chat, { ...draft, action: 'send', approved: true, confirmation });
+  assert.equal(refused.status, 409);
+  assert.equal(app.sent.length, 1);
+
+  // 機密の値は確認の対象にせず、添付の段階で止める。語だけの資料は手数を増やさない。
+  design('password: hunter2x9');
+  for (const extra of [{ sourceIds: ['DESIGN-z'] }, { attachedPaths: ['leak.txt'] }]) {
+    const stopped = await app.call(chat, { ...app.body({ ...base, ...extra }), action: 'preview' });
+    assert.equal(stopped.status, 409);
+    assert.doesNotMatch(stopped.body.error, /hunter2x9/);
+  }
+  design('トークンの期限を確認する');
+  const [, plain] = await app.review({ ...base, sourceIds: ['DESIGN-z'] });
+  assert.ok(!('cautions' in plain));
+});
+
+test('全ファイルと個別選択は、認証の語を含むコードと機密の値を同じ基準で扱う', async (t) => {
+  const samples = {
+    'auth.js': ['const tokenCount = tokens.length;\n', 'included'],
+    'doubt.js': ['// password abcdefgh\n', 'caution'],
+    'leak.js': ['const password = "hunter2x9";\n', 'excluded'],
+  };
+  const app = await start(t, (root) => {
+    for (const [name, [text]] of Object.entries(samples)) writeFileSync(join(root, name), text);
+    git(root, 'add', ...Object.keys(samples));
+  });
+  await app.impact({ scope: 'all' });
+  const [, whole] = await app.review({ targetScope: 'all' });
+  for (const [name, [, expected]] of Object.entries(samples)) {
+    assert.equal(whole.targetPaths.includes(name), expected !== 'excluded', name);
+    assert.equal(whole.coverage.excludedPaths.includes(name), expected === 'excluded', name);
+  }
+  const doubt = [{ place: 'ファイル doubt.js', line: 1, name: 'password' }];
+  assert.deepEqual(whole.cautions, doubt);
+  assert.doesNotMatch(JSON.stringify(whole), /hunter2x9|abcdefgh/);
+  await app.impact({ targets: Object.keys(samples).map((file) => ({ file })) });
+  for (const [name, [, expected]] of Object.entries(samples)) {
+    const extra = { targetPaths: [name] };
+    if (expected === 'excluded') {
+      const refused = await app.call(chat, { ...app.body(extra), action: 'preview' });
+      assert.equal(refused.status, 409, name);
+      continue;
+    }
+    const [, one] = await app.review(extra);
+    assert.deepEqual(one.cautions, expected === 'caution' ? doubt : undefined, name);
+  }
+  assert.equal(app.sent.length, 0);
 });
 
 test('送信上限を超える本文は省略を明示し、一覧だけで超える場合は送信しない', async (t) => {
@@ -201,6 +297,17 @@ test('送信上限を超える本文は省略を明示し、一覧だけで超�
   const refused = await app.call(chat, { ...both, previewId, action: 'providerPreview' });
   assert.equal(refused.status, 409);
   assert.match(refused.body.error, /添付したファイルが送信上限/);
+
+  // 本文を省略したファイルは送らないため、確認の対象にも含めない。
+  writeFileSync(
+    join(app.root, 'large-a.txt'),
+    'password abcdefgh\n' + 'large-a.txt line.\n'.repeat(4000),
+  );
+  git(app.root, 'add', 'large-a.txt');
+  await app.impact({ scope: 'all' });
+  const [, omitted] = await app.review({ targetScope: 'all', request: 'large-b.txt を直す' });
+  assert.deepEqual(omitted.coverage.omitted, ['large-a.txt']);
+  assert.ok(!('cautions' in omitted));
 
   const names = Array.from({ length: 900 }, (_, i) => 'x'.repeat(40) + '.' + 'y'.repeat(40) + '.' + 'z'.repeat(40) + '.' + 'w'.repeat(30) + '.' + i + '.txt');
   for (const name of names) writeFileSync(join(app.root, name), 'a');
