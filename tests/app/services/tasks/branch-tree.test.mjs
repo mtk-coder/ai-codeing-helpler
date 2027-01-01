@@ -215,6 +215,13 @@ test('取得範囲より古い位置で止まったブランチを、起点か�
   }
 });
 
+test('未取得でも同じコミットを親に持つと分かれば、そこで分かれたと決める', () => {
+  const { a } = build(['m3:m2', 'a1:m2'], { main: 'm3', a: 'a1' });
+  assert.deepEqual([a.parent, a.reason, a.shas], ['main', null, ['a1']]);
+  const other = build(['m3:m2', 'a1:m1'], { main: 'm3', a: 'a1' });
+  assert.deepEqual([other.a.parent, other.a.reason], [null, 'range']);
+});
+
 test('取得できていない履歴で取り込まれた可能性があるブランチは、起点の子と断定しない', () => {
   const tips = { main: 'm3', b: 'b2', p: 'p2' };
   const line = [...base, 'b2:b1', 'b1:m1'];

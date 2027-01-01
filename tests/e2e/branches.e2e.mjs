@@ -85,7 +85,12 @@ integrated('実HTTPでGitHub履歴・順序・担当・AI送信確認と切替�
       return Response.json([
         {
           sha: searchParams.get('sha'),
-          parents: [{ sha: parent }],
+          // 一部だけの取得では、分かれた位置が両方の範囲の外にある。
+          parents: [
+            {
+              sha: mode === 'partial' && searchParams.get('sha') === sha ? 'd'.repeat(40) : parent,
+            },
+          ],
           commit: { message: '検証を追加\n\n本文', committer: { date: '2026-01-02T03:04:05Z' } },
         },
         ...(mode === 'partial' ? [] : [{ sha: parent, parents: [] }]),
