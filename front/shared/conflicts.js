@@ -206,7 +206,8 @@ export function mountConflicts(container, { onRecheck, recheckHref } = {}) {
     const note = el('span', '', 'fold-note');
     heading.append(el('h3', '詳細と直し方', 'fold-title'), note);
     details.append(heading);
-    detailFold(details, data.comparisonId + finding.id, index === 0);
+    // 直し方を選んだ矛盾は、画面を移って戻っても入力が見えるように開いておく。
+    detailFold(details, data.comparisonId + finding.id, index === 0 || Boolean(item.option));
     // 閉じたままでも、関係する資料と選んだ直し方が分かるようにする。
     const kinds = [...new Set(finding.sides.map((s) => s.label))].join('・');
     const showNote = () => {

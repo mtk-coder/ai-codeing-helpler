@@ -27,7 +27,7 @@
 
 UML の図は案件の JSON に `umlDiagrams` 配列（id、kind、title、content、revision）として加える。欄がない既存の案件は「未登録」と扱い、表や user_version の変更と移行は不要。
 
-矛盾の修正は案件の JSON に `conflictFixes`（照合 ID ごとの選択と入力、直した依頼文、未反映の修正案、反映の記録）として加える。意味照合の結果には、依頼文の控え `request` と引用の位置 `places` を加える。欄がない既存の結果は「特定できない」と扱い、表の変更と移行は不要。
+矛盾の修正は案件の JSON に `conflictFixes`（照合 ID ごとの選択と入力、直した依頼文、未反映の修正案、反映の記録と元に戻した日時）として加える。意味照合の結果には、依頼文の控え `request` と引用の位置 `places` を加える。欄がない既存の結果は「特定できない」と扱い、表の変更と移行は不要。
 
 標準 [node:sqlite](https://nodejs.org/api/sqlite.html) の DatabaseSync を使用する。22.5 で導入、22.13.0 からフラグ不要。[24.0.0 の API](https://nodejs.org/download/release/v24.0.0/docs/api/sqlite.html) でも利用できる。22.12.0 では通常起動の条件を満たさない。22.13.0 と 24.0.0 は保存・実 HTTP 試験で確認。開発依存を含む全件試験は 24.22.1 を使用。実験的機能の警告が出る版もある。Docker や外部 DB は不要。
 

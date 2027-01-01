@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { reply } from '../helpers/ai-provider.mjs';
-import { conflictProject, request, resolved, spec } from '../helpers/conflicts.mjs';
+import { code, conflictProject, conflicted, request, resolved, spec } from '../helpers/conflicts.mjs';
 import { stopServer } from '../helpers/stop-server.mjs';
 import { server } from '../../app/server/web.mjs';
 import { settings } from '../../app/services/review/tools.mjs';
@@ -16,9 +16,10 @@ const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.mi
 // 画面の画像は、置き場所を指定したときだけ合成の案件から作る。
 const shots = process.env.CONFLICT_SHOTS;
 
-async function workspace(t, viewport = { width: 1280, height: 900 }) {
-  const { c, compare } = await conflictProject(t);
-  await compare();
+const desktop = { width: 1280, height: 900 };
+async function workspace(t, viewport = desktop, answer = conflicted) {
+  const { c, file, compare } = await conflictProject(t);
+  await compare(answer);
   const provider = { answer: () => reply(resolved) };
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (_, options) => {
@@ -53,10 +54,10 @@ async function workspace(t, viewport = { width: 1280, height: 900 }) {
   const shot = async (name) => {
     if (shots) await page.screenshot({ path: join(shots, name + '.png'), fullPage: true });
   };
-  return { c, page, open, project, calls, provider, problems, shot };
+  return { c, file, page, open, project, calls, provider, problems, shot };
 }
 const chat = '/implementation-chat?projectId=PROJECT-a&taskId=TASK-a';
-const cards = (page) => page.locator('#conflicts article');
+const cards = (page) => page.locator('#conflicts .conflict-list article');
 const named = (scope, name) => scope.getByRole('button', { name, exact: true });
 const checkAxe = async (page) => {
   await page.evaluate(axe);
@@ -119,6 +120,9 @@ test('詳細から直し方を選び、AI の案を一部だけ承認して、�
   await checkAxe(page);
   await accept.dblclick();
   await panel.getByText('1件を反映しました', { exact: false }).waitFor();
+  // 一覧を閉じても、残った修正案と矛盾が見出しで分かる。
+  const fold = panel.locator('details.fold').filter({ hasText: '矛盾の詳細と直し方' }).first().locator(':scope > summary');
+  assert.match(await fold.innerText(), /3件[\s\S]*矛盾が残っています・未反映の修正案 1件/);
   await panel.getByRole('checkbox', { name: /^変更 1/ }).waitFor();
   const fix = () => Object.values(project().conflictFixes)[0];
   assert.deepEqual([fix().applied.length, fix().proposal.edits.length], [1, 1]);
@@ -140,7 +144,8 @@ test('詳細から直し方を選び、AI の案を一部だけ承認して、�
   await page.locator('#send').click();
   await page.locator('#comparison').getByText('意味照合　矛盾なし').waitFor();
   assert.equal(calls.length, sent + 1);
-  await panel.getByText('前回の矛盾はすべて消えました。').waitFor();
+  // 反映していない矛盾は、指摘がなくても消えたと言わない。
+  await panel.getByText('1件は解消を確認できません。').waitFor();
   await shot('5-再照合で解消');
   assert.deepEqual(problems, []);
 });
@@ -168,6 +173,10 @@ test('Tool がオフでも、狭い画面とキーボードだけで仕様書を
   assert.equal(project().documents[0].content, spec);
   await change.focus();
   await page.keyboard.press('Space');
+  // 増えるタスクと影響するタスクを、承認の前に件数と名前で示す。
+  await panel.getByText('反映すると、タスクが 1件増えます。').waitFor();
+  await panel.getByText('要確認：10個以上の注文は20%引きにする。').waitFor();
+  await panel.getByText('（いまのタスク）', { exact: false }).waitFor();
   await shot('6-狭い画面とToolオフ');
   assert.ok((await wide(page)) <= 0);
   await checkAxe(page);
@@ -180,8 +189,151 @@ test('Tool がオフでも、狭い画面とキーボードだけで仕様書を
   await panel.getByText('照合した後に変わった対象があります', { exact: false }).first().waitFor();
   assert.match(
     await panel.getByRole('link', { name: '実装チャットで再照合へ進む' }).getAttribute('href'),
-    /^\/implementation-chat\?projectId=PROJECT-a&taskId=TASK-a#/,
+    /^\/implementation-chat\?projectId=PROJECT-a&taskId=TASK-a&recheck=1#/,
   );
   assert.equal(calls.length, 0);
+  assert.deepEqual(problems, []);
+});
+
+const impact = '/implementation-chat?step=impact&projectId=PROJECT-a&taskId=TASK-a';
+const fixed = code.replace('0.8', '0.9');
+// 矛盾を直した後の照合で選んだ候補から作る、模擬AIの差分。
+function generated() {
+  const refs = resolved.candidates[0].evidenceIds;
+  const flow = { nodes: [{ id: 'a', label: '計算', changed: true }], edges: [] };
+  const [head, before, tail] = code.split('\n');
+  const after = fixed.split('\n')[1];
+  return {
+    candidateId: 'C1',
+    patch: [
+      'diff --git a/price.js b/price.js', '--- a/price.js', '+++ b/price.js', '@@ -1,3 +1,3 @@',
+      ' ' + head, '-' + before, '+' + after, ' ' + tail, '',
+    ].join('\n'),
+    blocks: [{
+      path: 'price.js', hunkIndex: 0, functionName: 'price', evidenceIds: refs,
+      checks: refs.map(() => ({ ok: true, difference: '一致', fix: '不要' })),
+      reason: '仕様に合わせる', impact: '金額', tests: ['確認'], beforeFlow: flow, afterFlow: flow,
+    }],
+  };
+}
+for (const [from, path] of [
+  ['影響分析', impact],
+  ['実装チャット', chat],
+  ['差分確認・承認', '/review?view=impact&taskId=TASK-a'],
+])
+  test('「コードを直す」は、' + from + 'から始めても差分の承認まで止まらず進む', async (t) => {
+    const s = await workspace(t, desktop, { ...conflicted, findings: [conflicted.findings[0]] });
+    const { page, open, calls, provider, problems, shot, file } = s;
+    const steps = [];
+    const step = async (name, action) => {
+      await action;
+      steps.push(name);
+    };
+    await open(path);
+    const panel = page.locator('#conflicts');
+    await step('「コードを直す」を選ぶ', panel.getByRole('radio', { name: 'コードを直す' }).check());
+    await step('修正案を作る', named(panel, '入力した内容で修正案を作る').click());
+    await step('変更にチェックを入れる', panel.getByRole('checkbox', { name: /^変更 1/ }).check());
+    await step('反映する', named(panel, 'チェックした変更を反映').click());
+    await panel.getByText('コードがまだ変わっていません', { exact: false }).waitFor();
+    if (from === '影響分析') await shot('7-影響分析から反映した後');
+    if (from === '差分確認・承認')
+      await step('再照合へ進む', panel.getByRole('link', { name: '実装チャットで再照合へ進む' }).click());
+    else {
+      await page.locator('#ai').selectOption('Claude');
+      await step('再照合へ進む', named(panel, '直した内容で再照合へ進む').click());
+    }
+    if (from === '差分確認・承認') {
+      // 送信先は画面を移った後に選ぶ。URL を開き直しても、確認を繰り返し開かない。
+      await page.locator('#status').getByText('足りない項目を補ってから', { exact: false }).waitFor();
+      assert.equal(new URL(page.url()).searchParams.has('recheck'), false);
+      await page.locator('#ai').selectOption('Claude');
+      await step('送信内容を確認する', page.locator('#preview').click());
+    }
+    const send = page.locator('#send');
+    await send.waitFor();
+    assert.equal(new URL(page.url()).searchParams.has('step'), false);
+    assert.equal(calls.length, 0);
+    if (from === '影響分析') await shot('8-影響分析から再照合の送信確認');
+    await step('照合を送信する', send.click());
+    const pick = page.getByRole('button', { name: /^差分生成を確認/ }).first();
+    await pick.waitFor();
+    await panel.getByText('前回の矛盾はすべて消えました。').waitFor();
+    await panel.getByText('コードがまだ変わっていません', { exact: false }).waitFor();
+    provider.answer = () => reply(generated());
+    await step('候補の差分生成を確認する', pick.click());
+    await step('差分生成を送信する', send.click());
+    await step('この結果の承認へ進む', page.getByRole('button', { name: 'この結果の承認へ' }).first().click());
+    const area = page.locator('#approval');
+    const choice = area.locator('select').filter({ hasText: '割引率が10%であること' }).first();
+    await step('観点を選ぶ', choice.selectOption({ label: '割引率が10%であること' }));
+    await step('変更案に取り込む', area.getByRole('button', { name: 'この結果を変更案に取り込む' }).click());
+    await step('ブロックにチェックを入れる', area.locator('input[type=checkbox]').first().check());
+    assert.equal(readFileSync(file, 'utf8'), code);
+    page.on('dialog', (dialog) => dialog.accept());
+    await step('承認してコードへ反映する', area.getByRole('button', { name: '選択分を承認して反映' }).click());
+    for (let i = 0; i < 100 && readFileSync(file, 'utf8') !== fixed; i++) await page.waitForTimeout(100);
+    assert.equal(readFileSync(file, 'utf8'), fixed);
+    assert.equal(calls.length, 2);
+    assert.equal(steps.length, from === '差分確認・承認' ? 14 : 13);
+    if (from === '影響分析') await shot('9-影響分析からコードの承認まで');
+    t.diagnostic(from + '　' + steps.map((name, i) => i + 1 + '. ' + name).join('　') + '　外部送信 ' + calls.length + '回');
+    assert.deepEqual(problems, []);
+  });
+
+test('別の窓から戻った後の入力も残り、規約の修正は再照合の後に差分を承認して元に戻せる', async (t) => {
+  const answer = { ...conflicted, findings: [{ ...conflicted.findings[0], evidenceIds: ['E7'] }] };
+  const s = await workspace(t, desktop, answer);
+  const { page, open, project, provider, problems, shot } = s;
+  await open(chat);
+  const panel = page.locator('#conflicts');
+  const first = cards(page).first();
+  const note = first.getByLabel('補足・条件（任意）');
+  const saved = () => Object.values(project().conflictFixes ?? {})[0]?.items.F1;
+  const until = async (run) => {
+    for (let i = 0; i < 100 && !run(); i++) await page.waitForTimeout(100);
+    assert.ok(run());
+  };
+  await first.getByRole('radio', { name: 'チャットの指示を直す' }).check();
+  await note.fill('最初の入力');
+  await until(() => saved()?.note === '最初の入力');
+  const back = page.waitForResponse((r) => r.url().includes('/api/conflicts?'));
+  await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('focus')));
+  await back;
+  await first.getByRole('radio', { name: /^規約/ }).check();
+  await note.fill('続きの入力');
+  await until(() => saved().note === '続きの入力' && saved().option === 'rule:RULE-a');
+
+  await first.getByLabel(/^直した後の文/).fill('長くする');
+  await named(panel, '入力した内容で修正案を作る').click();
+  await panel.getByRole('checkbox', { name: /^変更 1/ }).check();
+  await panel.getByText('影響するタスク', { exact: false }).first().waitFor();
+  await named(panel, 'チェックした変更を反映').click();
+  await panel.getByText('1件を反映しました', { exact: false }).waitFor();
+  const text = () => project().aiRules.rules[0].text;
+  assert.equal(text(), '長くする');
+
+  // 同じ矛盾が別の根拠で返ったら、消えたと言わない。
+  provider.answer = () => reply({ ...answer, findings: [{ ...answer.findings[0], evidenceIds: ['E5'] }] });
+  await page.locator('#ai').selectOption('Claude');
+  await named(panel, '直した内容で再照合へ進む').click();
+  await page.locator('#send').click();
+  await panel.getByText('1件は解消を確認できません。').waitFor();
+  assert.equal(await panel.getByText('すべて消えました', { exact: false }).count(), 0);
+  await shot('10-解消を確認できないとき');
+
+  await panel.locator('.conflict-history summary').first().click();
+  await panel.getByRole('button', { name: /^元に戻す/ }).click();
+  const area = panel.getByRole('group', { name: '元に戻す前の確認' });
+  await area.getByText('短くする').waitFor();
+  await named(area, 'チェックした修正を元に戻す').waitFor();
+  assert.ok(await named(area, 'チェックした修正を元に戻す').isDisabled());
+  assert.equal(text(), '長くする');
+  await area.getByRole('checkbox').check();
+  await shot('11-規約を元に戻す確認');
+  await checkAxe(page);
+  await named(area, 'チェックした修正を元に戻す').click();
+  await panel.getByText('1件の修正を元に戻しました。', { exact: false }).waitFor();
+  assert.equal(text(), '短くする');
   assert.deepEqual(problems, []);
 });
