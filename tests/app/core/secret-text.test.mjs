@@ -138,6 +138,7 @@ const repeated = {
   日本語の改行: (n) => 'トークン　\n'.repeat(n / 6),
   引数: (n) => 'login(' + '"a",'.repeat(n / 4),
   タグ: (n) => '<a>token</a>'.repeat(n / 12),
+  長い場所: (n) => '/token/abcd/efgh'.repeat(n / 16),
   鍵の接頭辞: (n) => 'ask'.repeat(n / 3),
 };
 for (const [name, make] of Object.entries(repeated))

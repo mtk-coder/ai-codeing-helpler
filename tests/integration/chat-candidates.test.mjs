@@ -372,6 +372,12 @@ test('実装依頼は機密の値を送らず、判断できない値は確認�
     '<key>api_key</key>\n<string>' + mixed + '</string>',
     '// token for CI\nconst t = "' + mixed + '";',
     '- value: ' + mixed + '\n  name: DB_PASSWORD',
+    // 数字・大小の混在・記号を含む値は、場所や表、単語と年の形でも確認に回す。
+    'パスワードを DhipbJBJyHDu' + 'vVIx/SHqZaUl に変えました',
+    "await page.fill('#password', 'VdRpXxOCTKeN" + "HsV/rjZRSUqP');",
+    'パスワードは下表のとおりです。\n\n| 環境 | 利用者 | 値 |\n|---|---|---|\n| 開発 | dev | 別途 |\n| 検証 | stg | 別途 |\n| 本番 | admin | Summer2024 |',
+    'パスワードを 4821-3377-9910 に変えました',
+    "CREATE USER app IDENTIFIED WITH caching_sha2_password BY 'release-2024';",
   ]) {
     let doubtful;
     try {
@@ -390,6 +396,17 @@ test('実装依頼は機密の値を送らず、判断できない値は確認�
   assert.equal(listed.cautions.length, 20);
   assert.equal(listed.moreCautions, 5);
   assert.doesNotMatch(JSON.stringify(listed), /kxvqm/);
+  // 1つの語に続くすべての候補を、全角も含めて伏せ、それぞれの行を示す。
+  for (const [text, lines, values] of [
+    ['user,password\na,4821\nb,5930\nc,7712', [2, 3, 4], /4821|5930|7712/],
+    ['暗証番号は本番が 4821、検証が 5930 です', [1], /4821|5930/],
+    ['暗証番号は ４８２１ です', [1], /４８２１|4821/],
+    ['Password for admin: horse[batt#le', [1], /horse|batt|#le/],
+  ]) {
+    const { cautions, payload } = post({ ...preview(text), action: 'providerPreview' });
+    assert.deepEqual(cautions.map((row) => row.line), lines);
+    assert.doesNotMatch(JSON.stringify([cautions, payload]), values);
+  }
   const body = preview('初期値を直す\npassword foobarbaz');
   const shown = post({ ...body, action: 'providerPreview' });
   assert.deepEqual(shown.cautions, [{ place: '依頼文', line: 2, name: 'password' }]);

@@ -452,69 +452,122 @@ const login = /\b(?:log_?in|sign_?in|log_?on|authenticate)\s*\(([^()\n]{1,200})\
 
 const spelled =
   /^(?:[a-z]*task|risk|disk|desk|helpdesk|mask|ask|flask|kiosk|dusk|brisk|whisk|asterisk)(?:-[a-z]{1,16})+$/i;
+// 全角の英数字と記号、JSON の中に入った引用符・改行も、元の文字として調べる。かっこは日本語の説明に使うため残す。
+// 調べた位置を原文の位置に戻せるよう、長さが変わった所を記録する。
+function normalize(input) {
+  const wide = input.replace(/[！-＇＊-：＝-Ｚ＿-ｚ]/g, (c) =>
+    String.fromCharCode(c.charCodeAt(0) - 0xfee0),
+  );
+  const marks = [[0, 0]];
+  let text = '';
+  let last = 0;
+  // 連続する逆斜線は先頭からだけ照合する。途中から照合し直すと長さの2乗の時間がかかる。
+  for (const { 0: found, 1: mark, index } of wide.matchAll(
+    /(?<!\\)\\+(["'`nr])|\r\n?|\u2028|\u2029/g,
+  )) {
+    text += wide.slice(last, index) + (!mark || /[nr]/.test(mark) ? '\n' : mark);
+    last = index + found.length;
+    marks.push([text.length, last]);
+  }
+  text += wide.slice(last);
+  function origin(position) {
+    let low = 0;
+    let high = marks.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (marks[middle][0] <= position) low = middle;
+      else high = middle - 1;
+    }
+    return marks[low][1] + position - marks[low][0];
+  }
+  return { text, slice: (start, end) => input.slice(origin(start), origin(end - 1) + 1) };
+}
+// 記号の途中で切れた候補を、空白・引用符・区切りまで広げる。日本語の前後は含めない。
+function widen(text, [start, end], from) {
+  if (/^[\x21-\x7e]/.test(text.slice(start, start + 1)))
+    while (start > from && /[^\s"'`=:;,<>|(){}\P{ASCII}]/u.test(text[start - 1])) start--;
+  if (/[\x21-\x7e]/.test(text[end - 1]))
+    while (end < text.length && /[^\s"'`;,<>|\P{ASCII}]/u.test(text[end])) end++;
+  const tail = /[)\]}.]+$/.exec(text.slice(start, end))?.[0].length ?? 0;
+  return [start, Math.max(start + 1, end - tail)];
+}
+
 // 停止すべき値があれば、その場で終える。値の候補が残る語は確認に回し、通した語には理由を付ける。
 export function inspectSecrets(input) {
-  // 全角の英数字と記号、JSON の中に入った引用符・改行も、元の文字として調べる。かっこは日本語の説明に使うため残す。
-  const text = input
-    .replace(/[！-＇＊-：＝-Ｚ＿-ｚ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
-    // 連続する逆斜線は先頭からだけ照合する。途中から照合し直すと長さの2乗の時間がかかる。
-    .replace(/(?<!\\)\\+(["'`])/g, '$1')
-    .replace(/(?<!\\)\\+[nr]/g, '\n')
-    .replace(/\r\n?|\u2028|\u2029/g, '\n');
-  const cautions = [];
+  const { text, slice } = normalize(input);
+  const stopped = { stop: true, cautions: [], passed: [] };
   const passed = [];
-  const seen = new Set();
-  let line = 1;
-  let position = 0;
-  function lineAt(index) {
-    for (; position < index; position++) if (text[position] === '\n') line++;
-    return line;
-  }
+  const spans = new Map();
   // 同じ前後関係の繰り返しは、最初の判定を使う。
   const memo = new Map();
   function examine(match) {
     const { 0: name, index } = match;
     const end = index + name.length;
-    const id =
-      index - Math.max(0, index - 700) + '/' + text.slice(Math.max(0, index - 700), end + 4700);
-    if (!memo.has(id)) memo.set(id, judge(match));
+    const from = Math.max(0, index - 700);
+    const id = index - from + '/' + text.slice(from, end + 4700);
+    if (!memo.has(id)) {
+      const { spans: found = [], ...rest } = judge(match);
+      memo.set(id, { ...rest, spans: found.map(([a, b]) => [a - index, b - index]) });
+    }
     return memo.get(id);
   }
   function judge(match) {
     const result = around(text, match);
-    if (result.level > 1 || (result.level && !explain(result.value))) return result;
-    const { value, reason } = linked({
+    if (result.level > 1) return result;
+    const found = linked({
       text,
       index: match.index,
       name: match[0],
       strong: (item) => strength(item) === 2,
+      known: result.level && !explain(result.value) ? [result.value] : [],
     });
-    return value === undefined ? { ...PASS, reason } : ask(value);
+    return found.spans.length
+      ? { level: 1, spans: found.spans }
+      : { ...PASS, reason: found.reason };
   }
-  function stops(index, name, { level, value }) {
-    if (level === 1 && !seen.has(value)) {
-      seen.add(value);
-      cautions.push({ line: lineAt(index), name, value });
-    }
-    return level === 2;
+  // 1つの値に複数の語が結び付くときは、直前の語を示す。
+  function add([start, end], name, index) {
+    const old = spans.get(start);
+    if (!old || (index <= start && index > old.index) || end > old.end)
+      spans.set(start, { start, end: Math.max(end, old?.end ?? 0), name, index });
   }
+  let wide = [0, 0];
   for (const match of text.matchAll(new RegExp(names, 'giu'))) {
+    const { 0: name, index } = match;
     const result = examine(match);
-    if (!result.level) passed.push({ name: match[0], reason: result.reason });
-    if (stops(match.index, match[0], result)) return { stop: true, cautions: [], passed: [] };
+    if (result.level > 1) return stopped;
+    if (!result.level) passed.push({ name, reason: result.reason });
+    const end = index + name.length;
+    for (const [a, b] of result.spans) {
+      const span = [a + index, b + index];
+      // 広げた範囲に収まる候補は、長い行で同じ所を何度も調べないよう、そのまま使う。
+      if (span[0] < wide[0] || span[1] > wide[1])
+        wide = widen(text, span, span[0] >= end ? end : 0);
+      add(wide, name, index);
+    }
   }
-  line = 1;
-  position = 0;
   for (const match of text.matchAll(login))
-    for (const [, value] of [...match[1].matchAll(/["'`]([^"'`]*)["'`]/g)].slice(1))
-      if (stops(match.index, 'ログイン処理の引数', literalLevel(value)))
-        return { stop: true, cautions: [], passed: [] };
+    for (const { 1: value, index } of [...match[1].matchAll(/["'`]([^"'`]*)["'`]/g)].slice(1)) {
+      const { level } = literalLevel(value);
+      if (level > 1) return stopped;
+      const start = match.index + match[0].indexOf(match[1]) + index + 1;
+      if (level) add([start, start + value.length], 'ログイン処理の引数', match.index);
+    }
   // 英単語の一部（task-management など）と区別できない、英字に続く鍵の接頭辞。
-  line = 1;
-  position = 0;
   for (const { 0: value, index } of text.matchAll(/[a-z]{1,40}(?<=sk)-[\w-]{8,}/gi))
     if (spelled.test(value)) passed.push({ name: 'sk-', reason: 'prose' });
-    else stops(index, '鍵の形', ask(value));
+    else add([index, index + value.length], '鍵の形', index);
+
+  const cautions = [];
+  let line = 1;
+  let position = 0;
+  let covered = 0;
+  for (const { start, end, name } of [...spans.values()].sort((a, b) => a.start - b.start)) {
+    if (end <= covered) continue;
+    covered = end;
+    for (; position < start; position++) if (text[position] === '\n') line++;
+    cautions.push({ line, name, value: slice(start, end) });
+  }
   return { stop: false, cautions, passed };
 }
 export const hasCredentialValue = (text) => inspectSecrets(text).stop;
@@ -538,14 +591,24 @@ export function reviewCautions(parts) {
     .sort((a, b) => b.length - a.length)
     .map((value) => {
       const literal = value.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
-      return value.length < 4 ? '(?<![\\p{L}\\p{N}])' + literal + '(?![\\p{L}\\p{N}])' : literal;
+      if (value.length >= 4) return literal;
+      // 「ab1です」のように、日本語が直接続く場合も伏せる。
+      const letter = /^[\x21-\x7e]+$/.test(value) ? '[A-Za-z0-9]' : '[\\p{L}\\p{N}]';
+      return '(?<!' + letter + ')' + literal + '(?!' + letter + ')';
     });
   const pattern = values.length ? new RegExp(values.join('|'), 'gu') : undefined;
   const hide = (text) => (pattern ? text.replace(pattern, cover) : text);
-  const rows = found
-    .slice(0, shown)
-    .map(({ place, line, name }) => ({ place: hide(place), line, name }));
-  const more = found.length - rows.length;
+  // 同じ行の同じ語に値が並ぶときは、1件にまとめる。
+  const places = [
+    ...new Map(
+      found.map(({ place, line, name }) => [
+        JSON.stringify([place, line, name]),
+        { place: hide(place), line, name },
+      ]),
+    ).values(),
+  ];
+  const rows = places.slice(0, shown);
+  const more = places.length - rows.length;
   return {
     rows,
     // API の応答に加える欄。一覧に載せきれない件数も示し、値は件数に関係なくすべて伏せる。

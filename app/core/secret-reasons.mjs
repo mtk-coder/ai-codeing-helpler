@@ -1,3 +1,5 @@
+import { suspicious } from './secret-floor.mjs';
+
 // 認証の語と結び付く「値の候補」を列挙し、通してよい理由を説明できない候補を返す。
 // 既定は確認。ここにある理由のどれかに当てはまるときだけ通す。
 export const reasons = {
@@ -83,7 +85,7 @@ export const measured = (label) => pieces(label).some((part) => measure.test(par
 const measuredJapanese =
   /(?:上限|下限|期限|期間|回数|件数|長さ|文字数|桁数|最小|最大|最低|最長|間隔|時間|費用|コスト|強度|番号|行|版|割合|率|数)[^、。]{0,6}$/u;
 export const unit =
-  /^\s*(?:[〜～~-]\s*\d+\s*)?(?:文字|桁|[かヶケカ箇]所|種類|bits?\b|bytes?\b|chars?\b|characters?\b|digits?\b|秒|分|時間|日|週|月|年|件|個|回|行|つ|種|本|段|人|台|版|章|節|項|円|時|歳|%|％|ms\b|s\b|m\b|h\b|d\b|days?\b|hours?\b|minutes?\b|seconds?\b|min\b|sec\b|times?\b|attempts?\b|req\b|requests?\b|KiB|MiB|KB|MB|以上|以下|未満|から|まで|番|つの|を返|が返|エラー|応答|になっ)/i;
+  /^\s*(?:[〜～~-]\s*\d+\s*)?(?:文字|桁|[かヶケカ箇]所|種類|bits?\b|bytes?\b|chars?\b|characters?\b|digits?\b|秒|分|時間|日(?!本)|週|月|年|件|個|回|行|つ|種|本(?!番)|段|人|台|版|章|節|項|円|時|歳|%|％|ms\b|s\b|m\b|h\b|d\b|days?\b|hours?\b|minutes?\b|seconds?\b|min\b|sec\b|times?\b|attempts?\b|req\b|requests?\b|KiB|MiB|KB|MB|以上|以下|未満|から|まで|番|つの|を返|が返|エラー|応答|になっ)/i;
 export const product =
   /^(?:chrome|safari|firefox|edge|node|nodejs|windows|win|ios|android|python|py|java|jdk|php|ruby|ubuntu|macos|debian|webkit|react|vue|angular|es|ecma|oauth|utf|sha|ipv|http|tls|v|p|sp|cve|cwe|rfc|iso|pr|issue|task|spec|change|plan|rule|design|check|step|phase|owasp|asvs|a|m|l)[-_ #]?v?\d{1,4}(?:[.-]\d{1,4})*$/i;
 // 日本語の説明に現れる語と助詞。これがない短い日本語は合言葉の可能性がある。
@@ -104,6 +106,9 @@ function common(word) {
     (/s$/.test(lower) && vocabulary.has(lower.slice(0, -1)))
   );
 }
+// 文字種から値かもしれない語。どの通過理由よりも優先して確認に回す。
+const doubtful = (run) =>
+  !product.test(run) && suspicious(run, (word) => technical(word) || pieces(word).every(familiar));
 const technical = (word) =>
   words.test(word) || algorithm.test(word) || terms.has(word.toLowerCase()) || product.test(word);
 const familiar = (word) => common(word) || technical(word) || whole.test(word);
@@ -127,11 +132,29 @@ const declaredName = (value) =>
 
 const blankMask = /^(?:[*x.…•_●\s?-]*|bearer|basic)$/i;
 const japaneseMask = new RegExp(names + '|キー|値|入力|設定|ここ|省略|任意|環境変数', 'iu');
+// 空白、引用符、かっこ、日本語で区切られた文字列。欄の名前と値は分けて返す。
+function runs(text) {
+  const found = [];
+  for (const { 0: whole, index } of text.matchAll(/[^\s"'`,;()[\]{}<>\P{ASCII}]+/gu)) {
+    // mysql -p値 のように、短い引数に続く値。
+    const short = /^-p(?=[^-])/.test(whole) ? 2 : 0;
+    if (short) {
+      found.push({ run: whole.slice(short), index: index + short });
+      continue;
+    }
+    const label = /^-{0,2}[A-Za-z][\w.-]*(?:=|:(?!\/\/|\\))(?=[^=])/.exec(whole)?.[0] ?? '';
+    const named = /^-*[a-z_.-]+.$/.test(label) || pieces(label).some(familiar);
+    if (label && named && !doubtful(label.slice(0, -1)))
+      found.push({ run: whole.slice(label.length), index: index + label.length });
+    else found.push({ run: whole, index });
+  }
+  return found;
+}
 // 差込記法を取り除き、記法の中が認証の語や一般的な語でなければ候補として残す。
 function unmask(value) {
   return value
     .replace(
-      /\$\{\{[^{}]*\}\}|\$\{[\w.[\]()\s]*\}|\$\([^()]*\)|\$[A-Za-z_]\w*\$?|%[A-Z_]{2,}%|%[sdv]\b|\$\d+/g,
+      /\$\{\{[^{}]*\}\}|\$\{[\w.[\]()\s]*\}|\$\([^()]*\)|(?<![A-Za-z\d.])\$(?:[a-z]+(?:_[a-z]+|[A-Z][a-z]+)*|[A-Z][a-z]{2,}(?:[A-Z][a-z]{2,})*|[A-Z_]{2,}\d?)\$?(?![\w$!@#%^&*+=?~-])|%[A-Z_]{2,}%|%[sdv]\b|\$\d+(?![\w$!@#%^&*+=?~/-])/g,
       '',
     )
     .replace(/\$\{[^{}:]*:?-?([^{}]*)\}/g, '$1')
@@ -155,6 +178,7 @@ const japanese = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 export function explain(raw, { direct = false, phrase = false, label = '', after = '' } = {}) {
   const value = unmask(raw.trim());
   if (blankMask.test(value)) return 'mask';
+  if (runs(value).some(({ run }) => doubtful(run))) return;
   // 値を差し込む Cookie の文字列。
   if (
     /^[\w-]+=(?:;\s*(?:path|domain|expires|max-age|samesite|secure|httponly)\b(?:=[^;]*)?)+$/i.test(
@@ -240,7 +264,7 @@ export function referenced(text, { key = '', declared = false, spaced = false } 
           /^(?:body|value|headers?|data|text|id|current|env|[A-Z][A-Z\d_]*)$/.test(last) ||
           parts.some((p) => nameOnly.test(p) && p !== parts[0])))
     );
-  if (/^\$\w/.test(word)) return true;
+  if (/^\$\w/.test(word)) return !doubtful(/^[^\s"'`,;()[\]{}<>]*/.exec(text)[0]);
   if (
     declared &&
     !/^(?:my|our)/i.test(word) &&
@@ -300,7 +324,10 @@ function literals(line, skip) {
       !/(?:type|fill|toBe|equal)/i.test(before.slice(-12))
     )
       found.push(
-        /\s/.test(value) || /^[\w./:#[\]="'$-]+$/.test(value) ? { reason: 'key' } : { value },
+        (/\s/.test(value) || /^[\w./:#[\]="'$-]+$/.test(value)) &&
+          !runs(value).some((r) => doubtful(r.run))
+          ? { reason: 'key' }
+          : { value },
       );
     else {
       // 代入の右辺と、値を渡す呼び出しの引数。
@@ -325,8 +352,6 @@ function separated(line, key, head) {
   const found = [];
   const seen = new Set();
   for (const match of line.matchAll(separators)) {
-    // 候補が1つあれば確認になる。残りは調べない。
-    if (found.at(-1)?.value !== undefined) break;
     const mid = line.slice(0, match.index);
     // 別の文や別の欄に移った後の区切りは、この語の値ではない。
     if (/[;{}。]|["'`]\s*,|&&|\|\||\?\s|[:=][^(]*\)|\.\s+[A-Z][a-z]*\s/.test(mid + match[0])) break;
@@ -716,11 +741,12 @@ function tables(head, own, line, next, previous) {
   // 項目名と値が左右に並ぶ CSV。
   const beside = !head && /^,\s*([^,\s]+)\s*$/.exec(line)?.[1];
   if (beside && upperRow.split(',').length === 2) add(beside);
-  const rows = next.split('\n').slice(0, 50);
+  const rows = next.split('\n').slice(0, 200);
   if (rows[0]?.trimStart().split(mark).length === size && size > 1 && !/[,;]\s*$/.test(row))
     for (const text of rows) {
       const list = text.trimStart().split(mark);
-      if (list.length !== size || /[{}()=<>]/.test(text)) break;
+      // 値の末尾の = は、コードの代入とは区別する。
+      if (list.length !== size || /[{}()<>]|\s=|=[\s"']/.test(text.trimEnd())) break;
       add(list[index]);
     }
   return found;
@@ -739,7 +765,13 @@ const introducing = new RegExp(
 function numeric(token, near, index, own) {
   return (
     /^\d{4,}$/.test(token) &&
-    !/^(?:19|20)\d\d$/.test(token) &&
+    // 年は、年と分かる書き方だけを除く。
+    !(
+      /^(?:19|20)\d\d$/.test(token) &&
+      /(?:\b(?:in|since|by|until|from|of|and|copyright|\(c\))|©|[A-Z][a-z]+|\d[-/])\s*$/.test(
+        near.slice(0, index),
+      )
+    ) &&
     !measured(own) &&
     !unit.test(near.slice(index + token.length)) &&
     !/(?:[#:.-]|\b(?:RFC|ISO|CWE|CVE|SP|port|line|status|HTTP)|ポート|番号|行|エラー)\s*$/iu.test(
@@ -755,8 +787,8 @@ function unexplained(head, own, line) {
   // 日本語でも英数字でもない文字の語（キリル文字など）。
   const foreign =
     /[^\p{ASCII}\P{L}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー々]{3,}/u.exec(row)?.[0];
-  if (foreign) return [{ value: foreign }];
-  if (statement.test(row) || /^\s*[|]|["'][~^]\d+\.\d/.test(row)) return [];
+  const found = foreign ? [{ value: foreign }] : [];
+  if (statement.test(row) || /^\s*[|]|["'][~^]\d+\.\d/.test(row)) return found;
   const from = Math.max(0, head.length - 120);
   const near = row
     .slice(from, head.length + own.length + 120)
@@ -783,9 +815,9 @@ function unexplained(head, own, line) {
       continue;
     const rest = token.replace(new RegExp(names, 'giu'), ' ').replace(/[.:!]+$/, '');
     if (rest.split(/[^A-Za-z0-9]+/).some((part) => part.length > 3 && !explain(part)))
-      return [{ value: token }];
+      found.push({ value: token });
   }
-  return [];
+  return found;
 }
 
 // 語から離れた場所でも、文字種が混在する値は前5行・後10行まで確認する。
@@ -796,8 +828,79 @@ function distant(text, strong) {
     if (strong(value) && !explain(value)) return { value };
 }
 
-// 通してよいなら { reason }、値の可能性が残るなら { value } を返す。
-export function linked({ text, index, name, strong }) {
+// 文字種から値かもしれない文字列の位置を、語と同じ行、前後の行、表の欄から集める。
+const isValue = (run, near, index, own) => doubtful(run) || numeric(run, near, index, own);
+function sameLine(row, own, after) {
+  // URL の中で、語の後ろに続く場所。
+  const path = /^\/[^\s"'`<>]+/.exec(row.slice(after))?.[0];
+  const placed = path
+    ? [...path.matchAll(/[^/?#&=]+/g)]
+        .filter(({ 0: part }) => doubtful(part))
+        .map(({ 0: part, index }) => [after + index, after + index + part.length])
+    : [];
+  if (placed.length || statement.test(row)) return placed;
+  const text = row.replace(/\$\{\{[^{}]*\}\}|\$\{[\w.]*\}/g, (part) => ' '.repeat(part.length));
+  return runs(text)
+    .map(({ run, index }) => ({ run: run.replace(/[.,:!?]+$/, ''), index }))
+    .filter(({ run, index }) => isValue(run, text, index, own))
+    .map(({ run, index }) => [index, index + run.length]);
+}
+// 欄の全体、区切りの後ろ、行の最後に1語だけ置かれた値。
+function units(text) {
+  const found = [];
+  const add = (run, index, label = '') => {
+    if ((neutral.test(label) || measured(label)) && !nameOnly.test(label)) return;
+    for (const part of runs(run))
+      if (
+        isValue(part.run.replace(/[.,:!?]+$/, ''), text.slice(0, index), index, label) ||
+        (/[A-Za-z][-_.]|[-_][A-Za-z]/.test(part.run) &&
+          !/^[[(]/.test(run.slice(part.index + part.run.length)) &&
+          !explain(part.run, { direct: true }))
+      )
+        found.push([index + part.index, index + part.index + part.run.length]);
+  };
+  if (/^\s*\|?.*\|/.test(text)) {
+    for (const { 1: cell, index } of text.matchAll(/(?<=\||^)\s*([^|\s]+)\s*(?=\||$)/g))
+      add(cell, text.indexOf(cell, index));
+    return found;
+  }
+  if (statement.test(text)) return found;
+  const last = /^(.*?)([^\s:：=→]+)\s*$/u.exec(text);
+  if (last) add(last[2], last[1].length, /([\w-]+)["']?\s*[:：=→]\s*["']?$/u.exec(last[1])?.[1]);
+  return found;
+}
+function otherLines(text, from, limit) {
+  const found = [];
+  let at = from;
+  let count = 0;
+  let rows = 0;
+  for (const line of text.split('\n')) {
+    // 表は行数に数えず、続く限り調べる。
+    const table = /^\s*\|.*\|\s*$/.test(line);
+    if (line.trim() && !(table ? rows++ > 200 : ++count > limit))
+      found.push(...units(line).map(([start, end]) => [at + start, at + end]));
+    else if (line.trim()) break;
+    at += line.length + 1;
+  }
+  return found;
+}
+
+// 候補の文字列を、語の後ろ、なければ前から探す。
+function locate(text, value, index, end) {
+  let at = text.slice(end, end + 4400).indexOf(value);
+  if (at >= 0) return [end + at, end + at + value.length];
+  const from = Math.max(0, index - 600);
+  at = text.slice(from, end).lastIndexOf(value);
+  // 表記を整えた候補は元の文字列にそのままはない。最初の語だけで探し直す。
+  if (at < 0) {
+    const [part] = value.match(/[^\s]+/g) ?? [];
+    return part && part !== value ? locate(text, part, index, end) : [index, end];
+  }
+  return [from + at, from + at + value.length];
+}
+
+// 値の可能性が残る候補を、本文中の [開始, 終了] の一覧で返す。なければ reason に通過の理由を入れる。
+export function linked({ text, index, name, strong, known = [] }) {
   const start = text.lastIndexOf('\n', index - 1) + 1;
   const from = Math.max(start, index - 200);
   const end = index + name.length;
@@ -808,7 +911,7 @@ export function linked({ text, index, name, strong }) {
   const [before] = /[\w$-]*$/.exec(text.slice(from, index));
   const head = text.slice(from, index - before.length);
   const own = before + name + tail;
-  const next = eol < 0 ? '' : text.slice(eol + 1, eol + 1500);
+  const next = eol < 0 ? '' : text.slice(eol + 1, eol + 4000);
   const previous = text.slice(Math.max(0, start - 400), index - before.length);
   const inside = before + tail;
   const found = [
@@ -827,15 +930,25 @@ export function linked({ text, index, name, strong }) {
   ];
   if (/[A-Z]*\d[A-Z\d]{6,}|[A-Z\d]{6,}\d/.test(tail) && !product.test(tail))
     found.push({ value: tail });
-  const open = found.find((item) => item.value !== undefined);
-  if (open) return open;
   const around = [
     previous.split('\n').slice(-6, -1).join('\n'),
     next.split('\n').slice(0, 10).join('\n'),
   ];
   for (const part of around) {
     const far = distant(part, strong);
-    if (far) return far;
+    if (far) found.push(far);
   }
-  return { reason: found.find((item) => item.reason !== 'none')?.reason ?? 'none', inside };
+  const values = [...known, ...found.flatMap(({ value }) => value ?? [])].filter(Boolean);
+  const upper = text.slice(Math.max(0, start - 400), start);
+  const above5 = upper.split('\n').slice(-6).join('\n');
+  const spans = [
+    ...[...new Set(values)].map((value) => locate(text, value, index, end)),
+    ...sameLine(head + own + line, own, head.length + own.length).map(([a, b]) => [
+      from + a,
+      from + b,
+    ]),
+    ...(/\|/.test(head + line) ? [] : otherLines(next, eol + 1, 10)),
+    ...otherLines(above5, start - above5.length, 5),
+  ];
+  return { spans, reason: found.find((item) => item.reason !== 'none')?.reason ?? 'none', inside };
 }

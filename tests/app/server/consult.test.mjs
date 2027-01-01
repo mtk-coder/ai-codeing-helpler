@@ -713,6 +713,12 @@ test('相談は機密の値を質問・資料・ファイルのどこからも�
     '<key>api_key</key>\n<string>' + mixed + '</string>',
     '// token for CI\nconst t = "' + mixed + '";',
     '- value: ' + mixed + '\n  name: DB_PASSWORD',
+    // 数字・大小の混在・記号を含む値は、場所や表、単語と年の形でも確認に回す。
+    'パスワードを DhipbJBJyHDu' + 'vVIx/SHqZaUl に変えました',
+    "await page.fill('#password', 'VdRpXxOCTKeN" + "HsV/rjZRSUqP');",
+    'パスワードは下表のとおりです。\n\n| 環境 | 利用者 | 値 |\n|---|---|---|\n| 開発 | dev | 別途 |\n| 検証 | stg | 別途 |\n| 本番 | admin | Summer2024 |',
+    'パスワードを 4821-3377-9910 に変えました',
+    "CREATE USER app IDENTIFIED WITH caching_sha2_password BY 'release-2024';",
   ]) {
     put(text, text);
     for (const target of [
