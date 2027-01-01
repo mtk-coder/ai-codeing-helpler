@@ -54,9 +54,9 @@ const change = (before, after) => ({
 
 test('重なる変更と件数の超過は案にせず、順不同の部分反映でも残りの位置を保つ', () => {
   const { project, row } = sample();
-  const make = (edits) => proposeAnswer(project, row, { edits, unresolved: [] }, 'Claude');
+  const make = (edits) => proposeAnswer(project, row, [], { edits, unresolved: [] }, 'Claude');
   assert.throws(() => make([change('20%引き', 'a'), change('0%引き', 'b')]), /重なって/);
-  assert.throws(() => make(Array(21).fill(change('20%', 'a'))), /20件/);
+  assert.throws(() => make(Array.from({ length: 21 }, (_, i) => change('20%', 'a' + i))), /20件/);
   const first = make([change('3個', '5個'), change('20%引き', '10パーセント引き')]);
   const { id } = first;
   const all = first.edits.map((e) => e.id);

@@ -1474,13 +1474,14 @@ async function reload(wanted = selectedId, message = '', caution = '') {
     inspect();
     $('workspace').hidden = false;
     renderHistory(history, same ? wanted : undefined);
-    showConflicts();
+    const conflicts = showConflicts();
     shown = signatures(data, impl, listing, history, task.id);
     const pending = sending.has(deliveryKey());
     busy(pending);
     if (pending) notice('送信中です。再送しないでください。');
     else if (caution) showUnsettled(message + '\n\n' + caution);
     else notice(message || '履歴を確認しました。');
+    continueRecheck(conflicts);
   } catch {
     if (version === generation)
       notice('履歴・設定を取得できません。起動URLと案件を確認し、更新してください。');
@@ -1513,6 +1514,15 @@ async function showConflicts() {
     return false;
   }
 }
+// 「差分確認・承認」から再照合へ進んだときは、読込の後に1回だけ送信の確認を開く。
+async function continueRecheck(ready) {
+  const url = new URL(location.href);
+  if (url.searchParams.get('recheck') !== '1') return;
+  url.searchParams.delete('recheck');
+  window.history.replaceState(null, '', url);
+  const value = (await ready) && (await conflictPanel)?.recheck();
+  if (value) await recheckConflicts(value);
+}
 // 前回と同じ条件で、直した依頼文の送信確認を開く。送信は利用者が承認したときだけ行う。
 async function recheckConflicts({ request, conditions }) {
   if (!active || hold || $('draft').disabled || $('workspace').hidden) {
@@ -1526,8 +1536,8 @@ async function recheckConflicts({ request, conditions }) {
     !window.confirm('入力中の依頼文を、矛盾を直した依頼文に置き換えますか？')
   )
     return;
-  if (view === 'impact')
-    document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'request' }));
+  // 送信の確認はチャットの画面にある。影響分析から始めたときも切り替えて続ける。
+  if (view === 'impact') document.dispatchEvent(new CustomEvent('ach:workflow', { detail: 'chat' }));
   switchMode(false);
   clearComparison();
   invalidate();

@@ -624,7 +624,7 @@ async function showConflicts(){
   const scope={projectId:project.projectId,taskId:taskId()};
   $('conflict-link').href=chatLink()+location.hash;
   try{
-    conflictPanel??=import('/static/shared/conflicts.js').then(({mountConflicts})=>mountConflicts($('conflicts'),{recheckHref:chatLink}));
+    conflictPanel??=import('/static/shared/conflicts.js').then(({mountConflicts})=>mountConflicts($('conflicts'),{recheckHref:()=>chatLink()+'&recheck=1'}));
     await (await conflictPanel).load(scope);
   }catch{
     conflictPanel=undefined;

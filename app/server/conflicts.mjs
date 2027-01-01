@@ -5,6 +5,7 @@ import { fileVersion } from '../core/chat-plan.mjs';
 import { reviewCautions } from '../core/secret-text.mjs';
 import * as trace from '../core/trace.mjs';
 import { applyInspection } from '../services/inspection/checklists.mjs';
+import * as past from '../services/review/conflict-history.mjs';
 import * as conflicts from '../services/review/conflicts.mjs';
 import { conflictTool, enabled, requireTool } from '../services/review/tools.mjs';
 import { readProjects, updateProjects } from '../storage/projects.mjs';
@@ -91,9 +92,10 @@ async function view(c, projectId, taskId) {
   const row = conflicts.comparisons(project, taskId).at(-1);
   const newest = project.aiResults?.findLast((r) => r.taskId === taskId && r.chatStage === 'compare');
   const base = { projectId, taskId, enabled: enabled(project, conflictTool.name) };
-  if (!row) return { ...base, comparisonId: null, findings: [], applied: [] };
+  const history = past.history(project, taskId);
+  const shown = history.map(past.publicRecord);
+  if (!row) return { ...base, comparisonId: null, findings: [], applied: 0, history: shown };
   const fix = project.conflictFixes?.[row.resultId];
-  const record = project.aiRules?.instructions.find((i) => i.id === row.instructionId);
   return {
     ...base,
     comparisonId: row.resultId,
@@ -103,18 +105,14 @@ async function view(c, projectId, taskId) {
     unfinished: newest !== row,
     findings: describe(project, row, await originalNames(c, project, row)),
     proposal: conflicts.publicProposal(project, row),
-    applied: fix?.applied ?? [],
+    applied: conflicts.active(fix).length,
+    code: conflicts.active(fix).some((a) => a.code),
+    // この照合の後に元へ戻した件数。戻した後も、再照合するまで結果は古い。
+    undone: history.filter((a) => a.undoneAt > row.createdAt).length,
+    history: shown,
     request: fix?.request ?? row.request ?? null,
-    previous: conflicts.outcome(project, row),
-    conditions: {
-      ruleIds: row.snapshot.ruleIds,
-      templateId: record?.templateId ?? null,
-      whole: row.targetScope === 'all',
-      targetPaths: row.targetScope === 'all' ? [] : row.targetPaths,
-      allowNewFiles: Boolean(row.allowNewFiles),
-      sourceIds: row.materials?.sourceIds ?? [],
-      attachedPaths: row.materials?.paths ?? [],
-    },
+    previous: past.outcome(project, row),
+    conditions: past.conditions(project, row),
   };
 }
 
@@ -181,7 +179,8 @@ async function propose({ c, body, session }, services) {
   return updateProjects(c, (db) => {
     const { project, row, material } = ready(db);
     const answer = conflicts.readAnswer(text, material, checkText);
-    return { proposalId: conflicts.proposeAnswer(project, row, answer, provider).id };
+    const findings = describe(project, row);
+    return { proposalId: conflicts.proposeAnswer(project, row, findings, answer, provider).id };
   });
 }
 
@@ -222,6 +221,19 @@ function save(project) {
   };
 }
 
+// 反映した場合に増えるタスクと影響するタスク。承認の前に示し、反映のときに同じ内容かを確かめる。
+function effects(project, row, body) {
+  const proposal = project.conflictFixes?.[row.resultId]?.proposal;
+  const sources = (proposal?.edits ?? [])
+    .filter((e) => body.edits?.includes?.(e.id))
+    .map((e) => conflicts.target(project, row, e.target))
+    .filter(Boolean);
+  return past.effects(project, row.taskId, sources, (copy) => {
+    const again = latest(copy, body);
+    conflicts.apply(copy, again, { ...body, approved: true }, save(copy));
+  });
+}
+
 export async function handle({ c, method, url, body, session = c }, services) {
   const sending = url.pathname === '/api/conflicts/propose';
   if (!sending && url.pathname !== '/api/conflicts') return;
@@ -232,18 +244,34 @@ export async function handle({ c, method, url, body, session = c }, services) {
   const key = claudeKey();
   requireValid(!key || !JSON.stringify(body).includes(key), '認証情報は入力できません。');
   if (sending) return propose({ c, body, session }, services);
-  requireValid(['save', 'draft', 'apply'].includes(body.action));
+  const { action, taskId } = body;
+  requireValid(['save', 'draft', 'check', 'apply', 'undoCheck', 'undo'].includes(action));
+  if (action === 'check') {
+    const project = select(readProjects(c), body.projectId);
+    return effects(project, latest(project, body), body);
+  }
+  if (action === 'undoCheck') {
+    const project = select(readProjects(c), body.projectId);
+    const row = conflicts.comparisons(project, taskId).at(-1);
+    return past.undoPlan(project, row, taskId, body.recordId, save);
+  }
   return updateProjects(c, (db) => {
     const project = select(db, body.projectId);
+    if (action === 'undo') {
+      past.undo(project, conflicts.comparisons(project, taskId).at(-1), body, save);
+      return { undone: true };
+    }
     const row = latest(project, body);
-    if (body.action === 'apply') {
+    if (action === 'apply') {
+      requireValid(body.approved === true, '明示的な承認が必要です。');
+      past.requireSeen(effects(project, row, body), body.impact);
       conflicts.apply(project, row, body, save(project));
       return { applied: body.edits.length };
     }
     // 入力の保存と手入力の案はコードの位置を使わない。自動保存のたびに Git を読まない。
     const findings = describe(project, row, undefined, () => null);
     conflicts.saveItems(project, row, findings, body.items ?? {});
-    if (body.action === 'save') return { saved: true };
+    if (action === 'save') return { saved: true };
     return { proposalId: conflicts.draft(project, row, findings, body.conflicts).id };
   });
 }
