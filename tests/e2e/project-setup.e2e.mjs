@@ -49,7 +49,7 @@ test('初期設定の正本と案件既定を分離し、保存失敗後も重�
         .setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
       await area.getByText('原本を添付', { exact: true }).click();
       await area
-        .locator('fieldset > div > div')
+        .locator('fieldset > details > div > div')
         .filter({ hasText: name })
         .getByText('プレビュー', { exact: true })
         .last()
@@ -108,11 +108,11 @@ test('初期設定の正本と案件既定を分離し、保存失敗後も重�
   assert.equal(selected.checklistId, tables[0].id);
   assert.match(selected.reason, /案件の既定/);
   await page.reload();
-  await inspection.locator(':scope > summary').click();
+  // 再読込の前に開いた状態は、同じタブでは保たれる。
+  await inspection.and(page.locator('[open]')).waitFor();
   assert.equal(await inspection.getByLabel('レビューの初期観点表').inputValue(), 'none');
   await inspection.getByLabel('レビューの初期観点表').selectOption('');
   const rule = root.locator('[data-kind=rule]');
-  await rule.locator(':scope > summary').click();
   await rule.getByLabel(/規約の例/).uncheck();
   await save();
   assert.deepEqual((await defaults()).ruleIds, []);

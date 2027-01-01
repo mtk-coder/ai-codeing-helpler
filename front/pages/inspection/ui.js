@@ -1,5 +1,6 @@
 import { showGeneration } from '/static/utils/dom.js';
 import { api } from '/static/api/client.js';
+import { bindFold, entryFolds } from '/static/shared/fold.js';
 
 const byId = (id) => document.getElementById(id);
 const element = (tag, text) => {
@@ -12,6 +13,11 @@ function option(value, label) {
   node.value = value;
   return node;
 }
+bindFold(byId('items-fold'), 'inspection-items');
+bindFold(byId('history-fold'), 'inspection-history');
+// 閉じた中に未入力の観点があると、ブラウザーが入力欄を示せない。
+byId('items-fold').addEventListener('invalid', () => (byId('items-fold').open = true), true);
+const runFold = entryFolds();
 const purpose = byId('purpose'),
   table = byId('table'),
   target = byId('target');
@@ -76,6 +82,8 @@ async function attachments() {
       checkDraft?.reset();
       input.value = text;
       edited = true;
+      byId('items-fold').open = true;
+      summarizeItems();
       input.focus();
       message.textContent = '下書きに追加しました。内容を確認して表を保存してください。';
     },
@@ -145,7 +153,30 @@ let edited = false;
 const pending = new Set();
 byId('editor').oninput = () => {
   edited = true;
+  summarizeItems();
 };
+// 閉じていても、件数と対応が必要な数は見出しに残す。
+function summarizeItems() {
+  const items = Array.from(byId('items').querySelectorAll('textarea'));
+  const blank = items.filter((input) => !input.value.trim()).length;
+  byId('items-count').textContent = items.length + '件';
+  byId('items-note').textContent = blank ? '未入力 ' + blank + '件' : '';
+}
+function summarizeHistory() {
+  const runs = data.inspections.filter((run) => run.purpose === purpose.value);
+  const stale = runs.filter((run) => run.needsReview).length;
+  const open = runs.filter(
+    (run) => !run.needsReview && run.items.some((item) => item.status === 'pending'),
+  ).length;
+  byId('history-count').textContent = runs.length + '件';
+  byId('history-note').textContent = [
+    pending.size && '未保存の判定 ' + pending.size + '件',
+    stale && '要再確認 ' + stale + '件',
+    open && '未確認の項目あり ' + open + '件',
+  ]
+    .filter(Boolean)
+    .join('・');
+}
 function discard(includeTable, includeResults) {
   return (
     !((includeTable && edited) || (includeResults && pending.size)) ||
@@ -188,9 +219,11 @@ function addRow(item = {}) {
     edited = true;
     checkDraft?.reset();
     row.remove();
+    summarizeItems();
     (next?.querySelector('textarea') ?? byId('add')).focus();
   };
   const preview = element('details');
+  preview.className = 'fold';
   const body = element('div');
   preview.append(element('summary', 'プレビュー'), body);
   preview.ontoggle = async () => {
@@ -204,6 +237,7 @@ function addRow(item = {}) {
   };
   row.append(label, remove, preview);
   byId('items').append(row);
+  summarizeItems();
   return input;
 }
 function edit() {
@@ -216,6 +250,7 @@ function edit() {
   const selected = data.checklists.find((x) => x.id === table.value);
   byId('title').value = selected?.title ?? '';
   byId('items').replaceChildren();
+  summarizeItems();
   for (const item of selected?.items ?? [{}]) addRow(item);
   byId('remove').disabled = !selected;
   byId('heading').textContent = selected ? '観点表を編集' : '観点表を作成';
@@ -269,6 +304,7 @@ function resultForm(run, item, progress) {
     form.oninput = () => {
       pending.add(form);
       output.textContent = '未保存';
+      summarizeHistory();
     };
     form.onsubmit = (e) => {
       e.preventDefault();
@@ -285,6 +321,7 @@ function resultForm(run, item, progress) {
           pending.delete(form);
           form.dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
           progress.textContent = counts(run);
+          summarizeHistory();
           output.textContent = '保存しました。';
           button.focus();
         },
@@ -318,7 +355,6 @@ function render(id) {
   for (const run of runs) {
     const section = element('section');
     const details = element('details');
-    details.open = run === runs[0];
     const summary = element('summary', run.title + ' · ' + run.targetTitle);
     const progress = element('span', counts(run));
     progress.className = 'progress';
@@ -347,9 +383,10 @@ function render(id) {
         );
     }
     for (const item of run.items) details.append(resultForm(run, item, progress));
-    section.append(details);
+    section.append(runFold(details, run.id, run === runs[0]));
     history.append(section);
   }
+  summarizeHistory();
 }
 async function load(id) {
   const next = await api(endpoint);
@@ -616,6 +653,7 @@ table.onchange = () => {
 };
 byId('add').onclick = () => {
   edited = true;
+  byId('items-fold').open = true;
   addRow().focus();
 };
 byId('editor').onsubmit = (e) => {
@@ -664,6 +702,7 @@ byId('start').onclick = () =>
     () => {
       if (document.body.dataset.view === 'check')
         document.dispatchEvent(new document.defaultView.CustomEvent('ach:workflow',{detail:'history'}));
+      byId('history-fold').open = true;
       byId('history').querySelector('summary')?.focus();
     },
   );

@@ -1,8 +1,20 @@
+import { bindFold } from '../../shared/fold.js';
+
 export function evidence(row) {
   return row.proposal.sources
     .map((s) => s.title + '（' + s.id + '・' + s.line + '行目） ' + s.text)
     .join('\n');
 }
+
+function summarizeCandidates(doc) {
+  const boxes = Array.from(doc.getElementById('candidates').querySelectorAll('input'));
+  const unsure = boxes.filter((box) => box.dataset.incomplete).length;
+  doc.getElementById('candidates-count').textContent =
+    boxes.filter((box) => box.checked).length + ' / ' + boxes.length + '件を選択';
+  doc.getElementById('candidates-note').textContent = unsure ? '未確認 ' + unsure + '件' : '';
+}
+export const bindCandidates = (doc) =>
+  bindFold(doc.getElementById('candidates-fold'), 'testing-candidates');
 
 export function resetProposals(doc) {
   const form = doc.getElementById('register');
@@ -11,6 +23,7 @@ export function resetProposals(doc) {
   form.querySelector('button').disabled = true;
   form.querySelector('[role=alert]').textContent = '';
   doc.getElementById('candidates').replaceChildren();
+  summarizeCandidates(doc);
   doc.getElementById('evidence').textContent = '';
   doc.getElementById('spec').replaceChildren();
   doc.getElementById('proposal-status').textContent = '';
@@ -62,6 +75,7 @@ export function setupProposals(doc, records, enabled, request, projectId, curren
   form.onchange = (event) => {
     if (event.target !== confirmed) confirmed.checked = false;
     submit.disabled = !confirmed.checked || !selected().length;
+    summarizeCandidates(doc);
   };
   preview.onclick = async () => {
     const ticket = ++revision;
@@ -91,6 +105,7 @@ export function setupProposals(doc, records, enabled, request, projectId, curren
         box.type = 'checkbox';
         box.name = 'candidate';
         box.value = row.proposal.key;
+        if (row.proposal.incomplete) box.dataset.incomplete = 'true';
         label.append(box, ' ' + row.title);
         const details = doc.createElement('pre');
         details.textContent = [
@@ -103,6 +118,9 @@ export function setupProposals(doc, records, enabled, request, projectId, curren
         ].join('\n');
         list.append(label, details);
       }
+      summarizeCandidates(doc);
+      // 作成を頼んだ直後の結果を、閉じた中に出さない。
+      get('candidates-fold').open = true;
       get('evidence').textContent = evidence(candidates[0]);
       status.textContent =
         candidates.length + '件の候補を作成しました。登録済みのケースは再利用します。';

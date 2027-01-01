@@ -31,8 +31,8 @@ pre{font:13px/1.5 ui-monospace,Consolas,monospace;background:#0b121b;padding:12p
 .hash{font:12px ui-monospace,monospace;overflow-wrap:anywhere;color:var(--muted)}
 .gate{display:flex;align-items:center;gap:.65em;margin:16px 0;color:var(--text)}
 #message{color:var(--accent)}#message.danger{color:#ffb3c1}footer{color:var(--muted);font-size:.85em}
+#diff-fold:has(>#current-diff[hidden]){display:none}
 #guide{padding:16px 20px;border:1px solid #36655e;background:#102327;border-radius:16px;overflow-wrap:anywhere}
-#guide summary{color:var(--accent);font-weight:700;cursor:pointer}
 #description{max-width:48em;line-height:1.8}
 #description h2{font-size:1.3rem}
 #description h3,#description h4{margin:1em 0 .25em;font-size:1rem}

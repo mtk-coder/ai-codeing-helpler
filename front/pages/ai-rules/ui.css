@@ -35,11 +35,6 @@
   margin-right: 10px;
   accent-color: var(--accent);
 }
-#instructions summary {
-  padding: 10px 0;
-  cursor: pointer;
-  border-top: 1px solid var(--border);
-}
 #instructions :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
@@ -69,7 +64,7 @@
   padding: 4px;
   border: 1px solid var(--border);
 }
-#instructions h3 {
+#instructions h3:not(.fold-title) {
   margin-top: 20px;
 }
 #instructions p {

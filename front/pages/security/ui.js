@@ -1,4 +1,5 @@
 import { api } from '/static/api/client.js';
+import { bindFold, entryFolds } from '/static/shared/fold.js';
 import { el } from '/static/utils/dom.js';
 
 const byId = (id) => document.getElementById(id);
@@ -10,6 +11,9 @@ const message = byId('message');
 const endpoint = '/api/security';
 const nav = byId('app-nav');
 const deleteDialog = byId('delete-dialog');
+bindFold(byId('checks-fold'), 'security-checks');
+bindFold(byId('results-fold'), 'security-results');
+const resultFold = entryFolds();
 let state;
 let busy = false;
 let revision = 0;
@@ -34,6 +38,8 @@ function selection() {
 function availability() {
   const row = selected();
   const items = selection();
+  byId('checks-count').textContent =
+    items.length + ' / ' + Object.keys(state.checks).length + '件を選択';
   const dirty =
     row &&
     (row.name !== byId('name').value.trim() ||
@@ -105,7 +111,6 @@ function showTarget() {
 
 function historyEntry(result, open) {
   const entry = el('details');
-  entry.open = open;
   const status = result.needsRecheck ? '要再確認' : '再確認不要';
   const summary = el(
     'summary',
@@ -138,7 +143,7 @@ function historyEntry(result, open) {
     list.append(item);
   }
   entry.append(list);
-  return entry;
+  return resultFold(entry, result.id, open);
 }
 
 // 照合中は入力欄を DOM から外す。重複する loading 通知でも最初の入力だけを保持する。
@@ -319,6 +324,10 @@ async function refresh(body) {
     showTarget();
     const results = byId('results');
     results.replaceChildren();
+    const stale = data.results.filter((row) => row.needsRecheck).length;
+    byId('results-count').textContent = data.results.length + '件';
+    byId('results-note').textContent = stale ? '要再確認 ' + stale + '件' : '';
+    if (body?.action === 'inspect') byId('results-fold').open = true;
     for (const [i, result] of data.results.slice().reverse().entries())
       results.append(historyEntry(result, i === 0));
     if (!data.results.length) results.append(el('p', '検査履歴はありません。'));

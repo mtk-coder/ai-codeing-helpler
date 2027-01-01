@@ -1,5 +1,6 @@
 ﻿import { mountUndo } from './draft-undo.js';
 import { api } from '/static/api/client.js';
+import { createFold } from './fold.js';
 
 const path = '/api/draft-check';
 const post = (body) =>
@@ -54,13 +55,16 @@ function display(output, findings, apply) {
     ),
   );
   const options = [];
+  const fold = createFold('draft-findings', '指摘の一覧', { heading: 'strong' });
+  fold.count.textContent = findings.length + '件';
+  if (findings.length) output.append(fold.element);
   const submit = node('button', '選択した提案を反映');
   const message = node('p', '反映先は下書きです。内容を確認して別途保存してください。');
   submit.disabled = true;
   const chosen = () => options.filter((item) => item.box.checked);
   for (const finding of findings) {
     const { kind, location, reason, example, before, after } = finding;
-    output.append(
+    fold.element.append(
       node('strong', kind === 'missing' ? '不足機能の可能性' : '任意の改善案'),
       node('p', '該当箇所　' + location),
       node('p', '理由　' + reason),
@@ -74,6 +78,7 @@ function display(output, findings, apply) {
     box.oninput = (event) => event.stopPropagation();
     box.onchange = () => {
       submit.disabled = !chosen().length;
+      fold.note.textContent = chosen().length ? '選択 ' + chosen().length + '件' : '';
     };
     const number = options.length + 1;
     const proposal = node('textarea');
@@ -90,7 +95,7 @@ function display(output, findings, apply) {
     };
     options.push({ box, finding, proposal, number });
     label.prepend(box);
-    output.append(
+    fold.element.append(
       node('p', '変更前'),
       node('pre', before),
       edit,
@@ -107,6 +112,7 @@ function display(output, findings, apply) {
     const blank = selected.find((item) => !item.proposal.value.trim());
     if (blank) {
       blank.proposal.setAttribute('aria-invalid', 'true');
+      fold.element.open = true;
       message.textContent =
         '提案' + blank.number + 'の反映本文案を入力してください。どの提案も反映していません。';
       blank.proposal.focus();

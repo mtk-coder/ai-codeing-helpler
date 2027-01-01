@@ -1,5 +1,6 @@
 import { buttonRow, el } from '/static/utils/dom.js';
 import { api } from '/static/api/client.js';
+import { bindFold } from '/static/shared/fold.js';
 
 import {
   changes,
@@ -14,6 +15,8 @@ let active;
 let selected;
 let busy = false;
 $('back').href = '/' + location.hash;
+
+for (const name of ['list', 'records', 'links']) bindFold($(name + '-fold'), 'projects-' + name);
 
 const nav = $('app-nav');
 const columns = document.querySelector('.columns');
@@ -99,10 +102,12 @@ function renderTrace({ records, links = [] }) {
       return buttonRow(item, 'record-detail-' + index, detail);
     }),
   );
+  $('records-count').textContent = records.length + '件';
   if (!records.length) $('records').textContent = '登録された資料や作業はありません。';
   const items = links.map((l) => [l.fromId, l.relation, l.toId]);
   for (const r of records)
     for (const id of r.specIds ?? []) if (id !== r.id) items.push([id, '仕様の対象', r.id]);
+  $('links-count').textContent = items.length + '件';
   $('links').replaceChildren(
     ...items.map((parts) => {
       const li = document.createElement('li');
@@ -299,6 +304,8 @@ function render({ projects, activeProjectId }, refreshing) {
     : selected
       ? '名前を選ぶと作業対象が切り替わります。'
       : '作業対象を選択してください。';
+  $('list-count').textContent = projects.length + '件';
+  $('list-note').textContent = selected ? '選択中 ' + selected.name : '';
   $('list').replaceChildren(
     ...projects.map((p, index) => {
       const item = button(p.name, () => submit({ action: 'switch', id: p.id }));

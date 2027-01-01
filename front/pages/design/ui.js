@@ -1,6 +1,7 @@
 import { mountAttachments, renderMarkdown } from '/shared/attachments.js';
 import { buttonRow, showGeneration } from '/static/utils/dom.js';
 import { api } from '/static/api/client.js';
+import { bindFold, createFold, savedFold } from '/static/shared/fold.js';
 import { mountImpact } from '/static/pages/design/spec-change.js';
 
 const $ = (id) => document.getElementById(id);
@@ -11,6 +12,14 @@ let documents = [],
   planning = new URLSearchParams(location.search).get('view') === 'plans',
   steps = [],
   busy = false;
+
+// 資料と計画は同じ欄を切り替えて使うため、開閉は別々に残す。
+const foldName = () => 'design-' + (planning ? 'plans' : 'documents');
+bindFold($('list-fold'), foldName);
+bindFold($('choices-fold'), 'design-sources');
+bindFold($('steps-fold'), 'design-steps');
+// 閉じた中に未入力の工程名があると、ブラウザーが入力欄を示せない。
+$('steps-fold').addEventListener('invalid', () => ($('steps-fold').open = true), true);
 
 function element(tag, text) {
   const node = document.createElement(tag);
@@ -42,6 +51,8 @@ function selected() {
 }
 
 function showSpecs() {
+  $('choices-count').textContent =
+    selected().length + ' / ' + $('choices').querySelectorAll('input').length + '件を選択';
   const ids = selected().flatMap((id) => documents.find((d) => d.id === id).specIds);
   $('specs').textContent =
     !planning && $('type').value === 'SPEC' ? '' : '関連仕様　' + references([...new Set(ids)]);
@@ -82,7 +93,13 @@ function newStep() {
   return { title: '', dependencies: new Set() };
 }
 
+function summarizeSteps() {
+  const blank = steps.filter((step) => !step.title.trim()).length;
+  $('steps-count').textContent = steps.length + '工程';
+  $('steps-note').textContent = blank ? '工程名が未入力 ' + blank + '件' : '';
+}
 function renderSteps(focus) {
+  summarizeSteps();
   $('steps').replaceChildren(
     ...steps.map((step, i) => {
       const field = document.createElement('fieldset');
@@ -92,6 +109,7 @@ function renderSteps(focus) {
       input.value = step.title;
       input.oninput = () => {
         step.title = input.value;
+        summarizeSteps();
         for (const span of $('steps').querySelectorAll('[data-index="' + i + '"]'))
           span.textContent = step.title;
       };
@@ -138,7 +156,9 @@ function renderSteps(focus) {
       return field;
     }),
   );
-  if (focus !== undefined) $('steps').children[focus].querySelector('input').focus();
+  if (focus === undefined) return;
+  $('steps-fold').open = true;
+  $('steps').children[focus].querySelector('input').focus();
 }
 
 function showPlan(plan) {
@@ -153,11 +173,13 @@ function showPlan(plan) {
     row.append(element('small', '依存先　' + (dependencies.join('、') || 'なし')));
     list.append(row);
   }
+  const fold = createFold('design-plan-steps', '工程と依存関係');
+  fold.count.textContent = plan.steps.length + '工程';
+  fold.element.append(list);
   $('detail').replaceChildren(
     element('p', '出典　' + references(plan.sourceIds)),
     element('p', '関連仕様　' + references(plan.specIds)),
-    element('h3', '工程と依存関係'),
-    list,
+    fold.element,
   );
 }
 
@@ -236,6 +258,14 @@ function openItem(item, focus = true) {
   $('plans').setAttribute('aria-pressed', String(planning));
   $('add').textContent = planning ? '＋ 計画を作成' : '＋ 資料を作成';
   const items = planning ? plans : documents;
+  const name = foldName();
+  if ($('list-fold').dataset.name !== name) {
+    $('list-fold').dataset.name = name;
+    $('list-fold').open = savedFold(name);
+  }
+  $('list-name').textContent = planning ? '実装計画' : '設計資料';
+  $('list-count').textContent = items.length + '件';
+  $('list-note').textContent = item ? '表示中 ' + item.title : '';
   $('list').replaceChildren(
     ...items.map((entry, index) => {
       const button = element('button', entry.title);
@@ -272,10 +302,15 @@ function payload() {
   const title = $('title').value.trim();
   const sourceIds = selected();
   if (!title) throw new Error('タイトルを入力してください。');
-  if ((planning || !['SPEC', 'DESIGN'].includes($('type').value)) && !sourceIds.length)
+  if ((planning || !['SPEC', 'DESIGN'].includes($('type').value)) && !sourceIds.length) {
+    $('choices-fold').open = true;
     throw new Error('出典を選択してください。');
+  }
   if (planning) {
-    if (steps.some((s) => !s.title.trim())) throw new Error('工程名を入力してください。');
+    if (steps.some((s) => !s.title.trim())) {
+      $('steps-fold').open = true;
+      throw new Error('工程名を入力してください。');
+    }
     return {
       action: 'plan',
       title,

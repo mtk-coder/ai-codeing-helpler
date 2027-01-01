@@ -1,5 +1,5 @@
 main .outside-route,
-body[data-view='record'] .case :is(.runs, h3),
+body[data-view='record'] .case .runs-fold,
 body[data-view='results'] .case form {
   display: none !important;
 }
@@ -168,11 +168,6 @@ body[data-view]:not([data-view='']) main :is(.layout, .columns):has(> .outside-r
 #tool-sources > div {
   border-bottom: 1px solid var(--border);
   padding-block: 0.8rem;
-}
-#tool-settings summary {
-  cursor: pointer;
-  color: var(--accent);
-  padding: 0.4rem 0;
 }
 #tool-settings button {
   padding: 0.6rem;
@@ -797,6 +792,9 @@ body main .fold > summary > .fold-title {
   font-weight: 700;
   overflow-wrap: anywhere;
 }
+body main .fold > summary > h2.fold-title {
+  font-size: 1.15rem;
+}
 .fold-count {
   padding: 0 0.6em;
   border-radius: 1em;
@@ -812,6 +810,10 @@ body main .fold > summary > .fold-title {
 .fold-note {
   color: var(--muted);
   font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.fold-note.attention {
+  color: #ffc391;
 }
 .fold-note:empty,
 .fold-count:empty {

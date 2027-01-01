@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { bindFold, createFold, savedFold } from '../../../front/shared/fold.js';
+import { bindFold, createFold, entryFolds, savedFold } from '../../../front/shared/fold.js';
 
 function page(t, options = { url: 'http://localhost/' }) {
   const dom = new JSDOM('<main></main>', options);
@@ -51,4 +51,22 @@ test('保存領域を使えないときも表示中は状態を保つ', (t) => {
   globalThis.document.querySelector('main').append(fold.element);
   fold.element.querySelector('summary').click();
   assert.equal(savedFold('sample-d'), false);
+});
+
+test('一覧の中の項目は、作り直しても開閉を保ち、ID を保存しない', (t) => {
+  const window = page(t);
+  const folds = entryFolds();
+  const entry = (id, initial) => {
+    const details = window.document.createElement('details');
+    details.append(window.document.createElement('summary'));
+    window.document.querySelector('main').replaceChildren(details);
+    return folds(details, id, initial);
+  };
+  assert.equal(entry('RUN-1').open, false);
+  assert.equal(entry('RUN-2', true).open, true);
+  entry('RUN-1').querySelector('summary').click();
+  assert.equal(entry('RUN-1').open, true);
+  assert.equal(entry('RUN-3').open, false);
+  assert.ok(entry('RUN-1').classList.contains('fold'));
+  assert.equal(window.sessionStorage.getItem('ach-folds'), null);
 });

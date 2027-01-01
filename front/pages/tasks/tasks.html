@@ -117,8 +117,14 @@
               </form>
               <div data-panel="list" id="guidance">
                 <p id="rules"></p>
-                <h3>3. 観点表を確認</h3>
-                <div id="checklists" aria-live="polite"></div>
+                <details id="checklist-fold" class="fold" open>
+                  <summary>
+                    <h3 class="fold-title">3. 観点表を確認</h3>
+                    <span id="checklist-count" class="fold-count"></span>
+                    <span id="checklist-note" class="fold-note attention"></span>
+                  </summary>
+                  <div id="checklists" aria-live="polite"></div>
+                </details>
                 <a id="implement" hidden>次へ：実装支援でこのタスクを開く</a>
               </div>
               <p data-panel="pause">作業中のタスクを選ぶと中断を記録できます。中断中のタスクは記録から再開できます。</p>

@@ -1,4 +1,5 @@
 import { renderMarkdown as markdown } from '/static/components/markdown.js';
+import { createFold } from '/static/shared/fold.js';
 
 export function renderMarkdown(container, text) {
   // 長文ではDOMの増加を避け、全文をプレーンテキストで表示する。
@@ -46,6 +47,10 @@ export function mountAttachments(
     view = node('div'),
     status = node('p');
   status.setAttribute('role', 'status');
+  const fold = createFold('attachments-' + kind + (orphan ? '-orphan' : ''), '原本の一覧', {
+    heading: 'strong',
+  });
+  fold.element.append(list);
   const region = node('fieldset');
   region.append(
     node('legend', ownerId ? 'この項目の添付' : '案件共通の添付'),
@@ -58,14 +63,15 @@ export function mountAttachments(
         await request({ action: 'upload', name: data.name }, data);
         file.value = '';
         await refresh();
+        fold.element.open = true;
         status.textContent = '原本を保存しました。本文にはまだ反映していません。';
       }),
     ),
     status,
-    list,
+    fold.element,
     view,
   );
-  if (orphan) region.replaceChildren(node('legend', '削除済み対象の原本'), status, list);
+  if (orphan) region.replaceChildren(node('legend', '削除済み対象の原本'), status, fold.element);
   container.replaceChildren(region);
   let busy = false;
   async function run(fn) {
@@ -149,6 +155,7 @@ export function mountAttachments(
     const items = await request();
     view.replaceChildren();
     list.replaceChildren();
+    fold.count.textContent = items.length + '件';
     if (orphan && !items.length) list.textContent = '該当する原本はありません。';
     for (const item of items) {
       const { id, name, size } = item;

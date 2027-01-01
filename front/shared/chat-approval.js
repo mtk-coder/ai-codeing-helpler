@@ -142,6 +142,7 @@ export function mountChatApproval(
   function evidence(block) {
     const { functionName, references, impact, tests, beforeFlow, afterFlow } = block.chat;
     const details = el('details');
+    details.className = 'fold';
     const creating = block.range === 'ファイル全体';
     const [, oldStart, oldCount = '1', newStart, newCount = '1'] =
       block.range.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/) ?? [];

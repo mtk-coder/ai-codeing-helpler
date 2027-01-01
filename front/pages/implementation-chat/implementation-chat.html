@@ -35,8 +35,14 @@
       <div id="workspace" hidden>
         <div class="layout">
           <section data-panel="chat">
-            <h2>会話履歴</h2>
-            <div id="history" tabindex="0" role="log" aria-label="会話履歴"></div>
+            <details id="history-fold" class="fold" open>
+              <summary>
+                <h2 class="fold-title">会話履歴</h2>
+                <span id="history-count" class="fold-count"></span>
+                <span id="history-note" class="fold-note attention"></span>
+              </summary>
+              <div id="history" tabindex="0" role="log" aria-label="会話履歴"></div>
+            </details>
             <fieldset data-panel="chat" id="draft">
               <legend id="mode">新しい依頼</legend>
               <div id="follow" hidden>
@@ -76,15 +82,27 @@
               <div data-panel="chat"><b>送信・変更を許可するファイル</b>
               <p id="target-scope" role="status"></p>
               <button type="button" id="all-files" hidden>選択を解除してすべてを対象にする</button>
-              <div id="targets"></div>
+              <details id="targets-fold" class="fold" open>
+                <summary>
+                  <span class="fold-title">対象ファイル</span>
+                  <span id="targets-count" class="fold-count"></span>
+                </summary>
+                <div id="targets"></div>
+              </details>
               <label
                 >変更行数の上限（追加＋削除）<input type="number" id="limit" min="1" value="100"
               /></label>
               <label><input type="checkbox" id="allow-new" autocomplete="off" />新規ファイルの追加を許可</label>
               <small id="allow-new-note">オフでは新規ファイルを含む変更案を拒否します。オンでも機密名・隠しパス・Git 除外対象は作成できません。</small>
               <label>雛形<select id="template"></select></label>
-              <b>規約</b> <small id="source"></small>
-              <div id="rules"></div></div>
+              <details id="rules-fold" class="fold" open>
+                <summary>
+                  <span class="fold-title">規約</span>
+                  <span id="rules-count" class="fold-count"></span>
+                  <small id="source" class="fold-note"></small>
+                </summary>
+                <div id="rules"></div>
+              </details></div>
             </fieldset>
           </aside>
         </div>

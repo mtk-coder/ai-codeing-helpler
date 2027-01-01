@@ -207,6 +207,26 @@ function Ring({ value }) {
     </div>
   );
 }
+// 件数と状態は閉じても見出しに残す。利用者が選んだ開閉だけを一覧名で記録する。
+function Fold({ name, title, heading: Heading = 'h3', count, note, initial = true, children }) {
+  const [open, setOpen] = React.useState(() => savedFold(name, initial));
+  return (
+    <details className="fold" open={open}>
+      <summary
+        onClick={(event) => {
+          event.preventDefault();
+          saveFold(name, !open);
+          setOpen(!open);
+        }}
+      >
+        <Heading className="fold-title">{title}</Heading>
+        <span className="fold-count">{count}件</span>
+        {note && <span className="fold-note">{note}</span>}
+      </summary>
+      {children}
+    </details>
+  );
+}
 function Progress({ state, done, link }) {
   const { design, review, tests, total, next } = state.dashboard;
   const candidate = state.tasks.find((t) => t.id === next?.taskId && t.planId === next.planId);
@@ -249,8 +269,14 @@ function Progress({ state, done, link }) {
           const text = label + ' ' + rows.length + '件';
           if (!rows.length) return <span key={kind}>{text}</span>;
           return (
-            <details key={kind}>
-              <summary>{text}</summary>
+            <Fold
+              key={kind}
+              name={'home-tests-' + kind}
+              title={label}
+              heading="span"
+              count={rows.length}
+              initial={false}
+            >
               {rows.map((row) => (
                 <a
                   key={row.id}
@@ -267,7 +293,7 @@ function Progress({ state, done, link }) {
                   {row.title}
                 </a>
               ))}
-            </details>
+            </Fold>
           );
         })}
       </div>
@@ -484,13 +510,14 @@ function Home({ state }) {
               </div>
             </div>
             <aside>
-              <h2>承認待ち</h2>
-              {approvals.map((t) => (
-                <a key={t.id} href={link(t, true)}>
-                  <File aria-hidden="true" />
-                  {t.title}
-                </a>
-              ))}
+              <Fold name="home-approvals" title="承認待ち" heading="h2" count={approvals.length}>
+                {approvals.map((t) => (
+                  <a key={t.id} href={link(t, true)}>
+                    <File aria-hidden="true" />
+                    {t.title}
+                  </a>
+                ))}
+              </Fold>
               {diff ? (
                 <a className="review-action" href={link(diff, true)}>
                   <GitBranch aria-hidden="true" />

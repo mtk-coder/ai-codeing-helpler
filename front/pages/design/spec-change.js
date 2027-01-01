@@ -1,3 +1,5 @@
+import { createFold } from '../../shared/fold.js';
+
 function node(tag, text) {
   const el = document.createElement(tag);
   el.textContent = text;
@@ -16,8 +18,8 @@ const discarded =
 export function mountImpact(root, doc, projectId, api, current) {
   root.replaceChildren();
   if (doc?.type !== 'SPEC') return;
-  const panel = node('details', '');
-  panel.append(node('summary', '仕様変更の影響'));
+  const fold = createFold('design-impact', '仕様変更の影響', { heading: 'span', initial: false });
+  const panel = fold.element;
   const controls = node('div', '');
   const output = node('div', '');
   output.setAttribute('aria-live', 'polite');
@@ -36,6 +38,7 @@ export function mountImpact(root, doc, projectId, api, current) {
     // 選択済みの旧結果を残すと、応答で置き換わるときに選択が黙って消える。
     if (pending) {
       output.replaceChildren();
+      fold.count.textContent = fold.note.textContent = '';
       status.textContent = pending;
     }
     const fail = (error) => output.replaceChildren(node('p', error.message));
@@ -63,14 +66,19 @@ export function mountImpact(root, doc, projectId, api, current) {
     }
   }
   function render({ changes, targets, missing, plans, partial, version, selectionRevision }) {
+    const changed = createFold('design-impact-lines', '変更した行', { heading: 'strong' });
+    changed.count.textContent = changes.length + '行';
     const lines = node('div', '');
     lines.className = 'revision-lines';
+    changed.element.append(lines);
     for (const c of changes) {
       const line = node('div', c.side + ' ' + c.line + '行　' + c.text);
       line.dataset.side = c.side;
       lines.append(line);
     }
-    output.replaceChildren(lines);
+    output.replaceChildren(changed.element);
+    fold.count.textContent = '見直す対象 ' + targets.length + '件';
+    fold.note.textContent = missing.length ? '未確認 ' + missing.length + '件' : '';
     if (partial) output.append(node('p', '長い差分は変更区間で表示、または一部省略しています。'));
     output.append(
       node(
@@ -79,8 +87,12 @@ export function mountImpact(root, doc, projectId, api, current) {
       ),
     );
     for (const kind of missing) output.append(node('p', kind + ' ・ 未確認　対応する証跡なし'));
+    const choices = createFold('design-impact-targets', '見直す対象（最大50件）', {
+      heading: 'strong',
+    });
     const fields = node('fieldset', '');
-    fields.append(node('legend', '見直す対象（最大50件）'));
+    fields.setAttribute('aria-label', '見直す対象（最大50件）');
+    choices.element.append(fields);
     const selected = new Set();
     const confirm = node('div', '');
     const plan = node('select', '');
@@ -113,6 +125,7 @@ export function mountImpact(root, doc, projectId, api, current) {
     });
     function reset() {
       confirm.replaceChildren();
+      choices.count.textContent = selected.size + ' / ' + targets.length + '件を選択';
       preview.disabled = !selected.size || selected.size > 50 || !plan.value;
     }
     for (const t of targets) {
@@ -138,7 +151,8 @@ export function mountImpact(root, doc, projectId, api, current) {
       fields.append(label);
     }
     if (!targets.length) return;
-    output.append(fields);
+    reset();
+    output.append(choices.element);
     if (!plans.length) {
       output.append(node('p', 'この仕様に関連する計画が必要です。'));
       return;

@@ -36,6 +36,20 @@ export function bindFold(details, name, initial = true) {
     .addEventListener('click', () => saveFold(key(), !details.open));
 }
 
+// 履歴の1件のような、一覧の中の項目に使う。描画し直しても利用者が選んだ開閉を保つ。
+// 項目の ID を含むため、保存領域には書かない。
+export function entryFolds() {
+  const states = new Map();
+  return (details, id, initial = false) => {
+    details.classList.add('fold');
+    details.open = states.get(id) ?? initial;
+    details
+      .querySelector(':scope > summary')
+      .addEventListener('click', () => states.set(id, !details.open));
+    return details;
+  };
+}
+
 export function createFold(name, title, { heading = 'h3', initial = true } = {}) {
   const element = document.createElement('details');
   const summary = document.createElement('summary');

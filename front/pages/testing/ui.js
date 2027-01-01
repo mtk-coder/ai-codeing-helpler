@@ -1,5 +1,6 @@
-import { setupProposals, resetProposals, evidence } from './proposals.js';
+import { bindCandidates, setupProposals, resetProposals, evidence } from './proposals.js';
 import { api } from '../../api/client.js';
+import { bindFold, entryFolds } from '../../shared/fold.js';
 
 const kinds = { unit: '単体', integration: '結合', regression: '回帰' };
 const labels = { pending: '未実施', passed: '成功', failed: '失敗', review: '要再確認' };
@@ -130,7 +131,7 @@ function history(container, runs) {
   }
 }
 
-function renderCase(doc, row, bind) {
+function renderCase(doc, row, bind, folds) {
   const card = doc.querySelector('main template').content.firstElementChild.cloneNode(true);
   const put = (selector, text) => {
     card.querySelector(selector).textContent = text;
@@ -175,7 +176,12 @@ function renderCase(doc, row, bind) {
   } else
     bind(form, 'record', () => ({ caseId: row.id, actual: parse(form.elements.actual, '実測値') }));
   history(card.querySelector('.runs'), row.runs);
-  return card;
+  const runs = card.querySelector('.runs-fold');
+  const failed = row.runs.filter((run) => run.status === 'failed').length;
+  runs.querySelector('.fold-count').textContent = row.runs.length + '件';
+  runs.querySelector('.fold-note').textContent = failed ? '失敗 ' + failed + '件' : '';
+  folds(runs, row.id + ' runs', true);
+  return folds(card, row.id);
 }
 
 export async function start(doc, request) {
@@ -184,6 +190,17 @@ export async function start(doc, request) {
   const status = get('status');
   const reload = get('reload');
   const nav = get('app-nav').dataset;
+  bindFold(get('cases-fold'), 'testing-cases');
+  bindCandidates(doc);
+  const folds = entryFolds();
+  function summarizeCases(rows) {
+    const size = (key) => rows.filter((row) => state(row) === key).length;
+    get('cases-count').textContent = rows.length + '件';
+    get('cases-note').textContent = ['failed', 'review']
+      .filter(size)
+      .map((key) => labels[key] + ' ' + size(key) + '件')
+      .join('・');
+  }
   const projectsNow = () => request('/api/projects', { cache: 'no-store' });
   let revision = 0;
   const editors = new Map();
@@ -225,6 +242,7 @@ export async function start(doc, request) {
     workspace.inert = true;
     get('project').textContent = '';
     get('cases').replaceChildren();
+    get('cases-count').textContent = get('cases-note').textContent = '';
     get('counts').replaceChildren();
     resetProposals(doc);
     configure(doc, [], []);
@@ -390,12 +408,13 @@ export async function start(doc, request) {
         count.textContent = label + ' ' + rows.filter((row) => state(row) === key).length;
         get('counts').append(count);
       }
+      summarizeCases(rows);
       if (!rows.length)
         get('cases').textContent = 'ケースがありません。テスト設計から生成してください。';
       let focus;
       let restored = false;
       for (const row of [...rows].reverse()) {
-        const card = renderCase(doc, row, bind);
+        const card = renderCase(doc, row, bind, folds);
         get('cases').append(card);
         const field = card.querySelector('[name=actual]');
         if (field) {
@@ -404,12 +423,12 @@ export async function start(doc, request) {
           editors.set(key, field);
           if (drafts.has(key)) {
             field.value = drafts.get(key);
-            card.open = true;
+            card.open = get('cases-fold').open = true;
             restored = true;
           }
         }
         if (saved ? saved.projectId === projectId && saved.id === row.id : caseId === row.id) {
-          card.open = true;
+          card.open = get('cases-fold').open = true;
           focus = card.querySelector('summary');
         }
       }

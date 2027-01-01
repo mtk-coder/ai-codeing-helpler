@@ -24,10 +24,16 @@
       <p>① 名前とフォルダを登録 → ② 必要な資料を設定 → ③ 設計で実装計画を作成</p>
       <div class="columns" inert>
         <aside data-panel="manage">
-          <h2>登録一覧</h2>
           <button id="add">＋ 新規登録</button>
           <p id="hint"></p>
-          <div id="list"></div>
+          <details id="list-fold" class="fold" open>
+            <summary>
+              <h2 class="fold-title">登録一覧</h2>
+              <span id="list-count" class="fold-count"></span>
+              <span id="list-note" class="fold-note"></span>
+            </summary>
+            <div id="list"></div>
+          </details>
         </aside>
         <div>
           <section data-panel="manage">
@@ -61,7 +67,7 @@
                 <label>言語<input name="language" placeholder="例：TypeScript" /></label
                 ><label>フレームワーク<input name="framework" placeholder="例：React" /></label>
               </div>
-              <details id="advanced">
+              <details id="advanced" class="fold">
                 <summary>詳細設定（任意・JSON）</summary>
                 <label>初期設定オブジェクト<textarea name="defaults" rows="4">{}</textarea></label>
                 <p>
@@ -86,8 +92,20 @@
             <h2>設計資料・タスクと関連情報</h2>
             <p>項目を選ぶと、関連する仕様・作業・検証結果を表示します。</p>
             <button id="all">全件表示</button>
-            <div id="records"></div>
-            <ul id="links"></ul>
+            <details id="records-fold" class="fold" open>
+              <summary>
+                <h3 class="fold-title">資料・作業</h3>
+                <span id="records-count" class="fold-count"></span>
+              </summary>
+              <div id="records"></div>
+            </details>
+            <details id="links-fold" class="fold" open>
+              <summary>
+                <h3 class="fold-title">関連付け</h3>
+                <span id="links-count" class="fold-count"></span>
+              </summary>
+              <ul id="links"></ul>
+            </details>
           </section>
         </div>
       </div>

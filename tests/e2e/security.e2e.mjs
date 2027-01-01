@@ -174,7 +174,7 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
   await field('inspect').click();
   await page.getByText(/再確認不要.*候補 1 件/).waitFor();
   assert.equal(inspections, 3);
-  assert.equal(await page.locator('details').count(), 2);
+  assert.equal(await page.locator('#results details').count(), 2);
   await verifyChangeRace(page, c, marker, tableId, () => inspections);
   // 同じ ID の案の内容変更、表の項目変更、照合失敗のいずれでも復元しない。
   for (const reason of ['change', 'table', 'error']) {
@@ -343,7 +343,7 @@ async function verifyChangeRace(page, c, marker, tableId, count) {
     }
     await field('workspace').waitFor();
     assert.ok(snapshot && contents().equals(snapshot));
-    assert.equal(await page.locator('details').count(), 2);
+    assert.equal(await page.locator('#results details').count(), 2);
     assert.equal(count(), phase === 'saving' ? 4 : 3);
     assert.ok(!(await page.locator('textarea').inputValue()));
     assert.equal(await page.locator('.path').inputValue(), '');
