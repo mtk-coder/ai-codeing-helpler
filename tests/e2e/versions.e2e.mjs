@@ -4,8 +4,10 @@ import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { reviewWorkspace, reviewPage } from '../helpers/review-browser.mjs';
-import { readProjects } from '../../app/storage/projects.mjs';
+import { materialsDigest } from '../../app/core/version.mjs';
+import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { transaction } from '../../app/storage/sqlite.mjs';
+import { listVersions } from '../../app/storage/versions.mjs';
 
 const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 
@@ -187,5 +189,42 @@ test('UMLの図でも過去の版を開いて見られ、削除の前に版も�
   });
   await form.getByRole('button', { name: '図を削除' }).click();
   assert.match(asked, /過去の版もすべて消え、元に戻せません/);
+  clean();
+});
+
+test('資料の削除は、変更案の確認と工程の判定に使った版も、確認文のとおりすべて消す', async (t) => {
+  const { page, go, clean, create, save, registry, projectId } = await open(t, 1280);
+  const spec = await create('SPEC', '受付の仕様', '氏名は必須');
+  const design = await create('DESIGN', '受付画面', '秘密の値', { sourceIds: [spec.id] });
+  const rows = () => transaction(registry, (sql) => listVersions(sql, projectId, design.id));
+  const materials = { [design.id]: rows()[0].digest };
+  const noted = { materials, materialsDigest: materialsDigest(materials) };
+  const run = { id: 'INSPECTION-a', purpose: 'review', targetId: 'CHANGE-a', items: [], ...noted };
+  const decision = { id: 'GATE-a', phase: 'design', result: 'done', reason: '', ...noted };
+  updateProjects(registry, (db) => {
+    const [project] = db.projects;
+    project.inspections = [run];
+    project.phaseDecisions = [decision];
+  });
+  await save({ action: 'update', id: design.id, content: '直した本文' });
+  await go('/design?view=documents&document=' + design.id);
+  const past = page.locator('#versions');
+  await past.locator('summary', { hasText: '過去の版' }).press('Enter');
+  await past.getByText(/変更案の確認.*工程の判定/).first().waitFor();
+  assert.equal(rows().length, 2);
+  let asked;
+  page.once('dialog', (dialog) => {
+    asked = dialog.message();
+    return dialog.accept();
+  });
+  await page.locator('#remove').click();
+  await page.waitForFunction(
+    (id) => !globalThis.document.querySelector('#documents, main')?.textContent.includes(id),
+    design.id,
+  );
+  assert.match(asked, /過去の版もすべて消え、元に戻せません/);
+  assert.deepEqual(rows(), []);
+  const [project] = readProjects(registry).projects;
+  assert.deepEqual([project.inspections, project.phaseDecisions], [[run], [decision]]);
   clean();
 });

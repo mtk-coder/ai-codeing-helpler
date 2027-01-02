@@ -66,6 +66,12 @@ function annotation(block) {
   return [block.file, block.range?.replace(/^@@ -\d+/, '@@ -'), block.itemId, block.reason];
 }
 
+// 工程の判定に残す変更案の照合値。needsReview に渡すと、承認だけが進んだ場合は同じ内容とみなす。
+export const changeBasis = (project, target) => ({
+  targetHash: fingerprint(project, target),
+  reviewBasis: reviewBasis(project, target),
+});
+
 // 承認前後のブロックの説明、観点、ファイル別の増減を合算して照合する。
 function reviewConditions(project, target, count) {
   const {

@@ -402,3 +402,81 @@ main :focus-visible {
 #phase-results ul {
   padding-inline-start: 1.4em;
 }
+
+.phase-decision {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 2px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.phase-badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.phase-badge.done {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.phase-badge.conditional {
+  color: #f3cd87;
+  border-color: #f3cd87;
+}
+.phase-badge.rejected,
+.phase-decision .attention,
+#phase-results > .attention,
+.phase-problem {
+  color: #ffb69e;
+}
+.phase-badge.rejected {
+  border-color: #ffb69e;
+}
+.phase-changes {
+  margin: 10px 0;
+  padding: 8px 12px;
+  border-left: 4px solid #ffb69e;
+  background: var(--surface);
+}
+.phase-changes .attention {
+  font-weight: 700;
+}
+.phase-reason {
+  white-space: pre-wrap;
+}
+.phase-decision > button {
+  margin-top: 10px;
+}
+.phase-status:empty {
+  display: none;
+}
+.phase-status {
+  color: var(--accent);
+}
+.phase-form {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.phase-form fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.phase-form input[type='radio'] {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  vertical-align: middle;
+  accent-color: var(--accent);
+}
+.phase-form .actions {
+  margin-top: 10px;
+}

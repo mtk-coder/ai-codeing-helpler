@@ -133,13 +133,57 @@ function humanChecks(project, rows, targetId, order) {
             ? '不適合の記録あり。' + unreadable
             : '不適合の記録後に関係する資料が変更。再確認',
       };
-    if (now.state === unknown && unresolved(runs.slice(0, -1), order))
-      return { ...now, state: failed, reason: '不適合の再確認が途中' };
+    const failures = now.state === unknown && unresolved(runs.slice(0, -1), order);
+    if (failures) return { ...now, state: failed, reason: '不適合の再確認が途中', failures };
     return now;
   });
   const retired = retiredRuns(project, rows);
   return results.filter(({ run }) => !retired.has(run));
 }
+
+// 根拠の行の種類。工程の判定（phase-decisions.mjs）が番号 method を残し、後で今の根拠と比べられるかを
+// 種類ごとに見分ける。番号が違う種類だけを比べないため、ほかの種類の変更は隠れない。
+// - 新しい根拠の行を足すときは、ここに種類を足す。今ある種類に混ぜない。
+// - 状態、対象 ID、basis の決め方を変えるときは、その種類の番号だけを1つ増やす。文言だけなら増やさない。
+// - 状態の判定の誤りを直して、隠れていた問題が見えるようになる場合は、増やさない。増やすと、
+//   以前の判定でその問題が「判定後に変更あり」と出なくなる。
+export const evidenceKinds = {
+  spec: { phase: '仕様', method: 1, name: '仕様書' },
+  nonfunctional: { phase: '仕様', method: 1, name: '非機能要件の入力' },
+  design: { phase: '設計', method: 1, name: '設計書' },
+  specCheck: { phase: '設計', method: 1, name: '設計書で確認した仕様の版' },
+  designReview: { phase: '設計', method: 1, name: '設計レビュー' },
+  designLink: { phase: '設計', method: 1, name: '仕様に対応する設計' },
+  plan: { phase: '実装計画', method: 1, name: '実装計画' },
+  planLink: { phase: '実装計画', method: 1, name: '仕様に対応する計画' },
+  task: { phase: 'タスク', method: 1, name: 'タスクの状態' },
+  taskLink: { phase: 'タスク', method: 1, name: '工程に対応するタスク' },
+  approval: { phase: '実装', method: 1, name: '変更案の承認' },
+  changeLink: { phase: '実装', method: 1, name: 'タスクに対応する変更案' },
+  trial: { phase: '実装', method: 1, name: '選択範囲の試験' },
+  review: { phase: 'レビュー', method: 1, name: '変更案のレビュー' },
+  scan: { phase: 'セキュリティ', method: 1, name: '自動検査' },
+  securityReview: { phase: 'セキュリティ', method: 1, name: '人のセキュリティ確認' },
+  test: { phase: 'テスト', method: 1, name: 'テストの結果' },
+};
+
+// 状態だけでは分からない中身。items は観点表・検査表の項目、found は不適合の項目か指摘の照合値。
+// 並び順、名前、理由と、承認でずれる指摘の行番号は含めない。同じ項目とパスの指摘は件数も含める。
+const basisOf = (items, found) => {
+  const mark = (rows) =>
+    digest(JSON.stringify(rows.map((row) => JSON.stringify(row)).sort())).slice(0, 32);
+  return { items: mark(items), found: mark(found), count: found.length };
+};
+const reviewBasisOf = (run, failures = run) =>
+  basisOf(
+    (run.items ?? []).map(({ id, text }) => [id, text]),
+    (failures.items ?? []).filter((i) => i.status === 'fail').map((i) => i.id),
+  );
+const scanBasisOf = ({ table, findings }) =>
+  basisOf(
+    table?.items ?? [],
+    (findings ?? []).map(({ item, path }) => [item, path]),
+  );
 
 // 非機能要件は画面だけに示す。AI へ渡す集計（shared）には加えない。
 export function phaseGate(project, { shared = false } = {}) {
@@ -162,9 +206,9 @@ export function phaseGate(project, { shared = false } = {}) {
     action,
     evidence: [],
   }));
-  function add(phase, state, reason, ...ids) {
-    const row = { state, reason, ids: ids.filter(Boolean) };
-    phases.find((p) => p.phase === phase).evidence.push(row);
+  function add(kind, state, reason, ...ids) {
+    const row = { kind, state, reason, ids: ids.filter(Boolean) };
+    phases.find((p) => p.phase === evidenceKinds[kind].phase).evidence.push(row);
     return row;
   }
   const specs = documents.filter((d) => d.type === 'SPEC');
@@ -179,16 +223,16 @@ export function phaseGate(project, { shared = false } = {}) {
   const idsOf = (rows) => rows.map((row) => row.id);
   const { check } = designChecks(project);
   for (const doc of [...specs, ...designs]) {
-    const name = doc.type === 'SPEC' ? '仕様' : '設計';
+    const name = doc.type === 'SPEC' ? 'spec' : 'design';
     if (!indexed.has(doc.id)) add(name, unknown, '索引を確認', doc.id);
     else if (typeof doc.content !== 'string') add(name, unknown, '本文を確認', doc.id);
     else if (!doc.content.trim()) add(name, missing, '本文なし', doc.id);
     else if (
-      name === '設計' &&
+      name === 'design' &&
       (!doc.specIds?.length || doc.specIds.some((id) => !specs.some((s) => s.id === id)))
     )
       add(name, missing, '関連仕様なし', doc.id);
-    else if (name === '仕様' || ['ok', 'none'].includes(check(doc).state))
+    else if (name === 'spec' || ['ok', 'none'].includes(check(doc).state))
       add(name, ok, '本文あり', doc.id);
   }
   // 出典がなく手動対応だけの設計書など、ほかの不足があっても仕様の変更を隠さない。
@@ -200,55 +244,57 @@ export function phaseGate(project, { shared = false } = {}) {
     ]) {
       const ids = rows.filter((s) => s.state === kind).map((s) => s.id);
       const href = '/design?view=documents&document=' + encodeURIComponent(doc.id);
-      if (ids.length) Object.assign(add('設計', state, reason, doc.id, ...ids), { href, action });
+      if (ids.length)
+        Object.assign(add('specCheck', state, reason, doc.id, ...ids), { href, action });
     }
   }
   // 設計レビューは任意。記録があるときだけ、仕様の版の確認とは別の根拠として示す。
   for (const doc of designs)
-    for (const { run, state, reason } of humanChecks(
+    for (const { run, state, reason, failures } of humanChecks(
       basis,
       reviews.filter((r) => r.targetId === doc.id),
       doc.id,
       order,
     ))
-      Object.assign(add('設計', state, '設計レビュー：' + reason, doc.id, run.id), {
+      Object.assign(add('designReview', state, '設計レビュー：' + reason, doc.id, run.id), {
+        basis: reviewBasisOf(run, failures),
         href: historyOf(run),
         action: '確認履歴で再確認',
       });
   for (const spec of specs) {
     if (!designs.some((d) => d.specIds?.includes(spec.id)))
-      add('設計', missing, '仕様に対応する設計なし', spec.id);
+      add('designLink', missing, '仕様に対応する設計なし', spec.id);
     if (!plans.some((p) => p.specIds?.includes(spec.id)))
-      add('実装計画', missing, '仕様に対応する計画なし', spec.id);
+      add('planLink', missing, '仕様に対応する計画なし', spec.id);
   }
   for (const plan of plans) {
-    if (!indexed.has(plan.id)) add('実装計画', unknown, '索引を確認', plan.id);
-    else if (!plan.steps?.length) add('実装計画', missing, '工程なし', plan.id);
-    else if (plan.material?.review) add('実装計画', stale, '出典の変更を再確認', plan.id);
+    if (!indexed.has(plan.id)) add('plan', unknown, '索引を確認', plan.id);
+    else if (!plan.steps?.length) add('plan', missing, '工程なし', plan.id);
+    else if (plan.material?.review) add('plan', stale, '出典の変更を再確認', plan.id);
     else if (
       !plan.sourceIds?.length ||
       plan.sourceIds.some((id) => !documents.some((d) => d.id === id))
     )
-      add('実装計画', unknown, '出典を確認', plan.id);
-    else add('実装計画', ok, plan.steps.length + '工程', plan.id);
+      add('plan', unknown, '出典を確認', plan.id);
+    else add('plan', ok, plan.steps.length + '工程', plan.id);
     for (const step of plan.steps ?? [])
       if (!tasks.some((t) => t.planId === plan.id && t.stepId === step.id))
-        add('タスク', missing, '工程からタスクを生成', plan.id, step.id);
+        add('taskLink', missing, '工程からタスクを生成', plan.id, step.id);
   }
   const changes = records.filter((r) => r.id.startsWith('CHANGE-') && r.status !== 'superseded');
   for (const task of tasks) {
     const blocked = task.dependsOn?.filter(
       (id) => !tasks.some((t) => t.id === id && t.status === 'done'),
     );
-    if (blocked?.length) add('タスク', missing, '先行タスク未完了', task.id, ...blocked);
+    if (blocked?.length) add('task', missing, '先行タスク未完了', task.id, ...blocked);
     else if (!indexed.has(task.id) || !plans.some((p) => p.id === task.planId) || !blocked)
-      add('タスク', unknown, '所属・依存関係を確認', task.id);
-    else if (task.status === 'done') add('タスク', ok, '完了登録あり', task.id);
+      add('task', unknown, '所属・依存関係を確認', task.id);
+    else if (task.status === 'done') add('task', ok, '完了登録あり', task.id);
     else if (['pending', 'in_progress', 'awaiting_approval'].includes(task.status))
-      add('タスク', missing, task.status === 'awaiting_approval' ? '承認待ち' : '未完了', task.id);
-    else add('タスク', unknown, '状態不明', task.id);
+      add('task', missing, task.status === 'awaiting_approval' ? '承認待ち' : '未完了', task.id);
+    else add('task', unknown, '状態不明', task.id);
     if (!changes.some((c) => c.taskId === task.id))
-      add('実装', unknown, '対応する変更案を確認', task.id);
+      add('changeLink', unknown, '対応する変更案を確認', task.id);
   }
   const manual = local(project.inspections).filter((r) => r.purpose === 'security');
   // 同じタスクの再提案前の変更案を、次に有効な変更案へ結び付ける。
@@ -262,7 +308,7 @@ export function phaseGate(project, { shared = false } = {}) {
   for (const change of changes) {
     const id = change.id;
     if (change.status === 'proposed')
-      add('実装', missing, change.approvals?.length ? '部分承認・残差分あり' : '未承認', id);
+      add('approval', missing, change.approvals?.length ? '部分承認・残差分あり' : '未承認', id);
     else if (
       change.status === 'applied' &&
       change.digest &&
@@ -271,30 +317,33 @@ export function phaseGate(project, { shared = false } = {}) {
       typeof change.patch === 'string' &&
       digest(change.patch) === change.digest
     )
-      add('実装', ok, '最終承認の差分と一致', id);
-    else add('実装', unknown, '承認記録を確認', id);
+      add('approval', ok, '最終承認の差分と一致', id);
+    else add('approval', unknown, '承認記録を確認', id);
     if (change.lastTest && local([change.lastTest]).length)
-      add('実装', selectionState(project, change), '直近の選択範囲の試験', id);
+      add('trial', selectionState(project, change), '直近の選択範囲の試験', id);
     const reviewed = reviews.filter((r) => r.targetId === id);
     const retired = retiredRuns(basis, reviewed);
     const groups = [...Map.groupBy(reviewed, (r) => r.checklistId).values()];
-    if (!groups.length) add('レビュー', missing, '変更案の確認履歴なし', id);
+    if (!groups.length) add('review', missing, '変更案の確認履歴なし', id);
     // 同じ観点表の再確認だけで旧結果を置き換える。別の表の失敗は残す。
     for (const rows of groups) {
       if (retired.has(rows.at(-1))) continue;
       const { run, state, reason } = latestCheck(basis, rows, order);
       const docs = changed(run, state);
-      const row = add('レビュー', state, named(reason, docs), id, run.id, ...idsOf(docs));
+      const row = add('review', state, named(reason, docs), id, run.id, ...idsOf(docs));
+      row.basis = reviewBasisOf(run);
       // 示した記録が最新でない場合と資料だけが変わった場合は、表を選ぶ画面では理由が分からない。
       if (run !== rows.at(-1) || state === recheck)
         Object.assign(row, { href: historyOf(run), action: '確認履歴で確認' });
     }
     const results = scans.filter((r) => r.change?.id === id);
     if (!results.some((r) => r.result.changeId === id))
-      add('セキュリティ', missing, '自動検査の履歴なし', id);
+      add('scan', missing, '自動検査の履歴なし', id);
     for (const { result, standing, latest: newest } of results) {
       const record = (state, reason) =>
-        add('セキュリティ', state, (newest ? '' : '以前の検査：') + reason, id, result.id);
+        Object.assign(add('scan', state, (newest ? '' : '以前の検査：') + reason, id, result.id), {
+          basis: scanBasisOf(result),
+        });
       // 再検査だけでは外せない結果があるため、確認済みにできる履歴へも案内する。
       const open = (state, reason) =>
         Object.assign(record(state, reason), {
@@ -313,8 +362,9 @@ export function phaseGate(project, { shared = false } = {}) {
       else if (standing === 'ok' && newest) record(ok, '指摘候補なし');
     }
     // 人の確認は自動検査と別の根拠。どちらか一方の結果で、もう一方の不足や指摘を隠さない。
-    const human = (state, reason, run, docs = []) =>
-      Object.assign(add('セキュリティ', state, named(reason, docs), id, run?.id, ...idsOf(docs)), {
+    const human = (state, reason, run, failures, docs = []) =>
+      Object.assign(add('securityReview', state, named(reason, docs), id, run?.id, ...idsOf(docs)), {
+        ...(run ? { basis: reviewBasisOf(run, failures) } : {}),
         ...(run?.targetId === id
           ? { href: historyOf(run), action: '確認履歴で確認' }
           : {
@@ -324,22 +374,22 @@ export function phaseGate(project, { shared = false } = {}) {
       });
     if (!manual.some((r) => r.targetId === id)) human(unknown, '人の確認：変更案の記録なし');
     const earlier = new Set(replaced.filter((r) => successor(r) === id).map((r) => r.id));
-    for (const { run, state, reason } of humanChecks(
+    for (const { run, state, reason, failures } of humanChecks(
       basis,
       manual.filter((r) => r.targetId === id || earlier.has(r.targetId)),
       id,
       order,
     ))
-      human(state, '人の確認：' + reason, run, changed(run, state));
+      human(state, '人の確認：' + reason, run, failures, changed(run, state));
     const tests = cases.filter((t) => t.changeId === id);
-    if (!tests.length) add('テスト', missing, 'ケースなし', id);
+    if (!tests.length) add('test', missing, 'ケースなし', id);
     for (const { test, state } of activeCases(basis, tests)) {
       const run = local(test.runs).findLast(
         (r) =>
           (!Object.hasOwn(r, 'caseId') || r.caseId === test.id) &&
           (!Object.hasOwn(r, 'changeId') || r.changeId === id),
       );
-      const record = (state, reason) => add('テスト', state, reason, id, test.id, run?.id);
+      const record = (state, reason) => add('test', state, reason, id, test.id, run?.id);
       if (state === unknown) record(unknown, '照合根拠なし');
       else if (state === stale) record(stale, '設計・変更案・観点から再生成');
       else if (test.proposal?.incomplete) record(unknown, '候補の条件を確認');
@@ -353,20 +403,20 @@ export function phaseGate(project, { shared = false } = {}) {
   // 非機能要件の行と並んでも、何がないのかと解消先が分かるようにする。
   const [spec] = phases;
   if (!spec.evidence.length)
-    Object.assign(add(spec.phase, missing, '仕様書が未登録'), {
+    Object.assign(add('spec', missing, '仕様書が未登録'), {
       href: spec.href,
       action: spec.action,
     });
   for (const p of phases) {
     if (!p.evidence.length)
-      add(
-        p.phase,
-        ['設計', '実装計画', 'タスク'].includes(p.phase) ? missing : unknown,
-        '対象なし',
-      );
+      p.evidence.push({
+        state: ['設計', '実装計画', 'タスク'].includes(p.phase) ? missing : unknown,
+        reason: '対象なし',
+        ids: [],
+      });
     if (p.phase === '仕様' && !shared)
       for (const { state, reason } of nonfunctionalEvidence(project))
-        Object.assign(add(p.phase, state, reason), {
+        Object.assign(add('nonfunctional', state, reason), {
           href: '/design?view=nonfunctional',
           action: '非機能要件を入力',
         });
@@ -379,8 +429,7 @@ export function phaseGate(project, { shared = false } = {}) {
 }
 
 // 入力の状況が AI へ伝わらないよう、案件によらず同じ文にする。
-const excluded =
-  '対象外　非機能要件はこの結果に含みません。タスク画面の工程確認で確認してください';
+const excluded = '対象外　非機能要件はこの結果に含みません。タスク画面の工程確認で確認してください';
 
 // 相談では自由入力・識別子を一切含めない。
 export function gateSummary(project) {

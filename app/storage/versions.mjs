@@ -1,4 +1,4 @@
-import { soundMaterials, textVersion } from '../core/version.mjs';
+import { soundMaterials, textVersion, unsoundDecisions } from '../core/version.mjs';
 
 // 資料の過去の本文。案件の記録（登録簿の JSON）とは別の表に置き、普段の読み書きを重くしない。
 // 以前のアプリは、この表を無視して同じデータベースを使える。
@@ -87,6 +87,14 @@ function readInspections(value, found) {
   }
 }
 
+// 工程の判定。1件でも資料の版の一覧を読めなければ、どの版が失われたか分からないため、
+// その案件の版をすべて使用中とする。
+function readDecisions(value, found) {
+  if (unsoundDecisions(value)) return (found.all = true);
+  for (const { materials } of value)
+    for (const version of Object.values(materials)) found.digests.add(version);
+}
+
 // 確認・承認の記録のうち、仕様書の版を使うのは設計の確認だけ。
 const versionless = new Set(['inspectStart', 'inspect', 'approve', 'reject', 'securityConfirm']);
 function readSignoffs(value, found) {
@@ -118,7 +126,7 @@ function readSignoffs(value, found) {
 // ここにない欄は、後のアプリが足した記録かもしれないため、使っているとみなして調べる。
 export const projectFields = {
   baselines: readRecords,
-  phaseDecisions: readRecords,
+  phaseDecisions: readDecisions,
   changeRequests: readRecords,
   designChecks: readChecks,
   signoffs: readSignoffs,
@@ -311,10 +319,16 @@ function writer(sql) {
   return { add, follow, original, last };
 }
 
-// 利用者が削除した資料の版を消す。設計書と変更案の確認に使った版も、画面で確かめた上での削除なので残さない。
-// 確認の記録は残り、設計書の「これまでの確認」には「削除した仕様書」、変更案の確認には「要再確認」と出る。
+// 利用者が削除した資料の版を消す。設計書と変更案の確認、工程の判定に使った版も、画面で確かめた上での
+// 削除なので残さない。判定の記録と照合値は残り、「判定後に変更あり」に削除を示す。確認の記録も残り、
+// 設計書の「これまでの確認」には「削除した仕様書」、変更案の確認には「要再確認」と出る。
 function removeUnused(sql, db, project, item) {
-  const rest = { ...project, designChecks: undefined, inspections: undefined };
+  const rest = {
+    ...project,
+    designChecks: undefined,
+    inspections: undefined,
+    phaseDecisions: undefined,
+  };
   if (Array.isArray(rest.signoffs))
     rest.signoffs = rest.signoffs.filter((row) => row?.kind !== 'designCheck');
   const used = usage(db, rest);
@@ -359,6 +373,15 @@ export function record(sql, before, db) {
     }
     if (changed) attempt(sql, () => trim(sql, db, project, saved));
   }
+}
+
+// 工程を判定した時の根拠の全文を、判定の ID で残す。登録簿の保存と同じトランザクションで呼ぶ。
+// 判定が使う版を後から読めるよう、以前のアプリで変えた資料があれば先に版を足す。
+export function keepEvidence(sql, project, { id, title, body, at, name }) {
+  sql.exec(schema);
+  const { add, follow } = writer(sql);
+  for (const [item, row] of materials(project).rows) follow(project.id, item, row);
+  add(project.id, id, title, body, at, name);
 }
 
 // 起動時に表を用意し、版がない資料と、以前のアプリで変えたり消したりした資料に合わせる。

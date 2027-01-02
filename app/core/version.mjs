@@ -18,3 +18,6 @@ export const soundMaterials = (row) =>
   typeof row.materials === 'object' &&
   Object.values(row.materials).every((value) => /^[0-9a-f]{64}$/.test(value)) &&
   row.materialsDigest === materialsDigest(row.materials);
+// 読めない判定の件数。1件でもあれば、その案件の古い版を自動で消さない。
+export const unsoundDecisions = (value) =>
+  Array.isArray(value) ? value.filter((row) => !soundMaterials(row)).length : 1;
