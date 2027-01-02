@@ -75,6 +75,8 @@ UML の図は案件の JSON に `umlDiagrams` 配列（id、kind、title、conte
 
 非機能要件は案件の JSON に `nonfunctional`（revision と、分類ごとの decision、target、reason）として加える。資料や変更案の記録とは分ける。欄がない既存の案件は「未入力」と扱い、表の変更と移行は不要。
 
+必要な資料の一覧は案件の JSON に `requiredMaterials` 配列として足す。資料は ID で指し、過去の版は参照しない。[項目](../features/baselines.md#保存と利用範囲)を参照。欄がない既存の案件は空の一覧と扱い、表や user_version の変更と移行は不要。以前のアプリもこの欄を残したまま同じ DB を使える。
+
 工程の判定は案件の JSON に `phaseDecisions` 配列として足し、根拠の全文は `versions` 表に判定の ID で置く。[項目](../features/phase-decisions.md#保存と利用範囲)を参照。欄がない既存の案件は「未判定」と扱い、表や user_version の変更と移行は不要。以前のアプリもこの欄を残したまま同じ DB を使える。
 
 確定した要件は案件の JSON に `requirements` 配列として足す。文そのものを残し、`versions` 表の版は参照しない。[項目](../features/requirements.md#保存と利用範囲)を参照。欄がない既存の案件は「まだない」と扱い、表や user_version の変更と移行は不要。以前のアプリもこの欄を残したまま同じ DB を使える。

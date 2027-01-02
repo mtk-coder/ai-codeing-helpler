@@ -1,7 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { digest } from '../../core/patch.mjs';
-import { materialsDigest, textVersion, unsoundDecisions } from '../../core/version.mjs';
+import { materialsDigest, unsoundDecisions } from '../../core/version.mjs';
+import {
+  baselineOf,
+  createBaseline,
+  fixable,
+  freeTitle,
+  gather as gatherMaterials,
+  titleLimit,
+} from '../design/baselines.mjs';
 import { readNonfunctional } from '../design/nonfunctional.mjs';
+import { readRequired } from '../design/required-materials.mjs';
 import { changeBasis, needsReview } from '../inspection/checklists.mjs';
 import { readName } from '../projects/signoffs.mjs';
 import { enabled } from '../review/tools.mjs';
@@ -12,14 +21,14 @@ import { evidenceKinds, phaseGate } from './phase-gate.mjs';
 export const reasonLimit = 1000;
 
 // 工程完了チェックの8行を、4つの工程にまとめて判定する。
-// materials は版を残す資料、contents は状態に出ない中身の変更を比べる対象。
+// materials は版を残す資料（必要な資料に割り当てた資料は、どの工程でも加える）、contents は状態に出ない中身の変更を比べる対象。
 const phases = [
   {
     key: 'requirements',
     name: '要件定義',
     rows: ['仕様'],
     materials: (type) => type === 'SPEC',
-    contents: ['nonfunctional'],
+    contents: ['nonfunctional', 'required'],
   },
   {
     key: 'design',
@@ -27,21 +36,21 @@ const phases = [
     rows: ['設計'],
     // 設計は仕様と図にも基づくため、どちらの変更も示す。
     materials: () => true,
-    contents: [],
+    contents: ['required'],
   },
   {
     key: 'build',
     name: '製造',
     rows: ['実装計画', 'タスク', '実装', 'レビュー', 'セキュリティ'],
     materials: () => false,
-    contents: ['plans', 'tasks', 'changes'],
+    contents: ['plans', 'tasks', 'changes', 'required'],
   },
   {
     key: 'test',
     name: 'テスト',
     rows: ['テスト'],
     materials: () => false,
-    contents: ['changes', 'cases'],
+    contents: ['changes', 'cases', 'required'],
   },
 ];
 // 中身の照合値の種類。計算を変えるときは、根拠の行（evidenceKinds）と同じ決まりで番号を増やす。
@@ -52,6 +61,7 @@ const contentKinds = {
   tasks: { method: 1, name: 'タスクの作業内容' },
   changes: { method: 1, name: '変更案の内容' },
   cases: { method: 1, name: 'テストケースの条件' },
+  required: { method: 1, name: '必要な資料' },
 };
 const results = { done: '完了', conditional: '条件付き完了', rejected: '差し戻し' };
 const kinds = {
@@ -65,6 +75,7 @@ const kinds = {
   TASK: 'タスク',
   CHANGE: '変更案',
   TEST: 'テストケース',
+  NEED: '必要な資料',
 };
 const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const list = (value) => (Array.isArray(value) ? value : []);
@@ -93,12 +104,18 @@ function gather(project) {
     runs[row.id] = String(row.table?.id ?? '');
   for (const test of cases) for (const run of list(test.runs)) runs[run.id] = null;
   const { items } = readNonfunctional(project);
+  const materials = gatherMaterials(project);
+  const required = readRequired(project, materials).rows;
   return {
     gate: phaseGate(project),
     documents,
+    materials,
+    required,
     runs,
     titles: byId(
-      [...documents, ...plans, ...tasks, ...changes, ...cases].filter((row) => isText(row.title)),
+      [...documents, ...plans, ...tasks, ...changes, ...cases, ...required].filter((row) =>
+        isText(row.title),
+      ),
       (row) => row.title,
     ),
     contents: {
@@ -109,6 +126,8 @@ function gather(project) {
       tasks: byId(tasks, ({ description, dependsOn }) => mark([description ?? '', dependsOn])),
       changes: byId(changes, (row) => changeBasis(project, row)),
       cases: byId(cases, conditions),
+      // 一覧に書いた名前が、必要とする資料そのものを表す。割り当てと状態は根拠の行で比べる。
+      required: byId(required, ({ title }) => mark(title)),
     },
   };
 }
@@ -128,15 +147,22 @@ function evidenceOf(all, phase) {
     );
   const used = new Set(rows.flatMap((row) => row.ids));
   const contents = Object.fromEntries(phase.contents.map((key) => [key, all.contents[key]]));
-  // 新しいケースに置き換わった以前のケースは、根拠に出ないため比べない。
-  if (contents.cases)
-    contents.cases = Object.fromEntries(
-      Object.entries(contents.cases).filter(([id]) => used.has(id)),
-    );
-  const documents = all.documents.filter((doc) => phase.materials(doc.type));
+  // 新しいケースに置き換わった以前のケースと、ほかの工程の必要な資料は、根拠に出ないため比べない。
+  for (const key of ['cases', 'required'])
+    if (contents[key])
+      contents[key] = Object.fromEntries(
+        Object.entries(contents[key]).filter(([id]) => used.has(id)),
+      );
+  // 根拠に示した必要な資料も、本文の変更を比べ、使った版を残す。
+  const assigned = new Set(
+    all.required.filter((row) => row.phase === phase.key).map((row) => row.documentId),
+  );
+  const documents = all.documents.filter(
+    (doc) => phase.materials(doc.type) || assigned.has(doc.id),
+  );
   const materials = byId(
-    documents.filter((doc) => typeof doc.content === 'string'),
-    (doc) => textVersion(doc.content),
+    documents.filter((doc) => all.materials.rows.get(doc.id).version !== null),
+    (doc) => all.materials.rows.get(doc.id).version,
   );
   const pick = (source, ids) =>
     Object.fromEntries(
@@ -171,7 +197,7 @@ function states({ rows, runs }) {
   const targets = new Map();
   const failedTrials = new Set();
   for (const { phase, state, ids, kind, basis } of rows) {
-    const id = phase === 'テスト' ? (ids[1] ?? ids[0]) : ids[0];
+    const id = kind === 'test' ? (ids[1] ?? ids[0]) : ids[0];
     // 対象のない行は、対象ができれば別の行になる。非機能要件は中身で比べる。
     if (!id) continue;
     if (kind === 'trial') {
@@ -231,23 +257,26 @@ function count(entries) {
 }
 
 // 判定した時の根拠 before と、今の根拠 now を比べる。before にない欄は比べない。
-function differences(project, before, now, categories) {
+// outside は、必要な資料に割り当てただけで、削除もされていない資料か。割り当ての変更は必要な資料の行に示す。
+function differences(project, before, now, categories, outside) {
   const found = new Map();
   const note = (id, text) => found.set(id, [...(found.get(id) ?? []), text]);
   const moved = new Set();
-  function contents(old, next, changed, gone = '対象から外れました') {
+  function contents(old, next, changed, gone = '対象から外れました', skip = () => false) {
     for (const id of new Set([...Object.keys(old), ...Object.keys(next)])) {
       const inBoth = Object.hasOwn(old, id) && Object.hasOwn(next, id);
       if (inBoth) {
         if (changed(id, old[id], next[id])) note(id, '内容が変わりました');
-      } else if (!moved.has(id)) {
+      } else if (skip(id)) continue;
+      else if (!moved.has(id)) {
         moved.add(id);
         note(id, Object.hasOwn(old, id) ? gone : '対象に加わりました');
       }
     }
   }
   const differs = (id, a, b) => a !== b;
-  if (before.materials) contents(before.materials, now.materials, differs, '削除されました');
+  if (before.materials)
+    contents(before.materials, now.materials, differs, '削除されました', outside);
   for (const [group, next] of Object.entries(now.contents)) {
     const old = before.contents?.[group];
     if (!isRecord(old)) continue;
@@ -279,6 +308,20 @@ function differences(project, before, now, categories) {
         note(id, '実装：直近の選択範囲の試験が失敗しました');
   }
   const titles = { ...before.titles, ...now.titles };
+  // 資料の削除などで、割り当てたままの必要な資料の状態も変わったときは、資料の行にまとめる。
+  const folded = new Set();
+  const assignments = (rows) =>
+    new Map(rows.filter(({ kind }) => kind?.startsWith('required')).map(({ ids }) => ids));
+  const [old, next] = [before.rows ?? [], now.rows].map(assignments);
+  for (const [need, doc] of next) {
+    const texts = found.get(need);
+    if (!doc || old.get(need) !== doc || !found.has(doc) || texts?.length !== 1) continue;
+    const [, text] = texts[0].split('：');
+    if (!text) continue;
+    note(doc, '必要な資料「' + titles[need] + '」は' + text);
+    found.delete(need);
+    folded.add(doc);
+  }
   return [...found].map(([id, texts]) => {
     const category = categories.get(id);
     const row = { id, text: texts.join('、') };
@@ -289,6 +332,13 @@ function differences(project, before, now, categories) {
         href: '/design?view=nonfunctional',
         action: '非機能要件を見る',
       };
+    if (id.startsWith('NEED-') || folded.has(id))
+      Object.assign(row, {
+        href:
+          '/design?view=baselines&required=' +
+          encodeURIComponent(folded.has(id) ? [...next].find(([, doc]) => doc === id)[0] : id),
+        action: '必要な資料を見る',
+      });
     row.label =
       (kinds[id.split('-')[0]] ?? '') + '「' + (isText(titles[id]) ? titles[id] : id) + '」';
     return Object.hasOwn(now.materials, id) && !id.startsWith('UML-')
@@ -374,7 +424,7 @@ function alike(saved, now) {
   return { before, after, skipped: [...skipped] };
 }
 
-function compare(project, row, now, read) {
+function compare(project, row, now, read, outside) {
   const saved = savedEvidence(read, row.id);
   const materials = unsoundDecisions([row]) ? null : row.materials;
   const notes = [];
@@ -393,10 +443,11 @@ function compare(project, row, now, read) {
     );
   const { items } = readNonfunctional(project);
   const categories = new Map(items.map((item) => [item.key, item.name]));
-  return { changes: differences(project, { ...before, materials }, after, categories), notes };
+  const changes = differences(project, { ...before, materials }, after, categories, outside);
+  return { changes, notes };
 }
 
-const view = (row) => ({
+const view = (project, row) => ({
   id: row.id,
   result: row.result,
   label: results[row.result],
@@ -404,6 +455,8 @@ const view = (row) => ({
   at: row.at,
   name: row.name,
   counts: list(row.counts).filter((text) => typeof text === 'string'),
+  // 判定と同時に残した基準の版。
+  baseline: isText(row.baselineId) ? baselineOf(project, row.baselineId) : null,
 });
 // 画面に示した根拠と、その時の最新の判定。保存の直前に同じ値になるかを確かめる。
 const shownOf = ({ methods, rows, contents, materials }, latest) =>
@@ -416,10 +469,18 @@ export function overview(db, project, read) {
   const saved = savedRows(project);
   const decisions = saved.filter(readable);
   const undecided = [];
+  const fixing = all && fixable(project, all.materials);
   return {
     projectId: project.id,
     signer: readName(db),
     reasonLimit,
+    titleLimit,
+    // 判定と同時に固定できる資料の件数と、表示した内容の照合値。
+    baseline: fixing && {
+      revision: fixing.revision,
+      count: fixing.ids.length,
+      unreadable: fixing.unreadable,
+    },
     results: Object.entries(results).map(([value, label]) => ({ value, label })),
     unreadable: saved.length - decisions.length,
     // 1件でもあれば、その案件の古い版は自動で消えない（storage/versions.mjs）。
@@ -429,7 +490,15 @@ export function overview(db, project, read) {
       const [latest] = rows;
       const evidence = all && evidenceOf(all, phase);
       const compared =
-        latest && evidence ? compare(project, latest, evidence, read) : { changes: [], notes: [] };
+        latest && evidence
+          ? compare(
+              project,
+              latest,
+              evidence,
+              read,
+              (id) => !phase.materials(id.split('-')[0]) && !all.materials.gone(id),
+            )
+          : { changes: [], notes: [] };
       const before = [...undecided];
       if (!latest || latest.result === 'rejected')
         undecided.push(phase.name + '（' + (latest ? results.rejected : '未判定') + '）');
@@ -440,15 +509,27 @@ export function overview(db, project, read) {
         shown: evidence && shownOf(evidence, latest),
         reasonRequired: !!evidence && !complete(evidence),
         undecided: before,
-        decisions: rows.map(view),
+        decisions: rows.map((row) => view(project, row)),
+        baselineTitle: all && freeTitle(project, phase.name),
         ...compared,
       };
     }),
   };
 }
 
-// 判定を1件足す。以前の判定は変えない。keep は、根拠の全文を同じ保存の中で残す。
-export function decide(db, project, input, keep) {
+// 今の資料を全部、基準の版として固定する。画面に出した後に変わっていれば固定しない。
+function fix(db, project, materials, { title, revision }, keep) {
+  const { revision: now, ids } = fixable(project, materials);
+  if (revision !== now)
+    throw new Error(
+      '表示した後に、基準の版に残す資料か非機能要件が変わりました。根拠を確認し直してから記録してください。',
+    );
+  return createBaseline(db, project, { title, revision, ids }, keep).id;
+}
+
+// 判定を1件足す。以前の判定は変えない。keep は根拠の全文を、keepMaterials は基準の版が使う本文を、
+// 同じ保存の中で残す。途中で失敗すれば、判定と基準の版のどちらも保存しない。
+export function decide(db, project, input, keep, keepMaterials) {
   const phase = phases.find((row) => row.key === input?.phase);
   if (!phase || !Object.hasOwn(results, input.result)) throw new Error('判定を選んでください。');
   if (!enabled(project, 'check_phase_gate'))
@@ -456,7 +537,8 @@ export function decide(db, project, input, keep) {
   const { reason } = input;
   if (typeof reason !== 'string' || !reason.isWellFormed() || reason.length > reasonLimit)
     throw new Error('理由は' + reasonLimit + '文字以内で入力してください。');
-  const evidence = evidenceOf(gather(project), phase);
+  const all = gather(project);
+  const evidence = evidenceOf(all, phase);
   const saved = savedRows(project);
   const latest = saved.findLast((row) => readable(row) && row.phase === phase.key);
   if (input.shown !== shownOf(evidence, latest))
@@ -465,6 +547,10 @@ export function decide(db, project, input, keep) {
     );
   if (!reason.trim() && !complete(evidence))
     throw new Error('確認済みでない根拠があります。理由を書いてください。');
+  const baseline = input.baseline ?? null;
+  if (baseline !== null && !isRecord(baseline))
+    throw new Error('基準の版の指定を確認してください。');
+  const baselineId = baseline && fix(db, project, all.materials, baseline, keepMaterials);
   const { materials, ...rest } = evidence;
   const row = {
     id: 'GATE-' + randomUUID(),
@@ -478,6 +564,7 @@ export function decide(db, project, input, keep) {
     ),
     materials,
     materialsDigest: materialsDigest(materials),
+    ...(baselineId ? { baselineId } : {}),
   };
   const { id, at, name } = row;
   keep({ id, title: '工程の判定の根拠', body: JSON.stringify(rest), at, name });
@@ -497,7 +584,11 @@ export function pastEvidence(project, id, read) {
       phase,
       state,
       reason,
-      targets: ids.map((item) => saved.titles[item]).filter(isText),
+      // 必要な資料の名前は、理由に含まれている。
+      targets: ids
+        .filter((item) => !item.startsWith('NEED-'))
+        .map((item) => saved.titles[item])
+        .filter(isText),
     })),
   };
 }

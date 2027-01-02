@@ -1,7 +1,7 @@
 import { decide, overview, pastEvidence } from '../services/tasks/phase-decisions.mjs';
 import { updateProjects } from '../storage/projects.mjs';
 import { transaction } from '../storage/sqlite.mjs';
-import { keepEvidence, readVersion } from '../storage/versions.mjs';
+import { keepEvidence, keepVersions, readVersion } from '../storage/versions.mjs';
 
 // 画面を開いた後に別のタブで作業案件が変わった場合は、読み書きしない。
 function active(db, projectId) {
@@ -24,7 +24,13 @@ export function handle({ c, method, url, body }) {
     });
   return updateProjects(c, (db, sql) => {
     const project = active(db, body?.projectId);
-    const { id } = decide(db, project, body, (row) => keepEvidence(sql, project, row));
+    const { id } = decide(
+      db,
+      project,
+      body,
+      (row) => keepEvidence(sql, project, row),
+      (...args) => keepVersions(sql, project, ...args),
+    );
     return { recorded: id, ...overview(db, project, reader(sql, project)) };
   });
 }

@@ -51,6 +51,7 @@ const areas = {
   requirements: '要件',
   requirementLinks: '要件の対応',
   baselines: '基準の版',
+  requiredMaterials: '必要な資料',
   phaseDecisions: '工程の判定',
   changeRequests: '変更要求',
   decisions: '決定事項',
