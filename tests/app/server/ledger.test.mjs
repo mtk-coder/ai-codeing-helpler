@@ -186,7 +186,7 @@ test('基準の版から変わった仕様書に、理由になる変更要求�
   assert.deepEqual(view()[0].reasons, reasons);
   assert.equal(view()[1].reasons, undefined, '変更要求の対象にならない資料には示さない');
   linked(spec.id, '二', '三', id);
-  const found = { id, number: 1, title: '期限の変更' };
+  const found = { id, number: 1, title: '期限の変更', status: 'adopted' };
   assert.deepEqual(view()[0].reasons, { ...reasons, requests: [found] });
   const now = fixed(undefined, query).materials;
   fixed({ action: 'create', title: '次の合意', revision: now.revision, ids });
@@ -211,6 +211,32 @@ test('別の案件、不明な操作、通常起動でない場合は読み書�
   const url = new URL('http://x/api/ledger');
   assert.equal(handle({ c, method: 'GET', url: new URL('http://x/api/ledger/x') }), undefined);
   assert.throws(() => handle({ c: {}, method: 'GET', url }), /通常起動でのみ/);
+});
+
+test('表示した後に変わった本文は、変更要求を選ばない保存でも、表示した版を添えれば上書きしない', (t) => {
+  const { create, save, update, get, project } = prepare(t);
+  const text = (id) => project().documents.find((doc) => doc.id === id).content;
+  const view = () => save(undefined, { projectId: get().projectId });
+  const spec = create('SPEC', '貸出', '一');
+  assert.equal(view().versions, undefined);
+  const sheet = create('DESIGN', '画面', '一', [spec.id]);
+  const flow = create('FLOW', '流れ', '一', [spec.id]);
+  const { designChecks, versions } = view();
+  assert.deepEqual(Object.keys(versions).sort(), [sheet.id, flow.id].sort());
+  for (const [{ id }, seen] of [
+    [spec, designChecks.specs[spec.id]],
+    [sheet, versions[sheet.id]],
+    [flow, versions[flow.id]],
+  ]) {
+    update(id, '別の画面', { seen });
+    assert.throws(() => update(id, '自分', { seen }), /別の画面でこの資料の本文が変わりました/);
+    assert.equal(text(id), '別の画面');
+    assert.equal(update(id, '別の画面', { seen }).content, '別の画面', '送り直しは拒まない');
+    save({ action: 'update', id, title: '改名', seen });
+    update(id, '版を添えない');
+    assert.equal(text(id), '版を添えない');
+  }
+  assert.equal(JSON.stringify(project()).includes('"seen"'), false);
 });
 
 test('登録と採否の処理を読み込むのは画面用の処理だけで、MCP と AI の結果の反映からは呼べない', () => {

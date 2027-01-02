@@ -238,7 +238,13 @@ test('採否を理由付きで取り消し、前の採否と直した版を残�
     links.map((link) => link.textContent),
     ['仕様書を続けて直す', '直す前の版からの影響を見る'],
   );
-  assert.equal(new URL(links[1].href).searchParams.get('base'), 'abc');
+  const query = links.map((link) => new URL(link.href).searchParams);
+  assert.equal(query[1].get('base'), 'abc');
+  assert.deepEqual(
+    query.map((params) => params.get('changeRequest')),
+    [done.id, null],
+    '影響を見るだけでは、保存先の変更要求を選ばない',
+  );
   assert.match(
     gone.textContent,
     /削除済み・今は対象外.*版が残っていません → 直した後 第1版（本文なし）/,
@@ -309,4 +315,51 @@ test('指定された変更要求がないときと、読み込めないとき�
   state.data = view([row(1)]);
   await press('一覧を読み込み直す');
   assert.match(box.textContent, /指定された変更要求が見つかりません/);
+});
+
+test('直すと前の依頼が残ることを、保存の前後に知らせ、消し方を示す', async (t) => {
+  const request = { title: '題名1', content: '前の依頼', reason: '', impact: '', specs: [] };
+  const held = row(1, { status: 'held', history: [past('held', '', { requestAt: null })] });
+  const { box, state, press, set, submit, active } = await open(t, view([held]));
+  assert.doesNotMatch(box.textContent, /今の依頼と同じです/, '直していなければ示さない');
+  await press('直す');
+  assert.match(box.querySelector('form').textContent, /直す前の依頼の文が「これまでの採否」に残/);
+  assert.match(box.querySelector('form').textContent, /「この記録の文を消す」/);
+  set('content', '直した依頼');
+  const saved = { ...held, updated: { at, name: null }, history: [past('held', '', { request })] };
+  state.replies.push({ ...view([saved]), done: held.id });
+  await submit();
+  assert.match(active().textContent, /保存しました。直す前の依頼の文を.*残しました。.*消す/);
+  // もう一度直しても写しは増えないため、知らせない。
+  await press('直す');
+  assert.doesNotMatch(box.querySelector('form').textContent, /残ります/);
+  set('content', 'さらに直した依頼');
+  state.replies.push({ ...view([saved]), done: held.id });
+  await submit();
+  assert.match(active().textContent, /を保存しました。$/);
+});
+
+test('採否ごとに、何に対する採否だったかを示す', async (t) => {
+  const request = { title: '前', content: '前の依頼', reason: '', impact: '', specs: [] };
+  const history = [
+    past('held', '五', { index: 4, requestAt: null }),
+    past('held', '', { index: 3, erased: at }),
+    past('held', '三', { index: 2, requestAt: 3, requestErased: true }),
+    past('adopted', '', { index: 1, request }),
+    past('held', '一', { index: 0, requestAt: 1, requestErased: false }),
+  ];
+  const { box } = await open(t, view([row(1, { updated: { at, name: null }, history })]));
+  const lines = [...box.querySelectorAll('li')].map((line) => line.textContent);
+  assert.match(lines[0], /今の依頼と同じです/);
+  assert.doesNotMatch(lines[1], /決めた時の依頼/);
+  assert.match(lines[2], /決めた時の依頼の文は消しました/);
+  assert.match(lines[3], /前の依頼/);
+  assert.match(lines[4], /次の記録と同じです。「採用」/);
+});
+
+test('ほかの記録を読めないときは、残していない変更があるとは言い切らない', async (t) => {
+  const specs = [spec('SPEC-1', { unclear: true })];
+  const { box } = await open(t, view([row(1, { status: 'adopted', specs })], { unsound: 1 }));
+  assert.match(box.textContent, /残さずに変わった分があるかを確かめられません/);
+  assert.match(box.textContent, /1件は、どの版を使ったかを読めません.*自動で消していません/);
 });

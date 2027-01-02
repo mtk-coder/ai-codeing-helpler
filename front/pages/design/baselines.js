@@ -401,14 +401,15 @@ export async function mountBaselines(root, projectId, api, verify) {
   function explained({ requests, rest, unclear }) {
     const note = el('small');
     if (requests.length) note.append('変更要求 ');
-    for (const [i, { id, number, title }] of requests.entries()) {
+    for (const [i, { id, number, title, status }] of requests.entries()) {
       const link = el('a', 'CR-' + number);
       link.title = title;
       link.href =
         '/ledger?' +
         new URLSearchParams({ view: 'requests', request: id }) +
         document.defaultView.location.hash;
-      note.append(i ? '、' : '', link);
+      const now = { open: '未決', rejected: '不採用', held: '保留' }[status];
+      note.append(i ? '、' : '', link, now ? '（今の採否は' + now + '）' : '');
     }
     if (unclear) note.append('　変更要求の記録の一部を読めないため、理由をすべては示せません');
     else if (rest)

@@ -32,27 +32,67 @@ export const savedRequests = ({ changeRequests: rows }) =>
 export const unsoundRequests = (value = []) =>
   Array.isArray(value) ? value.filter((row) => !soundRequest(row)).length : 1;
 
-// 仕様書が from から to の版へ変わった理由になる変更要求。since より後に残したものを順にたどる。
-// rest は、変更要求に残していない変更がほかにあること、unclear は、読めない記録があること。
-// 変更要求を使っていない案件では null を返し、何も示さない。
-export function reasonsFor(project, { specId, from, to, since = '' }) {
+const decisions = ['adopted', 'rejected', 'held'];
+export const isDecision = (value) => decisions.includes(value);
+// 採否は最後の記録で決める。まだ決めていないか、取り消した後は open。
+export function statusOf({ history }) {
+  const last = history.at(-1)?.decision;
+  return isDecision(last) ? last : 'open';
+}
+
+// 一覧1回につき1度だけ作る索引。記録の検査と、仕様書ごとの並べ替えを繰り返さない。
+export function requestIndex(project) {
   const saved = savedRequests(project);
-  if (!saved.length) return null;
-  const rows = saved.filter(soundRequest);
-  const edits = rows
-    .flatMap((row) => row.edits.map((edit) => ({ row, edit })))
-    .filter(({ edit }) => edit.specId === specId && edit.at > since)
-    .sort((a, b) => (a.edit.at < b.edit.at ? -1 : a.edit.at > b.edit.at ? 1 : 0));
-  let version = from;
-  let rest = false;
-  for (const { edit } of edits) {
-    if (edit.before !== version) rest = true;
-    version = edit.after;
+  const sound = new Set(saved.filter(soundRequest));
+  const unclear = sound.size < saved.length;
+  const specs = new Map();
+  for (const row of sound)
+    for (const edit of row.edits) {
+      if (typeof edit.at !== 'string') continue;
+      if (!specs.has(edit.specId)) specs.set(edit.specId, []);
+      specs.get(edit.specId).push({ row, edit });
+    }
+  for (const rows of specs.values()) {
+    rows.sort((a, b) => (a.edit.at < b.edit.at ? -1 : a.edit.at > b.edit.at ? 1 : 0));
+    // gaps は、先頭からここまでに、前の版とつながらない所がいくつあるか。
+    rows.forEach((item, i) => {
+      const prior = rows[i - 1];
+      item.gaps = prior ? prior.gaps + (prior.edit.after === item.edit.before ? 0 : 1) : 0;
+    });
   }
-  const found = new Set(edits.map(({ row }) => row));
-  return {
-    requests: [...found].map(({ id, number, title }) => ({ id, number, title })),
-    rest: rest || version !== to,
-    unclear: rows.length < saved.length,
-  };
+  // since より後に残した最初の位置。
+  function after(rows, since) {
+    let low = 0;
+    let high = rows.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (rows[middle].edit.at > since) high = middle;
+      else low = middle + 1;
+    }
+    return low;
+  }
+  // 仕様書が from から to の版へ変わった間に、どの変更要求にも残していない変更があるか。
+  function untracked({ specId, from, to, since = '' }) {
+    const rows = specs.get(specId) ?? [];
+    const first = rows[after(rows, since)];
+    if (!first) return from !== to;
+    const last = rows.at(-1);
+    return first.edit.before !== from || last.gaps > first.gaps || last.edit.after !== to;
+  }
+  // 変わった理由になる変更要求。rest は、変更要求に残していない変更がほかにあること、
+  // unclear は、読めない記録があること。変更要求を使っていない案件では null を返す。
+  function reasons(range) {
+    if (!saved.length) return null;
+    const rows = specs.get(range.specId) ?? [];
+    const found = new Set(rows.slice(after(rows, range.since ?? '')).map(({ row }) => row));
+    return {
+      requests: [...found].map((row) => ({
+        ...{ id: row.id, number: row.number, title: row.title },
+        status: statusOf(row),
+      })),
+      rest: untracked(range),
+      unclear,
+    };
+  }
+  return { sound, unclear, untracked, reasons };
 }

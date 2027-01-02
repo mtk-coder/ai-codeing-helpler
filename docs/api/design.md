@@ -65,7 +65,7 @@ JSON に projectId と action を指定する。登録と更新は保存後の�
 
 [変更要求](../features/ledger.md)は `/api/ledger` で扱う。projectId が作業中の案件と違えば HTTP 409。JSON は 1 MiB まで。通常起動だけで使える。
 
-`GET ?projectId=p` は `{requests, specs, signer, limits, unreadable, unsound}` を返す。requests は新しい順で、各行に status（open、adopted、rejected、held）、specs（対象と、直した仕様書ごとの edits・比較元 base・採用後に残していない変更があるか untracked）、history（新しい順）、damaged（一部を読めない）、照合値 revision と shown を付ける。shown は対象の仕様書の本文の版も含む。未決と保留の行の specs には、要件対応表から数えた links（`{designs, changes, tests}`。読めなければ null）を付ける。
+`GET ?projectId=p` は `{requests, specs, signer, limits, unreadable, unsound}` を返す。requests は新しい順で、各行に status（open、adopted、rejected、held）、specs（対象と、直した仕様書ごとの edits・比較元 base・採用後に残していない変更があるか untracked、記録を読めず確かめられないか unclear）、history（新しい順。写しがない採否には、同じ依頼の写しを持つ記録の位置 requestAt と、その文を消したか requestErased を付ける。requestAt が null なら今の依頼に対する採否）、damaged（一部を読めない）、照合値 revision と shown を付ける。shown は対象の仕様書の本文の版も含む。未決と保留の行の specs には、要件対応表から数えた links（`{designs, changes, tests}`。読めなければ null）を付ける。
 
 | POST の action | 入力 | 動作 |
 | --- | --- | --- |
@@ -76,6 +76,8 @@ JSON に projectId と action を指定する。登録と更新は保存後の�
 | eraseReason | id, revision, index, approved | これまでの採否の1件から、理由と採否を決めた時の依頼の文を消す。approved は true |
 
 revision か shown が今と違うとき、今の採否では行えない操作、一部を読めない変更要求への操作は、HTTP 409 で何も保存しない。応答は `done`（対象の ID）と、更新後の一覧。
+
+update に `seen`（表示していた本文の版。仕様書は `designChecks.specs`、ほかの資料は `GET /api/design?projectId=p` の `versions` の値）を付けると、今の本文が違うときは HTTP 409 で保存しない。送った本文と今の本文が同じなら拒まない。seen がなければ照合しない。
 
 仕様書の本文の変更を変更要求に残すときは、`POST /api/design` の update に `changeRequest: {id, seen}` を付ける。seen は表示していた仕様書の版（`designChecks.specs` の値）。採用した状態でない、対象でない、版が違うときは HTTP 409 で、本文も保存しない。応答の `changeRequest` は `{id, number, base}` で、base は比較元にする版（本文が残っていなければ null）。本文の版が変わらなければ null。採用した変更要求があれば、`GET /api/design?projectId=p` に `changeRequests`（id、number、title、specIds）を付ける。
 

@@ -17,7 +17,7 @@ const discarded =
   '分析中に作業案件を確認したため、結果を表示していません。もう一度「影響を分析」を押してください。';
 
 // from は、要再確認の設計書から開いたときの戻り先。変更がある仕様だけを続けて分析する。
-// from.base は最初に選ぶ比較元の版で、label はその説明。返す関数へ過去の版を渡すと、比較元に
+// from.base は最初に選ぶ比較元の版で、label はその説明、note は選んでいる間に示す注意。返す関数へ過去の版を渡すと、比較元に
 // 選べるようになる。
 export function mountImpact(root, doc, projectId, api, current, from) {
   root.replaceChildren();
@@ -65,7 +65,11 @@ export function mountImpact(root, doc, projectId, api, current, from) {
     base.value = value;
   }
   options([]);
+  const range = node('p', from?.base?.note ?? '');
+  const showRange = () => (range.hidden = !from?.base?.note || base.value !== from.base.digest);
+  showRange();
   base.onchange = () => {
+    showRange();
     if (!output.childElementCount) return;
     output.replaceChildren();
     fold.count.textContent = fold.note.textContent = '';
@@ -248,6 +252,7 @@ export function mountImpact(root, doc, projectId, api, current, from) {
       '比較元の版と現在の保存本文を比較します。下書きは含みません。分析だけでは変更しません。',
     ),
     source,
+    range,
     button('影響を分析', analyze),
   );
   if (from?.back) controls.append(button('設計書に戻る', from.back));

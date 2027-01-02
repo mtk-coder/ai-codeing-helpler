@@ -5,6 +5,10 @@ import { el } from '/static/utils/dom.js';
 const states = { open: '未決', adopted: '採用', rejected: '不採用', held: '保留' };
 const entries = { ...states, reopened: '採否の取り消し' };
 const undecided = (row) => ['open', 'held'].includes(row.status);
+// 依頼を直すと、これまでの採否に写しが1つ増えるか。サーバーが写しを残す条件と合わせる。
+const copies = (row) => row.history.some((item) => item.requestAt === null);
+const erasing =
+  '誤って書いた値を消すときは、「これまでの採否」を開き、「採否を決めた時の依頼」がある記録で「この記録の文を消す」を押してください。';
 const step = 20;
 const adding = 'new';
 const texts = ['title', 'content', 'reason', 'impact'];
@@ -411,6 +415,14 @@ export async function mountChangeRequests(root, projectId, api) {
             signedText(edit),
         ),
       );
+    if (spec.unclear)
+      line.append(
+        el(
+          'small',
+          '変更要求の記録の一部を読めないため、採用した後に残さずに変わった分があるかを確かめられません。差は、仕様書の「過去の版」で見られます。',
+          'attention',
+        ),
+      );
     if (spec.untracked)
       line.append(
         el(
@@ -421,11 +433,15 @@ export async function mountChangeRequests(root, projectId, api) {
       );
     if (spec.state !== 'now') return line;
     const actions = el('div', undefined, 'actions');
-    const open = { view: 'documents', document: spec.id, changeRequest: row.id };
+    const open = { view: 'documents', document: spec.id };
     if (row.status === 'adopted' && !row.damaged && spec.target)
       actions.append(
-        anchor(spec.edits.length ? '仕様書を続けて直す' : '仕様書を開いて直す', '/design', open),
+        anchor(spec.edits.length ? '仕様書を続けて直す' : '仕様書を開いて直す', '/design', {
+          ...open,
+          changeRequest: row.id,
+        }),
       );
+    // 影響を見るだけのときは、保存先の変更要求を選ばない。
     if (spec.base?.kept)
       actions.append(
         anchor('直す前の版からの影響を見る', '/design', { ...open, base: spec.base.version }),
@@ -619,6 +635,20 @@ export async function mountChangeRequests(root, projectId, api) {
         then.querySelector('dl').prepend(el('dt', names.title), el('dd', item.request.title));
         line.append(then);
       }
+      const shared = row.history.find(({ index }) => index === item.requestAt);
+      if (item.requestErased) line.append(el('p', '採否を決めた時の依頼の文は消しました。'));
+      else if (shared)
+        line.append(
+          el(
+            'p',
+            '採否を決めた時の依頼は、次の記録と同じです。「' +
+              entries[shared.decision] +
+              '」　' +
+              signedText(shared),
+          ),
+        );
+      else if (item.requestAt === null && row.updated)
+        line.append(el('p', '採否を決めた時の依頼は、今の依頼と同じです。'));
       if (!row.damaged && !item.erased && (item.reason || item.request))
         line.append(eraser(row, item));
       list.append(line);
@@ -654,7 +684,10 @@ export async function mountChangeRequests(root, projectId, api) {
       );
       const text = el(
         'p',
-        '理由と、採否を決めた時の依頼の文を消します。元に戻せません。採否、日時、名前、直した版は残ります。今の依頼の文は「直す」で変えてください。' +
+        (item.request
+          ? '理由と、採否を決めた時の依頼の文を消します。同じ依頼に対するほかの採否でも、依頼の文は見られなくなります。'
+          : '理由の文を消します。') +
+          '元に戻せません。採否、日時、名前、直した版は残ります。今の依頼の文は「直す」で変えてください。' +
           residue,
         'attention',
       );
@@ -744,6 +777,10 @@ export async function mountChangeRequests(root, projectId, api) {
     );
     const spotKey = key === adding ? adding : 'edit:' + key;
     const place = spot(spotKey);
+    if (row && !blocked && copies(row))
+      node.append(
+        el('p', '保存すると、直す前の依頼の文が「これまでの採否」に残ります。' + erasing),
+      );
     node.append(signerNote(document, data.signer), actions, place);
     node.onsubmit = (event) => {
       event.preventDefault();
@@ -762,9 +799,14 @@ export async function mountChangeRequests(root, projectId, api) {
         (result) => {
           drafts.delete(key);
           const made = result.requests.find((item) => item.id === result.done);
+          const held = (item) => item.history.filter(({ request }) => request).length;
           return {
             text:
-              label(made) + (row ? ' を保存しました。' : ' として登録しました。採否を選べます。'),
+              label(made) +
+              (row ? ' を保存しました。' : ' として登録しました。採否を選べます。') +
+              (row && held(made) > held(row)
+                ? '直す前の依頼の文を「これまでの採否」に残しました。' + erasing
+                : ''),
           };
         },
       );

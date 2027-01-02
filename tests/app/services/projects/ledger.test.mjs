@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { soundRequest } from '../../../../app/core/change-requests.mjs';
+import { soundRequest, usedDigest } from '../../../../app/core/change-requests.mjs';
 import { textVersion } from '../../../../app/core/version.mjs';
 import {
   adoptedRequests,
@@ -238,4 +238,75 @@ test('一部を読めない変更要求は、書き直して使う版の記録�
     project.changeRequests = value;
     assert.deepEqual([view().requests, view().unreadable, view().unsound], [[], 1, 1]);
   }
+});
+
+test('依頼を直したら、その前の採否すべてに当時の依頼が分かり、同じ依頼の写しは1つだけ持つ', (t) => {
+  const { project, create, row, decide, reopen, edit, run } = sample(t);
+  const { id } = create({ content: '依頼A' });
+  decide(id, 'held');
+  decide(id, 'adopted');
+  reopen(id, '間違い');
+  const shown = () =>
+    row(id)
+      .history.toReversed()
+      .map(({ request, requestAt, requestErased }) =>
+        request ? request.content : requestErased ? '消した' : requestAt,
+      );
+  assert.deepEqual(shown(), [null, null, undefined], '直す前は、今の依頼に対する採否');
+  edit(id, { content: '依頼B' });
+  assert.deepEqual(shown(), [1, '依頼A', undefined]);
+  edit(id, { content: '依頼C' });
+  assert.deepEqual(shown(), [1, '依頼A', undefined], '採否がなかった依頼の写しは作らない');
+  decide(id, 'held');
+  assert.deepEqual(shown(), [1, '依頼A', undefined, null]);
+  edit(id, { content: '依頼D' });
+  assert.deepEqual(shown(), [1, '依頼A', undefined, '依頼C']);
+  const count = (text) => JSON.stringify(project.changeRequests).split(text).length - 1;
+  assert.deepEqual(['依頼A', '依頼B', '依頼C', '依頼D'].map(count), [1, 0, 1, 1]);
+
+  // 写しを消すと、同じ依頼に対する採否にも消したことを示し、後の依頼と取り違えない。
+  run(eraseReason, { id, revision: row(id).revision, index: 1, approved: true });
+  assert.deepEqual(shown(), ['消した', undefined, undefined, '依頼C']);
+  assert.equal(count('依頼A'), 0);
+  edit(id, { content: '依頼E' });
+  assert.deepEqual(shown(), ['消した', undefined, undefined, '依頼C']);
+  assert.equal(row(id).damaged, false);
+});
+
+test('先に理由の文を消した採否があっても、残りの採否の当時の依頼を示す', (t) => {
+  const { create, row, decide, edit, run } = sample(t);
+  const { id } = create({ content: '依頼A' });
+  decide(id, 'held', '一');
+  decide(id, 'held', '二');
+  run(eraseReason, { id, revision: row(id).revision, index: 1, approved: true });
+  edit(id, { content: '依頼B' });
+  const [last, first] = row(id).history;
+  assert.equal(first.request.content, '依頼A');
+  assert.deepEqual([last.request, last.requestAt], [null, undefined], '文を消した記録には戻さない');
+});
+
+test('ほかの変更要求を読めないときは、残していない変更があるとは言い切らない', (t) => {
+  const { project, create, row, decide, save } = sample(t);
+  const [one, two] = [create().id, create().id];
+  decide(one, 'adopted');
+  decide(two, 'adopted');
+  save(two, '14日');
+  const shown = () => [row(one).specs[0].untracked, row(one).specs[0].unclear];
+  assert.deepEqual(shown(), [false, false]);
+  project.changeRequests[1].used = '';
+  assert.deepEqual(shown(), [false, true]);
+  project.documents[0].content = '7日';
+  assert.deepEqual(shown(), [false, false], '変わっていなければ何も示さない');
+});
+
+test('変更要求が増えても、一覧1回の記録の検査は1件につき1度だけにする', (t) => {
+  const { db, project, create, decide } = sample(t);
+  for (let i = 0; i < 30; i++) decide(create({ specIds: ['SPEC-1', 'SPEC-2'] }).id, 'adopted');
+  let reads = 0;
+  for (const item of project.changeRequests) {
+    const used = usedDigest(item);
+    Object.defineProperty(item, 'used', { enumerable: false, get: () => (reads++, used) });
+  }
+  const { requests, unsound } = overview(db, project, () => undefined);
+  assert.deepEqual([requests.length, unsound, reads], [30, 0, 30]);
 });

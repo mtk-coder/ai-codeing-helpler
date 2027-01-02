@@ -1,5 +1,6 @@
 import { browserTest as test } from '../helpers/browser-test.mjs';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -211,6 +212,11 @@ for (const width of [1280, 360])
     await page.waitForURL(/base=/);
     await change.getByText('貸出画面').first().waitFor();
     assert.match(await compared(), /第2版.*（変更要求で直す前の版）/);
+    // 見るだけでは、次の保存に結び付けない。比べる範囲も示す。
+    assert.equal(await select.inputValue(), '');
+    await change.getByText(/変更要求に残していない変更も含みます/).scrollIntoViewIfNeeded();
+    await shot('design-impact');
+    await audit('#spec-change');
     await page.goto(url.origin + '/ledger?view=requests&request=' + first.id + url.hash);
 
     // 間違えた採否は理由を書いて取り消し、前の記録を残す。
@@ -238,3 +244,133 @@ for (const width of [1280, 360])
     assert.equal(project().documents.find((doc) => doc.id === screen.id).content, screen.content);
     assert.deepEqual(problems, []);
   });
+
+for (const width of [1280, 360])
+  test(
+    '幅' + width + 'で、本文を消した後や応答が届かないときも、上書きも入力の消失もない',
+    async (t) => {
+      const { repo, registry, launch } = reviewWorkspace(t);
+      const { url, request } = await launch();
+      const post = async (path, data) => {
+        const response = await request('/api/' + path, data);
+        const body = await response.json();
+        assert.equal(response.status, 200, body.error);
+        return body;
+      };
+      const { activeProjectId: projectId } = await post('projects', {
+        action: 'create',
+        directory: repo,
+        name: '合成案件',
+      });
+      const save = (body) => post('design', { projectId, ...body });
+      const { id } = await save({ action: 'create', type: 'SPEC', title: '貸出', content: '一版' });
+      await save({ action: 'update', id, content: '二版' });
+      const ledger = (body) => post('ledger', { projectId, ...body });
+      const made = await ledger({
+        ...{ action: 'createRequest', key: randomUUID(), title: '期限', content: '依頼' },
+        specIds: [id],
+      });
+      const [{ id: requestId, shown }] = made.requests;
+      await ledger({ action: 'decideRequest', id: requestId, shown, decision: 'adopted' });
+      const project = () => readProjects(registry).projects[0];
+      const text = () => project().documents.find((doc) => doc.id === id).content;
+      const page = await reviewPage(t, { viewport: { width, height: 800 }, bypassCSP: true });
+      page.setDefaultTimeout(10000);
+      const shot = (name) =>
+        process.env.SCREENSHOT_DIR &&
+        page.screenshot({ path: join(process.env.SCREENSHOT_DIR, name + '-' + width + '.png') });
+      const visible = async (locator) => {
+        await locator.waitFor();
+        assert.ok(
+          await locator.evaluate((node) => {
+            const box = node.getBoundingClientRect();
+            const { scrollWidth, clientWidth } = globalThis.document.documentElement;
+            return (
+              box.top >= 0 && box.bottom <= globalThis.innerHeight && scrollWidth <= clientWidth
+            );
+          }),
+        );
+      };
+      const query = new URLSearchParams({
+        view: 'documents',
+        document: id,
+        changeRequest: requestId,
+      });
+      await page.goto(url.origin + '/design?' + query + url.hash);
+      const content = page.locator('#content');
+      const select = page.locator('#request');
+      await select.waitFor();
+      const press = (name) => page.getByRole('button', { name, exact: true }).press('Enter');
+
+      // 過去の版の本文を消した後も、別の画面の変更を見つけて止まる。
+      await content.fill('自分の入力');
+      await save({ action: 'update', id, content: '別の画面の三版' });
+      const versions = page.locator('#versions');
+      await versions.locator('summary').first().press('Enter');
+      await press('第1版の本文を消す');
+      await versions.getByRole('button', { name: '本文を消す', exact: true }).press('Enter');
+      await versions.getByText(/第1版の本文を消しました/).waitFor();
+      await page.locator('#save').press('Enter');
+      await visible(page.getByText(/別の画面でこの仕様書が変わりました/));
+      assert.deepEqual([text(), project().changeRequests[0].edits], ['別の画面の三版', []]);
+      // 変更要求を選ばなくても、知らずに上書きしない。
+      await select.selectOption('');
+      await page.locator('#save').press('Enter');
+      await visible(page.getByText(/別の画面でこの資料の本文が変わりました/));
+      await shot('design-unlinked-conflict');
+      assert.equal(text(), '別の画面の三版');
+      await press('入力を残して最新の仕様書を読み込む');
+      await visible(page.getByText(/最新の仕様書を読み込みました/));
+      assert.equal(await content.inputValue(), '自分の入力');
+
+      // 保存されなかった通信の失敗では、入力を残して送り直せる。
+      await select.selectOption(requestId);
+      const block = async (run) => {
+        await page.route('**/api/design?*', async (route) => {
+          if (route.request().method() !== 'POST') return route.continue();
+          if (run) await route.fetch();
+          await route.abort();
+        });
+        await page.locator('#save').press('Enter');
+        await visible(page.getByText(/保存できたかを確認できません。入力は残しています/));
+        await page.unroute('**/api/design?*');
+        assert.equal(await content.inputValue(), '自分の入力');
+      };
+      await block(false);
+      await shot('design-unknown');
+      await press('保存されたかを確かめる');
+      await visible(page.getByText(/保存されていませんでした。入力は残しています/));
+      assert.deepEqual([text(), project().changeRequests[0].edits], ['別の画面の三版', []]);
+      // 保存された後に応答だけが届かなければ、二重に残さず、保存済みと示す。
+      await block(true);
+      await press('保存されたかを確かめる');
+      await visible(page.getByText(/^保存されていました。/));
+      await shot('design-settled');
+      await page.addScriptTag({ content: axe });
+      const found = await page.evaluate(async () =>
+        (await globalThis.axe.run('#status')).violations.map((row) => row.id),
+      );
+      assert.deepEqual(found, []);
+      await page.locator('#save').press('Enter');
+      await page.getByText(/^保存しました。/).waitFor();
+      assert.equal(text(), '自分の入力');
+      assert.equal(project().changeRequests[0].edits.length, 1);
+      const { rows } = await (
+        await request('/api/design?' + new URLSearchParams({ projectId, id, versions: 1 }))
+      ).json();
+      assert.equal(rows.length, 4);
+
+      // 直すと前の依頼が残ることを知らせる。
+      const view = await (await request('/api/ledger?projectId=' + projectId)).json();
+      const { revision } = view.requests[0];
+      await ledger({ action: 'reopenRequest', id: requestId, revision, reason: '直す' });
+      await page.goto(url.origin + '/ledger?view=requests&request=' + requestId + url.hash);
+      await page.getByRole('button', { name: 'CR-1 を直す' }).press('Enter');
+      await page.locator('[name=content]').fill('直した依頼');
+      await page.getByText(/保存すると、直す前の依頼の文が/).scrollIntoViewIfNeeded();
+      await shot('ledger-copy-before');
+      await page.locator('[name=title]').press('Enter');
+      await visible(page.getByText(/CR-1 を保存しました。直す前の依頼の文を/));
+      await shot('ledger-copy-after');
+    },
+  );

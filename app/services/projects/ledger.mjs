@@ -1,7 +1,9 @@
 import {
-  reasonsFor,
+  isDecision,
+  requestIndex,
   savedRequests,
   soundRequest,
+  statusOf,
   unsoundRequests,
   usedDigest,
 } from '../../core/change-requests.mjs';
@@ -14,7 +16,6 @@ import { readName } from './signoffs.mjs';
 export const requestLimits = { title: 100, content: 10000, reason: 2000, impact: 4000 };
 export const decisionReasonLimit = 1000;
 const labels = { title: '題名', content: '依頼内容', reason: '理由', impact: '影響' };
-const decisions = ['adopted', 'rejected', 'held'];
 
 const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const isText = (value) => typeof value === 'string';
@@ -34,11 +35,6 @@ const readable = (row) =>
   row.edits.every(({ specId }) => isText(specId)) &&
   row.history.every(({ decision, specs }) => isText(decision) && Array.isArray(specs));
 
-// 採否は最後の記録で決める。まだ決めていないか、取り消した後は open。
-function statusOf({ history }) {
-  const last = history.at(-1)?.decision;
-  return decisions.includes(last) ? last : 'open';
-}
 const undecided = (row) => ['open', 'held'].includes(statusOf(row));
 
 function readSpecs(project) {
@@ -46,14 +42,16 @@ function readSpecs(project) {
   const known = all.filter((doc) => isText(doc?.id));
   const specs = known.filter((doc) => doc.type === 'SPEC');
   const versions = new Map();
+  const byId = new Map(specs.map((doc) => [doc.id, doc]));
+  const ids = new Set(known.map((doc) => doc.id));
   return {
     rows: specs.map(({ id, title }) => ({ id, title: isText(title) ? title : '' })),
-    find: (id) => specs.find((doc) => doc.id === id),
+    find: (id) => byId.get(id),
     // 一覧を最後まで読めたときだけ、一覧にない資料を削除されたとみなす。
-    gone: (id) => known.length === all.length && !known.some((doc) => doc.id === id),
+    gone: (id) => known.length === all.length && !ids.has(id),
     version(id) {
       if (!versions.has(id)) {
-        const content = specs.find((doc) => doc.id === id)?.content;
+        const content = byId.get(id)?.content;
         versions.set(id, isText(content) ? textVersion(content) : null);
       }
       return versions.get(id);
@@ -63,8 +61,8 @@ function readSpecs(project) {
 
 const revisionOf = (row) => digest(JSON.stringify(row));
 // 採否を決める画面に示した内容。対象の仕様書が変われば、確かめ直してもらう。
-const shownOf = (row, specs) =>
-  digest(JSON.stringify([revisionOf(row), row.specs.map(({ id }) => specs.version(id))]));
+const shownOf = (row, specs, revision = revisionOf(row)) =>
+  digest(JSON.stringify([revision, row.specs.map(({ id }) => specs.version(id))]));
 
 // 直す前の版のうち、いちばん古いもの。仕様変更の影響の比較元にする。
 const firstBefore = (row, specId, find) => {
@@ -75,7 +73,7 @@ const versionAt = (find, id, version, at) =>
   (isText(version) && find(id, version, isText(at) ? at : undefined)) || { no: null, kept: false };
 const stamp = ({ at, name }) => ({ at, name });
 
-function specView(project, row, { id, title }, specs, find) {
+function specView(row, { id, title }, specs, find, changes) {
   const now = specs.find(id);
   const current = specs.version(id);
   // 採用した後に、どの変更要求にも残さずに変わった分があるか。
@@ -85,7 +83,7 @@ function specView(project, row, { id, title }, specs, find) {
     statusOf(row) === 'adopted' &&
     !!from &&
     !!current &&
-    reasonsFor(project, { specId: id, from, to: current, since: last.at }).rest;
+    changes.untracked({ specId: id, from, to: current, since: last.at });
   return {
     id,
     title: (now && isText(now.title) ? now.title : title) ?? '',
@@ -99,13 +97,27 @@ function specView(project, row, { id, title }, specs, find) {
         return { before, after, ...stamp(edit) };
       }),
     base: firstBefore(row, id, find) ?? null,
-    untracked,
+    // 読めない記録があると、その記録に残した変更かもしれないため、残していないとは言い切れない。
+    untracked: untracked && !changes.unclear,
+    unclear: untracked && changes.unclear,
   };
 }
 
-function view(project, row, specs, find) {
+// 採否を決めた時の依頼。依頼を直すたびに1つだけ写しを残すため、写しがない採否は、次の写しと
+// 同じ依頼に対するもの。index はその写しの位置で、後に写しがなければ今の依頼（null）。
+function requestOf(history, index) {
+  const at = history.findIndex((entry, i) => i >= index && Object.hasOwn(entry, 'request'));
+  if (at === index) return {};
+  return {
+    requestAt: at < 0 ? null : at,
+    requestErased: at >= 0 && !isRecord(history[at].request),
+  };
+}
+
+function view(row, specs, find, changes) {
   const used = new Map(row.edits.map(({ specId, title }) => [specId, { id: specId, title }]));
   for (const spec of row.specs) used.set(spec.id, spec);
+  const revision = revisionOf(row);
   return {
     id: row.id,
     number: row.number,
@@ -116,11 +128,11 @@ function view(project, row, specs, find) {
     ...stamp(row),
     updated: isRecord(row.updated) ? stamp(row.updated) : null,
     status: statusOf(row),
-    damaged: !soundRequest(row),
+    damaged: !changes.sound.has(row),
     specIds: row.specs.map(({ id }) => id),
-    revision: revisionOf(row),
-    shown: shownOf(row, specs),
-    specs: [...used.values()].map((spec) => specView(project, row, spec, specs, find)),
+    revision,
+    shown: shownOf(row, specs, revision),
+    specs: [...used.values()].map((spec) => specView(row, spec, specs, find, changes)),
     history: row.history
       .map((entry, index) => ({
         index,
@@ -130,6 +142,7 @@ function view(project, row, specs, find) {
         // 採否の後に依頼を直したときは、採否の時の依頼を示す。
         request: isRecord(entry.request) ? entry.request : null,
         erased: entry.erased ?? null,
+        ...(isDecision(entry.decision) && !entry.erased ? requestOf(row.history, index) : {}),
       }))
       .reverse(),
   };
@@ -140,15 +153,18 @@ export function overview(db, project, find) {
   const saved = savedRequests(project);
   const rows = saved.filter(readable);
   const specs = readSpecs(project);
+  const changes = requestIndex(project);
   return {
     projectId: project.id,
     signer: readName(db),
     limits: { ...requestLimits, decision: decisionReasonLimit },
     specs: specs.rows,
-    requests: rows.map((row) => view(project, row, specs, find)).reverse(),
+    requests: rows.map((row) => view(row, specs, find, changes)).reverse(),
     unreadable: saved.length - rows.length,
     // 1件でもあれば、その案件の古い版は自動で消えない（storage/versions.mjs）。
-    unsound: unsoundRequests(project.changeRequests),
+    unsound: Array.isArray(project.changeRequests)
+      ? saved.length - changes.sound.size
+      : unsoundRequests(project.changeRequests),
   };
 }
 
@@ -246,10 +262,12 @@ export function updateRequest(db, project, { id, revision, ...input }) {
     throw new Error('採否を決めた変更要求は直せません。先に採否を取り消してください。');
   const next = readInput(project, input, old);
   if (sameRequest(old, next)) return old;
-  // 何に対する採否だったかが分かるよう、採否の時の依頼を残してから直す。
-  const last = old.history.findLastIndex(({ decision }) => decisions.includes(decision));
+  // 何に対する採否だったかが分かるよう、採否の時の依頼を残してから直す。前の写しより後の採否は
+  // すべて同じ依頼に対するものなので、写しは最後の1つだけに付ける。文を消した記録には戻さない。
+  const copied = old.history.findLastIndex((entry) => Object.hasOwn(entry, 'request'));
+  const last = old.history.findLastIndex(({ decision, erased }) => isDecision(decision) && !erased);
   const history = old.history.map((entry, i) =>
-    i === last && !entry.request && !entry.erased ? { ...entry, request: contentOf(old) } : entry,
+    i === last && i > copied ? { ...entry, request: contentOf(old) } : entry,
   );
   const updated = { at: new Date().toISOString(), name: readName(db) };
   return replace(project, old, { ...old, ...next, updated, history });
@@ -274,7 +292,7 @@ export function decideRequest(db, project, { id, shown, decision, reason }) {
   if (shown !== shownOf(old, specs)) throw changed();
   if (!undecided(old))
     throw new Error('採否はすでに決まっています。変えるときは、先に採否を取り消してください。');
-  if (!decisions.includes(decision)) throw new Error('採用・不採用・保留から選んでください。');
+  if (!isDecision(decision)) throw new Error('採用・不採用・保留から選んでください。');
   const entry = {
     decision,
     reason: readReason(reason, decision === 'rejected', '不採用の理由を入力してください。'),
@@ -312,7 +330,8 @@ export function eraseReason(db, project, { id, revision, index, approved }) {
   if (approved !== true || !entry || entry.erased)
     throw new Error('文を消す記録を確かめてください。' + again);
   const next = { ...entry, reason: null, erased: new Date().toISOString() };
-  delete next.request;
+  // 同じ依頼に対するほかの採否が、後の依頼に対するものに見えないよう、消したことを残す。
+  if (Object.hasOwn(entry, 'request')) next.request = null;
   return replace(project, old, {
     ...old,
     history: old.history.map((item, i) => (i === index ? next : item)),

@@ -12,12 +12,7 @@ import {
 import { textVersion } from '../core/version.mjs';
 import { fullDifference } from '../services/review/spec-change.mjs';
 import { createPlan, editDocument } from '../services/design/catalog.mjs';
-import {
-  adoptedRequests,
-  checkLink,
-  impactBase,
-  linkEdit,
-} from '../services/projects/ledger.mjs';
+import { adoptedRequests, checkLink, impactBase, linkEdit } from '../services/projects/ledger.mjs';
 import { readName } from '../services/projects/signoffs.mjs';
 import {
   checkOverview,
@@ -161,6 +156,16 @@ function showVersion(sql, project, item, no) {
   const same = digest === textVersion(item.content);
   return { no, title, body, same, ...fullDifference(body, item.content) };
 }
+// 画面が表示していた版を添えた保存では、別の画面の変更を知らずに上書きさせない。
+function checkSeen(project, { action, id, content, seen }) {
+  if (action !== 'update' || content === undefined || seen === undefined) return;
+  const now = project.documents?.find((doc) => doc.id === id)?.content;
+  if (typeof now !== 'string' || typeof content !== 'string') return;
+  if (![seen, textVersion(content)].includes(textVersion(now)))
+    throw new Error(
+      '表示した後に、別の画面でこの資料の本文が変わりました。上書きしないよう、保存していません。',
+    );
+}
 function get(db, sql, query) {
   const project = select(db, query.get('projectId'));
   const { documents = [], plans = [] } = project;
@@ -168,7 +173,15 @@ function get(db, sql, query) {
   if (id === null) {
     const view = { documents, plans, designChecks: checks(project, sql), signer: readName(db) };
     const changeRequests = adoptedRequests(project);
-    return changeRequests.length ? { ...view, changeRequests } : view;
+    // 表示した本文の版。仕様書の分は designChecks.specs にある。
+    const versions = documents.flatMap(({ id, type, content }) =>
+      type !== 'SPEC' && typeof content === 'string' ? [[id, textVersion(content)]] : [],
+    );
+    return {
+      ...view,
+      ...(versions.length ? { versions: Object.fromEntries(versions) } : {}),
+      ...(changeRequests.length ? { changeRequests } : {}),
+    };
   }
   if (query.has('versions')) {
     versioned(project, id, sql);
@@ -231,6 +244,7 @@ export function handle({ c, method, url, body, registrationId }, dependencies = 
       const base = row && impactBase(row, link.specId, versionIndex(sql, project.id));
       return { ...result, changeRequest: row && { id: row.id, number: row.number, base } };
     }
+    checkSeen(project, body);
     const save = () => saveDocument(project, body, trace, db);
     return body.type === 'SPEC'
       ? registerOnce(project, 'spec', body, registrationId, save)
