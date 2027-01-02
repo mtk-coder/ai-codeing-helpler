@@ -115,6 +115,7 @@ test('差と本文をその版の中に示し、もう一度押すと閉じる',
   assert.equal(first.querySelector('pre'), null);
   await press('第2版の本文を見る');
   assert.match(box.querySelector('li').textContent, /現在の本文と同じ内容/);
+  assert.equal(document.activeElement.getAttribute('aria-label'), '第2版の本文を見る');
   state.reply = () => new Error('本文を正しく読めません。');
   await press('第1版の現在との差を見る');
   assert.equal(document.activeElement.textContent, '本文を正しく読めません。');
@@ -188,15 +189,16 @@ test('壊れた版と、今の本文が残っていないことを、閉じた�
 
 test('読み込みに失敗したか案件の確認と重なったら、理由を示して読み直せる', async (t) => {
   const list = { rows: [row(1)], odd: 0, recorded: true };
-  const { box, state, press } = await open(t, () => new Error('使用中です。'));
+  const { box, state, press, document } = await open(t, () => new Error('使用中です。'));
   assert.match(box.textContent, /読み込めませんでした.*使用中です。/);
   state.current = false;
   state.reply = () => list;
   await press('読み込み直す');
-  assert.match(box.textContent, /作業案件を確認したため/);
+  assert.match(document.activeElement.textContent, /作業案件を確認したため/);
   state.current = true;
   await press('読み込み直す');
   assert.equal(box.querySelectorAll('li').length, 1);
+  assert.equal(document.activeElement.tagName, 'SUMMARY');
 });
 
 test('図の画面では開くまで読まず、保存していない資料には出さない', async (t) => {

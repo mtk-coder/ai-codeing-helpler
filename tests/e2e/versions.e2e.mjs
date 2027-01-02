@@ -102,6 +102,11 @@ for (const width of [1280, 360]) {
     await past.getByText('旧 1行　途中の条件').waitFor();
     await visible();
     await shot('compare');
+    const latest = past.getByRole('button', { name: '第3版の本文を見る' });
+    await latest.press('Enter');
+    await past.getByText('現在の本文と同じ内容です。').waitFor();
+    assert.ok(await latest.evaluate((node) => node === globalThis.document.activeElement));
+    await latest.press('Enter');
     await past.getByRole('button', { name: '第1版の本文を消す' }).press('Enter');
     await past.getByText('設計書の確認に使った版です。消すと').waitFor();
     await visible();

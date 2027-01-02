@@ -121,12 +121,18 @@ export function mountVersions(
     const data = await request(path, { cache: 'no-store' }, '過去の版を読み込んでいます。', status);
     if (!data) {
       fold.note.textContent = '読み込めませんでした';
-      body.replaceChildren(button('読み込み直す', load));
+      body.replaceChildren(button('読み込み直す', reload));
       return;
     }
     loaded = true;
     status.textContent = '';
     render(data);
+  }
+
+  // 押したボタンは読み直すと消えるため、結果のある場所へ焦点を移す。
+  async function reload() {
+    await load();
+    (status.textContent ? status : panel.querySelector('summary')).focus();
   }
 
   function render({ rows, odd, recorded }, notice) {
@@ -272,7 +278,8 @@ export function mountVersions(
       whole.append(el('summary', name + 'の本文'), text);
       area.append(whole);
     }
-    if (title.isConnected) title.focus();
+    // 処理中は操作を止めて焦点が外れるため、見出しがなければ押したボタンへ戻す。
+    (title.isConnected ? title : control).focus();
   }
 
   // 消す前に、消えるもの、使い道、残り得るものを、その版の中で示して確かめる。
@@ -350,7 +357,7 @@ export function mountVersions(
     if (!data) {
       // 古い一覧のまま同じ操作を繰り返させない。
       if (!mounted()) return;
-      area.replaceChildren(button('一覧を読み込み直す', load));
+      area.replaceChildren(button('一覧を読み込み直す', reload));
       return result.focus();
     }
     const text =
