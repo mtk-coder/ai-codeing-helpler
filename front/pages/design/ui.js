@@ -4,11 +4,13 @@ import { api } from '/static/api/client.js';
 import { bindFold, createFold, savedFold } from '/static/shared/fold.js';
 import { mountImpact } from '/static/pages/design/spec-change.js';
 import { mountNonfunctional } from '/static/pages/design/nonfunctional.js';
+import { badges, mountDesignCheck, tell } from '/static/pages/design/design-check.js';
 
 const $ = (id) => document.getElementById(id);
 const types = new Map([...$('type').options].map((o) => [o.value, o.text]));
 let documents = [],
   plans = [],
+  designChecks,
   editing,
   planning = new URLSearchParams(location.search).get('view') === 'plans',
   steps = [],
@@ -245,9 +247,109 @@ $('content').oninput = () => {
   $('preview').open = false;
 };
 
-function openItem(item, focus = true) {
+const checkOf = (item) => designChecks?.designs[item?.id];
+
+function showCheck() {
+  mountDesignCheck($('design-check'), planning ? null : checkOf(editing), {
+    openSpec,
+    confirm: confirmDesign,
+  });
+}
+
+function edited() {
+  try {
+    return Object.keys(payload()).length > 2;
+  } catch {
+    return true;
+  }
+}
+
+// 変更内容は仕様書の既存の差分表示で確かめ、見ていた設計書へ戻れるようにする。
+function openSpec({ id, changed }) {
+  const design = editing.id;
+  const spec = documents.find((d) => d.id === id);
+  if (edited() && !confirm('保存していない入力は失われます。仕様書を開きますか？')) return;
+  const back = () => openItem(documents.find((d) => d.id === design));
+  openItem(spec, false, { analyze: changed, back });
+  $('spec-change').querySelector('summary').focus();
+}
+
+async function confirmDesign({ version, specs }) {
+  if (busy || $('workspace').hidden || !matchesNav()) return;
+  const panel = $('design-check');
+  // 確認するのは保存済みの内容。入力中の変更を見直した結果として記録しない。
+  if (edited())
+    return tell(
+      panel,
+      '保存していない入力があります。先に「変更を保存」を押してから確認済みにしてください。',
+    );
+  busy = true;
+  $('workspace').inert = true;
+  let message;
+  try {
+    if (!(await verifyProject()) || !matchesNav()) return;
+    const result = await api('/api/design?' + new URLSearchParams({ expectedProjectId: target }), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId: target,
+        action: 'confirmSpecs',
+        id: editing.id,
+        version,
+        specs: Object.fromEntries(specs.map((spec) => [spec.id, spec.version])),
+      }),
+    });
+    if (!matchesNav()) return;
+    ({ designChecks } = result);
+    showCheck();
+    renderList();
+    message = '現在の仕様書で確認済みとして記録しました。';
+  } catch (error) {
+    if (!matchesNav()) return;
+    message = error.status
+      ? error.message
+      : '記録の結果を確認できません。再読み込みして状態を確認してください。';
+  } finally {
+    busy = false;
+    $('workspace').inert = false;
+  }
+  tell(panel, message);
+}
+
+// 一覧から別の資料へ移ったら、再読み込みで以前の指定を開かないようにする。
+function keepAddress(item) {
+  const url = new URL(location.href);
+  if (!url.searchParams.has('document')) return;
+  if (planning || !item) url.searchParams.delete('document');
+  else url.searchParams.set('document', item.id);
+  const { history } = document.defaultView;
+  history.replaceState(history.state, '', url);
+}
+
+function renderList() {
+  const items = planning ? plans : documents;
+  $('list').replaceChildren(
+    ...items.map((entry, index) => {
+      const button = element('button', entry.title);
+      const type = planning ? entry.steps.length + ' 工程' : types.get(entry.type);
+      const detail = element('small', type + ' ・ ' + entry.id);
+      const state = planning ? '' : badges[checkOf(entry)?.state];
+      const badge = element('small', state ?? '');
+      if (state === badges.stale) badge.className = 'attention';
+      button.setAttribute('aria-current', String(entry === editing));
+      button.onclick = () => openItem(entry);
+      return buttonRow(button, 'entry-detail-' + index, detail, ...(state ? [badge] : []));
+    }),
+  );
+  if (!items.length)
+    $('list').textContent = planning ? '計画はまだありません。' : '資料はまだありません。';
+}
+
+function openItem(item, focus = true, from = undefined) {
   editing = item;
-  mountImpact($('spec-change'), planning ? null : item, target, api, matchesNav);
+  keepAddress(item);
+  showCheck();
+  mountImpact($('spec-change'), planning ? null : item, target, api, matchesNav, from);
   $('error').textContent = $('status').textContent = '';
   $('heading').textContent = planning
     ? (item?.title ?? '実装計画の作成')
@@ -267,17 +369,7 @@ function openItem(item, focus = true) {
   $('list-name').textContent = planning ? '実装計画' : '設計資料';
   $('list-count').textContent = items.length + '件';
   $('list-note').textContent = item ? '表示中 ' + item.title : '';
-  $('list').replaceChildren(
-    ...items.map((entry, index) => {
-      const button = element('button', entry.title);
-      const type = planning ? entry.steps.length + ' 工程' : types.get(entry.type);
-      button.setAttribute('aria-current', String(entry === item));
-      button.onclick = () => openItem(entry);
-      return buttonRow(button, 'entry-detail-' + index, element('small', type + ' ・ ' + entry.id));
-    }),
-  );
-  if (!items.length)
-    $('list').textContent = planning ? '計画はまだありません。' : '資料はまだありません。';
+  renderList();
   $('editor').hidden = planning && !!item;
   $('detail').hidden = !$('editor').hidden;
   if (planning && item) showPlan(item);
@@ -324,7 +416,11 @@ function payload() {
   }
   const content = $('content').value;
   if (!content.trim()) throw new Error('本文を入力してください。');
-  if (!editing) return { action: 'create', type: $('type').value, title, content, sourceIds };
+  // 出典にした仕様書は、画面に表示していた版で確認したものとして記録する。
+  const specVersions = Object.fromEntries(sourceIds.map((id) => [id, designChecks?.specs[id]]));
+  const shown = $('type').value === 'DESIGN' && sourceIds.length ? { specVersions } : {};
+  if (!editing)
+    return { action: 'create', type: $('type').value, title, content, sourceIds, ...shown };
   const changes = { action: 'update', id: editing.id };
   if (title !== editing.title) changes.title = title;
   if (content !== editing.content.replace(/\r\n?/g, '\n')) changes.content = content;
@@ -332,7 +428,7 @@ function payload() {
     sourceIds.length !== editing.sourceIds.length ||
     sourceIds.some((id) => !editing.sourceIds.includes(id))
   )
-    changes.sourceIds = sourceIds;
+    Object.assign(changes, { sourceIds }, shown);
   return changes;
 }
 
@@ -426,12 +522,14 @@ async function save(remove = false) {
       body,
     });
     if (!(await verifyProject()) || !matchesNav()) return;
-    if (result.taskGeneration) {
+    // 仕様書か設計書を保存すると、確認の状態も変わる。
+    const tracked = !planning && !remove && ['SPEC', 'DESIGN'].includes(result.type);
+    if (result.taskGeneration || tracked) {
       const latest = await api('/api/design?' + new URLSearchParams({ projectId: target }), {
         cache: 'no-store',
       });
       if (!(await verifyProject()) || !matchesNav()) return;
-      ({ documents, plans } = latest);
+      ({ documents, plans, designChecks } = latest);
     } else if (planning) plans.push(result);
     else if (remove) documents = documents.filter((d) => d !== editing);
     else if (editing) documents[documents.indexOf(editing)] = result;
@@ -439,12 +537,21 @@ async function save(remove = false) {
     openItem(
       remove
         ? undefined
-        : result.taskGeneration
+        : result.taskGeneration || tracked
           ? documents.find((d) => d.id === result.id)
           : result,
       false,
     );
     $('status').textContent = remove ? '資料を削除しました。' : '保存しました。';
+    if (checkOf(editing)?.state === 'stale')
+      $('status').append(
+        ' この設計書は要再確認のままです。見直しが終わったら「仕様書との確認」で確認済みにしてください。',
+      );
+    const affected = Object.values(designChecks?.designs ?? {}).filter((row) =>
+      row.specs.some((spec) => spec.id === result.id && spec.state === 'stale'),
+    ).length;
+    if (affected)
+      $('status').append(' この仕様書に対応する設計書のうち' + affected + '件が要再確認です。');
     $('editor').dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
     showGeneration($('status'), result.taskGeneration, target);
     $('status').focus();
@@ -503,8 +610,14 @@ async function load(version) {
         cache: 'no-store',
       });
       if (!(await verifyProject(version)) || !matchesNav(version)) return;
-      ({ documents, plans } = data);
-      openItem(planning ? plans[0] : documents[0], false);
+      ({ documents, plans, designChecks } = data);
+      const wanted = planning ? null : new URLSearchParams(location.search).get('document');
+      const found = documents.find((d) => d.id === wanted);
+      openItem(wanted ? found : planning ? plans[0] : documents[0], false);
+      // 別の資料を代わりに開くと、見直す対象を取り違える。
+      if (wanted && !found)
+        $('status').textContent =
+          '指定された資料が見つかりません。削除された可能性があります。一覧から選び直してください。';
       loaded = true;
       checkDraft?.refresh();
       if (new URLSearchParams(location.search).get('view') === 'nonfunctional')

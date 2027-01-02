@@ -3,6 +3,7 @@ import { needsReview } from '../inspection/checklists.mjs';
 import { reviewCase, replacementKey, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
 import { absent } from '../../core/new-file.mjs';
+import { designChecks } from '../design/spec-checks.mjs';
 
 export const columns = {
   basic: '基本設計',
@@ -11,10 +12,16 @@ export const columns = {
   test: 'テスト',
   review: 'レビュー',
 };
-const complete = new Set(['資料あり', '反映済み', '合格']);
+// 版の記録がない古い設計書は、資料はあるため不足に数えず、記録がないことだけを示す。
+const unrecorded = '版の記録なし';
+const complete = new Set(['資料あり', unrecorded, '反映済み', '合格']);
+const checkStates = { stale: '要再確認', unrecorded };
 function summarize(items, missing) {
   if (!items.length) return '未紐付け';
-  for (const state of ['失敗', '古い結果']) if (items.some((i) => i.state === state)) return state;
+  for (const state of ['失敗', '古い結果', '要再確認'])
+    if (items.some((i) => i.state === state)) return state;
+  if (items.some((i) => i.state === unrecorded))
+    items = items.map((i) => (i.state === '資料あり' ? { ...i, state: unrecorded } : i));
   if (missing || items.some((i) => i.state !== items[0].state)) return '部分';
   return items[0].state;
 }
@@ -187,12 +194,25 @@ export function matrix(project, planId = '') {
       ...extra,
     });
   }
+  const { check } = designChecks(project);
   for (const doc of docs.values()) {
+    // 1つの設計書が複数の仕様に対応するため、確認の状態は仕様ごとに分ける。
+    const specStates =
+      doc.type === 'DESIGN' && doc.content?.trim()
+        ? Object.fromEntries(
+            check(doc).specs.flatMap((s) =>
+              checkStates[s.state] ? [[s.id, checkStates[s.state]]] : [],
+            ),
+          )
+        : undefined;
     if (doc.type === 'DESIGN')
-      add('basic', doc, doc.content?.trim() ? '資料あり' : '未実施', doc.content);
+      add('basic', doc, doc.content?.trim() ? '資料あり' : '未実施', doc.content, '', {
+        specStates,
+      });
     if (['DESIGN', 'FLOW', 'SEQ', 'CLASS'].includes(doc.type))
       add('detail', doc, doc.content?.trim() ? '資料あり' : '未実施', doc.content, '', {
         manualOnly: doc.type === 'DESIGN',
+        specStates,
       });
   }
   const changes = new Map(),
@@ -392,6 +412,7 @@ export function matrix(project, planId = '') {
         let state = t.state;
         // 手動参照で他仕様の合格・反映済みを移さない。
         if (!automatic && state !== '資料あり') state = '未実施';
+        state = t.specStates?.[id] ?? state;
         items.push({
           id: t.id,
           state,
@@ -452,7 +473,9 @@ export function traceSummary(project, taskId) {
       ? 'skipped'
       : rows.some((r) => Object.values(r.cells).some((c) => c.missing))
         ? 'failed'
-        : 'passed',
+        : rows.some((r) => Object.values(r.cells).some((c) => c.state === unrecorded))
+          ? 'skipped'
+          : 'passed',
     details: [
       '要件 ' + rows.length + '件',
       ...Object.entries(columns).map(([key, label]) => {

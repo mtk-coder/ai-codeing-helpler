@@ -15,7 +15,8 @@ function button(text, click) {
 const discarded =
   '分析中に作業案件を確認したため、結果を表示していません。もう一度「影響を分析」を押してください。';
 
-export function mountImpact(root, doc, projectId, api, current) {
+// from は、要再確認の設計書から開いたときの戻り先。変更がある仕様だけを続けて分析する。
+export function mountImpact(root, doc, projectId, api, current, from) {
   root.replaceChildren();
   if (doc?.type !== 'SPEC') return;
   const fold = createFold('design-impact', '仕様変更の影響', { heading: 'span', initial: false });
@@ -181,6 +182,10 @@ export function mountImpact(root, doc, projectId, api, current) {
     node('p', '直前と現在の保存本文を比較します。下書きは含みません。分析だけでは変更しません。'),
     button('影響を分析', () => send('analyze', {}, render, '分析しています。')),
   );
+  if (from) controls.append(button('設計書に戻る', from.back));
   panel.append(controls, status, output);
   root.append(panel);
+  if (!from) return;
+  panel.open = true;
+  if (from.analyze) send('analyze', {}, render, '分析しています。');
 }

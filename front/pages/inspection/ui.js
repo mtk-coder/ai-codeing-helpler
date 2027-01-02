@@ -383,6 +383,11 @@ function render(id) {
           edit();
           byId('hint').textContent =
             '現在の表と対象を選択しました。内容を確かめてから再確認を開始してください。';
+          // 履歴だけの表示には開始ボタンがないため、確認開始の画面へ移る。
+          if (document.body.dataset.view === 'history')
+            document.dispatchEvent(
+              new document.defaultView.CustomEvent('ach:workflow', { detail: 'check' }),
+            );
           table.focus();
         };
         details.append(element('p', '判定は引き継がれません。'), retry);

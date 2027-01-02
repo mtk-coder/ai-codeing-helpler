@@ -11,6 +11,10 @@ const entryFold = entryFolds();
 let data,
   generation = 0,
   focus;
+const recheck = {
+  要再確認: '設計書を確認した後に、この要件の仕様書の本文が変わりました。',
+  版の記録なし: 'どの版の仕様書で確認したか記録がありません。',
+};
 function button(text, action, label) {
   const b = el('button', text);
   b.onclick = action;
@@ -111,7 +115,17 @@ function show(row, key) {
             .join(' ・ '),
         ),
       );
-      d.append(s, el('pre', t.evidence || '本文なし'));
+      d.append(s);
+      const reason = recheck[item?.state];
+      if (reason) {
+        const link = el('a', '設計書を開いて見直す');
+        link.href =
+          '/design?' +
+          new URLSearchParams({ view: 'documents', document: t.id }) +
+          location.hash;
+        d.append(el('p', reason), link);
+      }
+      d.append(el('pre', t.evidence || '本文なし'));
       const refs = data.rows.filter((r) => r.cells[key].items.some((i) => i.id === t.id));
       if (refs.length)
         d.append(

@@ -3,9 +3,10 @@ import { owned, standings } from '../security/standing.mjs';
 import { current, replacementKey, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
 import { nonfunctionalEvidence } from '../design/nonfunctional.mjs';
+import { designChecks } from '../design/spec-checks.mjs';
 
-const labels = ['失敗', '古い結果', '不足', '未確認', '確認済み'];
-const [failed, stale, missing, unknown, ok] = labels;
+const labels = ['失敗', '古い結果', '要再確認', '不足', '未確認', '確認済み'];
+const [failed, stale, recheck, missing, unknown, ok] = labels;
 const routes = {
   仕様: ['/design?view=documents', '仕様を確認'],
   設計: ['/design?view=documents', '設計を確認'],
@@ -64,6 +65,47 @@ function activeCases(project, tests) {
   return active.reverse();
 }
 
+// 対象と観点表が今も確認した時点と同じかを照合し、項目の判定を状態と理由にする。
+function judge(project, run, purpose) {
+  const table = project.checklists.find((t) => t.id === run.checklistId && t.purpose === purpose);
+  const items = run.items ?? [];
+  if (!run.targetHash || !items.length) return [unknown, '照合根拠なし'];
+  if (
+    needsReview(project, run) ||
+    table?.items?.length !== items.length ||
+    items.some((i) => !table.items.some((t) => t.id === i.id && t.text === i.text))
+  )
+    return [stale, '対象・観点表を再確認'];
+  if (items.some((i) => i.status === 'fail')) return [failed, '不合格項目あり'];
+  if (items.every((i) => i.status === 'pass')) return [ok, '全項目合格'];
+  return [unknown, '未判定項目あり'];
+}
+
+const rejected = (run) => !!run.items?.some((i) => i.status === 'fail');
+const decided = (run) =>
+  rejected(run) || (!!run.items?.length && run.items.every((i) => i.status === 'pass'));
+
+// 観点表ごとに、いま有効な人の確認を返す。不適合は、対象を直しただけや確認を始めただけでは消さない。
+function humanChecks(project, rows, purpose) {
+  const groups = Map.groupBy(rows, (run) => run.checklistId);
+  const results = [...groups.values()].map((runs) => {
+    const run = runs.at(-1);
+    const [state, reason] = judge(project, run, purpose);
+    if (state === stale && rejected(run))
+      return { run, state, reason: '不適合の記録後に対象・観点表が変更。再確認' };
+    const before = runs.slice(0, -1).findLast(decided);
+    if (state === unknown && before && rejected(before))
+      return { run, state: failed, reason: '不適合の再確認が途中' };
+    return { run, state, reason };
+  });
+  // 削除した観点表では再確認できない。以後に別の表で全項目が適合すれば外し、行き止まりにしない。
+  return results.filter(
+    ({ run }) =>
+      project.checklists.some((t) => t.id === run.checklistId && t.purpose === purpose) ||
+      !results.some((r) => r.state === ok && rows.indexOf(r.run) > rows.indexOf(run)),
+  );
+}
+
 // 非機能要件は画面だけに示す。AI へ渡す集計（shared）には加えない。
 export function phaseGate(project, { shared = false } = {}) {
   const local = (rows) => owned(project, rows);
@@ -92,6 +134,8 @@ export function phaseGate(project, { shared = false } = {}) {
   }
   const specs = documents.filter((d) => d.type === 'SPEC');
   const designs = documents.filter((d) => d.type === 'DESIGN');
+  const reviews = local(project.inspections).filter((r) => r.purpose === 'review');
+  const { check } = designChecks(project);
   for (const doc of [...specs, ...designs]) {
     const name = doc.type === 'SPEC' ? '仕様' : '設計';
     if (!indexed.has(doc.id)) add(name, unknown, '索引を確認', doc.id);
@@ -102,8 +146,31 @@ export function phaseGate(project, { shared = false } = {}) {
       (!doc.specIds?.length || doc.specIds.some((id) => !specs.some((s) => s.id === id)))
     )
       add(name, missing, '関連仕様なし', doc.id);
-    else add(name, ok, '本文あり', doc.id);
+    else {
+      const rows = name === '設計' ? check(doc).specs : [];
+      const open = (state, kind, reason, action) => {
+        const ids = rows.filter((s) => s.state === kind).map((s) => s.id);
+        if (!ids.length) return false;
+        const href = '/design?view=documents&document=' + encodeURIComponent(doc.id);
+        Object.assign(add(name, state, reason, doc.id, ...ids), { href, action });
+        return true;
+      };
+      const changed = open(recheck, 'stale', '確認後に仕様の本文が変更', '変更内容を見て見直す');
+      const blank = open(unknown, 'unrecorded', '確認した仕様の版の記録なし', '確認した版を記録');
+      if (!changed && !blank) add(name, ok, '本文あり', doc.id);
+    }
   }
+  // 設計レビューは任意。記録があるときだけ、仕様の版の確認とは別の根拠として示す。
+  for (const doc of designs)
+    for (const { run, state, reason } of humanChecks(
+      basis,
+      reviews.filter((r) => r.targetId === doc.id),
+      'review',
+    ))
+      Object.assign(add('設計', state, '設計レビュー：' + reason, doc.id, run.id), {
+        href: '/inspection?view=history&purpose=review',
+        action: '確認履歴で再確認',
+      });
   for (const spec of specs) {
     if (!designs.some((d) => d.specIds?.includes(spec.id)))
       add('設計', missing, '仕様に対応する設計なし', spec.id);
@@ -139,7 +206,6 @@ export function phaseGate(project, { shared = false } = {}) {
     if (!changes.some((c) => c.taskId === task.id))
       add('実装', unknown, '対応する変更案を確認', task.id);
   }
-  const reviews = local(project.inspections).filter((r) => r.purpose === 'review');
   const scans = standings(project);
   const cases = local(project.testCases);
   for (const change of changes) {
@@ -163,25 +229,10 @@ export function phaseGate(project, { shared = false } = {}) {
       (r) => r.checklistId,
     );
     if (!runs.length) add('レビュー', missing, '変更案の確認履歴なし', id);
-    for (const run of runs) {
-      const table = basis.checklists.find(
-        (t) => t.id === run.checklistId && t.purpose === 'review',
-      );
-      const items = run.items ?? [];
-      const record = (state, reason) => add('レビュー', state, reason, id, run.id);
-      if (!run.targetHash || !items.length) record(unknown, '照合根拠なし');
-      else if (
-        needsReview(basis, run) ||
-        table?.items?.length !== items.length ||
-        items.some((i) => !table.items.some((t) => t.id === i.id && t.text === i.text))
-      )
-        record(stale, '対象・観点表を再確認');
-      else if (items.some((i) => i.status === 'fail')) record(failed, '不合格項目あり');
-      else if (items.every((i) => i.status === 'pass')) record(ok, '全項目合格');
-      else record(unknown, '未判定項目あり');
-    }
+    for (const run of runs) add('レビュー', ...judge(basis, run, 'review'), id, run.id);
     const results = scans.filter((r) => r.change?.id === id);
-    if (!results.some((r) => r.result.changeId === id)) add('セキュリティ', missing, '検査履歴なし', id);
+    if (!results.some((r) => r.result.changeId === id))
+      add('セキュリティ', missing, '検査履歴なし', id);
     for (const { result, standing, latest: newest } of results) {
       const record = (state, reason) =>
         add('セキュリティ', state, (newest ? '' : '以前の検査：') + reason, id, result.id);

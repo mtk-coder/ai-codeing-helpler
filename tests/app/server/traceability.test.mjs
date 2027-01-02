@@ -144,3 +144,30 @@ test('計画・工程・タスクの確認記録を実 HTTP で集計し、版�
   assert.equal((await read(another.id)).state, '古い結果');
   assert.equal((await read(plan.id)).state, '合格');
 });
+
+test('手動で対応付けた設計書は、付けた時点の仕様の版を記録し、既存の記録を上書きしない', async (t) => {
+  const { repo, aux } = isolated(t, setup);
+  const { projectId, other, spec, extra, design } = seed(repo, aux);
+  const api = traceApi(await serve(t, aux));
+  const edit = async (action, specId, targetId, column) => {
+    const { version, selectionRevision } = await api(
+      'traceability?' + new URLSearchParams({ projectId, planId: '' }),
+    );
+    const shown = { projectId, planId: '', version, selectionRevision };
+    return api('traceability', { ...shown, action, specId, targetId, column });
+  };
+  const state = async (id) =>
+    (await api('design?projectId=' + projectId)).designChecks.designs[id].state;
+  await edit('add', other.id, extra.id, 'basic');
+  assert.equal(await state(extra.id), 'ok');
+  await api('design', { projectId, action: 'update', id: other.id, content: '改訂' });
+  assert.equal(await state(extra.id), 'stale');
+  await edit('remove', other.id, extra.id, 'basic');
+  assert.equal(await state(extra.id), 'none');
+  await edit('add', other.id, extra.id, 'basic');
+  assert.equal(await state(extra.id), 'stale');
+  // 出典で対応済みの古い設計書は、対応の追加だけで確認済みにしない。
+  assert.equal(await state(design.id), 'unrecorded');
+  await edit('add', spec.id, design.id, 'detail');
+  assert.equal(await state(design.id), 'unrecorded');
+});

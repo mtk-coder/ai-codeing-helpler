@@ -10,6 +10,30 @@ import { editNonfunctional } from '../../../../app/services/design/nonfunctional
 import { fingerprint, selectionConditions } from '../../../../app/services/testing/current.mjs';
 import { handle } from '../../../../app/server/tasks.mjs';
 import { handle as testing } from '../../../../app/server/testing.mjs';
+import { applyInspection, overview } from '../../../../app/services/inspection/checklists.mjs';
+import {
+  checkOverview,
+  confirmSpecs,
+  specVersion,
+} from '../../../../app/services/design/spec-checks.mjs';
+import * as trace from '../../../../app/core/trace.mjs';
+
+// 現在の仕様の版で設計書を確認した記録を作る。
+function checked(project) {
+  const specs = project.documents.filter((d) => d.type === 'SPEC');
+  project.designChecks = Object.fromEntries(
+    project.documents
+      .filter((d) => d.type === 'DESIGN')
+      .map((d) => [
+        d.id,
+        {
+          projectId: project.id,
+          specs: Object.fromEntries(specs.map((s) => [s.id, { version: specVersion(s) }])),
+        },
+      ]),
+  );
+}
+const phase = (project, name) => phaseGate(project).find((p) => p.phase === name);
 
 function sample() {
   const specIds = ['SPEC-a'];
@@ -76,6 +100,7 @@ function sample() {
       status: 'passed',
     },
   ];
+  checked(project);
   return project;
 }
 test('全工程の根拠を照合し案件を変更せず、集計に本文と識別子を含めない', () => {
@@ -349,9 +374,12 @@ test('生成候補の仕様変更を検出し、再登録後は同じ試験条�
     for (const row of cases) call('record', { caseId: row.id, actual: row.expected });
   }
   register();
+  checked(project);
   assert.equal(gateTool(project).status, 'passed');
   project.documents[0].content += ' ';
   assert.match(gateSummary(project), /テスト\s古い結果 3件/);
+  assert.match(gateSummary(project), /設計\s要再確認 1件/);
+  checked(project);
   register();
   assert.equal(project.testCases.length, 6);
   assert.equal(gateTool(project).status, 'passed');
@@ -417,4 +445,124 @@ test('仕様書がない案件では、非機能要件の行があっても仕�
   assert.equal(spec.evidence.length, 2);
   assert.equal(design.evidence[0].reason, '対象なし');
   assert.match(gateTool(project).details[0], /^仕様 不足 仕様書が未登録 仕様を確認/);
+});
+
+test('仕様が変わった設計書を要再確認、版の記録がない設計書を未確認と示す', () => {
+  const project = sample();
+  assert.deepEqual(phase(project, '設計').counts, ['確認済み 1件']);
+  project.documents[0].title = '改題';
+  assert.deepEqual(phase(project, '設計').counts, ['確認済み 1件']);
+  project.documents[0].content += '\n追加';
+  const { counts, evidence } = phase(project, '設計');
+  assert.deepEqual(counts, ['要再確認 1件']);
+  assert.deepEqual(evidence[0].ids, ['DESIGN-a', 'SPEC-a']);
+  assert.equal(evidence[0].href, '/design?view=documents&document=DESIGN-a');
+  assert.equal(gateTool(project).status, 'skipped');
+  delete project.designChecks;
+  assert.deepEqual(phase(project, '設計').counts, ['未確認 1件']);
+  assert.match(phase(project, '設計').evidence[0].reason, /版の記録なし/);
+  assert.doesNotMatch(gateSummary(project), /秘密|DESIGN-|SPEC-/);
+});
+
+// 画面と同じ操作で、観点表の作成・確認の開始・判定を記録する。
+function inspector(project, purpose) {
+  const call = (body) => applyInspection(project, body, trace);
+  for (const record of project.records) record.title ??= record.id;
+  const table = (title = '表') =>
+    call({ action: 'create', title, purpose, items: [{ text: '観点1' }, { text: '観点2' }] });
+  const start = (checklistId, targetId) =>
+    call({
+      action: 'select',
+      purpose,
+      checklistId,
+      targetId,
+      targetHash: overview(project).targets.find((t) => t.id === targetId).hash,
+    });
+  const judge = (run, ...states) => {
+    for (const [i, status] of states.entries())
+      call({
+        action: 'record',
+        inspectionId: run.id,
+        itemId: run.items[i].id,
+        status,
+        location: '1行目',
+        reason: '理由',
+      });
+    return run;
+  };
+  const remove = (checklistId) => call({ action: 'delete', checklistId });
+  return { table, start, judge, remove };
+}
+
+test('設計レビューの不適合を設計に示し、直して再確認するか判定を改めると解消する', () => {
+  const project = sample();
+  const { table, start, judge, remove } = inspector(project, 'review');
+  const rows = () =>
+    phase(project, '設計').evidence.filter((e) => e.reason.startsWith('設計レビュー'));
+  const states = () => rows().map((e) => e.state);
+  assert.deepEqual(states(), []);
+  const list = table();
+  const first = judge(start(list.id, 'DESIGN-a'), 'fail', 'pass');
+  assert.deepEqual(states(), ['失敗']);
+  assert.equal(rows()[0].href, '/inspection?view=history&purpose=review');
+  assert.equal(gateTool(project).status, 'failed');
+  judge(first, 'pass');
+  assert.deepEqual(states(), ['確認済み']);
+  judge(first, 'fail');
+  // 直しただけ、確認を始めただけでは、不適合を消さない。
+  project.documents[1].content = '直した設計';
+  assert.deepEqual(states(), ['古い結果']);
+  assert.match(rows()[0].reason, /不適合の記録/);
+  const second = start(list.id, 'DESIGN-a');
+  assert.deepEqual(states(), ['失敗']);
+  judge(second, 'pass');
+  assert.deepEqual(states(), ['失敗']);
+  judge(second, 'pass', 'pass');
+  assert.deepEqual(states(), ['確認済み']);
+  // 観点表を消して再確認できない不適合は、別の表の全項目適合で外す。
+  const other = table('別の表');
+  judge(start(other.id, 'DESIGN-a'), 'fail');
+  assert.deepEqual(states(), ['確認済み', '失敗']);
+  project.documents[1].content = '再び直した設計';
+  remove(other.id);
+  assert.deepEqual(states(), ['古い結果', '古い結果']);
+  judge(start(list.id, 'DESIGN-a'), 'pass', 'pass');
+  assert.deepEqual(states(), ['確認済み']);
+});
+
+test('別案件と対象のない設計レビューの記録では、設計の判定を変えない', () => {
+  const project = sample();
+  const row = { id: 'INSPECTION-z', purpose: 'review', items: [{ id: 'I', status: 'fail' }] };
+  const before = phase(project, '設計');
+  project.inspections.push(
+    { ...row, targetId: 'DESIGN-a', projectId: 'other' },
+    { ...row, targetId: 'DESIGN-gone' },
+    { ...row, targetId: 'DESIGN-a', purpose: 'test' },
+  );
+  assert.deepEqual(phase(project, '設計'), before);
+  // 照合値のない旧記録は、止めずに未確認と示す。
+  project.inspections.push({ id: 'INSPECTION-old', purpose: 'review', targetId: 'DESIGN-a' });
+  assert.equal(phase(project, '設計').evidence.at(-1).state, '未確認');
+});
+
+test('設計書を確認済みにしても、資料と同じ版のテスト・レビューの結果を古くしない', () => {
+  const project = sample();
+  // 差分表示の Tool をオフにしていても、確認の記録は止めない。
+  project.toolSettings = { disabled: ['analyze_spec_change', 'search_spec'] };
+  const { table, start, judge } = inspector(project, 'review');
+  judge(start(table().id, 'DESIGN-a'), 'pass', 'pass');
+  delete project.designChecks;
+  const others = () =>
+    phaseGate(project).map((p) =>
+      p.evidence.filter((e) => !/版の記録なし|^本文あり$/.test(e.reason)),
+    );
+  const before = others();
+  const { version, specs } = checkOverview(project).designs['DESIGN-a'];
+  confirmSpecs(project, {
+    id: 'DESIGN-a',
+    version,
+    specs: Object.fromEntries(specs.map((s) => [s.id, s.version])),
+  });
+  assert.deepEqual(others(), before);
+  assert.deepEqual(phase(project, '設計').counts, ['確認済み 2件']);
 });

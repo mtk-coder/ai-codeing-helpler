@@ -4,6 +4,12 @@ import { generateSpec, registerOnce } from '../services/tasks/materials.mjs';
 import { createRequire } from 'node:module';
 import { createPlan, editDocument } from '../services/design/catalog.mjs';
 import { normalizeSpec } from '../services/review/spec-change.mjs';
+import {
+  checkOverview,
+  confirmSpecs,
+  designChecks,
+  recordNew,
+} from '../services/design/spec-checks.mjs';
 
 const require = createRequire(import.meta.url);
 function select(db, projectId) {
@@ -97,7 +103,11 @@ function remember(project, doc, previous, body) {
 // 資料画面と矛盾の修正で、直前の版・反映記録・作業の生成を同じ手順で保存する。
 export function saveDocument(project, body, trace) {
   const previous = project.documents?.find((row) => row.id === body.id);
+  const before = previous ? designChecks(project).tracked(previous) : [];
   const doc = editDocument(project, body, trace);
+  if (body.action === 'delete') {
+    if (project.designChecks) delete project.designChecks[doc.id];
+  } else if (doc.type === 'DESIGN') recordNew(project, doc, before, body.specVersions);
   if (previous?.type === 'SPEC') {
     if (body.action === 'delete') {
       if (project.specRevisions) delete project.specRevisions[doc.id];
@@ -122,7 +132,7 @@ export function handle({ c, method, url, body, registrationId }, dependencies = 
     const project = select(db, url.searchParams.get('projectId'));
     const { documents = [], plans = [] } = project;
     const id = url.searchParams.get('id');
-    if (id === null) return { documents, plans };
+    if (id === null) return { documents, plans, designChecks: checkOverview(project) };
     const item = [...documents, ...plans].find((entry) => entry.id === id);
     if (!item) throw new Error('資料または計画が見つかりません。');
     if (url.searchParams.has('undo')) {
@@ -154,6 +164,10 @@ export function handle({ c, method, url, body, registrationId }, dependencies = 
       throw new Error('作業中のプロジェクトが変わりました。再読み込みしてください。');
     const project = select(db, body?.projectId);
     if (body.action === 'plan') return createPlan(project, body, trace);
+    if (body.action === 'confirmSpecs') {
+      confirmSpecs(project, body);
+      return { designChecks: checkOverview(project) };
+    }
     const save = () => saveDocument(project, body, trace);
     return body.type === 'SPEC'
       ? registerOnce(project, 'spec', body, registrationId, save)

@@ -15,7 +15,11 @@ test('対象外のルートを通過し、指定プロジェクトだけを返�
     readProjects: () => ({ projects: [{ id: 'other', documents: [{}] }, { id: 'p' }] }),
   };
   const get = (query) => handle({ method: 'GET', url: new URL(query, url) }, { storage });
-  assert.deepEqual(get('?projectId=p'), { documents: [], plans: [] });
+  assert.deepEqual(get('?projectId=p'), {
+    documents: [],
+    plans: [],
+    designChecks: { specs: {}, designs: {} },
+  });
   assert.throws(() => get('?projectId=x'), /プロジェクト/);
   assert.throws(() => get('?projectId=p&id=x'), /見つかりません/);
 });
