@@ -4,6 +4,7 @@ import { api } from '/static/api/client.js';
 import { bindFold, createFold, savedFold } from '/static/shared/fold.js';
 import { mountImpact } from '/static/pages/design/spec-change.js';
 import { mountVersions } from '/static/pages/design/versions.js';
+import { mountBaselines } from '/static/pages/design/baselines.js';
 import { mountNonfunctional } from '/static/pages/design/nonfunctional.js';
 import { badges, mountDesignCheck, tell } from '/static/pages/design/design-check.js';
 
@@ -614,7 +615,7 @@ $('editor').onsubmit = (event) => {
   save();
 };
 $('remove').onclick = () => {
-  if (editing && confirm('「' + editing.title + '」を削除しますか？過去の版もすべて消え、元に戻せません。' + (editing.type === 'SPEC' ? '要件の一覧で確定した要件の記録は残ります。' : '')))
+  if (editing && confirm('「' + editing.title + '」を削除しますか？過去の版も消え、元に戻せません。基準の版に使った版は残ります。基準の版の記録を読めないときは、過去の版をすべて残します。' + (editing.type === 'SPEC' ? '要件の一覧で確定した要件の記録は残ります。' : '')))
     save(true);
 };
 
@@ -637,8 +638,10 @@ async function load(version) {
           '指定された資料が見つかりません。削除された可能性があります。一覧から選び直してください。';
       loaded = true;
       checkDraft?.refresh();
-      if (new URLSearchParams(location.search).get('view') === 'nonfunctional')
+      const view = new URLSearchParams(location.search).get('view');
+      if (view === 'nonfunctional')
         mountNonfunctional($('nonfunctional'), target, api, verifyProject);
+      if (view === 'baselines') mountBaselines($('baselines'), target, api, verifyProject);
     }
     $('project').textContent = project.name;
     $('workspace').hidden = false;

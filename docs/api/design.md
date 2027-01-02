@@ -43,6 +43,21 @@ JSON に projectId と action を指定する。登録と更新は保存後の�
 
 計画を作成する前に、出典に使う各資料を1件以上の仕様と関連付ける。仕様未関連の設計書も単独で保存できるが、図に使う前に仕様を関連付けておく。出典のいずれかに仕様IDがない場合は HTTP 409 を返し、計画・工程・関連を保存しない。
 
+## 基準の版
+
+[基準の版](../features/baselines.md)は `/api/baselines` で扱う。projectId が作業中の案件と違えば HTTP 409。JSON は 128 KiB まで。通常起動だけで使える。
+
+- `GET ?projectId=p` は `{materials, baselines, signer, unreadable, unsound, titleLimit, reasonLimit}` を返す。本文は含まない。materials は固定できる資料の `rows` と、表示した内容の照合値 `revision`。baselines は新しい順で、items と nonfunctional の各行に state（same、changed、deleted、unknown。解除済みは null）、no、kept（本文が残っているか）を付ける。added は基準の後に追加した資料（damaged なら、固定したか分からない資料）、others は選ばなかった資料、current は比較の相手、damaged は記録の一部を読めないこと、unreadable は一覧に出せない記録の件数、unsound は使う版を読めない記録の件数（unreadable も含む）。
+- `GET ?projectId=p&id=基準の版のID&item=資料ID` は固定した1件の `{state, no, body, changes, partial}` を返す。非機能要件の item は `nonfunctional`。changes は変更ありのときだけ付く。本文がなければ body は null で、erased と reason を付ける。削除した資料と非機能要件には、消すときに渡す `erase`（`{baselines, uses, same, unclear, confirmation}`）を付ける。same は今の非機能要件の入力と同じこと、unclear は同じ本文を使うか分からない、ほかの記録の件数。
+
+| POST の action | 入力 | 動作 |
+| --- | --- | --- |
+| create | title, revision, ids | 表示した内容のまま固定する。revision が今と違えば HTTP 409 で何も保存しない |
+| release | id, reason | 理由を残して解除する。解除済みなら HTTP 409 |
+| erase | id, item, confirmation, approved | 削除した資料か非機能要件の、固定した本文だけを消す。approved は true。表示後に使い道が変わっていれば HTTP 409 |
+
+応答は `done`（対象の ID）と、更新後の一覧。
+
 ### リクエストの大きさ
 
 JSON 本文全体の UTF-8 バイト数で判定する。キー、引用符、エスケープ、空白も含み、HTTP ヘッダーは含まない。上限ちょうどまで受け付け、超過時は HTTP 413 を返して保存しない。
