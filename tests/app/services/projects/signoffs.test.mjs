@@ -25,12 +25,13 @@ test('表示名は前後の空白を除いて登録簿の共通の欄に置き�
     'a\nb',
     'a\u0000',
     'a\u202eb',
+    '\u{1f468}\u200d\u{1f469}',
     '\ud800',
     1,
     null,
     undefined,
   ]) {
-    assert.throws(() => saveName(db, bad), /表示名/);
+    assert.throws(() => saveName(db, bad), /50文字以内の1行.*見えない文字.*絵文字は使えません/);
     assert.equal(readName(db).length, nameLimit, '誤った入力で前の名前を消さない');
   }
   assert.equal(saveName(db, ' \u3000'), null);

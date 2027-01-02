@@ -20,7 +20,12 @@ export function saveName(db, value) {
     delete db.displayName;
     return null;
   }
-  if (!usable(value)) throw new Error('表示名は' + nameLimit + '文字以内の1行で入力してください。');
+  if (!usable(value))
+    throw new Error(
+      '表示名は' +
+        nameLimit +
+        '文字以内の1行で入力してください。見えない文字や、家族などの一部の絵文字は使えません。',
+    );
   return (db.displayName = value.trim());
 }
 

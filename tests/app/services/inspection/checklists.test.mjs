@@ -12,7 +12,7 @@ const trace = {
   linkRecords: (p, l) => p.links.push(l),
 };
 
-test('レビューの承認進行だけを許容し、未承認分や検証条件の変更では再確認する', () => {
+test('どの用途でも承認進行だけを許容し、未承認分や検証条件の変更では再確認する', () => {
   const parts = ['a', 'b'].map(
     (name) => 'diff --git a/' + name + ' b/' + name + '\n@@ -1 +1 @@\n-old\n+' + name + '\n',
   );
@@ -36,7 +36,7 @@ test('レビューの承認進行だけを許容し、未承認分や検証条�
   };
   const p = { records: [change], links: [] };
   const apply = (input) => applyInspection(p, input, trace);
-  for (const purpose of ['review', 'test']) {
+  for (const purpose of ['review', 'security', 'test', 'implementation']) {
     const table = apply({ action: 'create', purpose, title: '確認', items: [{ text: '入力' }] });
     apply({
       action: 'select',
@@ -63,7 +63,7 @@ test('レビューの承認進行だけを許容し、未承認分や検証条�
   p.records[0] = partial;
   assert.deepEqual(
     overview(p).inspections.map((x) => x.needsReview),
-    [false, true],
+    [false, false, false, false],
   );
   const modified = parts[1].replace('+b', '+z');
   for (const changes of [
@@ -77,7 +77,7 @@ test('レビューの承認進行だけを許容し、未承認分や検証条�
     { blocks: [{ ...blocks[1], reason: '別の根拠' }] },
   ]) {
     p.records[0] = { ...partial, ...changes };
-    assert.equal(overview(p).inspections[0].needsReview, true);
+    assert.ok(overview(p).inspections.every((x) => x.needsReview));
   }
 });
 
@@ -327,7 +327,12 @@ test('新旧タスクで手動・工程・案件・唯一の候補を順に照�
   assert.equal(current().source, 'missing');
   delete p.defaults.checklistIds.implementation;
   assert.equal(current().checklistId, other);
-  assert.deepEqual(overview(p).inspections, before);
+  // 確認の内容は変えない。使った表を削除した場合だけ、履歴に理由を示す。
+  const gone = (run) => (p.checklists.some((t) => t.id === run.checklistId) ? null : 'deleted');
+  assert.deepEqual(
+    overview(p).inspections,
+    before.map((run) => ({ ...run, needsReview: !!gone(run), tableChange: gone(run) })),
+  );
 });
 
 test('多数行を逆順の差分で同長更新しても順序・出典・履歴を保持し重複IDを拒否する', () => {
@@ -426,9 +431,8 @@ test('タスク設定は、それぞれのタスクが所属する計画を返�
   );
 });
 
-test('レビューとセキュリティは観点表の変更と削除を履歴に示し、古い判定を保存しない', () => {
+test('どの用途でも観点表の変更と削除を履歴に示し、古い判定を保存しない', () => {
   for (const purpose of ['review', 'security', 'implementation', 'test']) {
-    const judged = ['review', 'security'].includes(purpose);
     const project = { id: 'P', records: [{ id: 'DESIGN-a', title: '設計' }], links: [] };
     const call = (body) => applyInspection(project, body, trace);
     const table = call({
@@ -472,11 +476,25 @@ test('レビューとセキュリティは観点表の変更と削除を履歴�
     ]) {
       const saved = structuredClone(project);
       update('改名', next);
-      assert.deepEqual(state(), judged ? [true, 'changed'] : [false, null]);
-      if (judged) assert.throws(record, /観点表が変更/);
+      assert.deepEqual(state(), [true, 'changed']);
+      assert.throws(record, /観点表が変更/);
+      Object.assign(project, saved);
+    }
+    // 対象の設計書は、索引と本文のどちらが変わっても古くする。
+    for (const change of [
+      () => void (project.records[0].title = '別の設計'),
+      () => void (project.documents = [{ id: 'DESIGN-a', content: '別の本文' }]),
+      () => void (project.records[0].status = 'superseded'),
+      () => void project.records.shift(),
+    ]) {
+      const saved = structuredClone(project);
+      change();
+      assert.deepEqual(state(), [true, null]);
+      assert.throws(record, /対象が変更/);
+      delete project.documents;
       Object.assign(project, saved);
     }
     call({ action: 'delete', checklistId: table.id });
-    assert.deepEqual(state(), judged ? [true, 'deleted'] : [false, null]);
+    assert.deepEqual(state(), [true, 'deleted']);
   }
 });

@@ -619,10 +619,16 @@ test('却下を記録した場所に結果を示し、承認と却下の日時�
   assert.match(flow,/承認・適用した日時2027.*名前 田中.*名前の記録なし/);
   assert.doesNotMatch(flow,/別の承認/);
   const button=[...panel.querySelectorAll('button')].find(b=>b.textContent==='却下として記録');
+  panel.querySelector('input').click();
   await button.onclick();
   assert.deepEqual(posts,[{projectId:'PROJECT-1',taskId:'task',changeId:'CHANGE-1',digest:'abc',selectionRevision:0,gitRoot:'/repo'}]);
   assert.match(get('impl-message').textContent,/却下として記録しました/);
   assert.equal(get('reject-state').ownerDocument.activeElement,get('reject-state'));
   assert.match(panel.textContent,/却下の記録 2027.*名前なし.*却下として記録済み/s);
-  assert.ok(panel.querySelector('input'),'後から承認もできる');
+  assert.equal(panel.querySelector('input').checked,true,'選んだブロックを残す');
+  assert.match(panel.textContent,/1 ブロック中 1 件を選択/);
+  const approve=[...panel.querySelectorAll('button')].find(b=>b.textContent==='選択分を承認してステージ');
+  assert.equal(approve.disabled,false,'後から承認もできる');
+  panel.querySelector('input').click();
+  assert.equal(approve.disabled,true);
 });
