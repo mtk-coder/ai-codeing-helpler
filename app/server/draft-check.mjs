@@ -165,6 +165,16 @@ export async function handle({ c, method, url, body, session = c }, { connection
     result.status === 'success',
     'AIチェックに失敗しました。接続設定と応答を確認してください。',
   );
-  requireValid(prepare().binding === binding);
+  let same = false;
+  try {
+    same = prepare().binding === binding;
+  } catch {
+    /* 送信後に案件・設定・資料・接続が変わった場合も、下で送信済みと示す */
+  }
+  // 画面はこの書き出しで、送信前に断られた場合と区別する。
+  requireValid(
+    same,
+    'AIへの送信は済んでいます。案件・設定・資料・接続のいずれかが変わったため、結果を表示しません。',
+  );
   return JSON.parse(result.text);
 }
