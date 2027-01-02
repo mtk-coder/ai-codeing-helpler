@@ -24,13 +24,26 @@ function codeOf(text) {
   // 「A4」「MP3」などと区別するため、区切りのない番号は3桁以上とする。
   return /[-_ー]|\d{3}|^要件/.test(code) ? code : null;
 }
-// 行頭の番号を除いた文。引き継ぎ先を探す手がかりだけに使い、変更の判定には使わない。
-export function bodyOf(text) {
-  const full = normal(text);
+// 行頭の番号と、残りの文。引き継ぎ先を探す手がかりだけに使い、変更の判定には使わない。
+function splitHead(text) {
+  // 丸数字は、正規化すると続く値と見分けられなくなるため、先に外す。
+  const full = normal(text.replace(/^[①-⑳]\s*/, ''));
   const code = codeOf(text) && codeHead.exec(full)?.[0];
+  const head =
+    code || /^(?:#?\d+(?:[.-]\d+)*[.)]?(?=\s)|\d+[.)](?=[^\d\s])|\(\d+\))/.exec(full)?.[0] || '';
+  return { code: !!code, head, body: full.slice(head.length).replace(/^[\s:、,/]+/, '') };
+}
+export const bodyOf = (text) => splitHead(text).body;
+// 「1.5 秒以内」のように、行頭の数字が番号でなく値かもしれない文。まとめて引き継ぐ対象にしない。
+export function valueHead(text) {
+  const { code, head, body } = splitHead(text);
   return (
-    code ? full.slice(code.length) : full.replace(/^(?:\d+(?:[.-]\d+)*[.)]?|\(\d+\))(?=\s)/, '')
-  ).replace(/^[\s:、,/]+/, '');
+    !code &&
+    !!head &&
+    /^(?:[%℃°]|[a-z]{1,3}(?![a-z])|[秒分時日週月年件円人個回本台倍行割点枚度]|か月|文字|ページ|以[上下内]|未満|まで|ミリ|キロ|メガ|ギガ)/i.test(
+      body,
+    )
+  );
 }
 
 const unquote = (cell) => /^"((?:[^"]|"")*)"$/.exec(cell)?.[1].replaceAll('""', '"') ?? cell;
@@ -53,15 +66,16 @@ function cellsOf(raw, piped) {
 // 行番号の並び。1ずつ増えていれば、始まりの番号を from に残す。始まりが同じ連番どうしの違いは
 // 行の挿入や移動によるずれとみなせる。乱れた並びの from は null で、ずれとはみなさない。
 function sequence(value, before) {
-  const number = Number(value);
+  const number = Number(normal(value));
   return { from: number === before?.last + 1 ? before.from : number, last: number, gap: false };
 }
 function extend(run, value) {
-  const number = Number(value);
+  const number = Number(normal(value));
   if (number !== run.last + 1) run.from = null;
   run.last = number;
 }
 
+// 候補に含めない行も、理由を付けて skip として返す。黙って除くと、要件の行を見落とす。
 function* readRows(content) {
   const rows = [...sourceRows(content, Infinity)];
   const closing = rows.findLastIndex(({ raw }) => raw.includes('-->'));
@@ -69,6 +83,7 @@ function* readRows(content) {
     !!row && /\|/.test(row.raw) && /-/.test(row.raw) && ruler.test(row.raw.trim());
   const lists = new Map();
   let fence = null,
+    opened,
     comment = false,
     block = null,
     table;
@@ -77,25 +92,31 @@ function* readRows(content) {
     if (comment) {
       const end = value.indexOf('-->');
       if (end < 0) {
-        if (value) yield { line, comment };
+        if (value) yield { line, skip: 'コメントの中', text: value };
         continue;
       }
+      if (end) yield { line, skip: 'コメントの中', text: value.slice(0, end) };
       comment = false;
       value = value.slice(end + 3).trim();
     }
     const mark = fenceLine.exec(value)?.[1];
     if (mark && (!fence || mark[0] === fence)) {
       fence = fence ? null : mark[0];
+      opened = line;
       block = null;
       continue;
     }
-    if (fence) continue;
+    if (fence) {
+      if (value) yield { line, skip: 'コードの囲みの中', text: value };
+      continue;
+    }
     if (value.startsWith('<!--')) {
       const end = value.indexOf('-->');
       // 閉じていないコメントは、残りの行を隠さないよう、この行だけを除く。
       comment = end < 0 && i < closing;
+      const inner = value.slice(4, end < 0 ? undefined : end).trim();
+      if (inner) yield { line, skip: 'コメントの中', text: inner };
       value = end < 0 ? '' : value.slice(end + 3).trim();
-      if (comment) yield { line, comment };
     }
     if (!value) {
       for (const run of lists.values()) run.gap = true;
@@ -108,11 +129,22 @@ function* readRows(content) {
     const piped = value.startsWith('|') || headed || (!!block?.piped && value.includes('|'));
     const tabbed = !piped && raw.includes('\t') && (value.includes('\t') || !!block);
     if (!piped && !tabbed) block = null;
-    if (!block && !/^#\t/.test(value) && value.startsWith('#')) continue;
 
     const marks = [];
-    let cells = [value];
     let hint = null;
+    // 「#1 …」は見出しではない。番号付きの見出しは、要件のこともあるため候補に出す。
+    if (!block && /^#(?!\t|\d)/.test(value)) {
+      const title = value.replace(/^#+\s*/, '').replace(/\s+#+$/, '');
+      if (!codeOf(title)) {
+        if (!/^\d+(?:\.\d+)+\.?\s/.test(normal(title))) {
+          if (title) yield { line, skip: '章の見出し', text: title };
+          continue;
+        }
+        hint = '章の見出し';
+      }
+      value = title;
+    }
+    let cells = [value];
     if (piped || tabbed) {
       cells = cellsOf(value === raw.trim() ? raw : value, piped);
       const margin = cells.findIndex((cell) => cell);
@@ -132,7 +164,10 @@ function* readRows(content) {
         numbered || (named && start && (idColumn.test(first) || maybeColumn.test(first)));
       if (known || (start && headed)) {
         const sure = start && !maybeColumn.test(first) && (numbered || idColumn.test(first));
-        if (sure && !cells.slice(margin + 1).some((cell) => /\d/.test(normal(cell)))) continue;
+        if (sure && !cells.slice(margin + 1).some((cell) => /\d/.test(normal(cell)))) {
+          yield { line, skip: '表の見出し', text: cells.slice(margin).join(' / ') };
+          continue;
+        }
         hint = '表の見出し';
       }
       let cut = Math.min(block.margin, margin);
@@ -160,13 +195,17 @@ function* readRows(content) {
     let style = '';
     if (!marks.length && !hint) {
       if (plain) cells[0] = cells[0].replace(/^(?:[-*+][ \u3000]+|・\s*)(?=\S)/, '');
-      const list = /^(\d+)([.)])(?:[ \u3000]+(?=\S)|$)/.exec(cells[0]);
+      // 「1.検索」も番号とみなす。「1.5秒」や「3.x系」は値のこともあるため、かなと漢字が続くときだけ。
+      const list =
+        /^([\d０-９]+)([.)．）])(?:[ \u3000]+(?=\S)|$|(?=[「『【\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]))/u.exec(
+          cells[0],
+        );
       if (list && (list[0].length < cells[0].length || cells.length > 1)) {
-        style = list[2];
+        style = normal(list[2]);
         const key = indent + style;
         const old = lists.get(key);
         // 空行を挟んで1に戻れば、別のリストとみなす。
-        const same = old && !old.closed && !(old.gap && Number(list[1]) === 1);
+        const same = old && !old.closed && !(old.gap && Number(normal(list[1])) === 1);
         const run = same ? old : sequence(list[1], old);
         if (same) extend(run, list[1]);
         run.gap = false;
@@ -187,17 +226,19 @@ function* readRows(content) {
     // 欄の区切りも照合に含める。1つの欄だけなら、文の照合値と同じになる。
     yield { line, text, key: textVersion(cells.join('\t')), hint, marks };
   }
+  if (fence) yield { unclosed: opened };
 }
 
 // 同じ文が何行あっても1件とし、行番号と、外した番号を並べる。
+// skipped は候補に含めない行、unclosed は閉じていないコードの囲みが始まる行。
 export function readUnits(content) {
   const units = new Map();
-  let commented = 0;
-  for (const { line, text, key, hint, marks, comment } of readRows(content)) {
-    if (comment) {
-      commented++;
-      continue;
-    }
+  const skipped = [];
+  let unclosed = null;
+  for (const { line, text, key, hint, marks, skip, unclosed: start } of readRows(content)) {
+    if (start) unclosed = start;
+    if (skip) skipped.push({ line, reason: skip, text });
+    if (start || skip) continue;
     const same = units.get(key);
     if (same) {
       same.lines.push(line);
@@ -217,10 +258,11 @@ export function readUnits(content) {
   const list = [...units.values()];
   for (const unit of list)
     unit.marks = unit.marks.map(({ value, run }) => ({ value, from: run.from }));
-  return { units: list, commented };
+  return { units: list, skipped, unclosed };
 }
 
 // 文が同じ行の番号の違い。なければ null。shift は、行の挿入や移動による連番のずれかどうか。
+// ずれとみなすのは1から始まる連番だけ。101から始まる番号などは、要件の番号かもしれない。
 // 番号がない側は、1からの連番と同じ扱いにする。「-」を「1.」に直しただけでは確認を求めない。
 export function compareMarks(saved, now) {
   const left = [...saved];
@@ -231,8 +273,5 @@ export function compareMarks(saved, now) {
     else left.splice(i, 1);
   }
   if (!left.length && !right.length) return null;
-  const starts = new Set(
-    [left, right].flatMap((rows) => (rows.length ? rows : [{ from: 1 }])).map(({ from }) => from),
-  );
-  return { shift: starts.size === 1 && !starts.has(null) };
+  return { shift: [...left, ...right].every(({ from }) => from === 1) };
 }

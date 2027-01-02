@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { textVersion } from '../../../../app/core/version.mjs';
+import { readUnits } from '../../../../app/services/design/requirement-rows.mjs';
 import * as trace from '../../../../app/core/trace.mjs';
 import { saveDocument } from '../../../../app/server/design.mjs';
 import {
@@ -545,22 +546,26 @@ test('表の番号だけが変わると、文は同じまま番号の変更と�
   assert.throws(() => act('renumber', { ids }), /選び直して/);
 });
 
-test('行を挿入して連番がずれただけなら、大量の確認を求めず、番号のずれだけを示す', () => {
+test('1からの連番がずれただけなら確認を求めない。101から始まる番号は確認を求める', () => {
   const body = Array.from({ length: 300 }, (_, i) => '要件その' + i);
-  for (const first of [1, 101]) {
+  const shifted = (first) => {
     const table = (rows) =>
       ['No\t内容', ...rows.map((text, i) => first + i + '\t' + text)].join('\n');
-    const { write, confirmAll, view } = prepare(table(body));
-    confirmAll();
-    write(table(['先頭に足す', ...body.slice(0, 100), '途中に足す', ...body.slice(100)]));
-    assert.equal(view().specs[0].review, 0);
-    assert.equal(view().candidates.length, 2);
-    const row = view().confirmed[0];
-    assert.deepEqual(
-      [row.state, row.marks, row.nowMarks],
-      ['same', [String(first)], [String(first + 1)]],
-    );
-  }
+    const made = prepare(table(body));
+    made.confirmAll();
+    made.write(table(['先頭に足す', ...body.slice(0, 100), '途中に足す', ...body.slice(100)]));
+    assert.equal(made.view().candidates.length, 2);
+    return made;
+  };
+  const { view } = shifted(1);
+  assert.equal(view().specs[0].review, 0);
+  const row = view().confirmed[0];
+  assert.deepEqual([row.state, row.marks, row.nowMarks], ['same', ['1'], ['2']]);
+  const real = shifted(101);
+  const { confirmed } = real.view();
+  assert.ok(confirmed.every(({ state }) => state === 'renumbered'));
+  real.act('renumber', { ids: confirmed.map(({ id }) => id) });
+  assert.equal(real.view().specs[0].review, 0);
 });
 
 test('前の表から続く連番も、前の表に行を足したずれとして扱う', () => {
@@ -630,4 +635,218 @@ test('全部を書き換えても、同じ位置の候補を近い順に出す',
   assert.deepEqual(near(0), [0, 1, 2, 3, 4]);
   assert.deepEqual(near(10), [10, 9, 11, 8, 12]);
   assert.deepEqual(near(299), [299, 298, 297, 296, 295]);
+});
+
+test('先に別の要件として確定しても、取り下げれば正しい行へ引き継げる。誤って引き継いだ後も直せる', () => {
+  const { write, confirmAll, view, act, states, project } = prepare('REQ-1 検索\nREQ-2 登録\n');
+  confirmAll();
+  const old = view().confirmed[1].id;
+  write('REQ-1 検索\nREQ-2 新規\nREQ-3 登録\n');
+  assert.equal(view().candidates[0].twinOf, 'REQ-2');
+  confirmAll();
+  const find = (id) => view().confirmed.find((row) => row.id === id);
+  assert.deepEqual([find(old).rival, find(old).doubt], ['REQ-3', true]);
+  const made = view().confirmed.find(({ number }) => number === 'REQ-3');
+  const { digest: key } = project.requirements.find(({ id }) => id === made.id);
+  assert.throws(() => act('carry', { id: old, key }), /選び直して/, '2件で同じ行を持たない');
+  // 誤った行へ引き継いでから気付いた場合。
+  act('carry', { id: old, key: find(old).now.key });
+  act('withdraw', { id: made.id });
+  act('erase', { id: made.id });
+  act('carry', { id: old, key });
+  assert.deepEqual(states(), [
+    ['REQ-1', 'REQ-1 検索', 'same'],
+    ['REQ-2', 'REQ-3 登録', 'same'],
+  ]);
+  assert.deepEqual(
+    view().candidates.map(({ text }) => text),
+    ['REQ-2 新規'],
+  );
+  assert.equal(view().withdrawn[0].takenBy, 'REQ-2');
+  assert.throws(() => act('restore', { id: made.id }), /REQ-2の要件の文です/);
+  act('carry', { id: made.id, key: view().candidates[0].key });
+  assert.equal(find(made.id).text, 'REQ-2 新規');
+});
+
+test('対象外にした行へ引き継ぐと、その対象外の記録を残さない', () => {
+  const { write, view, act, confirmAll, project } = prepare('- a\n');
+  confirmAll();
+  write('- b\n');
+  act('confirm', { confirm: [], exclude: [view().candidates[0].key] });
+  const [{ key, status }] = view().held;
+  assert.equal(status, 'excluded');
+  act('carry', { id: view().confirmed[0].id, key });
+  assert.equal(project.requirements.length, 1);
+  assert.equal(view().confirmed[0].text, 'b');
+});
+
+test('どの順番で操作しても、元の要件を正しい行へ戻せる', (t) => {
+  const scenes = [
+    ['REQ-1 検索\nREQ-2 登録\n', 'REQ-1 検索\nREQ-2 新規\nREQ-3 登録\n', [0, 2]],
+    ['REQ-1 検索\nREQ-2 登録\n', 'REQ-1 登録\nREQ-2 検索\n', [1, 0]],
+    ['- 期限は14日\n- 検索\n', '- 期限は7日\n- 新規\n- 検索する\n', [0, 2]],
+    ['番号\t要件\n101\t検索\n102\t登録\n', '番号\t要件\n101\t登録\n102\t検索\n', [1, 0]],
+  ];
+  // 手元で深く調べるときは REQUIREMENT_DEPTH を増やす。
+  const depths = Number(process.env.REQUIREMENT_DEPTH ?? 3);
+  let ends = 0;
+  for (const [before, after, goal] of scenes) {
+    const made = prepare(before);
+    made.confirmAll();
+    const ids = made.view().confirmed.map(({ id }) => id);
+    made.write(after);
+    const { project, view, act } = made;
+    const keys = readUnits(after).units.map(({ key }) => key);
+    const rows = () => project.requirements;
+    const attempt = (action, body) => {
+      const saved = structuredClone(rows());
+      try {
+        act(action, body);
+        return JSON.stringify(rows()) !== JSON.stringify(saved);
+      } catch {
+        project.requirements = saved;
+        return false;
+      }
+    };
+    const shape = () =>
+      JSON.stringify(
+        rows().map((row) => [
+          ids.indexOf(row.id),
+          keys.indexOf(row.digest),
+          row.digest.length,
+          row.status,
+          row.text === null,
+        ]),
+      );
+    const check = () => {
+      const saved = structuredClone(rows());
+      const held = rows()
+        .filter((row) => row.status === 'confirmed')
+        .map((row) => row.digest);
+      assert.equal(new Set(held).size, held.length, '1つの行を2件で持たない');
+      for (const [i, id] of ids.entries()) {
+        const key = keys[goal[i]];
+        const row = () => rows().find((item) => item.id === id);
+        const done = () => row().status === 'confirmed' && row().digest === key;
+        const owner = rows().find(
+          (item) => item.id !== id && item.status === 'confirmed' && item.digest === key,
+        );
+        if (owner) act('withdraw', { id: owner.id });
+        // 画面に出る選択肢だけで直せること。
+        if (!done()) {
+          const offered = [...view().candidates, ...view().held].map((unit) => unit.key);
+          assert.ok(offered.includes(key), shape());
+          act('carry', { id, key });
+        }
+        assert.ok(done());
+      }
+      assert.ok(ids.every((id, i) => rows().find((r) => r.id === id).digest === keys[goal[i]]));
+      project.requirements = saved;
+      ends++;
+    };
+    const seen = new Set();
+    let states = [structuredClone(rows())];
+    for (let depth = 0; depth < depths; depth++) {
+      const next = [];
+      for (const state of states) {
+        const moves = [];
+        project.requirements = structuredClone(state);
+        const { candidates, last } = view();
+        for (const { key } of candidates)
+          moves.push(
+            ['confirm', { confirm: [key], exclude: [] }],
+            ['confirm', { confirm: [], exclude: [key] }],
+          );
+        if (last) moves.push(['undo', { batch: last.id }]);
+        for (const { id } of state) {
+          for (const action of ['withdraw', 'restore', 'erase']) moves.push([action, { id }]);
+          for (const key of keys) moves.push(['carry', { id, key }]);
+        }
+        for (const [action, body] of moves) {
+          project.requirements = structuredClone(state);
+          if (!attempt(action, body) || seen.has(shape())) continue;
+          // 最初の確定そのものを取り消した場合は、戻す要件がない。
+          if (!ids.every((id) => rows().some((row) => row.id === id))) continue;
+          seen.add(shape());
+          check();
+          next.push(structuredClone(rows()));
+        }
+      }
+      states = next;
+    }
+  }
+  assert.ok(ends > 200, String(ends));
+  t.diagnostic(ends + '通り');
+});
+
+test('振り直しと同時に文も直した仕様書では、番号が同じ行を初めから選ばせない', () => {
+  const { write, confirmAll, view, act } = prepare('REQ-1 検索できる\nREQ-2 登録できる\n');
+  confirmAll();
+  const row = () => view().confirmed.find(({ number }) => number === 'REQ-2');
+  write('REQ-1 検索できる\nREQ-2 ログインできる\nREQ-3 登録できること\n');
+  assert.deepEqual([row().state, row().doubt], ['changed', true]);
+  // 新しい番号の行を先に確定しても、疑いは消えない。
+  confirmAll();
+  assert.equal(row().doubt, true);
+  // 番号が増えず、ほかに手がかりもなければ、同じ番号の行を初めから選ぶ。
+  write('REQ-1 検索できる\nREQ-2 すぐ登録できる\nREQ-3 登録できること\n');
+  assert.equal(row().doubt, false);
+  act('carry', { id: row().id, key: row().now.key });
+});
+
+test('番号だけが変わった要件は、1対1で合うものだけをまとめて引き継げる', () => {
+  for (const mark of [(i) => `(${i}) `, (i) => `1.${i} `, (i) => `REQ-${i} `, (i) => `1-${i} `]) {
+    const text = (rows) => rows.map((x, i) => mark(i + 1) + x).join('\n');
+    const names = Array.from({ length: 50 }, (_, i) => '機能' + String.fromCharCode(0x4e00 + i));
+    const { write, confirmAll, view, act, project } = prepare(text(names));
+    confirmAll();
+    const ids = project.requirements.map(({ id }) => id);
+    write(text([...names.slice(0, 25), '新しい機能', ...names.slice(25)]));
+    const moves = view().confirmed.filter(({ move }) => move);
+    assert.equal(moves.length, 25);
+    act('carryAll', { ids: moves.map(({ id }) => id) });
+    assert.equal(view().specs[0].review, 0);
+    assert.deepEqual(
+      view().confirmed.map(({ id, text: now }) => [id, now.replace(/^\S+ /, '')]),
+      ids.map((id, i) => [id, names[i]]),
+    );
+    assert.equal(view().candidates.length, 1);
+    assert.throws(() => act('carryAll', { ids: [ids[0]] }), /選び直して/);
+  }
+  const values = prepare('1.5 秒以内に返す\n1.1 同じ\n1.2 同じ\n');
+  values.confirmAll();
+  values.write('3.5 秒以内に返す\n2.1 同じ\n2.2 同じ\n');
+  assert.ok(
+    values.view().confirmed.every(({ move }) => !move),
+    '値かもしれない数字と、1つに決まらない文は含めない',
+  );
+});
+
+test('直前のまとめた確定と対象外だけを取り消し、後で触った要件は残す', (t) => {
+  // 2つの組が同じ時刻でも、後の組を直前とする。
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-03T00:00:00Z') });
+  const { write, view, act, project, confirmAll, states } = prepare('- a\n- b\n- c\n- d\n- e\n');
+  const keys = Object.fromEntries(view().candidates.map(({ text, key }) => [text, key]));
+  act('confirm', { confirm: [keys.a], exclude: [] });
+  assert.equal(view().last.confirmed, 1);
+  act('confirm', { confirm: [keys.b, keys.c, keys.d], exclude: [keys.e] });
+  const { last } = view();
+  assert.deepEqual([last.confirmed, last.excluded, last.kept, last.name], [3, 1, 0, '田中']);
+  const id = (text) => project.requirements.find((row) => row.text === text).id;
+  act('withdraw', { id: id('b') });
+  act('restore', { id: id('b') });
+  write('- a\n- b\n- c\n- d2\n- e\n');
+  assert.deepEqual([view().last.confirmed, view().last.excluded, view().last.kept], [1, 1, 2]);
+  assert.throws(() => act('undo', { batch: 'x' }), /選び直して/);
+  act('undo', { batch: last.id });
+  assert.deepEqual(
+    states().map(([, text]) => text),
+    ['a', 'b', 'd'],
+  );
+  assert.deepEqual(
+    view().candidates.map(({ text }) => text),
+    ['c', 'd2', 'e'],
+  );
+  confirmAll();
+  assert.equal(new Set(project.requirements.map(({ number }) => number)).size, 6);
 });

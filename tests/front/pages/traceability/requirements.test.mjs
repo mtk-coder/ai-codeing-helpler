@@ -213,7 +213,7 @@ test('対応する文がない要件は、引き継ぎ先を人が選ぶまで�
       ['ほかの候補（行の順）', '延滞は通知する（1行）'],
     ],
   );
-  assert.match(group('candidates').textContent, /対応する文がない要件が1件/);
+  assert.match(group('candidates').textContent, /引き継ぎ先を決めていない要件が1件/);
   await click('引き継ぐ', item);
   assert.equal(state.posts.length, 0);
   assert.equal(document.activeElement, select);
@@ -346,7 +346,11 @@ test('要件でなさそうな行は理由を示して初めから外し、選�
       unit('k1', '貸し出せる', [1], { marks: ['101'] }),
       unit('k2', '用語 / 説明', [2], { hint: '表の見出し' }),
     ],
-    commented: 3,
+    unclosed: 9,
+    skipped: [
+      { reason: 'コメントの中', count: 1, rows: [{ line: 4, text: '<b>隠す' }] },
+      { reason: '表の見出し', count: 120, rows: [{ line: 6, text: 'ID / 一意に採番する' }] },
+    ],
   });
   const { section, state, click, submit, set } = await setup(t, first);
   const box = () => section.querySelector('input[value=k2]');
@@ -354,7 +358,12 @@ test('要件でなさそうな行は理由を示して初めから外し、選�
   assert.ok(!section.hasAttribute('data-unsaved'));
   assert.match(section.textContent, /行の番号 101/);
   assert.match(section.textContent, /表の見出しのようです/);
-  assert.match(section.textContent, /複数行のコメントの中の3行/);
+  assert.match(section.textContent, /9行で始まるコードの囲みが閉じていません/);
+  const skipped = [...section.querySelectorAll('details')].find((node) =>
+    node.querySelector('summary').textContent.startsWith('候補に含めていない行 121件'),
+  );
+  assert.match(skipped.textContent, /コメントの中 1件4行\s<b>隠す表の見出し 120件6行\sID/);
+  assert.match(skipped.textContent, /ほか119件/);
   set(box(), true);
   assert.ok(section.hasAttribute('data-unsaved'));
   state.next = first;
@@ -386,8 +395,8 @@ test('番号の振り直しでは、番号が同じ行を初めから選ばず�
     t,
     reply({
       held: [
-        { ...second, number: 'REQ-02' },
-        { ...third, number: 'REQ-03' },
+        { ...second, number: 'REQ-02', status: 'confirmed' },
+        { ...third, number: 'REQ-03', status: 'confirmed' },
       ],
       confirmed: [
         row('REQ-b', 'REQ-02', 'REQ-02 登録できる', {
@@ -395,12 +404,14 @@ test('番号の振り直しでは、番号が同じ行を初めから選ばず�
           now: second,
           twins: [third],
           owner: null,
+          doubt: true,
         }),
         row('REQ-c', 'REQ-03', 'REQ-03 削除できる', {
           state: 'changed',
           now: third,
           twins: [],
           owner: 'REQ-02',
+          doubt: true,
         }),
       ],
     }),
@@ -443,9 +454,10 @@ test('番号だけの変更を示し、1件ずつでもまとめてでも確定�
       row('c', 'c', '要件c', { marks: ['1'], nowMarks: ['2'] }),
     ],
   });
-  const { state, click, group } = await setup(t, first);
+  const { section, state, click, group } = await setup(t, first);
   assert.match(group('review').textContent, /文は同じですが、行の番号が変わりました/);
   assert.match(group('review').textContent, /101 → 201/);
+  assert.match(section.textContent, /行の番号がずれた要件が1件あります/);
   const still = group('confirmed').querySelector('[data-id=c]');
   assert.match(still.textContent, /行の番号 1 → 2（行の追加や移動による連番のずれ/);
   state.next = first;
@@ -563,4 +575,118 @@ test('タブを選んだときだけ読み込み、画面へ戻っただけで�
   const leave = new Event('beforeunload', { cancelable: true });
   dom.window.dispatchEvent(leave);
   assert.ok(leave.defaultPrevented, '再読み込みの前に確かめる');
+});
+
+test('先に別の要件として確定した行は、その要件と、取り下げた後の選び方を示す', async (t) => {
+  const old = (more) =>
+    row('REQ-b', 'REQ-2', 'REQ-2 登録', {
+      state: 'changed',
+      now: unit('k2', 'REQ-2 新規', [2]),
+      twins: [],
+      doubt: true,
+      ...more,
+    });
+  const { state, click, group, set } = await setup(
+    t,
+    reply({
+      candidates: [unit('k2b', 'REQ-4 登録', [4], { twinOf: 'REQ-2' })],
+      confirmed: [old({ rival: 'REQ-3' })],
+    }),
+  );
+  const item = () => group('review').querySelector('[data-id=REQ-b]');
+  assert.match(item().textContent, /REQ-3として確定済みです。同じ要件なら、REQ-3を取り下げると/);
+  assert.equal(item().querySelector('select').value, '');
+  assert.match(group('candidates').textContent, /引き継ぎ先を決めていない要件が1件/);
+  assert.match(group('candidates').textContent, /REQ-2の文と、行頭の番号を除いて同じです/);
+  state.next = reply({
+    confirmed: [old({})],
+    held: [
+      { ...unit('k3', 'REQ-3 登録', [3]), number: 'REQ-3', status: 'withdrawn' },
+      { ...unit('k5', '参考', [5]), number: null, status: 'excluded' },
+    ],
+  });
+  await click('一覧を読み込み直す');
+  assert.match(item().textContent, /番号を振り直した可能性があるため/);
+  assert.deepEqual(
+    [...item().querySelectorAll('optgroup')].map((g) => [g.label, g.textContent]),
+    [
+      ['取り下げた要件の行', 'REQ-3 登録（3行）'],
+      ['対象外にした行', '参考（5行）'],
+    ],
+  );
+  set(item().querySelector('select'), 'k3');
+  await click('選んだ文で確定し直す', item());
+  assert.deepEqual(
+    [state.posts[0].action, state.posts[0].id, state.posts[0].key],
+    ['carry', 'REQ-b', 'k3'],
+  );
+});
+
+test('確定済みと取り下げた要件を別の行に結び直せ、選びかけは読み込み直しても残る', async (t) => {
+  const first = reply({
+    candidates: [unit('k1', '新しい文', [7])],
+    confirmed: [row('REQ-a', 'R-1', '誤った文', { key: 'k0' })],
+    withdrawn: [row('REQ-w', 'R-2', '戻したい文', { takenBy: 'R-1', present: false, lines: [] })],
+  });
+  const { section, state, click, group, set, document } = await setup(t, first);
+  const item = () => group('confirmed').querySelector('[data-id=REQ-a]');
+  await click('別の行に結び直す', item());
+  assert.equal(document.activeElement, item().querySelector('select'));
+  await click('選んだ行に結び直す', item());
+  assert.equal(state.posts.length, 0);
+  set(item().querySelector('select'), 'k1');
+  assert.ok(section.hasAttribute('data-unsaved'));
+  state.next = first;
+  await click('一覧を読み込み直す');
+  assert.equal(item().querySelector('select').value, 'k1');
+  await click('やめる', item());
+  assert.ok(!section.hasAttribute('data-unsaved'));
+  assert.equal(item().querySelector('select'), null);
+  const gone = group('withdrawn').querySelector('[data-id=REQ-w]');
+  assert.match(gone.textContent, /今はR-1の要件の文です/);
+  assert.ok(![...gone.querySelectorAll('button')].some((b) => b.textContent === '確定に戻す'));
+  await click('別の行に結び直す', gone);
+  set(gone.querySelector('select'), 'k1');
+  await click('選んだ行に結び直す', gone);
+  assert.deepEqual([state.posts[0].action, state.posts[0].id], ['carry', 'REQ-w']);
+});
+
+test('番号だけが変わった要件は、前後の文を示し、外したものを除いてまとめて引き継ぐ', async (t) => {
+  const moved = (n) =>
+    row('m' + n, 'REQ-' + n, 'REQ-' + n + ' <i>文' + n, {
+      state: 'missing',
+      twins: [unit('k' + n, 'REQ-' + (n + 1) + ' <i>文' + n, [n + 1])],
+      move: unit('k' + n, 'REQ-' + (n + 1) + ' <i>文' + n, [n + 1]),
+    });
+  const first = reply({ confirmed: [moved(1), moved(2), moved(3)] });
+  const { section, state, click, group, set } = await setup(t, first);
+  const box = () => group('review').querySelector('details');
+  assert.match(box().textContent, /番号だけが変わったとみられる要件 3件/);
+  assert.match(box().textContent, /前の文\sREQ-1 <i>文1今の文\sREQ-2 <i>文1（2行）/);
+  set(box().querySelectorAll('input')[1], false);
+  assert.ok(section.hasAttribute('data-unsaved'));
+  state.next = first;
+  await click('一覧を読み込み直す');
+  assert.equal(box().querySelectorAll('input')[1].checked, false);
+  state.next = reply();
+  await click('選んだ2件を、まとめて引き継ぐ');
+  assert.deepEqual([state.posts[0].action, state.posts[0].ids], ['carryAll', ['m1', 'm3']]);
+  assert.match(group('review').querySelector('[data-notice]').textContent, /^2件を/);
+});
+
+test('直前のまとめた確定を、残す件数を示して確かめてから1回で取り消す', async (t) => {
+  const last = { id: 'B', at, name: '田中', confirmed: 140, excluded: 3, kept: 2 };
+  const { state, click, group, document } = await setup(t, reply({ last }));
+  await click('直前の確定140件と対象外3件を取り消す');
+  assert.equal(state.posts.length, 0);
+  assert.match(group('candidates').textContent, /仕様書の行が変わった2件は、そのまま残します/);
+  await click('やめる');
+  assert.match(document.activeElement.textContent, /^直前の確定140件/);
+  await click('直前の確定140件と対象外3件を取り消す');
+  state.next = reply();
+  await click('取り消して候補に戻す');
+  assert.deepEqual([state.posts[0].action, state.posts[0].batch], ['undo', 'B']);
+  const notice = group('candidates').querySelector('[data-notice]');
+  assert.match(notice.textContent, /候補に戻しました。2件はそのまま残しています/);
+  assert.equal(document.activeElement, notice);
 });

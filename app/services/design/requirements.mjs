@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { digest } from '../../core/patch.mjs';
 import { textVersion } from '../../core/version.mjs';
 import { readName } from '../projects/signoffs.mjs';
-import { bodyOf, compareMarks, readUnits } from './requirement-rows.mjs';
+import { bodyOf, compareMarks, readUnits, valueHead } from './requirement-rows.mjs';
 
 // 1つの仕様書で一度に扱う候補の数。超えた分は件数を示し、確定した後に続きを出す。
 export const candidateLimit = 2000;
@@ -10,6 +10,8 @@ export const candidateLimit = 2000;
 export const textLimit = 4000;
 const numberLimit = 50;
 const nearLimit = 5;
+// 候補に含めない行を、理由ごとに示す数。
+const skippedLimit = 100;
 const statuses = ['confirmed', 'excluded', 'withdrawn'];
 
 const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -59,30 +61,73 @@ function match(rows, units) {
     held.set(lines[0], targets[0]);
     free.delete(lines[0].key);
   }
+  // 確定した要件の文ではない行は、どの操作の後でも引き継ぎ先に選べる。取り下げや対象外の記録が
+  // 押さえたままにすると、先に別の要件として確定した行へ戻せなくなる。
+  for (const row of ended) if (found.has(row)) held.set(found.get(row).unit, row);
   return { found, held, free: [...free.values()] };
 }
 
-// 行頭の番号を除くと同じ文になる行を、要確認の要件ごとに示す。番号の振り直しや入れ替えで、
-// 番号だけを頼りに別の要件の文を選ばせないため。決めるのは人で、自動では結ばない。
-function twins({ rows, found, held, free }) {
-  const body = (text) => bodyOf(text) || null;
+const prefixOf = (code) => upper(code).replace(/\d+$/, '');
+
+// 要確認の要件の、引き継ぎ先の手がかり。番号の振り直しや入れ替えで、番号だけを頼りに別の要件の
+// 文を選ばせないため。決めるのは人で、自動では結ばない。
+function relate(spec) {
+  const { rows, found, held, free } = spec;
+  const body = (text) => (text.length > textLimit ? null : bodyOf(text) || null);
+  const review = rows.filter(
+    (row) => row.status === 'confirmed' && ['changed', 'missing'].includes(stateOf(spec, row)),
+  );
+  const related = new Map();
+  if (!review.length) return { related, twinOf: () => null };
   const open = [...free, ...held.keys()].sort((a, b) => a.lines[0] - b.lines[0]);
-  const lines = Map.groupBy(open, ({ text }) => body(shorten(text)));
+  const lines = Map.groupBy(open, ({ text }) => body(text));
   const owners = Map.groupBy(
     rows.filter(({ status, text }) => status !== 'excluded' && text !== null),
     ({ text }) => body(text),
   );
-  return (row) => {
+  const waiting = Map.groupBy(review, ({ text }) => body(text ?? ''));
+  const settled = new Set(rows.filter((row) => row.status === 'confirmed'));
+  for (const row of review) settled.delete(row);
+  // 今の仕様書で新しく現れた番号。あれば、番号を振り直した可能性がある。
+  const source = textVersion(spec.content);
+  const fresh = new Set(free.filter(({ code }) => code).map(({ code }) => prefixOf(code)));
+  for (const row of settled)
+    if (isText(row.code) && list(row.history).findLast((entry) => entry?.digest)?.spec === source)
+      fresh.add(prefixOf(row.code));
+  for (const row of review) {
     const own = body(row.text ?? '');
     const now = found.get(row)?.unit;
-    const same = (own && lines.get(own)) || [];
-    const text = now && body(shorten(now.text));
-    const other = text && owners.get(text)?.find((item) => item !== row);
-    return {
-      twins: same.filter((unit) => unit !== now).slice(0, nearLimit),
+    const all = (own && lines.get(own)) || [];
+    const twins = all.filter((unit) => unit !== now);
+    const text = now && body(now.text);
+    const others = (key) => (key && owners.get(key)?.filter((item) => item !== row)) || [];
+    const [only] = all;
+    related.set(row, {
+      twins: twins.slice(0, nearLimit),
       // 番号が同じ行の文が、別の要件の文と同じ。
-      owner: other ? other.number : null,
-    };
+      owner: others(text)[0]?.number ?? null,
+      // 番号を除くと同じ文の行が、別の要件として確定済み。取り下げると選べる。
+      rival: others(own).find((item) => settled.has(item))?.number ?? null,
+      // 1対1で合い、番号だけが変わったとみられる行。人が一覧で確かめて、まとめて引き継ぐ。
+      move:
+        all.length === 1 &&
+        waiting.get(own).length === 1 &&
+        !['withdrawn', 'excluded'].includes(held.get(only)?.status) &&
+        !valueHead(row.text) &&
+        !valueHead(only.text)
+          ? only
+          : null,
+    });
+  }
+  const clues = [...related.values()].some((row) => row.twins.length || row.owner || row.rival);
+  for (const [row, clue] of related) {
+    const now = found.get(row)?.unit;
+    clue.doubt =
+      !!now && (clues || fresh.has(prefixOf(now.code))) && !(clue.move === now && !clue.rival);
+  }
+  return {
+    related,
+    twinOf: ({ text }) => waiting.get(body(text) ?? undefined)?.[0].number ?? null,
   };
 }
 
@@ -147,11 +192,11 @@ function readSpecs(project) {
         deleted: true,
       });
   return specs.map(({ content, ...spec }) => {
-    const { units, commented } = isText(content)
+    const read = isText(content)
       ? readUnits(content)
-      : { units: null, commented: 0 };
+      : { units: null, skipped: [], unclosed: null };
     const own = rows.get(spec.id) ?? [];
-    return { ...spec, content, rows: own, units, commented, ...match(own, units ?? []) };
+    return { ...spec, content, rows: own, ...read, ...match(own, read.units ?? []) };
   });
 }
 
@@ -160,6 +205,35 @@ const unsettled = (spec) =>
   spec.rows.filter(
     (row) => row.status === 'confirmed' && !['same', 'unknown'].includes(stateOf(spec, row)),
   ).length;
+// 直前にまとめて確定・対象外にした組。その後に操作したものと、仕様書の文や番号が変わったものは、
+// 取り消しに巻き込まない。
+function lastBatch(spec) {
+  let last = null;
+  for (const row of spec.rows) {
+    const entry = list(row.history)[0];
+    if (!isText(entry?.batch?.id) || !isText(entry.at)) continue;
+    // 記録は確定した順に並ぶので、同じ時刻なら後の組を直前とする。
+    if (!last || (entry.batch.id !== last.id && entry.at >= last.at))
+      last = { ...entry.batch, at: entry.at, name: entry.name, rows: [] };
+    if (last.id === entry.batch.id && row.history.length === 1 && stateOf(spec, row) === 'same')
+      last.rows.push(row);
+  }
+  return last?.rows.length ? last : null;
+}
+function lastView(spec) {
+  const last = lastBatch(spec);
+  if (!last) return null;
+  const { id, at, name, size, rows } = last;
+  const confirmed = rows.filter(({ status }) => status === 'confirmed').length;
+  return {
+    id,
+    at,
+    name,
+    confirmed,
+    excluded: rows.length - confirmed,
+    kept: Math.max(0, size - rows.length) || 0,
+  };
+}
 // 画面に示した文と記録。行の位置と、1からの連番のずれだけの違いは含めない。
 const shownOf = ({ id, units, rows }) =>
   digest(
@@ -185,6 +259,14 @@ const unitView = ({ key, text, code, lines, marks, hint, unclear }) => ({
   unclear,
 });
 
+// 取り下げた要件の文が、今は別の要件の文になっているときの番号。
+function takenBy(spec) {
+  const owners = new Map(
+    spec.rows.filter(({ status }) => status === 'confirmed').map((row) => [row.digest, row.number]),
+  );
+  return ({ digest: key }) => owners.get(key) ?? null;
+}
+
 function rowView(spec, row) {
   const { unit, marks } = spec.found.get(row) ?? {};
   return {
@@ -194,6 +276,7 @@ function rowView(spec, row) {
     text: row.text,
     lines: unit?.lines ?? [],
     present: !!unit,
+    key: unit?.key ?? null,
     marks: valuesOf(marksOf(row)),
     // 行に付く番号が変わったときだけ、今の番号を示す。
     nowMarks: marks ? valuesOf(unit.marks) : null,
@@ -236,7 +319,9 @@ export function overview(db, project, specId) {
     ({ code }) => upper(code),
   );
   const near = nearby(spec.rows, spec);
-  const related = twins(spec);
+  const { related, twinOf } = relate(spec);
+  const taken = takenBy(spec);
+  const skipped = Map.groupBy(spec.skipped, ({ reason }) => reason);
   const pick = (status) => spec.rows.filter((row) => row.status === status);
   return {
     ...view,
@@ -245,11 +330,24 @@ export function overview(db, project, specId) {
     candidates: spec.free.slice(0, candidateLimit).map((unit) => ({
       ...unitView(unit),
       duplicate: !!unit.code && codes.get(upper(unit.code)).length > 1,
+      twinOf: twinOf(unit),
     })),
     rest: Math.max(0, spec.free.length - candidateLimit),
-    commented: spec.commented,
-    // 番号が同じ要件の「今の文」になっている行。ほかの要件からも引き継げる。
-    held: [...spec.held].map(([unit, row]) => ({ ...unitView(unit), number: row.number })),
+    skipped: [...skipped].map(([reason, rows]) => ({
+      reason,
+      count: rows.length,
+      rows: rows
+        .slice(0, skippedLimit)
+        .map(({ line, text }) => ({ line, text: text.slice(0, 200).toWellFormed() })),
+    })),
+    unclosed: spec.unclosed,
+    last: lastView(spec),
+    // 候補ではないが、引き継ぎ先に選べる行。番号が同じ要件の「今の文」か、取り下げと対象外の行。
+    held: [...spec.held].map(([unit, row]) => ({
+      ...unitView(unit),
+      number: row.number ?? null,
+      status: row.status,
+    })),
     confirmed: pick('confirmed').map((row) => {
       const state = stateOf(spec, row);
       const extra =
@@ -259,11 +357,21 @@ export function overview(db, project, specId) {
             ? { near: near.get(row) ?? [] }
             : null;
       if (!extra) return { ...rowView(spec, row), state };
-      const { twins: same, owner } = related(row);
-      return { ...rowView(spec, row), state, ...extra, twins: same.map(unitView), owner };
+      const { twins, move, ...clue } = related.get(row);
+      return {
+        ...rowView(spec, row),
+        state,
+        ...extra,
+        ...clue,
+        twins: twins.map(unitView),
+        move: move && unitView(move),
+      };
     }),
     excluded: pick('excluded').map((row) => rowView(spec, row)),
-    withdrawn: pick('withdrawn').map((row) => rowView(spec, row)),
+    withdrawn: pick('withdrawn').map((row) => ({
+      ...rowView(spec, row),
+      takenBy: taken(row),
+    })),
   };
 }
 
@@ -298,6 +406,7 @@ function confirm(spec, { confirm: chosen, exclude }, { numberOf, stamp }) {
   if (!keys.size || keys.size !== chosen.length + exclude.length || units.length !== keys.size)
     throw again();
   const confirmed = new Set(chosen);
+  const batch = { id: randomUUID(), size: units.length };
   const made = units.map((unit) => {
     const status = confirmed.has(unit.key) ? 'confirmed' : 'excluded';
     return {
@@ -312,7 +421,9 @@ function confirm(spec, { confirm: chosen, exclude }, { numberOf, stamp }) {
         digest: unit.key,
         marks: unit.marks,
         status,
-        history: [stamp(status === 'confirmed' ? 'confirm' : 'exclude', { digest: unit.key })],
+        history: [
+          stamp(status === 'confirmed' ? 'confirm' : 'exclude', { digest: unit.key, batch }),
+        ],
       },
     };
   });
@@ -361,14 +472,38 @@ function replace(spec, row, unit, entry) {
 
 const actions = {
   confirm,
-  // 文が変わった要件を、人が選んだ今の文で確定し直す。ID と画面の番号は変えない。
-  carry: (spec, input, { stamp }) =>
-    changeOne(spec, input, 'confirmed', (row) => {
-      // 文が同じ行に結ばれた要件の行は含まないため、2つの要件が同じ行を引き継ぐことはない。
-      const unit = [...spec.free, ...spec.held.keys()].find(({ key }) => key === input.key);
-      if (!['changed', 'missing'].includes(stateOf(spec, row)) || !unit) throw again();
-      return replace(spec, row, unit, stamp('carry'));
-    }),
+  // 人が選んだ今の文で確定し直す。ID と画面の番号は変えない。誤って引き継いだ要件や、取り下げた
+  // 要件も結び直せる。確定した要件の文の行は選べないため、2つの要件が同じ行を引き継ぐことはない。
+  carry: (spec, { id, key }, { stamp }) => {
+    const row = spec.rows.find((item) => item.id === id && item.status !== 'excluded');
+    const unit = [...spec.free, ...spec.held.keys()].find((item) => item.key === key);
+    if (!row || !unit || (row.status === 'confirmed' && row.digest === key)) throw again();
+    return spec.rows.flatMap((other) =>
+      other === row
+        ? [{ ...replace(spec, row, unit, stamp('carry')), status: 'confirmed' }]
+        : // 要件にした行に、対象外の記録を残さない。
+          other.status === 'excluded' && other.digest === key
+          ? []
+          : [other],
+    );
+  },
+  // 番号だけが変わったとみられる要件を、人が一覧で確かめた分だけまとめて引き継ぐ。
+  carryAll: (spec, { ids }, { stamp }) => {
+    const { related } = relate(spec);
+    const chosen = new Set(Array.isArray(ids) ? ids : []);
+    const moves = new Map([...related].filter(([row, { move }]) => move && chosen.has(row.id)));
+    if (!moves.size || moves.size !== ids.length) throw again();
+    return spec.rows.map((row) =>
+      moves.has(row) ? replace(spec, row, moves.get(row).move, stamp('carry')) : row,
+    );
+  },
+  // 直前にまとめて確定・対象外にした行を、候補に戻す。
+  undo: (spec, { batch }) => {
+    const last = lastBatch(spec);
+    if (!last || last.id !== batch) throw again();
+    const gone = new Set(last.rows);
+    return spec.rows.filter((row) => !gone.has(row));
+  },
   // 文は同じで、行の番号だけが変わった要件を、今の番号で確定し直す。
   renumber: (spec, { ids }, { stamp }) => {
     const chosen = new Set(Array.isArray(ids) ? ids : []);
@@ -390,6 +525,15 @@ const actions = {
     spec.rows.some(({ id, status }) => id === input.id && status === 'excluded')
       ? changeOne(spec, input, 'excluded', () => null)
       : changeOne(spec, input, 'withdrawn', (row) => {
+          const owner = takenBy(spec)(row);
+          if (owner)
+            throw new Error(
+              'この文は、今は' +
+                owner +
+                'の要件の文です。別の行を選ぶか、先に' +
+                owner +
+                'を取り下げてください。',
+            );
           if (row.text !== null) return signed(row, stamp('restore'), { status: 'confirmed' });
           // 文を消した要件は、同じ文が仕様書にあるときだけ、その文で戻す。
           const unit = spec.found.get(row)?.unit;

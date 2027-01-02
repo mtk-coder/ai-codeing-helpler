@@ -4,6 +4,7 @@ import {
   bodyOf,
   compareMarks,
   readUnits,
+  valueHead,
 } from '../../../../app/services/design/requirement-rows.mjs';
 
 const units = (content) => readUnits(content).units;
@@ -251,13 +252,20 @@ test('項目名が「ID」や「番号」の値の行を、見出しとして隠
   assert.deepEqual(texts('氏名\t田中\n番号\t5\n100\t件\n'), ['氏名 / 田中', '番号 / 5', '件']);
 });
 
-test('複数行のコメントは件数を返して除き、閉じていなければ後の行を隠さない', () => {
+test('コメントは除いた行を返し、閉じていなければ後の行を隠さない', () => {
   const read = readUnits('- a\n<!-- メモ\n- 隠す\n--> - b\n<!-- 注 --> - c\n- d\n');
   assert.deepEqual(
     read.units.map(({ text }) => text),
     ['a', 'b', 'c', 'd'],
   );
-  assert.equal(read.commented, 2);
+  assert.deepEqual(
+    read.skipped.map(({ line, reason, text }) => [line, reason, text]),
+    [
+      [2, 'コメントの中', 'メモ'],
+      [3, 'コメントの中', '- 隠す'],
+      [5, 'コメントの中', '注'],
+    ],
+  );
   assert.deepEqual(texts('<!-- 閉じない\n- a\n'), ['a']);
 });
 
@@ -281,4 +289,70 @@ test('要件の番号と、規格や方式の名前を区別する', () => {
   assert.equal(bodyOf('3.2.1 検索'), '検索');
   assert.equal(bodyOf('REQ-1 / 検索'), '検索');
   assert.equal(bodyOf('1.5秒以内'), '1.5秒以内');
+});
+
+test('番号付きの見出しと「#1 …」は候補に出し、ほかに除いた行は理由を付けて返す', () => {
+  const read = readUnits(
+    [
+      '# 勤怠の仕様',
+      '## FR-001 出勤を打刻できること',
+      '### 3.1 退勤を打刻できること ###',
+      '#1 休憩を登録できること',
+      '',
+      'ID\t一意に採番すること',
+      'A-1\t保存',
+      '',
+      '```js',
+      'const a = 1;',
+      '```',
+      '```',
+      '有給は時間単位',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    read.units.map(({ text, code, hint }) => [text, code, hint]),
+    [
+      ['FR-001 出勤を打刻できること', 'FR-001', null],
+      ['3.1 退勤を打刻できること', null, '章の見出し'],
+      ['#1 休憩を登録できること', null, null],
+      ['A-1 / 保存', 'A-1', null],
+    ],
+  );
+  assert.deepEqual(
+    read.skipped.map(({ line, reason, text }) => [line, reason, text]),
+    [
+      [1, '章の見出し', '勤怠の仕様'],
+      [6, '表の見出し', 'ID / 一意に採番すること'],
+      [10, 'コードの囲みの中', 'const a = 1;'],
+      [13, 'コードの囲みの中', '有給は時間単位'],
+    ],
+  );
+  assert.equal(read.unclosed, 12);
+  assert.equal(readUnits('```\na\n```\n').unclosed, null);
+});
+
+test('空白のない「1.検索」も番号とみなし、値は欠かさない', () => {
+  for (const mark of ['1.', '１．', '1)', '１）']) {
+    const [unit] = units(mark + '検索できる\n');
+    assert.deepEqual(
+      [unit.text, unit.marks],
+      ['検索できる', [{ value: mark.slice(0, 1), from: 1 }]],
+    );
+  }
+  for (const text of ['1.5秒以内', '１．５秒以内', '3.x系を使う', '10.0.0.1へ接続', '2027.1.3まで'])
+    assert.deepEqual(texts(text + '\n'), [text]);
+  const list = (rows) => rows.map((x, i) => i + 1 + '.' + x).join('\n');
+  const names = ['検索', '登録', '削除'];
+  const now = new Map(units(list(['追加', ...names])).map((u) => [u.key, u]));
+  for (const { key, marks } of units(list(names)))
+    assert.deepEqual(compareMarks(marks, now.get(key).marks), { shift: true });
+});
+
+test('引き継ぎの手がかりでは、いろいろな番号の形を外し、値らしい数字を見分ける', () => {
+  for (const text of ['(1)検索', '(1) 検索', '①検索', '1.1 検索', '1-2 検索', '#1 検索', '1.検索'])
+    assert.equal(bodyOf(text), '検索', text);
+  for (const text of ['1.5 秒以内に返す', '99.9 %以上', '100 ms以内'])
+    assert.equal(valueHead(text), true, text);
+  for (const text of ['1.1 検索', 'REQ-1 秒で返す', '検索', '(1) 検索'])
+    assert.equal(valueHead(text), false, text);
 });

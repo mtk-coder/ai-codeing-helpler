@@ -253,6 +253,13 @@ body:not([data-view='requirements']) #requirements {
 .requirement-choice small {
   display: inline;
 }
+.requirement-choice strong {
+  white-space: nowrap;
+}
+/* 前の文と今の文を、上下に並べて見比べる */
+.requirement-choice .requirement-text small {
+  display: block;
+}
 .requirement-all {
   display: block;
   margin: 0.6rem 0;

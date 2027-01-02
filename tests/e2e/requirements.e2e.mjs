@@ -256,6 +256,99 @@ test('案件を切り替えると前の案件の選択と仕様書を引き継�
   assert.deepEqual(errors, []);
 });
 
+test('先に確定した行への結び直し、まとめた引き継ぎ、確定の取り消し、除いた行を画面で確かめる', async (t) => {
+  const { page, open, save, spec, group, told, fits, shot, rows, errors } = await prepare(t);
+  const write = (lines) => save({ action: 'update', id: spec.id, content: lines.join('\n') });
+  const both = async (name, part) => {
+    for (const width of [1280, 360]) {
+      await page.setViewportSize({ width, height: 800 });
+      assert.ok(await fits());
+      await shot(name + '-' + width, part);
+    }
+  };
+  const confirm = group('candidates').getByRole('button', { name: /を確定/ });
+  const names = ['検索', '登録', '通知', '予約'];
+  const list = (all) => all.map((name, i) => '(' + (i + 1) + ') ' + name + 'できる');
+  const codes = (all) => all.map((name, i) => 'REQ-' + (i + 1) + ' ' + name + 'を記録する');
+  const tail = ['', '| No | 内容 |', '|---|---|'];
+  const table = (all) => [...tail, ...all.map((name, i) => '| ' + (i + 1) + ' | ' + name + ' |')];
+
+  // 候補に含めていない行と閉じ忘れを示し、番号付きの見出しは候補に出す。
+  write(['# 貸出', '## FR-001 返却できる', ...list(names), '```', '囲みの後の行']);
+  await open();
+  await group('candidates').getByText('FR-001 返却できる').waitFor();
+  await page.getByText('7行で始まるコードの囲みが閉じていません').waitFor();
+  const skipped = group('candidates').locator('details', { hasText: '候補に含めていない行' });
+  await skipped.locator('summary').press('Enter');
+  await skipped.getByText('8行　囲みの後の行').waitFor();
+  await both('skipped', skipped);
+
+  // まとめた確定を、確かめてから1回で取り消す。
+  await confirm.press('Enter');
+  await told('candidates', '5件を確定しました。');
+  const undo = group('candidates').getByRole('button', { name: '直前の確定5件を取り消す' });
+  await undo.press('Enter');
+  const question = group('candidates').getByRole('group', { name: /取り消しますか/ });
+  await both('undo', question);
+  await question.getByRole('button', { name: '取り消して候補に戻す' }).press('Enter');
+  await told('candidates', '直前の確定5件を取り消し、候補に戻しました。');
+  assert.equal(rows().length, 0);
+
+  // 1行を足して番号がずれた要件は、外したものを除いてまとめて引き継ぐ。
+  write([...list(names), ...codes(names.slice(0, 2)), ...table(['甲', '乙'])]);
+  await open();
+  await confirm.press('Enter');
+  await told('candidates', '8件を確定しました。');
+  write([
+    ...list(['延長', ...names]),
+    ...codes(['延長', ...names.slice(0, 2)]),
+    ...table(['丙', '甲', '乙']),
+  ]);
+  await open();
+  await page.getByText('行の番号がずれた要件が2件あります').waitFor();
+  await both('shifted');
+  const moves = group('review').locator('details', { hasText: 'まとめて確かめる' });
+  await moves.locator(':scope > summary').press('Enter');
+  const second = moves.locator('li', { has: page.getByText('REQ-2', { exact: true }) });
+  await second.locator('input').press('Space');
+  // 番号は折り返さず、前の文と今の文は上下に並ぶ。
+  const [before, now] = await second
+    .locator('small')
+    .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().top));
+  assert.ok(now > before);
+  await both('moves', moves);
+  await moves.getByRole('button', { name: '選んだ5件を、まとめて引き継ぐ' }).press('Enter');
+  await told('review', '5件を、一覧の今の文で確定し直しました');
+  assert.equal(rows().find(({ number }) => number === 'R-1').text, '(2) 検索できる');
+
+  // 残した要件の行を先に別の要件として確定しても、取り下げれば正しい行へ引き継げる。
+  await confirm.press('Enter');
+  await told('candidates', '4件を確定しました。');
+  const other = rows().find(({ text }) => text === 'REQ-3 登録を記録する').number;
+  await both('rival', group('review').locator('li').first());
+  await group('review')
+    .getByText(other + 'として確定済みです')
+    .waitFor();
+  await group('confirmed')
+    .getByRole('button', { name: other + 'を取り下げ', exact: true })
+    .press('Enter');
+  await told('confirmed', other + 'を取り下げました');
+  const target = page.getByLabel('REQ-2の引き継ぎ先');
+  assert.equal(await target.inputValue(), '', '初めから選ばない');
+  await target.selectOption({ label: 'REQ-3 登録を記録する（8行）' });
+  await page.getByRole('button', { name: 'REQ-2を引き継ぐ' }).press('Enter');
+  await told('review', 'REQ-2を、選んだ文で確定しました');
+  assert.equal(rows().find(({ number }) => number === 'REQ-2').text, 'REQ-3 登録を記録する');
+
+  // 確定済みの要件も、ほかに選べる行があれば結び直せる。
+  write([...codes(['延長', ...names.slice(0, 2)]), '- 新しい行']);
+  await open();
+  const again = group('confirmed').getByRole('button', { name: 'REQ-2を別の行に結び直す' });
+  await again.press('Enter');
+  await both('relink', page.getByLabel('REQ-2の引き継ぎ先'));
+  assert.deepEqual(errors, []);
+});
+
 test('番号の入れ替え、表の番号の変更、100件を超える確定、文を消した後の戻し方を画面で確かめる', async (t) => {
   const { page, open, save, spec, group, told, fits, shot, rows, errors } = await prepare(t);
   const text = (pair, number, more = []) =>
