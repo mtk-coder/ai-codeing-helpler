@@ -608,7 +608,7 @@ test('使用中の版と最新の版は、上限を超えていても選ばな�
   assert.deepEqual(
     change((p, db) => {
       p.futureRecords = { count: 3, note: 'メモ' };
-      p.requirements = [{ id: 'REQ-1', specId: a.id }];
+      p.requirements = [{ id: 'REQ-1', specId: a.id, digest: digests[1] }];
       db.displayName = '田中';
     }),
     every,

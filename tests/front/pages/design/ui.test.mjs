@@ -387,7 +387,7 @@ test('一覧から選んだ資料をURLに残し、再読み込みで同じ資�
   assert.equal(wanted(), null);
 });
 
-test('資料を開くと過去の版を読み、削除の前に過去の版も消えることを示す', async (t) => {
+test('資料を開くと過去の版を読み、削除の前に過去の版が消え、要件の記録は残ることを示す', async (t) => {
   const { get, state } = await page(t, { documents: [spec], post: () => Response.json(spec) });
   assert.deepEqual(state.versions, ['/api/design?projectId=a&id=SPEC-1&versions=1']);
   assert.match(get('versions').textContent, /過去の版/);
@@ -395,7 +395,7 @@ test('資料を開くと過去の版を読み、削除の前に過去の版も�
   globalThis.confirm = (text) => (asked.push(text), false);
   t.after(() => delete globalThis.confirm);
   get('remove').click();
-  assert.deepEqual(asked, ['「<img>」を削除しますか？過去の版も消え、元に戻せません。基準の版に使った版は残ります。基準の版の記録を読めないときは、過去の版をすべて残します。']);
+  assert.deepEqual(asked, ['「<img>」を削除しますか？過去の版も消え、元に戻せません。基準の版に使った版は残ります。基準の版の記録を読めないときは、過去の版をすべて残します。要件の一覧で確定した要件の記録は残ります。']);
   assert.equal(state.posts.length, 0);
   get('plans').click();
   assert.equal(get('versions').childElementCount, 0);

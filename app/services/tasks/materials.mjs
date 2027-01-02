@@ -8,8 +8,8 @@ function shorten(text, length) {
   return text.length <= length ? text : text.slice(0, length).toWellFormed() + '…';
 }
 
-// Excel 取込の TSV は引用されたセル内にも改行を含む。
-function* sourceRows(content) {
+// Excel 取込の TSV は引用されたセル内にも改行を含む。要件の一覧は maxLine を変えて全行を読む。
+export function* sourceRows(content, maxLine = 10000) {
   let start = 1,
     line = 0,
     joined = '',
@@ -17,7 +17,7 @@ function* sourceRows(content) {
   for (const [raw] of content.matchAll(/[^\r\n]*(?:\r\n?|\n|$)/g)) {
     if (!raw) break;
     line++;
-    if (line > 10000) {
+    if (line > maxLine) {
       yield { line, raw: '' };
       return;
     }
@@ -37,6 +37,8 @@ function* sourceRows(content) {
   }
   if (joined) yield { line: start, raw: joined };
 }
+
+export const undecided = (text) => /未定|未確定|要確認|不明|TBD|[?？]|\[数式\]/i.test(text);
 
 function units(content) {
   const rows = new Map();
@@ -74,7 +76,7 @@ function units(content) {
         prior.title = '要確認：要件IDの重複 ・ ' + prior.title;
       continue;
     }
-    const unclear = text.length > 1200 || /未定|未確定|要確認|不明|TBD|[?？]|\[数式\]/i.test(text);
+    const unclear = text.length > 1200 || undecided(text);
     rows.set(key, {
       line,
       anonymous: !code,

@@ -25,6 +25,7 @@ export const screens = new Map([
       deployment: '配置図',
     },
   ],
+  ['/traceability', { matrix: '対応表', requirements: '要件の一覧' }],
   ['/inspection', { tables: '観点表・割当', check: '確認開始', history: '確認履歴' }],
   ['/ai-rules.html', { rules: '規約・雛形', compose: '指示作成・送信', history: '指示履歴' }],
   ['/implementation-chat', { chat: '実装チャット', impact: '影響分析' }],
