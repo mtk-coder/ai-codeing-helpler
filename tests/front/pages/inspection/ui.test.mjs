@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { JSDOM } from 'jsdom';
+import { frontPage, root } from '../../../helpers/front.mjs';
 
 test('用途ごとに表を絞り、該当箇所と理由を送信し再確認時に編集を止める', async (t) => {
   const root = new URL('../../../../front/', import.meta.url);
@@ -153,4 +154,48 @@ test('用途ごとに表を絞り、該当箇所と理由を送信し再確認�
   assert.equal(el('workspace').children.length, 0);
   assert.equal(el('project').textContent, '');
   assert.equal(el('reload').hidden, false);
+});
+
+test('別の表で適合し直した対象は、記録を始めた順によらず見出しの要再確認に数えない', async (t) => {
+  const dom = frontPage(
+    t,
+    readFileSync(new URL('pages/inspection/inspection.html', root), 'utf8'),
+    'http://localhost/inspection?purpose=review#abc',
+  );
+  const { document } = dom.window;
+  const run = (id, checklistId, status, extra = {}) => ({
+    id,
+    checklistId,
+    title: '表' + checklistId,
+    purpose: 'review',
+    targetId: 'T',
+    targetTitle: '変更',
+    needsReview: false,
+    items: [{ id: 'I', text: '必須', status }],
+    ...extra,
+  });
+  const deleted = { needsReview: true, targetChange: false, tableChange: 'deleted' };
+  const data = {
+    projectId: 'p',
+    name: '合成',
+    targets: [{ id: 'T', hash: 'H', title: '変更' }],
+    checklists: [{ id: 'B', title: '表B', purpose: 'review', items: [{ id: 'I', text: '必須' }] }],
+    inspections: [
+      run('R1', 'B', 'pass'),
+      run('R2', 'A', 'fail', deleted),
+      run('R3', 'B', 'pass'),
+    ],
+  };
+  t.mock.method(globalThis, 'fetch', async (path) =>
+    Response.json(path === '/api/projects' ? { activeProjectId: 'p' } : data),
+  );
+  const load = async (query) => {
+    await import(new URL('pages/inspection/ui.js', root).href + query);
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+    return document.getElementById('history-note').textContent;
+  };
+  assert.equal(await load('?order'), '');
+  // 削除した表の記録より後に適合した記録がなければ残す。
+  data.inspections.pop();
+  assert.equal(await load('?kept'), '要再確認 1件');
 });

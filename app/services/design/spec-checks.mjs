@@ -18,7 +18,7 @@ export const specVersion = (doc) =>
           .split('\n')
           .map((line) => line.trimEnd())
           .join('\n')
-          .replace(/\n+$/, ''),
+          .trimEnd(),
       )
     : null;
 

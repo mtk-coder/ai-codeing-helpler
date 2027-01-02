@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as trace from '../../../../app/core/trace.mjs';
 import { handle } from '../../../../app/server/design.mjs';
 import { digest } from '../../../../app/core/patch.mjs';
+import { specVersion } from '../../../../app/services/design/spec-checks.mjs';
 
 function workspace() {
   const project = { id: 'P', name: '合成', records: [], links: [], documents: [], plans: [] };
@@ -208,4 +209,14 @@ test('以前の照合値は行末に空白がなければそのまま使え、�
   assert.equal(saved('氏名\n返却日\n'), 'stale');
   confirm(doc.id);
   assert.equal(state(doc.id).state, 'ok');
+});
+
+test('途中に空行が非常に多い仕様書も、同じ照合値を短い時間で求める', () => {
+  const content = '- 氏名' + '\n'.repeat(200000) + '返却日';
+  const started = performance.now();
+  const version = specVersion({ content: content + '\n\n' });
+  // 空行の数の2乗で時間がかかると、この長さでは30秒を超える。
+  assert.ok(performance.now() - started < 5000);
+  assert.equal(version, digest(content));
+  assert.equal(specVersion({ content: '\n \n\n' }), digest(''));
 });

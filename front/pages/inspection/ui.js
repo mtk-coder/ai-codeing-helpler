@@ -171,6 +171,7 @@ function replaced(run, later) {
       (next) =>
         next.targetId === run.targetId &&
         !next.needsReview &&
+        next.items.length > 0 &&
         next.items.every((item) => item.status === 'pass'),
     )
   );
@@ -178,9 +179,12 @@ function replaced(run, later) {
 function summarizeHistory() {
   const runs = data.inspections.filter((run) => run.purpose === purpose.value);
   // 確認し直した対象は、同じ観点表での最新の記録だけを数える。記録は古い順に並ぶ。
-  const latest = [
-    ...new Map(runs.map((run) => [JSON.stringify([run.targetId, run.checklistId]), run])).values(),
-  ].filter((run, i, all) => !replaced(run, all.slice(i + 1)));
+  const newest = new Map(
+    runs.map((run) => [JSON.stringify([run.targetId, run.checklistId]), run]),
+  );
+  const latest = runs
+    .filter((run) => newest.get(JSON.stringify([run.targetId, run.checklistId])) === run)
+    .filter((run, i, all) => !replaced(run, all.slice(i + 1)));
   const stale = latest.filter((run) => run.needsReview).length;
   const open = latest.filter(
     (run) => !run.needsReview && run.items.some((item) => item.status === 'pending'),
