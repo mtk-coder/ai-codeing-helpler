@@ -69,7 +69,7 @@ async function page(t, options = {}) {
       });
     }
     if (url === '/api/design?projectId=a')
-      return catalog ?? Response.json({ documents, plans: [], designChecks });
+      return (typeof catalog === 'function' ? catalog() : catalog) ?? Response.json({ documents, plans: [], designChecks });
     assert.equal(url, '/api/design?expectedProjectId=a');
     const data = JSON.parse(options.body);
     state.posts.push(data);
@@ -395,8 +395,91 @@ test('資料を開くと過去の版を読み、削除の前に過去の版も�
   globalThis.confirm = (text) => (asked.push(text), false);
   t.after(() => delete globalThis.confirm);
   get('remove').click();
-  assert.deepEqual(asked, ['「<img>」を削除しますか？過去の版も消え、元に戻せません。基準の版に使った版は残ります。基準の版の記録を読めないときは、過去の版をすべて残します。']);
+  assert.deepEqual(asked, ['「<img>」を削除しますか？過去の版も消え、元に戻せません。基準の版に使った版は残ります。基準の版の記録を読めないときは、過去の版をすべて残します。変更要求の記録は残りますが、直す前と直した後の版は消えます。']);
   assert.equal(state.posts.length, 0);
   get('plans').click();
   assert.equal(get('versions').childElementCount, 0);
+});
+
+const adopted = [
+  { id: 'CR-a', number: 1, title: '<b>期限', specIds: ['SPEC-1'] },
+  { id: 'CR-b', number: 2, title: '別の仕様', specIds: ['SPEC-2'] },
+];
+const checked = (version) => ({ specs: { 'SPEC-1': version }, designs: {} });
+const shownSpec = (content, version) => ({
+  ...{ documents: [{ ...spec, content }], plans: [], changeRequests: adopted },
+  designChecks: checked(version),
+});
+
+test('変更要求を選ばずに保存でき、選んで本文を変えたときだけ直す前の版を添えて送る', async (t) => {
+  const post = () =>
+    Response.json({ ...spec, changeRequest: { id: 'CR-a', number: 1, base: null } });
+  const catalog = () => Response.json(shownSpec('条件', 'v1'));
+  const { get, state, window } = await page(t, { post, catalog });
+  const choices = [...get('request').options].map((option) => option.textContent);
+  assert.deepEqual(choices, ['残さない', 'CR-1　<b>期限']);
+  assert.equal(get('request').value, '');
+  get('content').value = '一';
+  get('save').click();
+  await settle();
+  assert.equal(state.posts[0].changeRequest, undefined);
+  get('request').value = 'CR-a';
+  get('request').dispatchEvent(new window.Event('change'));
+  get('title').value = '改名';
+  get('save').click();
+  await settle();
+  assert.equal(state.posts[1].changeRequest, undefined, '本文を変えなければ送らない');
+  assert.equal(get('request').value, 'CR-a', '続けて直せるよう、選択を残す');
+  get('content').value = '二';
+  get('save').click();
+  await settle();
+  assert.deepEqual(state.posts[2].changeRequest, { id: 'CR-a', seen: 'v1' });
+  assert.match(get('status').textContent, /変更要求 CR-1 に、直す前と直した後の版を残しました/);
+  const url = new URL(get('status').querySelector('a').href);
+  assert.deepEqual([url.pathname, url.searchParams.get('request')], ['/ledger', 'CR-a']);
+});
+
+test('変更要求から開いた仕様書ではその変更要求を選び、使えなければ理由を示す', async (t) => {
+  const catalog = () => Response.json(shownSpec('条件', 'v1'));
+  const search = '?view=documents&document=SPEC-1&changeRequest=CR-a';
+  const { get } = await page(t, { catalog, search });
+  assert.equal(get('request').value, 'CR-a');
+  get('add').click();
+  assert.equal(get('request'), null);
+  get('list').querySelector('button').click();
+  assert.equal(get('request').value, '', '別の資料を開いた後まで指定を引き継がない');
+});
+
+test('指定された変更要求が採用した状態でなければ、残さずに保存できることを示す', async (t) => {
+  const catalog = () => Response.json(shownSpec('条件', 'v1'));
+  const search = '?view=documents&document=SPEC-1&changeRequest=CR-b';
+  const { get } = await page(t, { catalog, search });
+  assert.equal(get('request').value, '');
+  assert.match(get('change-request').textContent, /残さずに保存できます/);
+});
+
+test('別の画面で仕様書が変わり保存できなければ、変えた欄だけを残して最新を読み込む', async (t) => {
+  let now = shownSpec('条件', 'v1');
+  const post = ({ changeRequest }) =>
+    changeRequest.seen === 'v2'
+      ? Response.json({ ...spec, changeRequest: null })
+      : Response.json({ error: '別の画面でこの仕様書が変わりました。' }, { status: 409 });
+  const search = '?view=documents&document=SPEC-1&changeRequest=CR-a';
+  const { get, state } = await page(t, { post, catalog: () => Response.json(now), search });
+  get('content').value = '自分の変更';
+  get('save').click();
+  await settle();
+  assert.match(get('error').textContent, /変わりました。 入力を残して/);
+  assert.equal(get('content').value, '自分の変更');
+  now = shownSpec('別の変更', 'v2');
+  now.documents[0].title = '別の題名';
+  get('error').querySelector('button').click();
+  await settle();
+  assert.deepEqual([get('title').value, get('content').value], ['別の題名', '自分の変更']);
+  assert.match(get('error').textContent, /本文は別の画面でも変わりました.*過去の版/);
+  assert.equal(get('request').value, 'CR-a');
+  get('save').click();
+  await settle();
+  assert.deepEqual(state.posts[1].changeRequest, { id: 'CR-a', seen: 'v2' });
+  assert.equal(state.posts[1].title, undefined, '触っていない題名は送らない');
 });

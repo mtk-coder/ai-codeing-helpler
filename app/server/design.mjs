@@ -2,10 +2,22 @@ import { randomUUID } from 'node:crypto';
 import { digest } from '../core/patch.mjs';
 import { generateSpec, registerOnce } from '../services/tasks/materials.mjs';
 import { createRequire } from 'node:module';
-import { eraseVersion, findVersion, inspectVersions, readVersion } from '../storage/versions.mjs';
+import {
+  eraseVersion,
+  findVersion,
+  inspectVersions,
+  readVersion,
+  versionIndex,
+} from '../storage/versions.mjs';
 import { textVersion } from '../core/version.mjs';
 import { fullDifference } from '../services/review/spec-change.mjs';
 import { createPlan, editDocument } from '../services/design/catalog.mjs';
+import {
+  adoptedRequests,
+  checkLink,
+  impactBase,
+  linkEdit,
+} from '../services/projects/ledger.mjs';
 import { readName } from '../services/projects/signoffs.mjs';
 import {
   checkOverview,
@@ -153,8 +165,11 @@ function get(db, sql, query) {
   const project = select(db, query.get('projectId'));
   const { documents = [], plans = [] } = project;
   const id = query.get('id');
-  if (id === null)
-    return { documents, plans, designChecks: checks(project, sql), signer: readName(db) };
+  if (id === null) {
+    const view = { documents, plans, designChecks: checks(project, sql), signer: readName(db) };
+    const changeRequests = adoptedRequests(project);
+    return changeRequests.length ? { ...view, changeRequests } : view;
+  }
   if (query.has('versions')) {
     versioned(project, id, sql);
     return inspectVersions(sql, db, project, id);
@@ -206,6 +221,15 @@ export function handle({ c, method, url, body, registrationId }, dependencies = 
       const result = eraseVersion(sql, db, project, id, body);
       const versions = inspectVersions(sql, db, project, id);
       return { result, ...versions, designChecks: checks(project, sql) };
+    }
+    // 変更要求は、人が画面で選んだときだけ結び付ける。矛盾の修正や AI の結果の反映では残さない。
+    if (body.changeRequest !== undefined) {
+      if (body.action !== 'update') throw new Error('変更要求は、仕様書の変更にだけ残せます。');
+      const link = checkLink(project, body.changeRequest, body.id);
+      const result = saveDocument(project, body, trace, db);
+      const row = linkEdit(db, project, link);
+      const base = row && impactBase(row, link.specId, versionIndex(sql, project.id));
+      return { ...result, changeRequest: row && { id: row.id, number: row.number, base } };
     }
     const save = () => saveDocument(project, body, trace, db);
     return body.type === 'SPEC'

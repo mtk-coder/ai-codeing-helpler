@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fixedDigest, soundBaseline, textItem, unsoundBaselines } from '../../core/baselines.mjs';
+import { reasonsFor } from '../../core/change-requests.mjs';
 import { digest } from '../../core/patch.mjs';
 import { comparable, textVersion } from '../../core/version.mjs';
 import { readName } from '../projects/signoffs.mjs';
@@ -118,11 +119,21 @@ function describe(project, all, row, find) {
   const items = fixed.map((item) => {
     const current = all.rows.get(item.id);
     const title = text(item.title) ?? '';
+    const state = open ? stateOf(all, item) : null;
+    // 変更要求が対象にするのは仕様書だけ。ほかの資料には、理由の記録の有無を示さない。
+    const reasons =
+      state === 'changed' && typeOf(item.id) === 'SPEC'
+        ? reasonsFor(project, {
+            ...{ specId: item.id, from: item.version, to: current.version },
+            since: until,
+          })
+        : null;
     return {
       ...{ id: item.id, type: typeOf(item.id), title },
       ...(current?.kind ? { kind: current.kind } : {}),
       ...(current && current.title !== title ? { renamed: current.title } : {}),
-      state: open ? stateOf(all, item) : null,
+      state,
+      ...(reasons ? { reasons } : {}),
       ...version(item.id, item.version),
       nowNo: (current?.version && find(item.id, current.version)?.no) ?? null,
     };

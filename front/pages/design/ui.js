@@ -13,6 +13,7 @@ const types = new Map([...$('type').options].map((o) => [o.value, o.text]));
 let documents = [],
   plans = [],
   designChecks,
+  changeRequests = [],
   signer,
   editing,
   planning = new URLSearchParams(location.search).get('view') === 'plans',
@@ -321,10 +322,121 @@ async function confirmDesign({ version, specs }) {
   tell(panel, message);
 }
 
+// 本文の変更を残す変更要求。採用したもののうち、この仕様書を対象にするものだけを選べる。
+// 選ばなくても保存できる。requested は、変更要求の画面から指定されたもの。
+let requested = new URLSearchParams(location.search).get('changeRequest');
+let openedId;
+const offered = () =>
+  planning || editing?.type !== 'SPEC'
+    ? []
+    : changeRequests.filter((row) => row.specIds.includes(editing.id));
+const requestUrl = (id) =>
+  '/ledger?' + new URLSearchParams({ view: 'requests', request: id }) + location.hash;
+function requestLink(id, text) {
+  const link = element('a', text);
+  link.href = requestUrl(id);
+  return link;
+}
+function showRequests() {
+  const id = requested;
+  const box = $('change-request');
+  box.replaceChildren();
+  const rows = offered();
+  const found = rows.find((row) => row.id === id);
+  if (id && !found && editing && !planning)
+    box.append(
+      element(
+        'p',
+        '指定された変更要求は、採用した状態ではないか、この仕様書を対象にしていません。変更要求に残さずに保存できます。',
+      ),
+      requestLink(id, '変更要求を確かめる'),
+    );
+  if (!rows.length) return;
+  const label = element('label', '本文の変更を残す変更要求（任意）');
+  const select = document.createElement('select');
+  select.id = 'request';
+  for (const [value, text] of [
+    ['', '残さない'],
+    ...rows.map((row) => [row.id, 'CR-' + row.number + '　' + row.title]),
+  ]) {
+    const option = element('option', text);
+    option.value = value;
+    select.append(option);
+  }
+  select.value = found ? found.id : '';
+  select.onchange = () => (requested = select.value || null);
+  label.append(select);
+  box.append(
+    label,
+    element('small', '選んで本文を変えると、直す前と直した後の版を変更要求に残します。'),
+  );
+}
+const linkedRequest = () => $('request')?.value || null;
+
+// 別の画面で仕様書か変更要求が変わり、保存できなかったとき。入力した欄だけを残して最新にする。
+async function catchUp() {
+  if (busy || !matchesNav()) return;
+  busy = true;
+  $('workspace').inert = true;
+  const old = editing;
+  let latest, failed;
+  try {
+    latest = await api('/api/design?' + new URLSearchParams({ projectId: target }), {
+      cache: 'no-store',
+    });
+  } catch (error) {
+    failed = error.message;
+  } finally {
+    busy = false;
+    $('workspace').inert = false;
+  }
+  if (!matchesNav()) return;
+  const now = latest?.documents.find((doc) => doc.id === old.id);
+  if (!now) {
+    $('error').textContent = failed
+      ? '最新の内容を読み込めませんでした。入力は残しています。' + failed
+      : 'この仕様書は、別の画面で削除されました。入力を写してから、一覧を選び直してください。';
+    if (failed) $('error').append(' ', catchUpButton());
+    return $('error').focus();
+  }
+  const title = $('title').value;
+  const content = $('content').value;
+  const kept = {
+    title: title.trim() !== old.title,
+    content: content !== old.content.replace(/\r\n?/g, '\n'),
+  };
+  const moved = now.content !== old.content;
+  ({ documents, plans, designChecks, signer, changeRequests = [] } = latest);
+  openItem(now, false);
+  if (kept.title) $('title').value = title;
+  if (kept.content) $('content').value = content;
+  const notes = ['最新の仕様書を読み込みました。'];
+  if (kept.title || kept.content) notes.push('変えた欄の入力は残しています。');
+  if (moved && kept.content)
+    notes.push(
+      '本文は別の画面でも変わりました。このまま保存すると、入力した本文に置き換わります。下の「過去の版」で、別の画面の変更を確かめてください。',
+    );
+  $('error').textContent = notes.join('');
+  $('error').focus();
+}
+function catchUpButton() {
+  const button = element('button', '入力を残して最新の仕様書を読み込む');
+  button.type = 'button';
+  button.onclick = catchUp;
+  return button;
+}
+
 // 一覧から選んだ資料を URL に残し、再読み込みで同じ資料を開く。画面を開いただけでは加えない。
 function keepAddress(item) {
   const url = new URL(location.href);
+  // 変更要求の指定は、開いた仕様書だけに使う。
+  if (openedId !== undefined && openedId !== (item?.id ?? null)) {
+    requested = null;
+    url.searchParams.delete('changeRequest');
+  }
+  openedId = item?.id ?? null;
   if (!loaded && !url.searchParams.has('document')) return;
+  url.searchParams.delete('base');
   if (planning || !item) url.searchParams.delete('document');
   else url.searchParams.set('document', item.id);
   const { history } = document.defaultView;
@@ -404,6 +516,7 @@ function openItem(item, focus = true, from = undefined) {
     $('remove').hidden = !item;
     $('save').textContent = planning ? '計画を登録' : item ? '変更を保存' : '資料を登録';
   }
+  showRequests();
   bindAttachments();
   if (focus) $('heading').focus();
 }
@@ -440,7 +553,12 @@ function payload() {
     return { action: 'create', type: $('type').value, title, content, sourceIds, ...shown };
   const changes = { action: 'update', id: editing.id };
   if (title !== editing.title) changes.title = title;
-  if (content !== editing.content.replace(/\r\n?/g, '\n')) changes.content = content;
+  if (content !== editing.content.replace(/\r\n?/g, '\n')) {
+    changes.content = content;
+    // 直す前の版は、画面に表示していた版で照合する。
+    const id = linkedRequest();
+    if (id) changes.changeRequest = { id, seen: designChecks?.specs[editing.id] };
+  }
   if (
     sourceIds.length !== editing.sourceIds.length ||
     sourceIds.some((id) => !editing.sourceIds.includes(id))
@@ -539,6 +657,7 @@ async function save(remove = false) {
       body,
     });
     if (!(await verifyProject()) || !matchesNav()) return;
+    const chosen = remove ? null : linkedRequest();
     // 仕様書か設計書を保存すると、確認の状態も変わる。
     const tracked = !planning && !remove && ['SPEC', 'DESIGN'].includes(result.type);
     if (result.taskGeneration || tracked) {
@@ -546,7 +665,7 @@ async function save(remove = false) {
         cache: 'no-store',
       });
       if (!(await verifyProject()) || !matchesNav()) return;
-      ({ documents, plans, designChecks, signer } = latest);
+      ({ documents, plans, designChecks, signer, changeRequests = [] } = latest);
     } else if (planning) plans.push(result);
     else if (remove) documents = documents.filter((d) => d !== editing);
     else if (editing) documents[documents.indexOf(editing)] = result;
@@ -558,8 +677,20 @@ async function save(remove = false) {
           ? documents.find((d) => d.id === result.id)
           : result,
       false,
+      // 続けて影響を確かめられるよう、直す前の版と比べて開く。
+      result.changeRequest?.base
+        ? { analyze: true, base: { digest: result.changeRequest.base, label: '直す前の版' } }
+        : undefined,
     );
     $('status').textContent = remove ? '資料を削除しました。' : '保存しました。';
+    if (result.changeRequest) {
+      const { id, number } = result.changeRequest;
+      $('status').append(
+        ' 変更要求 CR-' + number + ' に、直す前と直した後の版を残しました。 ',
+        requestLink(id, '変更要求に戻る'),
+      );
+    } else if (chosen)
+      $('status').append(' 本文の版が変わっていないため、変更要求には何も残していません。');
     if (checkOf(editing)?.state === 'stale')
       $('status').append(
         ' この設計書は要再確認のままです。見直しが終わったら「仕様書との確認」で確認済みにしてください。',
@@ -584,6 +715,7 @@ async function save(remove = false) {
     }
     $('status').textContent = '';
     $('error').textContent = error.message;
+    if (data.changeRequest) $('error').append(' ', catchUpButton());
   } finally {
     busy = false;
     $('workspace').inert = false;
@@ -615,7 +747,7 @@ $('editor').onsubmit = (event) => {
   save();
 };
 $('remove').onclick = () => {
-  if (editing && confirm('「' + editing.title + '」を削除しますか？過去の版も消え、元に戻せません。基準の版に使った版は残ります。基準の版の記録を読めないときは、過去の版をすべて残します。'))
+  if (editing && confirm('「' + editing.title + '」を削除しますか？過去の版も消え、元に戻せません。基準の版に使った版は残ります。基準の版の記録を読めないときは、過去の版をすべて残します。' + (editing.type === 'SPEC' ? '変更要求の記録は残りますが、直す前と直した後の版は消えます。' : '')))
     save(true);
 };
 
@@ -628,10 +760,18 @@ async function load(version) {
         cache: 'no-store',
       });
       if (!(await verifyProject(version)) || !matchesNav(version)) return;
-      ({ documents, plans, designChecks, signer } = data);
+      ({ documents, plans, designChecks, signer, changeRequests = [] } = data);
       const wanted = planning ? null : new URLSearchParams(location.search).get('document');
       const found = documents.find((d) => d.id === wanted);
-      openItem(wanted ? found : planning ? plans[0] : documents[0], false);
+      const base = new URLSearchParams(location.search).get('base');
+      openItem(
+        wanted ? found : planning ? plans[0] : documents[0],
+        false,
+        // 変更要求から開いたときは、直す前の版を比較元にして影響分析を始める。
+        found && base
+          ? { analyze: true, base: { digest: base, label: '変更要求で直す前の版' } }
+          : undefined,
+      );
       // 別の資料を代わりに開くと、見直す対象を取り違える。
       if (wanted && !found)
         $('status').textContent =
