@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/shared/nav.css" />
     <script type="module" src="/shared/nav.js"></script>
     <script type="module" src="/static/pages/traceability/ui.js"></script>
+    <script type="module" src="/static/pages/traceability/requirements.js"></script>
   </head>
   <body>
     <div id="app-nav"></div>
@@ -16,37 +17,44 @@
       <header>
         <p class="eyebrow">TRACEABILITY</p>
         <h1>要件対応表</h1>
-        <p>工程の状態を選ぶと、根拠の確認と対応の編集ができます。</p>
       </header>
-      <div class="actions">
-        <label
-          >計画<select id="plan">
-            <option value="">全計画</option>
-          </select></label
-        >
-        <label
-          >表示<select id="filter">
-            <option value="">全要件</option>
-            <option value="missing">不足あり</option>
-          </select></label
-        >
-        <label>検索<input id="search" type="search" placeholder="要件・資料・コード" /></label>
-        <button id="reload">再読込</button>
+      <div data-panel="matrix">
+        <p>工程の状態を選ぶと、根拠の確認と対応の編集ができます。</p>
+        <div class="actions">
+          <label
+            >計画<select id="plan">
+              <option value="">全計画</option>
+            </select></label
+          >
+          <label
+            >表示<select id="filter">
+              <option value="">全要件</option>
+              <option value="missing">不足あり</option>
+            </select></label
+          >
+          <label>検索<input id="search" type="search" placeholder="要件・資料・コード" /></label>
+          <button id="reload">再読込</button>
+        </div>
+        <p id="notice" role="status"></p>
+        <details id="table-fold" class="fold" hidden open>
+          <summary>
+            <h2 class="fold-title">対応表</h2>
+            <span id="table-count" class="fold-count"></span>
+            <span id="table-note" class="fold-note attention"></span>
+          </summary>
+          <table hidden aria-label="要件と工程の対応">
+            <thead>
+              <tr id="head"></tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </details>
       </div>
-      <p id="notice" role="status"></p>
-      <details id="table-fold" class="fold" hidden open>
-        <summary>
-          <h2 class="fold-title">対応表</h2>
-          <span id="table-count" class="fold-count"></span>
-          <span id="table-note" class="fold-note attention"></span>
-        </summary>
-        <table hidden aria-label="要件と工程の対応">
-          <thead>
-            <tr id="head"></tr>
-          </thead>
-          <tbody id="rows"></tbody>
-        </table>
-      </details>
+      <section
+        data-panel="requirements"
+        id="requirements"
+        aria-labelledby="requirements-title"
+      ></section>
       <dialog id="detail" aria-labelledby="heading">
         <div class="top">
           <h2 id="heading" tabindex="-1"></h2>

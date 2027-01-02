@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, realpathSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { setup } from '../helpers/review.mjs';
+import { generated, propose, start } from '../helpers/implementation-context.mjs';
+import { git, setup } from '../helpers/review.mjs';
 import { isolated, serve } from '../helpers/sqlite.mjs';
 import { textVersion } from '../../app/core/version.mjs';
-import { openRegistry, readProjects } from '../../app/storage/projects.mjs';
+import { catalog } from '../../app/services/review/tools.mjs';
+import { gateSummary, gateTool } from '../../app/services/tasks/phase-gate.mjs';
+import { createRequest, decideRequest, overview } from '../../app/services/projects/ledger.mjs';
+import { openRegistry, readProjects, updateProjects } from '../../app/storage/projects.mjs';
 
 const paths = ['traceability', 'ai-rules', 'inspection', 'security', 'phase-decisions'];
 const locked = /操作中|使用中|EPERM|EBUSY/;
@@ -42,6 +46,13 @@ test('2つの実サーバーから同時に登録・採否・保存しても、�
     content: '期限は7日',
   });
   const query = '?projectId=' + projectId;
+  // 仕様書の行から確定した要件は、変更要求の登録・採否・保存で変わらない。
+  const wanted = 'requirements' + query + '&specId=' + spec.id;
+  const { shown: listed, candidates } = await call(a, wanted);
+  await call(a, 'requirements', {
+    ...{ projectId, specId: spec.id, shown: listed, action: 'confirm', exclude: [] },
+    confirm: candidates.map((row) => row.key),
+  });
   const project = () => readProjects(openRegistry(null, home)).projects[0];
   const results = async () => {
     const all = {};
@@ -49,6 +60,7 @@ test('2つの実サーバーから同時に登録・採否・保存しても、�
     const [task] = project().tasks;
     for (const path of [
       'report',
+      wanted,
       'tasks' + query + '&planId=' + task.planId,
       'conflicts' + query + '&taskId=' + task.id,
       ...paths.map((path) => path + query),
@@ -60,6 +72,11 @@ test('2つの実サーバーから同時に登録・採否・保存しても、�
     return [{ ...all, design: JSON.stringify(design) }, changeRequests];
   };
   const [before] = await results();
+  const { requirements } = project();
+  assert.deepEqual(
+    requirements.map((row) => [row.specId, row.text, row.status]),
+    [[spec.id, '期限は7日', 'confirmed']],
+  );
 
   // 応答が届かず両方のサーバーへ送り直した登録は1件、別々の登録はすべて残す。
   const create = (server, key, title) =>
@@ -144,7 +161,82 @@ test('2つの実サーバーから同時に登録・採否・保存しても、�
   );
   assert.equal(saved().edits.length, 1);
 
+  // 結び付けた保存で文が変わると、要件の一覧で確認を求め、確定した記録は残る。
+  assert.deepEqual(project().requirements, requirements);
+  const { confirmed } = await call(a, wanted);
+  assert.deepEqual(
+    confirmed.map((row) => [row.id, row.state]),
+    [[requirements[0].id, 'missing']],
+  );
+
   const [last] = await results();
   for (const [path, text] of Object.entries(last)) assert.equal(/目印|CR-/.test(text), false, path);
   assert.equal(/目印|CR-/.test(JSON.stringify({ ...project(), changeRequests: [] })), false);
+});
+
+test('変更要求の記録は、AI へ送る内容・Tool の結果・要約に入れず、Tool から採否もできない', async (t) => {
+  const file = 'long.txt';
+  const app = await start(t, (root) => {
+    writeFileSync(join(root, file), 'one\ntwo\n');
+    git(root, 'add', '--', file);
+  });
+  const { projectId } = app.ids;
+  await app.impact({ targets: [{ file }] });
+  const sources = { targetPaths: [file], sourceIds: ['TASK-a', 'SPEC-a'] };
+  const proposals = propose(file);
+  for (const row of proposals.candidates) row.evidenceIds = ['E1', 'E2', 'E3'];
+  const { comparisonId } = await app.send({ ...sources, request: '照合' }, proposals);
+  const patch =
+    `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n` +
+    '@@ -1,2 +1,2 @@\n-one\n+new\n two\n';
+  const { resultId } = await app.send(
+    { ...sources, request: '照合', comparisonId, candidateId: 'C1' },
+    generated([file, patch]),
+  );
+  assert.ok(resultId);
+  const outputs = async () => {
+    const tools = [];
+    for (const { name } of catalog)
+      tools.push(
+        await app.call('/api/implementation/tools/call', {
+          name,
+          arguments: { ...app.ids, resultId },
+        }),
+      );
+    assert.ok(tools.filter((row) => row.status === 200).length >= 5);
+    const [, shown] = await app.review({ ...sources, request: '送信内容の確認' });
+    const { rows } = await app.ok('/api/traceability?projectId=' + projectId);
+    const project = app.project();
+    return JSON.stringify([
+      ...[tools, rows, gateSummary(project), gateTool(project)],
+      ...[shown.payload, app.sent],
+    ]);
+  };
+  const before = await outputs();
+  await app.ok('/api/display-name', { displayName: '目印の名前' });
+  // この起動の形では画面用の API を使えないため、画面が呼ぶのと同じ処理で残す。
+  const [row] = updateProjects(app.c, (db) => {
+    const [project] = db.projects;
+    const find = () => undefined;
+    createRequest(db, project, {
+      ...{ key: randomUUID(), title: '目印の題名', content: '目印の依頼' },
+      ...{ reason: '目印の事情', impact: '目印の影響', specIds: ['SPEC-a'] },
+    });
+    const [{ id, shown }] = overview(db, project, find).requests;
+    decideRequest(db, project, { id, shown, decision: 'adopted', reason: '目印の採否' });
+    return overview(db, project, find).requests;
+  });
+  assert.deepEqual([row.status, row.name], ['adopted', '目印の名前']);
+  assert.equal(await outputs(), before, '登録と採否の前後で同じ');
+
+  for (const tool of catalog) assert.doesNotMatch(tool.name, /ledger|change_request|decide/i);
+  const saved = app.project().changeRequests;
+  for (const name of ['decideRequest', 'createRequest', 'decide_change_request']) {
+    const { status } = await app.call('/api/implementation/tools/call', {
+      name,
+      arguments: { ...app.ids, id: row.id, decision: 'rejected', reason: '不要' },
+    });
+    assert.notEqual(status, 200, name);
+  }
+  assert.deepEqual(app.project().changeRequests, saved);
 });

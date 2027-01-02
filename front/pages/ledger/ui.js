@@ -41,4 +41,8 @@ function sync() {
 $('projects').href = '/projects' + location.hash;
 $('reload').onclick = () => location.reload();
 document.addEventListener('ach:project-state', sync);
+// 共通ナビの移動は、ナビが先に確かめる。再読み込みと、ブラウザーを閉じるときだけここで確かめる。
+document.defaultView.addEventListener('beforeunload', (event) => {
+  if ($('workspace').querySelector('[data-unsaved]')) event.preventDefault();
+});
 sync();

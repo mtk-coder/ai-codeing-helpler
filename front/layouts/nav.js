@@ -517,15 +517,23 @@ if (root) {
   const edits = new WeakSet();
   const edited = () =>
     main &&
-    [...main.querySelectorAll('input,textarea,select')].some(
-      (field) =>
-        edits.has(field) &&
-        (field.type === 'file'
-          ? field.files.length > 0
-          : field.type === 'checkbox' || field.type === 'radio'
-            ? field.checked !== field.defaultChecked
-            : field.tagName === 'SELECT' || field.value !== field.defaultValue),
-    );
+    (Boolean(main.querySelector('[data-unsaved]')) ||
+      [...main.querySelectorAll('input,textarea,select')].some(
+        (field) =>
+          edits.has(field) &&
+          (field.type === 'file'
+            ? field.files.length > 0
+            : field.type === 'checkbox' || field.type === 'radio'
+              ? field.checked !== field.defaultChecked
+              : field.tagName === 'SELECT' || field.value !== field.defaultValue),
+      ));
+  // 一覧を作り直す画面は、書きかけの選択があることを data-unsaved で示す。
+  // 確認が済んだ後は、ブラウザーの確認を重ねて出さない。
+  const forget = () => {
+    for (const area of main?.querySelectorAll('[data-unsaved]') ?? [])
+      area.removeAttribute('data-unsaved');
+    return true;
+  };
   // 送信済みの処理や確認待ちの結果がある欄には、各画面が印を付ける。
   const unfinished = () => Boolean(main?.querySelector('[data-unfinished]'));
   document.querySelector('main')?.addEventListener('input', ({ target }) => {
@@ -549,7 +557,9 @@ if (root) {
         (edited() ? '未保存の入力と、' : '') +
           'AI が作成中の結果や確認待ちの結果は失われます。移動しますか？',
       );
-    return !edited() || view.confirm('未保存の入力がある場合は失われます。移動しますか？');
+    return (
+      !edited() || (view.confirm('未保存の入力がある場合は失われます。移動しますか？') && forget())
+    );
   }
   // 案件を取得できない間は照合できない。別のタスクを開かせず、表示中の URL の指定を移動先で照合する。
   function requested(link) {
@@ -965,8 +975,9 @@ if (root) {
     const url = new URL(location.href);
     url.pathname = path;
     for (const key of ['changeRequest', 'base', 'request']) url.searchParams.delete(key);
-    for (const key of [...idKeys, 'caseId', 'document', 'inspectionId', ...idKeys.map(workKey)]) url.searchParams.delete(key);
+    for (const key of [...idKeys, 'caseId', 'document', 'specId', 'inspectionId', ...idKeys.map(workKey)]) url.searchParams.delete(key);
     if (url.href !== location.href) view.history.replaceState(null, '', url);
+    forget();
     location.reload();
   }
   function refresh() {

@@ -12,7 +12,7 @@
 | `/uml` | [UML](features/uml.md)。`/uml?view=usecase` ユースケース図、`/uml?view=class` クラス図、`/uml?view=object` オブジェクト図、`/uml?view=sequence` シーケンス図、`/uml?view=activity` アクティビティ図、`/uml?view=state` ステートマシン図、`/uml?view=component` コンポーネント図、`/uml?view=deployment` 配置図。省略時はユースケース図を開きます。登録は任意です。 |
 | `/inspection` | `/inspection?view=tables` 観点表の編集・割当、`/inspection?view=check` 確認開始、`/inspection?view=history` 確認履歴と判定。 |
 | `/ai-rules.html` | `/ai-rules.html?view=rules` 規約・雛形、`/ai-rules.html?view=compose` 指示の作成・プレビュー・送信確認、`/ai-rules.html?view=history` タスク別の指示履歴。 |
-| `/traceability` | [要件対応表](features/traceability.md)。`projectId` と `planId` で作業案件と計画を指定できます。省略時は作業案件の全計画です。切替時に `planId` を更新し、全計画では削除します。 |
+| `/traceability` | `/traceability?view=matrix` [要件対応表](features/traceability.md)、`/traceability?view=requirements` [要件の一覧](features/requirements.md)（引数を省略した画面には出しません。`specId=仕様書ID` を加えるとその仕様書を開き、なければ理由を表示）。対応表は `projectId` と `planId` で作業案件と計画を指定できます。省略時は作業案件の全計画です。切替時に `planId` を更新し、全計画では削除します。 |
 | `/ledger` | [案件の記録](features/ledger.md)。`/ledger?view=requests` 変更要求の登録と採否（`request=変更要求のID` を加えるとその変更要求へ移り、なければ理由を表示）。 |
 | `/consistency` | 文書整合性。比較位置と照合結果は同じ入力に依存するため一連の操作として扱います。 |
 | `/tasks` | `/tasks?view=list` タスクの進捗・編集・観点と[工程の判定](features/phase-decisions.md)、`/tasks?view=pause` 中断記録と再開、`/tasks?view=branches` Branch Tree（ブランチツリーと仮ブランチの計画）。画面表示は GitHub 認証不要です。履歴取得の可否は導入済みの機能と接続状態に依存します。計画がない場合も案件を照合して履歴欄を開きます。 |

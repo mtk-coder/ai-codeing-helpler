@@ -31,7 +31,12 @@ async function open(t, state, activeProjectId = '') {
   });
   await import(new URL('pages/ledger/ui.js?' + encodeURIComponent(t.name), root));
   for (let i = 0; i < 5; i++) await settle();
-  return { get: (id) => document.getElementById(id), sent, publish };
+  const leaving = () => {
+    const event = new dom.window.Event('beforeunload', { cancelable: true });
+    dom.window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  return { get: (id) => document.getElementById(id), sent, publish, leaving };
 }
 
 test('案件を確認してから記録を読み、確認し直しても読み直さず書きかけを残す', async (t) => {
@@ -65,4 +70,18 @@ test('案件を確認できなければ、理由と再読み込みを示す', as
   const { get, sent } = await open(t, 'error');
   assert.match(get('status').textContent, /確認できません/);
   assert.deepEqual([get('reload').hidden, sent], [false, []]);
+});
+
+test('書きかけがあるときだけ、再読み込みの前に確かめる', async (t) => {
+  const { get, leaving } = await open(t, 'ready', 'a');
+  const title = get('change-requests').querySelector('[name=title]');
+  assert.equal(leaving(), false);
+  for (const [value, kept] of [
+    ['書きかけ', true],
+    ['', false],
+  ]) {
+    title.value = value;
+    title.oninput();
+    assert.equal(leaving(), kept);
+  }
 });

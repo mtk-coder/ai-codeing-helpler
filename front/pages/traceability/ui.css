@@ -195,3 +195,93 @@ main :focus-visible {
     flex: 1;
   }
 }
+
+/* 要件の一覧。タブを選んだときだけ示す */
+body:not([data-view='requirements']) #requirements {
+  display: none;
+}
+#requirements a {
+  color: var(--accent);
+}
+#requirements .attention,
+#requirements .version-state.attention {
+  color: #ffda92;
+}
+#requirements .actions {
+  margin: 0.6rem 0;
+}
+#requirements [role='status']:empty {
+  margin: 0;
+}
+#requirements [data-notice] {
+  padding: 0.5rem 0.8rem;
+  border-left: 3px solid var(--accent);
+}
+#requirements .fold {
+  padding: 0.4rem 0;
+}
+.requirement-list {
+  list-style: none;
+  margin: 0.6rem 0;
+  padding: 0;
+}
+.requirement-list > li {
+  margin: 0.5rem 0;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.requirement-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.requirement-choice {
+  display: grid;
+  grid-template-columns: auto minmax(3.5rem, auto) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.6rem;
+  cursor: pointer;
+}
+.requirement-choice input {
+  width: 1.1em;
+  height: 1.1em;
+  accent-color: var(--accent);
+}
+.requirement-list small {
+  display: block;
+}
+.requirement-choice small {
+  display: inline;
+}
+.requirement-choice strong {
+  white-space: nowrap;
+}
+/* 前の文と今の文を、上下に並べて見比べる */
+.requirement-choice .requirement-text small {
+  display: block;
+}
+.requirement-all {
+  display: block;
+  margin: 0.6rem 0;
+}
+.requirement-all[hidden] {
+  display: none;
+}
+.requirement-target {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0.5rem 0;
+}
+#requirements select {
+  max-width: 100%;
+  width: 100%;
+}
+@media (min-width: 941px) {
+  #requirements .actions label select {
+    width: auto;
+  }
+}
+/* 結果に移ったとき、固定の見出しに隠れず、画面の端に付かない位置に出す */
+#requirements [tabindex='-1'] {
+  scroll-margin: 6rem 0 2rem;
+}
