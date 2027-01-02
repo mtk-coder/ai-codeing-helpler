@@ -61,7 +61,7 @@ function setting(dir) {
 function publish(c) {
   save({ ...c, file: join(c.dir, 'storage.json') }, { version: 1, path: c.sqlite, id: c.storeId });
 }
-function connect(path, create = false) {
+export function connect(path, create = false) {
   if (!create) {
     check(regular(path, Infinity).size > 0);
     check(realpathSync(dirname(path)) === dirname(path));
@@ -104,6 +104,18 @@ export function existingRegistry(home = homedir()) {
   return { dir, sqlite, storeId, root: null };
 }
 export function transaction(c, fn, write = false) {
+  try {
+    return transact(c, fn, write);
+  } catch (cause) {
+    if ((cause.errcode & 0xff) !== 5) throw cause;
+    // 大きな控えの作成中などに、別の処理が記録を使っている場合。
+    throw Object.assign(
+      new Error('別の処理が記録を使用中です。少し待ってからやり直してください。', { cause }),
+      { code: cause.code, errcode: 5 },
+    );
+  }
+}
+function transact(c, fn, write) {
   const current = setting(c.dir);
   if (current?.path !== c.sqlite || current.id !== c.storeId)
     throw new Error('保存先が変わりました。再起動してください。');
@@ -155,7 +167,7 @@ function validateItem(p, item) {
       item.size <= max,
   );
 }
-function verify(sql, id, validate) {
+export function verify(sql, id, validate) {
   const db = audit(sql, id);
   JSON.stringify(db, secret);
   sql.prepare('SELECT source,digest,projects,attachments FROM imports').all();

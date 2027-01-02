@@ -98,6 +98,7 @@ const lists = {
     '実行履歴 3件',
   ],
   '/settings?view=tools': ['Tool 一覧', '追加情報の一覧'],
+  '/settings?view=storage': ['控えに入るもの・入らないもの', '控えから戻す手順'],
   '/knowledge?view=search': ['事例 2件'],
 };
 

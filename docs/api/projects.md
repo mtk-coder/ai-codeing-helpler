@@ -93,6 +93,19 @@ POST /api/design は作成時 16 MiB までとし、更新時は発行済み ID 
 
 認証済みの GET /api/projects/storage で現在の path を取得する。同一 Origin の POST で action に preview と folder に空の専用フォルダの絶対パスを指定する。空欄なら選択ダイアログを使う。取消は cancel。変更は move とプレビューで受け取った path、confirmation、現在の current を同時に送り、成功時は全起動を再起動する。変更済みの旧プロセスからの書込は 409。
 
+### 案件の控え
+
+`/api/projects/backup` は[案件の控え](../database/README.md#案件の控えを取る)を作る。本文の上限は4096バイト。失敗は理由を付けた409で返し、不完全な控えを完成品の名前で残さない。
+
+| 操作 | 本文 | 応答 |
+| --- | --- | --- |
+| GET | なし | ホームの記録フォルダ `data` と、戻す手順 `steps` |
+| POST | `{action:"preview",folder}` | 何も書かずに `folder`・`confirmation`・`bytes`・`free`（不明なら null）・`projects`・`attachments`・`unfinished`・`inGit`・`secrets` を返す。folder が空欄なら選択ダイアログを使う |
+| POST | `{action:"create",folder,confirmation}` | 直前の確認と一致するときだけ作り、`path`・`createdAt`・`bytes`・`projects`・`attachments`・`secrets` を返す。確認は一度だけ有効 |
+| POST | `{action:"cancel"}` | 確認を無効にし、`{cancelled:true}` を返す |
+
+`secrets` は `{rows:[{project,area,likely,possible}],more,unread,complete}`。認証情報らしい値は返さず、件数だけを示す。
+
 ### 旧登録簿で見つかった仕様参照の診断と復旧
 
 以下は移行前の Git 別 JSON 用。SQLite の復旧は [保存と復旧](../database/README.md) を参照。

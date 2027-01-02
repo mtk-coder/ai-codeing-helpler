@@ -440,7 +440,7 @@ if (root) {
         ['/review', 'cli', '工程承認', 'CLI の計画を順に確認'],
         ['/review', 'git', 'Git 状態', 'ステージ済み・未ステージの差分'],
         ['/testing', 'test', 'テスト設計', 'ケースを作成して結果を記録'],
-        ['/settings', 'menu', '設定', '接続・ナレッジ・保存先'],
+        ['/settings', 'menu', '設定', '接続・ナレッジ・保存先・控え'],
       ]) {
         if (!paths.includes(page)) continue;
         const link = anchor(route(page, key), name);

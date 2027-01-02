@@ -48,7 +48,7 @@ npm.cmd start
 5. **差分承認**では変更案と理由を読み、必要な範囲だけ承認します。適用した変更は Git にステージされます。コミットと push は手動です。
 6. **テスト設計**で変更案と資料・観点を選び、ケースを作ります。「手動実行・結果記録」でボタンの表示と保存動作を確認し、実測結果を記録します。
 
-案件と資料は既定で `~/.coding-change-review/projects.sqlite` に保存されます。「設定」→「データ保存先」で確認できます。CLI の計画・パッチは対象の Git 管理領域内の `coding-change-review` に残ります。旧版からの更新前に[バックアップと移行手順](docs/database/README.md)を確認してください。
+案件と資料は既定で `~/.coding-change-review/projects.sqlite` に保存されます。「設定」→「データ保存先と控え」で確認でき、アプリを使ったまま[案件の控え](docs/database/README.md#案件の控えを取る)も作れます。CLI の計画・パッチは対象の Git 管理領域内の `coding-change-review` に残ります。旧版からの更新前に[バックアップと移行手順](docs/database/README.md)を確認してください。
 
 ## 必要なときだけ設定するもの
 
