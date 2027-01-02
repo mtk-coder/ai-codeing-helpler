@@ -20,6 +20,7 @@ import {
 import { locked, save } from './state.mjs';
 import { regular, validName, max, ownerKeys } from './attachments.mjs';
 import { parseJSON } from '../core/json.mjs';
+import { catchUp, checkVersions } from './versions.mjs';
 
 const requireNode = createRequire(import.meta.url);
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -180,6 +181,7 @@ export function verify(sql, id, validate) {
       count++;
     }
   check(sql.prepare('SELECT COUNT(*) AS n FROM originals').get().n === count);
+  checkVersions(sql);
   return db;
 }
 function entries(dir) {
@@ -308,6 +310,7 @@ export function registry(repo, validate, home = homedir()) {
         const db = verify(sql, c.storeId, validate);
         migrate(c, sql, { dir, root: null }, db, validate);
         if (repo) migrate(c, sql, repo, db, validate);
+        catchUp(sql, db);
         sql.exec('COMMIT');
       } finally {
         sql.close();

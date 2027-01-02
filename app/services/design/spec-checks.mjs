@@ -1,5 +1,6 @@
 import { digest } from '../../core/patch.mjs';
-import { hasRevision, normalizeSpec } from '../review/spec-change.mjs';
+import { textVersion } from '../../core/version.mjs';
+import { hasRevision } from '../review/spec-change.mjs';
 
 // 設計書ごとに、人が確認した仕様書の版（本文の指紋）を designChecks に残す。
 // 資料の本体に足すと、確認しただけでレビューやテストの結果が古くなるため、分けて保存する。
@@ -9,18 +10,8 @@ const live = (project, row) =>
   !row.deletedAt &&
   (!Object.hasOwn(row, 'projectId') || row.projectId === project.id);
 
-// 名前、改行コード、行末の空白、末尾の空行だけの違いは、仕様の変更として扱わない。
-// 行頭の空白は Markdown の入れ子やコードを表すため、違いとして扱う。
 export const specVersion = (doc) =>
-  typeof doc.content === 'string'
-    ? digest(
-        normalizeSpec(doc.content)
-          .split('\n')
-          .map((line) => line.trimEnd())
-          .join('\n')
-          .replace(/\n+$/, ''),
-      )
-    : null;
+  typeof doc.content === 'string' ? textVersion(doc.content) : null;
 
 // stale: 確認後に仕様が変わった、unrecorded: どの版で確認したか記録がない、
 // ok: 現在の版で確認済み、none: 対応する仕様書がない
