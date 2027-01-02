@@ -173,7 +173,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
     page.on('request',req=>{if(req.url().endsWith('/api/implementation/apply'))attempts++;});
     for(const offline of [false,true]){
       await checks.first().check();
-      const button=page.locator('#ai-review button');
+      const button=page.locator('#ai-review button.primary');
       const previous=await button.elementHandle();
       const beforeSwitch=page.url();
       const point=await button.boundingBox();
@@ -221,21 +221,21 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   const dependencies=ids=>updateProjects(c,db=>{db.projects[0].tasks[0].dependsOn=ids;});
   dependencies(['TASK-2']);
   await checks.first().press('Space');
-  await page.locator('#ai-review button').press('Enter');
+  await page.locator('#ai-review button.primary').press('Enter');
   await page.locator('#ai-review').filter({hasText:'TASK-2'}).waitFor();
   assert.equal(await checks.count(),0);
   assert.equal(git(repo,'diff','--cached'),'');
   dependencies([]);
   await page.locator('#load-project').press('Enter');
   await checks.nth(1).waitFor();
-  assert.equal(await page.locator('#ai-review button').isDisabled(),true);
+  assert.equal(await page.locator('#ai-review button.primary').isDisabled(),true);
   await checks.first().press('Space');
-  await page.locator('#ai-review button').press('Enter');
+  await page.locator('#ai-review button.primary').press('Enter');
   await page.locator('#impl-message').filter({hasText:'残りは承認待ち'}).waitFor();
   await inspect('partial');
   assert.equal(await checks.count(),1);
   assert.equal(await checks.isChecked(),false);
-  assert.equal(await page.locator('#ai-review button').isDisabled(),true);
+  assert.equal(await page.locator('#ai-review button.primary').isDisabled(),true);
   assert.equal(git(repo,'show',':note.txt'),'first\n'+before);
   updateProjects(c,db=>{
     const project=db.projects[0];
@@ -270,7 +270,7 @@ test('狭幅で提案から部分承認、ステージ済み差分へキーボ�
   await jump('blocks-title');
   assert.equal(await page.locator('html').evaluate(el=>el.scrollWidth),320);
   await checks.first().check();
-  await page.locator('#ai-review button').press('Enter');
+  await page.locator('#ai-review button.primary').press('Enter');
   await inspect('approved');
   assert.equal(git(repo,'show',':note.txt'),'first\n'+before.replace('23\n','last\n'));
   await page.locator('#task').selectOption('TASK-2');
@@ -346,16 +346,16 @@ test('履歴から Codex 成功結果を明示選択し、理由と差分を確�
     label.textContent.split(' · ').at(-1),
   ])),[[true,false,'先頭 <img src=x>'],[false,true,'末尾']]);
   assert.deepEqual(snapshot(gitContext),base);
-  assert.ok(await page.locator('#ai-review button').isDisabled());
+  assert.ok(await page.locator('#ai-review button.primary').isDisabled());
   assert.equal(readFileSync(file,'utf8'),before);
   assert.ok(await button.isDisabled());
   await checks.first().check();
-  await page.locator('#ai-review button').click();
+  await page.locator('#ai-review button.primary').click();
   await page.getByText('選択分を適用しました。残りは承認待ちです。').waitFor();
   assert.equal(git(repo,'show',':note.txt'),'first\n'+before);
   assert.equal(readFileSync(file,'utf8'),'first\n'+before);
   assert.equal(snapshot(gitContext).head,base.head);
   assert.equal(await pairs.count(),1);
   assert.match(await pairs.textContent(),/末尾/);
-  assert.ok(await page.locator('#ai-review button').isDisabled());
+  assert.ok(await page.locator('#ai-review button.primary').isDisabled());
 });
