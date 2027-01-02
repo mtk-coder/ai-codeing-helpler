@@ -12,6 +12,7 @@ import { textVersion } from '../../../app/core/version.mjs';
 import { saveDocument } from '../../../app/server/design.mjs';
 import { findSecrets } from '../../../app/services/projects/backup.mjs';
 import { change } from '../../../app/services/projects/registry.mjs';
+import { sign } from '../../../app/services/projects/signoffs.mjs';
 import { editDiagram } from '../../../app/services/design/uml.mjs';
 import { confirmSpecs, checkOverview } from '../../../app/services/design/spec-checks.mjs';
 import { effects } from '../../../app/services/review/conflict-history.mjs';
@@ -680,6 +681,119 @@ test('確認や固定に使った版の参照が読めなければ、その資�
     assert.deepEqual(choose(key, [null]), []);
     assert.deepEqual(choose(key, ['zz']), []);
   }
+});
+
+test('仕様書を確認し直しても、以前の確認に使った版は消さない', (t) => {
+  const { c, home, create, update, edit, save, list, body, project } = prepare(t);
+  const spec = create('SPEC', '受付', '一');
+  const design = create('DESIGN', '画面', '設計', [spec.id]);
+  const confirm = () =>
+    edit((p, db) => {
+      const { designs, specs } = checkOverview(p);
+      const { version } = designs[design.id];
+      confirmSpecs(p, { id: design.id, version, specs: { [spec.id]: specs[spec.id] } }, db);
+    });
+  confirm();
+  update(spec.id, { content: '二' });
+  update(spec.id, { content: '三' });
+  confirm();
+  const digests = list(spec.id).map((r) => r.digest);
+  const signed = project().signoffs.filter((r) => r.kind === 'designCheck');
+  assert.deepEqual(signed.at(-1).versions, { [spec.id]: digests[2] });
+  assert.ok(signed.some((r) => r.versions?.[spec.id] === digests[0]));
+  // 照合値は画面へ返さない。
+  const { history } = checkOverview(project()).designs[design.id];
+  assert.ok(history.length >= 2);
+  for (const row of history) assert.deepEqual(Object.keys(row).sort(), ['at', 'name', 'specs']);
+
+  const owner = project().id;
+  transaction(
+    c,
+    (sql) => {
+      const add = sql.prepare(
+        'INSERT INTO versions(project,item,no,title,digest,saved,body) VALUES (?,?,?,?,?,?,?)',
+      );
+      for (let no = 4; no <= 203; no++)
+        add.run(
+          owner,
+          spec.id,
+          no,
+          '受付',
+          textVersion('版' + no),
+          new Date().toISOString(),
+          '版' + no,
+        );
+    },
+    true,
+  );
+  openRegistry(null, home);
+  update(spec.id, { content: '最後' });
+  const left = kept(list(spec.id));
+  assert.equal(left.length, 200);
+  assert.ok(left.includes(1) && left.includes(3) && !left.includes(2));
+  assert.equal(body(spec.id, 1), '一');
+  // 利用者が資料を削除したときは、確認の記録があっても版を消す。
+  const gone = create('DESIGN', '別', 'A');
+  update(gone.id, { content: 'B' });
+  const versions = { [gone.id]: list(gone.id)[0].digest };
+  edit((p, db) => sign(db, p, 'designCheck', design.id, { specIds: [gone.id], versions }));
+  save({ action: 'delete', id: gone.id });
+  assert.deepEqual(list(gone.id), []);
+  assert.equal(body(spec.id, 1), '一');
+});
+
+test('確認の記録から使った版が分からなければ、消さない側に倒す', (t) => {
+  const { c, create, update, list } = prepare(t);
+  const a = create('SPEC', '甲', 'a0');
+  const b = create('SPEC', '乙', 'b0');
+  for (const n of [1, 2, 3]) {
+    update(a.id, { content: 'a' + n });
+    update(b.id, { content: 'b' + n });
+  }
+  const day = (n) => '2027-01-0' + n + 'T00:00:00.000Z';
+  raw(c, 'UPDATE versions SET saved=NULL WHERE no=1');
+  raw(c, 'UPDATE versions SET saved=? WHERE no=2', day(2));
+  raw(c, 'UPDATE versions SET saved=? WHERE no=3', day(3));
+  const [{ digest }] = list(a.id);
+  const choose = (signoffs) => {
+    const db = readProjects(c);
+    db.projects[0].signoffs = signoffs;
+    const { rows } = transaction(c, (sql) =>
+      expendable(sql, db, db.projects[0], { versions: 0, bytes: 0 }),
+    );
+    return rows.map((r) => (r.item === a.id ? 'a' : 'b') + r.no).sort();
+  };
+  const free = ['b1', 'b2', 'b3'];
+  const every = ['a1', 'a2', 'a3', ...free];
+  const row = (fields) => ({
+    kind: 'designCheck',
+    targetId: 'DESIGN-1',
+    specIds: [a.id],
+    at: day(2),
+    name: null,
+    ...fields,
+  });
+  assert.deepEqual(choose([]), every);
+  assert.deepEqual(choose([row({ versions: { [a.id]: digest } })]), ['a2', 'a3', ...free]);
+  for (const version of [null, 12, '', digest.slice(1), {}])
+    assert.deepEqual(choose([row({ versions: { [a.id]: version } })]), free);
+  assert.deepEqual(choose([row({ versions: {} })]), free);
+  for (const versions of [null, 'zz', []]) assert.deepEqual(choose([row({ versions })]), free);
+  // 照合値のない以前の記録は、その確認より後に保存した版だけを消せる。
+  assert.deepEqual(choose([row()]), ['a3', ...free]);
+  assert.deepEqual(choose([row({ at: day(1) }), row({ at: day(3) })]), free);
+  assert.deepEqual(choose([row({ at: day(1) })]), ['a2', 'a3', ...free]);
+  for (const at of [null, undefined, 'zz', 5, '1', 'Jan 1 2027'])
+    assert.deepEqual(choose([row({ at })]), free);
+  // どの仕様書か分からない確認と、読めない行・欄では、その案件の版を消さない。
+  for (const specIds of [undefined, null, 'zz', [null], [3]])
+    assert.deepEqual(choose([row({ specIds })]), []);
+  for (const broken of [null, 'zz', {}, [null], ['zz'], [[]]]) assert.deepEqual(choose(broken), []);
+  // 版を使わない種類は妨げにせず、知らない種類は資料の ID があれば使用中とみなす。
+  for (const kind of ['inspectStart', 'inspect', 'approve', 'reject', 'securityConfirm'])
+    assert.deepEqual(choose([{ kind, targetId: a.id, at: day(2), name: null }]), every);
+  assert.deepEqual(choose([{ kind: 'future', targetId: a.id, at: day(2), name: null }]), free);
+  assert.deepEqual(choose([{ targetId: a.id }]), free);
 });
 
 test('図の欄が壊れていても保存と起動を止めず、残っている版を消さない', (t) => {

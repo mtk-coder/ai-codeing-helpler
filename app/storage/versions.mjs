@@ -26,6 +26,8 @@ const digestForm = /^[0-9a-f]{64}$/;
 const digestInText = /(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/g;
 const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const isDigest = (value) => typeof value === 'string' && digestForm.test(value);
+const isTime = (value) =>
+  typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value);
 const isMaterial = (value) => typeof value === 'string' && materialId.test(value);
 
 // 照合値を読めればその版だけを、読めなければその資料の版をすべて使用中とする。
@@ -72,6 +74,32 @@ function readRecords(value, found) {
   }
 }
 
+// 確認・承認の記録のうち、仕様書の版を使うのは設計の確認だけ。
+const versionless = new Set(['inspectStart', 'inspect', 'approve', 'reject', 'securityConfirm']);
+function readSignoffs(value, found) {
+  if (!Array.isArray(value)) return (found.all = true);
+  for (const row of value) {
+    if (!isRecord(row)) return (found.all = true);
+    if (versionless.has(row.kind)) continue;
+    if (row.kind !== 'designCheck') {
+      found.texts.push(JSON.stringify(row));
+      continue;
+    }
+    const { specIds, versions, at } = row;
+    if (!Array.isArray(specIds) || !specIds.every((id) => typeof id === 'string'))
+      return (found.all = true);
+    if (Object.hasOwn(row, 'versions')) {
+      const known = isRecord(versions) ? versions : {};
+      for (const id of new Set([...specIds, ...Object.keys(known)])) keep(found, id, known[id]);
+      continue;
+    }
+    // 照合値を残していない以前の記録。確認した版は、その時までに保存したもののどれか。
+    for (const id of specIds)
+      if (!isTime(at)) found.items.add(id);
+      else if (!(found.until.get(id) >= at)) found.until.set(id, at);
+  }
+}
+
 // 案件の欄ごとに、資料の過去の版を使うなら参照の読み方を、使わないなら null を決める。
 // 欄を足すときは、ここへも足す。版を決めずに資料だけを書く記録には、専用の読み方を作る。
 // ここにない欄は、後のアプリが足した記録かもしれないため、使っているとみなして調べる。
@@ -80,13 +108,14 @@ export const projectFields = {
   phaseDecisions: readRecords,
   changeRequests: readRecords,
   designChecks: readChecks,
+  signoffs: readSignoffs,
   ...Object.fromEntries(
     (
       'id name directory language framework defaults records links documents umlDiagrams plans tasks ' +
       'aiRules aiResults registrations conflictFixes checklists inspections testCases security ' +
       'toolSettings nonfunctional specRevisions draftUndos impacts localBranchLinks branchPlans ' +
       'githubIssueProgress retiredIds retiredChecklistIds traceLinks ' +
-      'requirements requirementLinks decisions outline signoffs'
+      'requirements requirementLinks decisions outline'
     )
       .split(' ')
       .map((name) => [name, null]),
@@ -98,8 +127,14 @@ const registryFields = new Set(
 
 // 版が使われているかを答える関数を返す。分からないときは「使われている」とする。
 // 知らない欄は、そこに ID がある資料の版をすべて使用中とみなす。
-function usage(db, project, ignored = []) {
-  const found = { all: false, digests: new Set(), items: new Set(), texts: [] };
+function usage(db, project) {
+  const found = {
+    all: false,
+    digests: new Set(),
+    items: new Set(),
+    until: new Map(),
+    texts: [],
+  };
   function collect(value, unknown) {
     const text = JSON.stringify(value) ?? '';
     for (const [digest] of text.matchAll(digestInText)) found.digests.add(digest);
@@ -107,15 +142,18 @@ function usage(db, project, ignored = []) {
   }
   for (const [key, value] of Object.entries(project)) {
     const read = Object.hasOwn(projectFields, key) ? projectFields[key] : undefined;
-    if (read === null || value === undefined || ignored.includes(key)) continue;
+    if (read === null || value === undefined) continue;
     collect(value, !read);
     read?.(value, found);
   }
   for (const [key, value] of Object.entries(db)) if (!registryFields.has(key)) collect(value, true);
-  return ({ item, digest }) =>
+  const before = (item, saved) =>
+    found.until.has(item) && !(isTime(saved) && saved > found.until.get(item));
+  return ({ item, digest, saved }) =>
     found.all ||
     found.digests.has(digest) ||
     found.items.has(item) ||
+    before(item, saved) ||
     found.texts.some((text) => text.includes(item));
 }
 
@@ -190,13 +228,17 @@ function writer(sql) {
 
 // 削除した資料の版を消す。削除した資料との確認の記録は画面に出ないため、使用中に数えない。
 function removeUnused(sql, db, project, item) {
-  const used = usage(db, project, ['designChecks']);
+  const rest = { ...project, designChecks: undefined };
+  if (Array.isArray(rest.signoffs))
+    rest.signoffs = rest.signoffs.filter((row) => row?.kind !== 'designCheck');
+  const used = usage(db, rest);
   // 番号が壊れた行も残さないよう、行の位置で指定する。
   const remove = sql.prepare('DELETE FROM versions WHERE rowid=?');
   const rows = sql
-    .prepare('SELECT rowid AS position,digest FROM versions WHERE project=? AND item=?')
+    .prepare('SELECT rowid AS position,digest,saved FROM versions WHERE project=? AND item=?')
     .all(project.id, item);
-  for (const { position, digest } of rows) if (!used({ item, digest })) remove.run(position);
+  for (const { position, digest, saved } of rows)
+    if (!used({ item, digest, saved })) remove.run(position);
 }
 
 // 上限を超えた分の本文を消す。番号、保存した日時、照合値は残し、消した日時と理由を加える。
@@ -334,7 +376,7 @@ export function versionBatch(sql, after, limit = batchBytes) {
 export function expendable(sql, db, project, { versions, bytes: limit } = versionLimits) {
   const all = sql
     .prepare(
-      'SELECT item,no,digest,octet_length(body) AS bytes FROM versions WHERE project=? AND body IS NOT NULL AND ' +
+      'SELECT item,no,digest,saved,octet_length(body) AS bytes FROM versions WHERE project=? AND body IS NOT NULL AND ' +
         validNo +
         ' ORDER BY rowid',
     )

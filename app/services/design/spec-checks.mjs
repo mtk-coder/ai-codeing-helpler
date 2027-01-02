@@ -116,7 +116,9 @@ function write(project, designId, versions, db) {
   const confirmedAt = new Date().toISOString();
   for (const [id, version] of Object.entries(versions)) specs[id] = { version, confirmedAt };
   (project.designChecks ??= {})[designId] = { projectId: project.id, specs };
-  if (db) sign(db, project, 'designCheck', designId, { specIds: Object.keys(versions) }, confirmedAt);
+  // 確認し直した後も、以前の確認に使った版を app/storage/versions.mjs が残せるよう、照合値も残す。
+  const detail = { specIds: Object.keys(versions), versions: { ...versions } };
+  if (db) sign(db, project, 'designCheck', designId, detail, confirmedAt);
 }
 
 // 新しく対応付けた仕様書だけ、利用者に見えていた版が今も同じなら記録する。
