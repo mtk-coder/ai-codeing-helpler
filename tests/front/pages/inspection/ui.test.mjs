@@ -199,3 +199,54 @@ test('別の表で適合し直した対象は、記録を始めた順によら�
   data.inspections.pop();
   assert.equal(await load('?kept'), '要再確認 1件');
 });
+
+test('確認の開始と判定に日時と名前を示し、判定を保存するとその場で更新する', async (t) => {
+  const dom = frontPage(
+    t,
+    readFileSync(new URL('pages/inspection/inspection.html', root), 'utf8'),
+    'http://localhost/inspection?purpose=review#abc',
+  );
+  const { document } = dom.window;
+  const at = '2027-01-02T03:04:05.000Z';
+  const item = (id, status) => ({ id, text: '観点' + id, status, location: 'a', reason: 'b' });
+  const data = {
+    projectId: 'p',
+    name: '合成',
+    signer: '田中',
+    targets: [{ id: 'T', hash: 'H', title: '変更' }],
+    checklists: [],
+    inspections: [
+      {
+        id: 'R', checklistId: 'A', title: '表', purpose: 'review', targetId: 'T', targetTitle: '変更',
+        items: [item('I', 'pass'), item('J', 'pending')],
+        // 名前を残す前に始めた記録
+        signoffs: { started: null, items: { I: null }, history: [] },
+      },
+    ],
+  };
+  const stamp = { at, name: '田中' };
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/api/projects') return Response.json({ activeProjectId: 'p' });
+    if (!options.body) return Response.json(data);
+    return Response.json({
+      signoffs: { started: null, items: { I: null, J: stamp }, history: [{ ...stamp, itemId: 'J', status: 'fail' }] },
+    });
+  });
+  const settle = async () => {
+    for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  await import(new URL('pages/inspection/ui.js', root).href + '?signoffs');
+  await settle();
+  const history = document.getElementById('history');
+  assert.match(history.textContent, /確認を始めた日時：日時・名前の記録なし/);
+  assert.match(history.textContent, /「田中」の名前で記録します.*本人確認はしていません/);
+  const [first, second] = history.querySelectorAll('form');
+  assert.match(first.textContent, /判定した日時：日時・名前の記録なし/);
+  assert.equal(second.querySelector('.signed').hidden, true);
+  assert.equal(history.querySelector('.judgements').hidden, true);
+  second.querySelector('select').value = 'fail';
+  second.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+  await settle();
+  assert.match(second.textContent, /判定した日時：2027.*名前 田中.*保存しました/);
+  assert.match(history.querySelector('.judgements').textContent, /これまでの判定 1件.*名前 田中：不適合「観点J」/);
+});

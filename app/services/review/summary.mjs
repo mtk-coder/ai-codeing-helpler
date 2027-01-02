@@ -2,6 +2,7 @@ import { changed, diffArgs, git, gitHead, remaining } from '../../integrations/g
 import { state } from '../../storage/state.mjs';
 import { MAX_PATCH } from '../../core/patch.mjs';
 import { readProjects } from '../../storage/projects.mjs';
+import { readName } from '../projects/signoffs.mjs';
 import { selection, selectedContext } from '../projects/git-selection.mjs';
 
 // 保存した計画とは別に、表示時点の変更一覧とステージ済み・未ステージ別の統計を Git から取得する。
@@ -16,7 +17,8 @@ function currentSummary(c) {
 function reviewTarget(c, forState = false) {
   const db = readProjects(c);
   const target = selection(c, db);
-  if (forState) target.selectionRevision = db.selectionRevision;
+  if (forState)
+    Object.assign(target, { selectionRevision: db.selectionRevision, signer: readName(db) });
   if (!target.gitRoot && forState) return { repo: null, target };
   if (!target.gitRoot) throw new Error('プロジェクト管理で Git ルートを選択してください。');
   const repo = selectedContext(c, db, target.activeProjectId, target.gitRoot);

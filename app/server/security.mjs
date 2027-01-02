@@ -1,6 +1,7 @@
 import { checks, inspectBlocks } from '../services/security/check.mjs';
 import { inspectable, inspectionContext, needsRecheck } from '../services/security/recheck.mjs';
 import { confirmation, scannedRanges, standings } from '../services/security/standing.mjs';
+import { history, index, readName, sign } from '../services/projects/signoffs.mjs';
 import { existsSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { digest } from '../core/patch.mjs';
@@ -61,6 +62,7 @@ function confirmResult(
   project,
   data,
   { resultId, expectedChangeVersion, expectedItems, acceptedUnchecked },
+  db,
 ) {
   const row = standings(project).find((r) => r.result.id === resultId);
   if (!row) throw new Error('検査の記録が見つかりません。');
@@ -76,17 +78,19 @@ function confirmResult(
   if (!isDeepStrictEqual(acceptedUnchecked, row.unchecked))
     throw new Error('現在の変更案で検査していないファイルがあります。対象を確認してください。');
   row.result.confirmation = confirmation(change, table);
+  const { confirmedAt } = row.result.confirmation;
+  sign(db, project, 'securityConfirm', resultId, {}, confirmedAt);
   return { id: resultId, confirmation: row.result.confirmation };
 }
 
-function update(project, body, { createId, upsertRecord, linkRecords }) {
+function update(db, project, body, { createId, upsertRecord, linkRecords }) {
   const data = (project.security ??= { tables: [], results: [] });
   if (body.action === 'create') {
     const table = editTable(body, createId('SECTABLE'));
     data.tables.push(table);
     return table;
   }
-  if (body.action === 'confirm') return confirmResult(project, data, body);
+  if (body.action === 'confirm') return confirmResult(project, data, body, db);
   const index = data.tables.findIndex((t) => t.id === body.tableId);
   if (index < 0) throw new Error('セキュリティ観点表が見つかりません。');
   const table = data.tables[index];
@@ -133,7 +137,9 @@ export async function handle({ c, method, url, body }, load = dependencies) {
   if (url.pathname !== '/api/security' || !['GET', 'POST'].includes(method)) return;
   const api = await load();
   if (method === 'GET') {
-    const project = active(api.readProjects(c));
+    const db = api.readProjects(c);
+    const project = active(db);
+    const find = index(project);
     const { tables = [], results = [] } = project.security ?? {};
     const records = new Map(project.records.map((record) => [record.id, record]));
     const byId = new Map(tables.map((table) => [table.id, table]));
@@ -144,6 +150,7 @@ export async function handle({ c, method, url, body }, load = dependencies) {
       changeVersions: changeVersions(project.records),
       checks,
       tables,
+      signer: readName(db),
       results: results.map((result) => {
         const change = records.get(result.changeId);
         const {
@@ -153,8 +160,12 @@ export async function handle({ c, method, url, body }, load = dependencies) {
           unchecked = [],
           change: active,
         } = judged.get(result) ?? {};
+        // 確認済みにした日時と名前。以前の記録は、残っている日時だけを示す。
+        const known = result.confirmation ? [result.confirmation.confirmedAt] : [];
+        const confirmations = history(project, 'securityConfirm', result.id, known, find);
         return {
           ...result,
+          ...(confirmations.length ? { confirmations } : {}),
           standing,
           latest,
           confirmable,
@@ -169,6 +180,6 @@ export async function handle({ c, method, url, body }, load = dependencies) {
   return api.updateProjects(c, (db) => {
     const project = active(db);
     if (body.projectId !== project.id) throw new Error('対象プロジェクトを再確認してください。');
-    return update(project, body, api);
+    return update(db, project, body, api);
   });
 }

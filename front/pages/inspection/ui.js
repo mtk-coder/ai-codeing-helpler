@@ -1,6 +1,7 @@
 import { showGeneration } from '/static/utils/dom.js';
 import { api } from '/static/api/client.js';
 import { bindFold, entryFolds } from '/static/shared/fold.js';
+import { signedList, signedText, signerNote } from '/static/shared/signoff.js';
 
 const byId = (id) => document.getElementById(id);
 const element = (tag, text) => {
@@ -295,6 +296,28 @@ function counts(run) {
   );
 }
 
+// 判定ごとの最後の記録。まだ判定していない項目には何も示さない。
+const judgedText = (run, item) =>
+  item.status === 'pending' ? '' : '判定した日時：' + signedText(run.signoffs?.items[item.id]);
+
+// 判定し直した分も含めて、この記録で行った判定をすべて示す。
+function judgements(run) {
+  const names = new Map(run.items.map((item) => [item.id, item.text.split('\n', 1)[0].slice(0, 40)]));
+  const lines = (run.signoffs?.history ?? []).map(
+    (row) =>
+      signedText(row) +
+      '：' +
+      (row.status === 'pass' ? '適合' : '不適合') +
+      '「' +
+      (names.get(row.itemId) ?? row.itemId) +
+      '」',
+  );
+  const box = signedList(document, 'これまでの判定', lines);
+  box.classList.add('judgements');
+  box.hidden = !lines.length;
+  return box;
+}
+
 function resultForm(run, item, progress) {
   const form = element('form');
   const status = element('select');
@@ -319,6 +342,10 @@ function resultForm(run, item, progress) {
   const location = field('該当箇所', element('input'), item.location);
   location.placeholder = '例 src/save.js 12行目';
   const reason = field('確認結果・理由', element('textarea'), item.reason);
+  const signed = element('p', judgedText(run, item));
+  signed.className = 'signed';
+  signed.hidden = !signed.textContent;
+  form.append(signed);
   if (run.needsReview) {
     status.disabled = true;
     location.readOnly = reason.readOnly = true;
@@ -346,6 +373,12 @@ function resultForm(run, item, progress) {
           pending.delete(form);
           form.dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
           progress.textContent = counts(run);
+          signed.textContent = judgedText(run, item);
+          signed.hidden = false;
+          const before = form.parentElement.querySelector('.judgements');
+          const after = judgements(run);
+          after.open = before.open;
+          before.replaceWith(after);
           summarizeHistory();
           output.textContent = '保存しました。';
           button.focus();
@@ -420,6 +453,9 @@ function render(id, wanted) {
     progress.className = 'progress';
     summary.append(progress);
     details.append(summary, element('small', '対象 ' + run.targetId + ' / 記録 ' + run.id));
+    const started = element('p', '確認を始めた日時：' + signedText(run.signoffs?.started));
+    started.className = 'signed';
+    details.append(started, judgements(run));
     if (run.needsReview) {
       if (run.tableChange) details.append(element('strong', tableReasons[run.tableChange]));
       if (run.targetChange ?? !run.tableChange)
@@ -437,6 +473,7 @@ function render(id, wanted) {
           retryButton(run, tables),
         );
     }
+    if (!run.needsReview) details.append(signerNote(document, data.signer));
     for (const item of run.items) details.append(resultForm(run, item, progress));
     section.append(runFold(details, run.id, wanted ? run.id === wanted : run === runs[0]));
     if (run.id === wanted) section.setAttribute('aria-current', 'true');
@@ -694,6 +731,7 @@ async function submit(input, afterSave, growingItems) {
         run.items.find((x) => x.id === input.itemId),
         input,
       );
+      run.signoffs = result.signoffs;
     } else
       await load(
         input.action === 'create' ? result.id : input.action === 'assign' ? undefined : table.value,

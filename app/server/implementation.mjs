@@ -15,6 +15,7 @@ import { context, assertBase, git, snapshot, unsettledCaution } from '../integra
 import { digest, normalizePatch } from '../core/patch.mjs';
 import { describe, partition } from '../services/review/blocks.mjs';
 import { selection } from '../services/projects/git-selection.mjs';
+import { approvalSignoffs, index, readName, sign } from '../services/projects/signoffs.mjs';
 import { impact, wholeImpact } from '../services/review/impact.mjs';
 import { checkChatEvidence } from '../services/review/chat-evidence.mjs';
 
@@ -484,6 +485,9 @@ function approve(c, project, task, body, tools) {
   }
   git(c.root, ['apply', '--index', '--whitespace=nowarn', '-'], accepted);
   delete record.blockedReason;
+  const appliedAt = new Date().toISOString();
+  const approval = { approval: record.approvals.length, digest: record.digest };
+  sign(tools.db, project, 'approve', record.id, approval, appliedAt);
   record.approvals.push({
     ...(testReceipt ? { testReceipt } : {}),
     changeId: record.id,
@@ -493,14 +497,33 @@ function approve(c, project, task, body, tools) {
     blocks: selected,
     ...(record.chatCandidate ? { pendingBlockIds: remaining.map((b) => b.id) } : {}),
     files,
-    appliedAt: new Date().toISOString(),
+    appliedAt,
   });
   if (pending) {
     record.base = snapshot(c);
     Object.assign(record, { patch: pending, digest: digest(pending), blocks });
     record.files = pendingFiles;
   } else record.status = 'applied';
-  return { ...record, instruction: visible };
+  const signoffs = approvalSignoffs(index(project), record);
+  return { ...record, instruction: visible, signoffs };
+}
+
+// 人が採用しないと判断したことだけを残す。変更案の状態は変えず、後から承認もできる。
+function reject(db, project, task, body) {
+  const record = project.records.find((r) => r.id === body.changeId && r.id.startsWith('CHANGE-'));
+  if (
+    record?.status !== 'proposed' ||
+    record.taskId !== task.id ||
+    typeof record.digest !== 'string' ||
+    record.digest !== body.digest
+  )
+    throw new Error('変更案が更新されたか、承認待ちではありません。最新の変更案を確認してください。');
+  const { rejections } = approvalSignoffs(index(project), record);
+  if (rejections[0]?.digest === record.digest)
+    throw new Error('この内容は、すでに却下として記録しています。');
+  sign(db, project, 'reject', record.id, { digest: record.digest });
+  const { id, resultId } = record;
+  return { id, resultId, signoffs: approvalSignoffs(index(project), record) };
 }
 
 export async function handle({ c, method, url, body }, injected) {
@@ -539,6 +562,7 @@ export async function handle({ c, method, url, body }, injected) {
     const instructions = (project.aiRules?.instructions ?? [])
       .map((i) => displayInstruction(tools, i))
       .filter(Boolean);
+    const find = index(project);
     const visibleIds = new Set(instructions.map((i) => i.id));
     return {
       projectId: project.id,
@@ -585,9 +609,16 @@ export async function handle({ c, method, url, body }, injected) {
         return instruction ? [{ ...r, instruction }] : [];
       }),
       impacts: project.impacts ?? {},
+      // 承認と却下の日時と名前。変更案の本体には足さず、ID ごとに分けて返す。
+      signoffs: Object.fromEntries(
+        records
+          .filter((r) => r.id.startsWith('CHANGE-'))
+          .map((r) => [r.id, approvalSignoffs(find, r)]),
+      ),
+      signer: readName(db),
     };
   }
-  if (method !== 'POST' || !/^\/api\/implementation\/(impact|propose|apply)$/.test(url.pathname))
+  if (method !== 'POST' || !/^\/api\/implementation\/(impact|propose|apply|reject)$/.test(url.pathname))
     return;
   const tools = injected ?? (await dependencies());
   const result = tools.updateProjects(c, (db) => {
@@ -596,12 +627,13 @@ export async function handle({ c, method, url, body }, injected) {
     const task = project?.tasks?.find((r) => r.id === body.taskId && r.id.startsWith('TASK-'));
     if (!task) throw new Error('対象プロジェクトとタスクを確認してください。');
     if (
-      url.pathname.endsWith('/apply') &&
+      /\/(?:apply|reject)$/.test(url.pathname) &&
       (!Number.isSafeInteger(body.selectionRevision) ||
         body.selectionRevision < 0 ||
         body.selectionRevision !== db.selectionRevision)
     )
       throw new Error('作業対象が変わりました。提案を再確認してください。');
+    if (url.pathname.endsWith('/reject')) return reject(db, project, task, body);
     const plan = project.plans?.find((p) => p.id === task.planId);
     if (
       task.stepId !== null &&
