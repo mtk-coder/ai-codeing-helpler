@@ -299,23 +299,27 @@ test('観点の追加・変更・削除と再確認を区別し、旧合格を�
   const table = edit({ action: 'create', ...info, items: [{ text: '保存' }] });
   const update = (items) => edit({ action: 'update', ...info, checklistId: table.id, items });
   const target = p.records.find((r) => r.id === plan.id);
-  const check = () => {
-    const run = edit({
-      action: 'select',
-      purpose: 'review',
-      checklistId: table.id,
-      targetId: plan.id,
-      targetHash: digest(JSON.stringify(target)),
-    });
+  const judge = (run, status) => {
     for (const item of run.items)
       edit({
         action: 'record',
         inspectionId: run.id,
         itemId: item.id,
-        status: 'pass',
+        status,
         reason: '確認済み',
         location: '計画',
       });
+  };
+  const check = (checklistId = table.id, status = 'pass') => {
+    const run = edit({
+      action: 'select',
+      purpose: 'review',
+      checklistId,
+      targetId: plan.id,
+      targetHash: digest(JSON.stringify(target)),
+    });
+    judge(run, status);
+    return run;
   };
   const cell = () => matrix(p, plan.id).rows[0].cells.review;
   check();
@@ -334,6 +338,24 @@ test('観点の追加・変更・削除と再確認を区別し、旧合格を�
   edit({ action: 'delete', checklistId: table.id });
   assert.equal(cell().state, '古い結果');
   assert.equal(cell().items.length, 3);
+  // 削除した表では確認し直せない。以後に別の表で全項目が適合すれば外す。
+  const other = edit({ action: 'create', ...info, items: [{ text: '別の観点' }] });
+  const run = check(other.id, 'fail');
+  assert.equal(cell().state, '失敗');
+  judge(run, 'pass');
+  assert.equal(cell().state, '合格');
+  assert.equal(cell().items.length, 4);
+  const task = p.tasks.find((row) => row.planId === plan.id);
+  const summary = () => traceSummary(p, task.id).details.find((row) => row.startsWith('レビュー'));
+  assert.equal(summary(), 'レビュー　合格1件');
+  // 表を変更しただけの記録は、ほかの表の適合では外さない。
+  const third = edit({ action: 'create', ...info, items: [{ text: '追加' }] });
+  check(third.id);
+  check(other.id);
+  assert.equal(cell().state, '合格');
+  third.items[0].text = '変更';
+  assert.equal(cell().state, '古い結果');
+  assert.equal(summary(), 'レビュー　古い結果1件');
 });
 
 test('仕様ごとに設計書の要再確認を示し、版の記録がないだけでは不足にしない', (t) => {

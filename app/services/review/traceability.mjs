@@ -1,5 +1,5 @@
 import { trackedFiles } from '../../core/ai-results.mjs';
-import { needsReview } from '../inspection/checklists.mjs';
+import { needsReview, tableChange } from '../inspection/checklists.mjs';
 import { reviewCase, replacementKey, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
 import { absent } from '../../core/new-file.mjs';
@@ -336,6 +336,7 @@ export function matrix(project, planId = '') {
     }
   }
   const reviewKeys = new Map();
+  const deletedTables = new Set();
   for (const r of list(local(project.inspections)).values()) {
     if (r.purpose !== 'review') continue;
     const target = records.get(r.targetId);
@@ -353,6 +354,7 @@ export function matrix(project, planId = '') {
     )
       continue;
     const state = stale.has(r.targetId) ? '古い結果' : review(basis, r);
+    if (tableChange(basis, r) === 'deleted') deletedTables.add(r.id);
     if (r.checklistId) reviewKeys.set(r.id, JSON.stringify([r.targetId, r.checklistId]));
     add(
       'review',
@@ -427,10 +429,17 @@ export function matrix(project, planId = '') {
         column === 'test' ? items.filter((i) => !i.automatic || !replaced.has(i.id)) : items;
       if (column === 'review') {
         // 同じ要件・対象・観点表を再確認した場合だけ旧版を履歴に戻す。
+        // 削除した観点表の記録は、以後に別の表の最新の記録が合格した場合も戻す（工程完了チェックと同じ条件）。
         const checked = new Set();
+        const seen = new Set();
+        const passed = new Set();
         counted = items.toReversed().filter((i) => {
           const key = reviewKeys.get(i.id);
-          if (!i.automatic || !key) return true;
+          if (!i.automatic) return true;
+          if (deletedTables.has(i.id) && passed.has(i.targetId)) return false;
+          if (!key) return true;
+          if (i.state === '合格' && !seen.has(key)) passed.add(i.targetId);
+          seen.add(key);
           if (i.state === '古い結果') return !checked.has(key);
           checked.add(key);
           return true;
