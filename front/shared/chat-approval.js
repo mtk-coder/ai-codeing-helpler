@@ -1,3 +1,5 @@
+import { signedText, signerNote } from './signoff.js';
+
 // 同じ容器を別の会話で再利用するときも、前の非同期処理を破棄する。
 const mounts = new WeakMap();
 const present = (value) => typeof value === 'string' && value.trim().length > 0;
@@ -214,7 +216,10 @@ export function mountChatApproval(
     const lists = data.checklists.filter(
       (c) => c.purpose === 'implementation' && !c.deleted && !c.deletedAt && c.items.length,
     );
-    return { task, results, impact, proposals, change, gitRoot, selectionRevision, lists };
+    const signoffs = data.signoffs?.[change?.id];
+    const model = { task, results, impact, proposals, change, gitRoot, selectionRevision, lists };
+    // 表示名を変えただけでは、承認の対象が変わったとみなさない。
+    return { ...model, signoffs, signer: () => data.signer };
   }
   function retry(message) {
     const button = el('button', '最新の状態を再取得');
@@ -224,14 +229,14 @@ export function mountChatApproval(
     };
     container.replaceChildren(el('p', message), button);
   }
-  async function load(message = '') {
+  async function load(message = '', rejected = false) {
     const current = ++version;
     const live = () => !signal.aborted && version === current;
     container.replaceChildren(el('p', '保存結果と対象 Git を確認中…'));
     try {
       const model = await read();
       if (!live()) return;
-      const { task, impact, proposals, change, gitRoot, lists } = model;
+      const { task, impact, proposals, change, gitRoot, lists, signoffs } = model;
       const panel = el('section');
       if (message) panel.append(el('p', message));
       panel.append(
@@ -266,6 +271,8 @@ export function mountChatApproval(
               present(updated.id) &&
               (!change || updated.id === change.id),
           );
+          // 却下の記録では変更案が変わらないため、会話全体は読み直さない。
+          if (action === 'reject') return load('', true);
           onChange?.({ resultId, changeId: updated.id });
           if (active()) load();
         } catch (error) {
@@ -311,8 +318,16 @@ export function mountChatApproval(
           );
         if (change.lastTest)
           panel.append(el('p', '直近の選択で反映を停止　' + change.lastTest.details.join(' / ')));
-        for (const approval of change.approvals) {
-          panel.append(el('h4', '適用済み ' + approval.appliedAt));
+        for (const row of signoffs?.rejections ?? [])
+          panel.append(
+            el(
+              'p',
+              '却下の記録 ' + signedText(row) + (row.digest === change.digest ? '' : '（以前の内容）'),
+            ),
+          );
+        for (const [i, approval] of change.approvals.entries()) {
+          const signed = signoffs?.approvals[i] ?? { at: approval.appliedAt };
+          panel.append(el('h4', '承認・適用済み ' + signedText(signed)));
           if (approval.testReceipt)
             panel.append(
               el('p', '選択範囲の動作試験　' + approval.testReceipt.details.join(' / ')),
@@ -463,7 +478,29 @@ export function mountChatApproval(
       const effect = el('p', '承認すると作業ファイルとステージに反映します。');
       effect.id = 'chat-approval-effect';
       button.setAttribute('aria-describedby', effect.id);
-      panel.append(count, effect, button);
+      panel.append(count, effect, signerNote(doc, model.signer()), button);
+      // 採用しないと判断したことだけを残す。変更案は残るため、後から承認もできる。
+      const state = el('p');
+      state.tabIndex = -1;
+      panel.append(el('h4', '採用しない場合'), state);
+      const last = signoffs?.rejections[0];
+      if (last && last.digest === change.digest) {
+        state.textContent =
+          (rejected ? '却下として記録しました。' : 'この内容は却下として記録済みです。') +
+          '変更案は残るため、後から承認もできます。';
+        if (rejected) state.focus();
+      } else {
+        state.textContent =
+          '却下した日時と名前だけを記録します。変更案とファイルは変わらず、後から承認もできます。';
+        const reject = el('button', '却下として記録');
+        reject.onclick = () =>
+          submit('reject', {
+            changeId: change.id,
+            digest: change.digest,
+            selectionRevision: model.selectionRevision,
+          });
+        panel.append(reject);
+      }
     } catch {
       if (live()) retry('保存結果、差分と変更理由の対応、または案件を確認できません。');
     }

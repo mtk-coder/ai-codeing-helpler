@@ -1,6 +1,7 @@
 import { api } from '/static/api/client.js';
 import { renderMarkdown } from '/static/components/markdown.js';
 import { bindFold } from '/static/shared/fold.js';
+import { signedText, signerNote } from '/static/shared/signoff.js';
 import { el } from '/static/utils/dom.js';
 
 const $=id=>document.getElementById(id);
@@ -46,6 +47,11 @@ function readablePath(line){
     catch{return escaped;}
   });
 }
+// 別の時点の承認の名前を当てはめない。名前を残す前の工程は日時だけを示す。
+function appliedText(plan,step){
+  const signed=plan.signoffs?.[step.id];
+  return signedText(signed&&signed.at===step.appliedAt?signed:{at:step.appliedAt});
+}
 // 表示用の要約だけを渡す。承認情報と入力欄は既存の処理が管理する。
 function dashboard(model){
   const steps=model?.plan?.steps??[];
@@ -57,7 +63,7 @@ function dashboard(model){
     steps:steps.map(step=>({
       id:step.id,title:step.position+'. '+step.title,status:step.status,label:labels[step.status]||step.status,
       fields:[['観点',step.perspective],['理由',step.reason],['確認方法（計画）',step.verify],
-        ...(step.appliedAt?[['適用日時',new Date(step.appliedAt).toLocaleString('ja-JP')]]:[])]
+        ...(step.status==='applied'?[['承認・適用した日時',appliedText(model.plan,step)]]:[])]
     })),
     applied:steps.filter(step=>step.status==='applied').length,
     pending:steps.find(step=>step.status==='proposed')?.title,
@@ -97,6 +103,7 @@ function render(model){
     proposed={...proposed,approval:{activeProjectId,gitRoot,selectionRevision}};
   }
   $('review').hidden=!proposed;
+  $('cli-signer').replaceChildren(...(proposed?[signerNote(document,model.signer)]:[]));
   $('confirmed').checked=false;
   $('apply').disabled=true;
   const proposal=$('proposal');proposal.replaceChildren();
@@ -411,13 +418,37 @@ async function sendImplementation(action,data){
   if(!project||!taskId())throw new Error(switchMessage);
   const id=project.projectId;
   // 表示した提案の選択情報を固定する。直前の再照合では置き換えない。
-  const target=action==='apply'?{selectionRevision:project.selectionRevision,gitRoot:project.gitRoot}:{};
+  const target=['apply','reject'].includes(action)?{selectionRevision:project.selectionRevision,gitRoot:project.gitRoot}:{};
   await verifySelection(version,id);
   checkSelection(version,id);
   const result=await api('/api/implementation/'+action,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({projectId:id,taskId:taskId(),...data,...target})});
   await verifySelection(version,id);
   return result;
+}
+// 採用しないと判断したことだけを残す。変更案もファイルも変えず、後から承認もできる。
+function rejection(change,signed){
+  const box=el('div',undefined,'rejection');
+  const state=el('p');
+  state.id='reject-state';
+  state.tabIndex=-1;
+  box.append(el('h4','採用しない場合'),state);
+  const last=signed?.rejections[0];
+  if(last&&last.digest===change.digest){
+    state.textContent='この内容は却下として記録済みです。変更案は残るため、後から承認もできます。';
+    return box;
+  }
+  state.textContent='却下した日時と名前だけを記録します。変更案とファイルは変わらず、後から承認もできます。';
+  const button=el('button','却下として記録');
+  button.onclick=()=>runImplementation(async()=>{
+    if(approvalLocked||!button.isConnected)return '対象を再確認してください。';
+    const result=await sendImplementation('reject',{changeId:change.id,digest:change.digest});
+    project.signoffs={...project.signoffs,[result.id]:result.signoffs};
+    showChange(change);
+    return {text:'却下として記録しました。',focus:'reject-state'};
+  },'impl-message');
+  box.append(button);
+  return box;
 }
 function showChange(change){
   describeChange(change);
@@ -435,7 +466,11 @@ function showChange(change){
     el('p',change.instruction.ai+' · '+change.checklist.title),el('pre',change.instruction.instruction));
   if(change.resultId)panel.append(el('p','指示 '+change.instructionId+' / AI 結果 '+change.resultId,'hash'));
   panel.append(el('h4','この提案の影響分析'),el('pre',impactText(change.impact)));
-  for(const approval of change.approvals)panel.append(el('p','適用済み '+approval.appliedAt+' '+approval.blocks.map(b=>b.reason).join(' / ')));
+  const signed=project.signoffs?.[change.id];
+  for(const [i,approval] of change.approvals.entries())
+    panel.append(el('p','承認・適用済み '+signedText(signed?.approvals[i]??{at:approval.appliedAt})+'：'+approval.blocks.map(b=>b.reason).join(' / ')));
+  for(const row of signed?.rejections??[])
+    panel.append(el('p','却下の記録 '+signedText(row)+(row.digest===change.digest?'':'（以前の内容）')));
   if(change.blockedReason)panel.append(el('p',change.blockedReason,'danger'));
   if(change.status!=='proposed')return;
   // 保存結果は検証済みの通常編集のみ。各 hunk の直後に対応する承認欄を置く。
@@ -511,6 +546,7 @@ function showChange(change){
       return error.files?{text:error.message+'\n\n承認するブロックは選び直してください。',files:error.files}:error.message;
     }
     project.changes=project.changes.map(r=>r.id===result.id?result:r);
+    project.signoffs={...project.signoffs,[result.id]:result.signoffs};
     if(!await refresh(false))return '適用済みですが Git 状態は未確認です。プロジェクトを再読込してください。';
     if(!project)throw new Error(switchMessage);
     await verifySelection(selectionVersion,project.projectId);
@@ -518,7 +554,7 @@ function showChange(change){
     showChange(result);
     return result.status==='applied'?'すべて適用しました':'選択分を適用しました。残りは承認待ちです。';
   },'impl-message');
-  panel.append(count,button);
+  panel.append(count,signerNote(document,project.signer),button,rejection(change,signed));
 }
 function showResults(){
   const rows=(project.aiResults??[]).filter(r=>r.taskId===taskId()&&r.instructionId===$('instruction').value);

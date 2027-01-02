@@ -117,7 +117,7 @@ for (const ai of [false, true])
       const check = page.locator('#ai-review input').first();
       const submit = async () => {
         await check.check();
-        await page.locator('#ai-review button').click();
+        await page.locator('#ai-review button.primary').click();
       };
       const response = () =>
         page.waitForResponse((r) => r.url().endsWith('/api/implementation/apply'));

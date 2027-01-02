@@ -29,6 +29,7 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
     changeVersions: { 'CHANGE-1': 'a'.repeat(64) },
     checks: { permission: '権限' },
     tables: [{ id: 'T', name: '<img>', items: ['permission'] }],
+    signer: '田中',
     results: [],
   };
   const project = {
@@ -288,6 +289,7 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
     unchecked: standing === 'carried' ? ['auth.js'] : [],
     findings: [finding],
     scanned: i ? [{ path: 'auth.js', startLine: 1, endLine: 4 }] : undefined,
+    confirmations: i === 3 ? [{ at: '2027-01-02T03:04:05.000Z', name: '田中' }, { at: '2026-01-02T03:04:05.000Z' }] : undefined,
   }));
   publish('loading');
   publish('ready');
@@ -298,6 +300,7 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
   );
   const entries = [...id('results').children].reverse().map((node) => node.textContent);
   assert.match(entries[0], /以前の形式です/);
+  assert.match(entries[3], /確認済みにした日時：2027.*名前 田中.*すべての記録 2件.*名前の記録なし/s);
   assert.match(entries[1], /要再確認.*解決は未確認.*現在の変更案 CHANGE-1 を.*検査すると/s);
   assert.match(entries[2], /再提案前の変更案に残る指摘.*解決は未確認/s);
   assert.match(entries[3], /検査し直し済み.*auth\.js（1〜4 行）/s);
@@ -315,6 +318,7 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
   assert.match(id('confirm-target').textContent, /SEC-0/);
   assert.match(id('confirm-places').textContent, /auth\.js（1 行目） 権限/);
   assert.match(id('confirm-dialog').textContent, /取り消す操作はありません/);
+  assert.match(id('confirm-signer').textContent, /「田中」の名前で記録します.*本人確認はしていません/);
   assert.equal(id('confirm-unchecked').textContent, '');
   id('cancel-confirm').click();
   id('accept-confirm').click();

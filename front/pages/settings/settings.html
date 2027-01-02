@@ -29,6 +29,13 @@
           <p>接続は全案件で共通です。ローカルの作業には不要です。</p>
         </section>
         <section hidden>
+          <h2>記録</h2>
+          <a data-page="/settings" data-view="profile"
+            ><strong>表示名</strong
+            >確認・承認の記録に残す名前を設定します。空のままでも操作できます。</a
+          >
+        </section>
+        <section hidden>
           <h2>プロジェクト</h2>
           <a data-page="/projects"
             ><strong>案件と資料の初期設定</strong
@@ -40,6 +47,23 @@
           >
         </section>
       </nav>
+      <div id="profile-settings" data-panel="profile">
+        <h2>表示名</h2>
+        <p>確認や判定、承認・却下をしたときに、日時と一緒に残す名前です。一度入れると、全案件のこれからの記録に使います。</p>
+        <ul>
+          <li>自分で入力した名前をそのまま残します。本人確認はしていません。</li>
+          <li>空のままでも操作できます。その記録は「名前なし」と示します。</li>
+          <li>後で名前を変えても、過去の記録の名前は変わりません。</li>
+          <li>この PC の記録に保存します。AI への相談や依頼には送りません。案件の控えには入ります。</li>
+        </ul>
+        <p>今の表示名　<strong id="current-name"></strong></p>
+        <form id="profile">
+          <label for="display-name">表示名（任意・50文字まで）</label>
+          <input id="display-name" maxlength="50" autocomplete="off" placeholder="例　田中" disabled />
+          <button id="save-name" class="primary" disabled>表示名を保存</button>
+          <p role="status" id="name-status"></p>
+        </form>
+      </div>
       <div id="tool-settings" data-panel="tools">
         <h2>Tool設定</h2>
         <p id="tool-project"></p>
@@ -129,6 +153,7 @@
               <ul>
                 <li>全案件の仕様書・設計書・タスク・レビューやテストの記録・設定</li>
                 <li>添付した原本（Markdown、Excel）</li>
+                <li>設定した表示名と、確認・承認の記録に残した日時・名前</li>
               </ul>
             </div>
             <div>
@@ -171,6 +196,7 @@
       </div>
       <script type="module" src="/static/pages/settings/ui.js"></script>
       <script type="module" src="/static/pages/settings/backup.js"></script>
+      <script type="module" src="/static/pages/settings/profile.js"></script>
     </main>
   </body>
 </html>

@@ -72,7 +72,7 @@ export function handle({ c, method, url, body }) {
       const design = documents.find((d) => d.id === targetId && d.type === 'DESIGN');
       const before = design ? tracked(design) : [];
       (project.traceLinks ??= []).push({ specId, column, targetId, planId: target.planId });
-      if (design) recordNew(project, design, before, Object.fromEntries(versions));
+      if (design) recordNew(project, design, before, Object.fromEntries(versions), db);
     } else {
       check(item?.manual);
       project.traceLinks = project.traceLinks.filter(
