@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { fixedDigest, soundBaseline, unsoundBaselines } from '../../core/baselines.mjs';
+import { fixedDigest, soundBaseline, textItem, unsoundBaselines } from '../../core/baselines.mjs';
 import { digest } from '../../core/patch.mjs';
 import { comparable, textVersion } from '../../core/version.mjs';
 import { readName } from '../projects/signoffs.mjs';
@@ -69,7 +69,7 @@ const nonfunctionalValue = (project) =>
         .map(({ key, decision, value }) => [key, decision, value]),
     ),
   );
-const nonfunctional = { item: 'NONFUNCTIONAL', title: '非機能要件' };
+const nonfunctional = { item: textItem('nonfunctional'), title: '非機能要件' };
 
 const revisionOf = (project, { shown }) =>
   digest(

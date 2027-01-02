@@ -1089,6 +1089,30 @@ test('同じ内容の版が残る間は直前の仕様を残し、照合値か�
   assert.equal(find().body, null);
 });
 
+test('壊れた非機能要件の版にも、基準の版に使ったことを示す', (t) => {
+  const { c, create, edit, list, broken } = screen(t);
+  const doc = create('DESIGN', '画面', '一');
+  edit((p) => {
+    p.baselines = [baseline({ id: doc.id, version: list(doc.id)[0].digest })];
+  });
+  const add = (no, text) =>
+    raw(
+      c,
+      'INSERT INTO versions(project,item,no,title,digest,body) VALUES (?,?,?,?,?,?)',
+      ...[readProjects(c).projects[0].id, 'NONFUNCTIONAL', no, '非機能要件'],
+      ...[textVersion(text), '壊れた本文'],
+    );
+  add(1, '非機能');
+  add(2, '固定していない文章');
+  assert.deepEqual(
+    broken().map(({ no, uses }) => [Number(no), uses]),
+    [
+      [1, [{ name: '基準の版', sure: true }]],
+      [2, []],
+    ],
+  );
+});
+
 test('版の使い道を、確かめられたものと分からないものに分けて示す', (t) => {
   const { create, update, edit, view } = screen(t);
   const spec = create('SPEC', '受付', '一');

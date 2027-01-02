@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fixedDigest, soundBaseline, unsoundBaselines } from '../../../app/core/baselines.mjs';
+import { fixedDigest, soundBaseline, textItem, unsoundBaselines } from '../../../app/core/baselines.mjs';
 
 const version = 'a'.repeat(64);
 const row = (change = {}) => {
@@ -42,6 +42,10 @@ test('固定した資料と版の一覧が、固定した時のままかを確�
     soundBaseline({ items: odd, texts, fixed: fixedDigest({ items: odd, texts }) }),
     false,
   );
+});
+
+test('保存済みの版を読めるよう、非機能要件の版の ID を変えない', () => {
+  assert.equal(textItem('nonfunctional'), 'NONFUNCTIONAL');
 });
 
 test('読めない基準の版の件数は、配列でない記録も1件と数える', () => {

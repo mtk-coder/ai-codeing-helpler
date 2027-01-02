@@ -1,4 +1,4 @@
-import { unsoundBaselines } from '../core/baselines.mjs';
+import { textItem, unsoundBaselines } from '../core/baselines.mjs';
 import { textVersion } from '../core/version.mjs';
 
 // 資料の過去の本文。案件の記録（登録簿の JSON）とは別の表に置き、普段の読み書きを重くしない。
@@ -81,9 +81,12 @@ function readRecords(value, found) {
 // すべて使用中とする。
 function readBaselines(value, found) {
   if (unsoundBaselines(value)) found.all = true;
-  for (const row of Array.isArray(value) ? value : [])
+  for (const row of Array.isArray(value) ? value : []) {
     for (const item of Array.isArray(row?.items) ? row.items : [])
       found.pairs.add(item?.id + ' ' + item?.version);
+    for (const [key, text] of Object.entries(isRecord(row?.texts) ? row.texts : {}))
+      found.pairs.add(textItem(key) + ' ' + text?.version);
+  }
 }
 
 // 確認・承認の記録のうち、仕様書の版を使うのは設計の確認だけ。
