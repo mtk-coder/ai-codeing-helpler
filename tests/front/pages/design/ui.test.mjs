@@ -17,7 +17,7 @@ const spec = {
 
 async function page(t, options = {}) {
   const { documents = [], active = 'a', post, navState = 'ready', catalog } = options;
-  const { designChecks, search = '' } = options;
+  const { designChecks, search = '', past = { rows: [], odd: 0, recorded: true } } = options;
   const dom = new JSDOM(readFileSync(new URL('pages/design/design.html', root), 'utf8'), {
     url: 'http://localhost/design' + search + '#sample',
   });
@@ -31,13 +31,15 @@ async function page(t, options = {}) {
       return next(spec, context);
     },
   });
-  t.after(() => {
+  t.after(async () => {
+    // 過去の版の読み込みは画面の操作を待たせないため、試験の後に届くことがある。
+    for (let i = 0; i < 3; i++) await settle();
     hooks.deregister();
     dom.window.close();
     delete globalThis.document;
     delete globalThis.location;
   });
-  const state = { active, requests: [], posts: [], resync: 0 };
+  const state = { active, requests: [], versions: [], posts: [], resync: 0 };
   const { document } = dom.window;
   const publish = (projectState, activeProjectId = '') => {
     Object.assign(document.getElementById('app-nav').dataset, { projectState, activeProjectId });
@@ -50,6 +52,10 @@ async function page(t, options = {}) {
   });
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (url.startsWith('/api/attachments?')) return Response.json([]);
+    if (url.includes('&versions=1')) {
+      state.versions.push(url);
+      return Response.json(past);
+    }
     state.requests.push(url);
     assert.equal(options.headers.Authorization, 'Bearer sample');
     if (url === '/api/projects') {
@@ -379,4 +385,18 @@ test('一覧から選んだ資料をURLに残し、再読み込みで同じ資�
   assert.equal(window.location.hash, '#sample');
   get('add').click();
   assert.equal(wanted(), null);
+});
+
+test('資料を開くと過去の版を読み、削除の前に過去の版も消えることを示す', async (t) => {
+  const { get, state } = await page(t, { documents: [spec], post: () => Response.json(spec) });
+  assert.deepEqual(state.versions, ['/api/design?projectId=a&id=SPEC-1&versions=1']);
+  assert.match(get('versions').textContent, /過去の版/);
+  const asked = [];
+  globalThis.confirm = (text) => (asked.push(text), false);
+  t.after(() => delete globalThis.confirm);
+  get('remove').click();
+  assert.deepEqual(asked, ['「<img>」を削除しますか？過去の版もすべて消え、元に戻せません。']);
+  assert.equal(state.posts.length, 0);
+  get('plans').click();
+  assert.equal(get('versions').childElementCount, 0);
 });

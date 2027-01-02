@@ -41,15 +41,29 @@ export function mountDesignCheck(root, check, { openSpec, confirm, signer }) {
         [states[spec.state], signed && '前回の確認 ' + signed, spec.id].filter(Boolean).join(' ・ '),
       ),
     );
-    if (spec.missed)
+    const { confirmed } = spec;
+    if (confirmed?.kept)
       row.append(
         el(
           'p',
-          '確認した後に仕様書が2回以上変わっています。差分に出るのは直前の変更だけのため、仕様書の本文全体も確かめてください。',
+          '第' +
+            confirmed.no +
+            '版の仕様書で確認しました。「変更内容を見る」で、その版から現在までの変更をすべて見られます。',
+        ),
+      );
+    else if (spec.missed)
+      row.append(
+        el(
+          'p',
+          '確認した後に仕様書が2回以上変わっていますが、確認した版の本文は残っていません。差分に出るのは直前の変更だけのため、仕様書の本文全体も確かめてください。',
         ),
       );
     if (spec.state !== 'ok')
-      row.append(button(spec.changed ? '変更内容を見る' : '仕様書を開く', () => openSpec(spec)));
+      row.append(
+        button(spec.changed || confirmed?.kept ? '変更内容を見る' : '仕様書を開く', () =>
+          openSpec(spec),
+        ),
+      );
     list.append(row);
   }
   root.append(heading, el('p', guides[check.state]), list);

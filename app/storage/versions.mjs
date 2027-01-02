@@ -9,14 +9,15 @@ const schema = `CREATE TABLE IF NOT EXISTS versions(
   name TEXT,    -- 表示名。なければ NULL
   body TEXT,    -- 本文を消した版は NULL
   erased TEXT,  -- 本文を消した日時
-  reason TEXT,  -- 消した理由。自動で消したときは 'limit'
+  reason TEXT,  -- 消した理由。上限で自動は 'limit'、利用者は 'user'、壊れた本文は 'broken'
   PRIMARY KEY(project, item, no)) STRICT`;
 // 本文の変化を見つけて版を残す対象。ほかの ID の行は、この処理では消さない。
 const materialId = /^(?:SPEC|DESIGN|FLOW|SEQ|CLASS|UML)-/;
 // この数を超えたら、どこからも使われていない古い版の本文を消す。docs/features/versions.md にも書く。
 export const versionLimits = { versions: 200, bytes: 50 * 1024 * 1024 };
 // 番号は1から1ずつ増やす。この範囲にない番号は壊れた行とみなし、保存や一覧では使わない。
-const validNo = 'no BETWEEN 1 AND 1000000000';
+const maxNo = 1000000000;
+const validNo = 'no BETWEEN 1 AND ' + maxNo;
 const batchBytes = 8 * 1024 * 1024;
 
 const prepared = (sql) =>
@@ -162,12 +163,47 @@ function usage(db, project) {
   for (const [key, value] of Object.entries(db)) if (!registryFields.has(key)) collect(value, true);
   const before = (item, saved) =>
     found.until.has(item) && !(isTime(saved) && saved > found.until.get(item));
-  return ({ item, digest, saved }) =>
+  const used = ({ item, digest, saved }) =>
     found.all ||
     found.digests.has(digest) ||
     found.items.has(item) ||
     before(item, saved) ||
     found.texts.some((text) => text.includes(item));
+  // 照合値で確かめられた使用か。違えば、記録を読めないため使用中とみなしているだけ。
+  used.sure = ({ digest }) => found.digests.has(digest);
+  return used;
+}
+
+// 画面に示す、版を使う記録の種類。最後は、その記録が使う資料の種類。
+const purposes = [
+  ['設計書の確認', ['designChecks', 'signoffs'], /^SPEC-/],
+  ['変更案の確認', ['inspections'], /^/],
+  ['基準の版', ['baselines'], /^/],
+  ['工程の判定', ['phaseDecisions'], /^/],
+  ['変更要求', ['changeRequests'], /^/],
+];
+function usesOf(db, project) {
+  const part = (test) => Object.fromEntries(Object.entries(project).filter(([key]) => test(key)));
+  const groups = purposes.map(([name, keys, items]) => ({
+    name,
+    items,
+    used: usage(
+      {},
+      part((key) => keys.includes(key)),
+    ),
+  }));
+  groups.push({
+    name: 'ほかの記録',
+    items: /^/,
+    used: usage(
+      db,
+      part((key) => !Object.hasOwn(projectFields, key)),
+    ),
+  });
+  return (row) =>
+    groups
+      .filter(({ items, used }) => items.test(row.item) && used(row))
+      .map(({ name, used }) => ({ name, sure: used.sure(row) }));
 }
 
 // 保存の前後で比べる本文。revised は、以前のアプリも残していた直前の仕様。
@@ -213,33 +249,70 @@ function attempt(sql, fn) {
 
 function writer(sql) {
   const last = sql.prepare(
-    'SELECT no,digest FROM versions WHERE project=? AND item=? AND ' +
+    'SELECT rowid AS position,no,digest FROM versions WHERE project=? AND item=? AND ' +
       validNo +
       ' ORDER BY no DESC LIMIT 1',
   );
   const insert = sql.prepare(
     'INSERT INTO versions(project,item,no,title,digest,saved,name,body) VALUES (?,?,?,?,?,?,?,?)',
   );
+  const order = sql.prepare(
+    'SELECT rowid AS position,CASE WHEN ' +
+      validNo +
+      ' AND no<>' +
+      maxNo +
+      ' THEN no END AS no FROM versions WHERE project=? AND item=? ORDER BY rowid',
+  );
+  const move = sql.prepare('UPDATE versions SET no=? WHERE rowid=?');
+  // 版は番号の順に欠番なしで足すため、行の並びから壊れた番号の元の値が分かる。前後の番号の間に
+  // ちょうど収まらなければ、決められないので null を返す。end は、後ろに番号の正しい版がないこと。
+  function original(project, item, position) {
+    const rows = order.all(project, item);
+    let before = 0,
+      lost = [];
+    for (const row of rows) {
+      if (row.no === null) {
+        lost.push(row.position);
+        continue;
+      }
+      if (lost.includes(position)) {
+        const fits = row.no - before - 1 === lost.length;
+        return fits ? { no: before + 1 + lost.indexOf(position), end: false } : null;
+      }
+      before = row.no;
+      lost = [];
+    }
+    const no = before + 1 + lost.indexOf(position);
+    return rows.some((row) => row.no === no) ? null : { no, end: true };
+  }
+  // 上限に届くのは壊れた番号だけ。元の番号へ直し、決められなければ読めない番号にして保存を続ける。
+  function newest(project, item) {
+    const row = last.get(project, item);
+    if (row?.no !== maxNo) return row;
+    move.run(original(project, item, row.position)?.no ?? -maxNo - row.position, row.position);
+    return last.get(project, item);
+  }
   // 今の版と同じ内容なら増やさない。元の内容に戻した場合は、新しい番号で残す。
   function add(project, item, title, content, saved = null, name = null) {
     const digest = textVersion(content);
-    const latest = last.get(project, item);
+    const latest = newest(project, item);
     if (latest?.digest === digest) return;
     insert.run(project, item, (latest?.no ?? 0) + 1, title, digest, saved, name, content);
   }
   // 記録していない変更に追いつく。いつ誰が保存したか分からないため、日時と名前は残さない。
   function follow(project, item, { title, content, revised }) {
     if (content === null) return;
-    const latest = last.get(project, item);
+    const latest = newest(project, item);
     const current = textVersion(content);
     if (latest?.digest === current) return;
     if (revised !== null && textVersion(revised) !== current) add(project, item, title, revised);
     add(project, item, title, content);
   }
-  return { add, follow };
+  return { add, follow, original, last };
 }
 
-// 削除した資料の版を消す。削除した資料との確認の記録は画面に出ないため、使用中に数えない。
+// 利用者が削除した資料の版を消す。設計の確認に使った版も、画面で確かめた上での削除なので残さない。
+// 確認の日時と名前は残り、設計書の「これまでの確認」には「削除した仕様書」と出る。
 function removeUnused(sql, db, project, item) {
   const rest = { ...project, designChecks: undefined };
   if (Array.isArray(rest.signoffs))
@@ -422,4 +495,184 @@ export function expendable(sql, db, project, { versions, bytes: limit } = versio
     choose(() => left > limit);
   }
   return { count: all.length, bytes: total, rows };
+}
+
+const intact = ({ digest, body }) => textVersion(body) === digest;
+const stateOf = (row) => (row.body === null ? 'erased' : intact(row) ? 'kept' : 'broken');
+const contentOf = (project, item) => (project && materials(project).rows.get(item)) ?? null;
+const previousOf = (project, item) => {
+  const revised = contentOf(project, item)?.revised;
+  return typeof revised === 'string' ? textVersion(revised) : null;
+};
+// 仕様書の直前の本文は案件の記録にも写しがある。その写しも一緒に消す版かを答える。
+// 本文の残る同じ内容の版がほかにあれば消さない。照合値まで壊れた版は、並びで直前の版と見分ける。
+const holdsCopy = (rows, row, previous) =>
+  previous !== null &&
+  row.state !== 'erased' &&
+  !rows.some((r) => r.no !== row.no && r.state === 'kept' && r.digest === previous) &&
+  (row.digest === previous || (row.state === 'broken' && row.no === rows.at(-2)?.no));
+
+// 1つの資料の版を古い順に返す。本文は返さず、残っているか、読めるか、何に使ったかを示す。
+export function inspectVersions(sql, db, project, item) {
+  const content = contentOf(project, item)?.content ?? null;
+  const rows = [];
+  let odd = 0;
+  if (prepared(sql)) {
+    const uses = usesOf(db, project);
+    const query = sql.prepare(
+      'SELECT no,title,digest,saved,name,erased,reason,' +
+        bodyBytes +
+        ' FROM versions WHERE project=? AND item=? AND ' +
+        validNo +
+        ' ORDER BY no',
+    );
+    for (const raw of query.iterate(project.id, item)) {
+      const { body, ...row } = text(raw);
+      const state = stateOf({ ...row, body });
+      rows.push({ ...row, state, uses: uses({ ...row, item }) });
+    }
+    odd = sql
+      .prepare(
+        'SELECT COUNT(*) AS n FROM versions WHERE project=? AND item=? AND (' +
+          validNo +
+          ') IS NOT TRUE',
+      )
+      .get(project.id, item).n;
+  }
+  const previous = previousOf(project, item);
+  for (const row of rows) if (holdsCopy(rows, row, previous)) row.previous = true;
+  // 空き不足などで今の本文を版に足せていなければ、recorded を false にして画面で知らせる。
+  const recorded = content === null || rows.at(-1)?.digest === textVersion(content);
+  return { rows, odd, recorded };
+}
+
+// 照合値から版を探す。同じ内容の版が複数あれば、本文が読め、until までに保存した新しいものを選ぶ。
+export function findVersion(sql, project, item, digest, until = '9') {
+  if (!sql || !prepared(sql)) return;
+  const rows = sql
+    .prepare(
+      'SELECT no,title,digest,saved,name,erased,reason FROM versions WHERE project=? AND item=? AND digest=? AND ' +
+        validNo +
+        " ORDER BY COALESCE(saved,'')>?,no DESC",
+    )
+    .all(project, item, digest, until);
+  const body = sql.prepare(
+    'SELECT ' + bodyBytes + ' FROM versions WHERE project=? AND item=? AND no=?',
+  );
+  for (const row of rows) {
+    const found = text({ ...row, ...body.get(project, item, row.no) });
+    if (stateOf(found) === 'kept') return found;
+  }
+  return rows[0] && { ...rows[0], body: null };
+}
+
+const changed =
+  '表示した後に過去の版が変わりました。最新の一覧を確かめてから、やり直してください。';
+const sameUses = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// 改訂の ID は、修正タスクの重複を防ぐため残す。
+const dropCopy = (project, item) => delete project.specRevisions[item].content;
+// 本文だけを消す。番号、日時、名前、照合値は残す。最新の版は、今の資料と同じ本文なので消さない。
+// 壊れた最新の版は、今の資料の本文で直す。
+export function eraseVersion(sql, db, project, item, { no, digest, uses }) {
+  const current = contentOf(project, item);
+  if (!current || !prepared(sql)) throw new VersionError(changed);
+  writer(sql).follow(project.id, item, current);
+  const { rows } = inspectVersions(sql, db, project, item);
+  const row = rows.find((r) => r.no === no && r.digest === digest);
+  // 確かめている間に確認や合意に使われた版を、知らせずに消さない。
+  if (!row || row.state === 'erased' || !sameUses(row.uses, uses)) throw new VersionError(changed);
+  const set = (...values) =>
+    sql
+      .prepare('UPDATE versions SET body=?,erased=?,reason=? WHERE project=? AND item=? AND no=?')
+      .run(...values, project.id, item, no);
+  const broken = row.state === 'broken';
+  if (row === rows.at(-1)) {
+    if (!broken || current.content === null)
+      throw new VersionError(
+        '最新の版の本文は消せません。先に資料の本文を直して保存してください。',
+      );
+    set(current.content, null, null);
+    return 'restored';
+  }
+  set(null, new Date().toISOString(), broken ? 'broken' : 'user');
+  if (row.previous) dropCopy(project, item);
+  return 'erased';
+}
+
+// 控えを作れない原因になる版と、直し方。plan は restore（今の本文で直す）、erase（本文を消す）、
+// renumber（元の番号 to に直す）、remove（番号を読めず、元の番号も分からないため行ごと消す）。
+// previous は、消すと仕様変更の影響で直前の版と比べられなくなる版。
+export function brokenVersions(sql, db) {
+  if (!prepared(sql)) return [];
+  const projects = new Map(db.projects.map((p) => [p.id, p]));
+  const { original, last } = writer(sql);
+  const query = sql.prepare(
+    'SELECT rowid AS position,project,item,CAST(no AS TEXT) AS no,(' +
+      validNo +
+      ') IS TRUE AS numbered,title,digest,saved,' +
+      bodyBytes +
+      ' FROM versions ORDER BY rowid',
+  );
+  const found = [];
+  for (const raw of query.iterate()) {
+    const { body, numbered, ...row } = text(raw);
+    const odd = !numbered;
+    const broken = stateOf({ ...row, body }) === 'broken';
+    if (odd || broken) found.push({ ...row, odd, broken });
+  }
+  const lists = new Map();
+  function listOf(project, item) {
+    const key = JSON.stringify([project.id, item]);
+    if (!lists.has(key)) lists.set(key, inspectVersions(sql, db, project, item).rows);
+    return lists.get(key);
+  }
+  return found.map(({ broken, ...row }) => {
+    const project = projects.get(row.project);
+    const latest = project && last.get(row.project, row.item);
+    const content = contentOf(project, row.item)?.content ?? null;
+    const extra = {};
+    let plan = 'erase';
+    if (row.odd) {
+      // 最後の版を番号だけ直すと、古い本文が最新の版に見えることがある。今の本文は別の版に残す。
+      const place = project && original(row.project, row.item, row.position);
+      plan = place && !place.end ? 'renumber' : 'remove';
+      if (plan === 'renumber') extra.to = place.no;
+    } else if (latest && String(latest.no) === row.no && content !== null)
+      plan = textVersion(content) === row.digest ? 'restore' : 'erase';
+    const previous = previousOf(project, row.item);
+    if (previous !== null && ['erase', 'remove'].includes(plan)) {
+      const no = row.odd ? null : Number(row.no);
+      const state = broken ? 'broken' : 'kept';
+      if (holdsCopy(listOf(project, row.item), { no, digest: row.digest, state }, previous))
+        extra.previous = true;
+    }
+    const uses = project ? usesOf(db, project)(row) : [];
+    return { ...row, projectName: project?.name ?? null, plan, uses, ...extra };
+  });
+}
+export function mendVersion(sql, db, { position, no, digest, plan, uses, to, previous }) {
+  const row = brokenVersions(sql, db).find((r) => r.position === position);
+  if (
+    !row ||
+    row.no !== no ||
+    row.digest !== digest ||
+    row.plan !== plan ||
+    row.to !== to ||
+    row.previous !== previous ||
+    !sameUses(row.uses, uses)
+  )
+    throw new VersionError(changed);
+  const project = db.projects.find((p) => p.id === row.project);
+  const current = contentOf(project, row.item);
+  const { follow } = writer(sql);
+  // 最新の版が壊れていても、今の本文は正しい番号の版に残す。
+  if (current) follow(row.project, row.item, current);
+  const run = (query, ...values) => sql.prepare(query + ' WHERE rowid=?').run(...values, position);
+  if (plan === 'remove') run('DELETE FROM versions');
+  else if (plan === 'renumber') run('UPDATE versions SET no=?', to);
+  else if (plan === 'restore')
+    run('UPDATE versions SET body=?,erased=NULL,reason=NULL', current.content);
+  else run("UPDATE versions SET body=NULL,erased=?,reason='broken'", new Date().toISOString());
+  if (previous) dropCopy(project, row.item);
+  return plan;
 }

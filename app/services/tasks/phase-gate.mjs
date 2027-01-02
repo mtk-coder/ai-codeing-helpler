@@ -100,7 +100,7 @@ function latestCheck(project, rows, order) {
   const late =
     state === ok &&
     overruling(
-      rows.filter((old) => judge(project, old)[0] === failed),
+      rows.filter((old) => rejected(old) && judge(project, old)[0] === failed),
       run,
       order,
     );

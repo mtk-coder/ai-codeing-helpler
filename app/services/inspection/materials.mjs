@@ -16,7 +16,17 @@ const live = (project, row) =>
   !row.deletedAt &&
   (!Object.hasOwn(row, 'projectId') || row.projectId === project.id);
 
-function versions(project) {
+// 同じ資料を多くの記録が参照しても、本文が変わらない間は計算し直さない。
+const computed = new WeakMap();
+function version(doc) {
+  const known = computed.get(doc);
+  if (known?.content === doc.content) return known.value;
+  const value = textVersion(doc.content);
+  computed.set(doc, { content: doc.content, value });
+  return value;
+}
+
+function readable(project) {
   const found = new Map();
   for (const doc of list(project.documents))
     if (live(project, doc) && Object.hasOwn(kinds, doc.type) && typeof doc.content === 'string')
@@ -56,9 +66,9 @@ function relatedIds(project, change) {
 }
 
 export function noteMaterials(project, change) {
-  const docs = versions(project);
+  const docs = readable(project);
   const ids = [...new Set(relatedIds(project, change))].filter((id) => docs.has(id)).sort();
-  const materials = Object.fromEntries(ids.map((id) => [id, textVersion(docs.get(id).content)]));
+  const materials = Object.fromEntries(ids.map((id) => [id, version(docs.get(id))]));
   return { materials, materialsDigest: materialsDigest(materials) };
 }
 
@@ -67,10 +77,10 @@ export function noteMaterials(project, change) {
 export function materialChange(project, run) {
   if (run.materials === undefined && run.materialsDigest === undefined) return null;
   if (!soundMaterials(run)) return { unreadable: true, materials: [] };
-  const docs = versions(project);
-  const materials = Object.entries(run.materials).flatMap(([id, version]) => {
+  const docs = readable(project);
+  const materials = Object.entries(run.materials).flatMap(([id, noted]) => {
     const doc = docs.get(id);
-    if (doc && textVersion(doc.content) === version) return [];
+    if (doc && version(doc) === noted) return [];
     const name = kinds[id.split('-')[0]] ?? '資料';
     return [
       doc

@@ -17,6 +17,9 @@
 
 - `?projectId=p` でプロジェクトの `{documents, plans, designChecks}` を返す。`designChecks.specs` は仕様書の ID ごとの本文の版、`designChecks.designs` は設計書の ID ごとの `{version, state, specs}`。state は ok、stale（要再確認）、unrecorded（版の記録なし）、none（対応する仕様書なし）。specs の各行は `{id, title, state, version, checkedAt, changed, missed}` で、changed は差分で示せる直前の版があること、missed は差分に出ない変更があることを示す。
   - 設計書ごとの `history` は、これまでの確認の `{at, name, specs}` を新しい順に返す。specs の各行の `checkedBy` は前回の確認の[名前](../features/signoffs.md)で、記録がなければ付けない。`signer` は今の表示名。
+  - 要再確認の行には `confirmed`（`{digest, no, kept}`）を付ける。確認した版の照合値と番号、その本文が[過去の版](../features/versions.md)に残っているかを示す。
+- `?projectId=p&id=資料ID&versions=1` で過去の版の `{rows, odd, recorded}` を返す。UML の図の ID も指定できる。rows は古い順の `{no, title, digest, saved, name, erased, reason, state, uses}` で、本文は含まない。state は kept、erased（本文なし）、broken（読めない）。uses は版を使う記録の `{name, sure}` で、sure が false なら確かめられない。previous は仕様変更の影響の直前の版。odd は番号を読めない版の数、recorded は今の本文が最新の版に残っているか。
+- `?projectId=p&id=資料ID&version=番号` で1つの版の `{no, title, body, same, changes, partial}` を返す。changes はその版から現在の保存内容までの全部の差。本文を消した版は body が null。壊れた版は HTTP 409。
 - `?projectId=p&id=対象ID` で資料または計画を1件返す。別プロジェクトの資料は指定できない。
 
 ## POST /api/design
@@ -31,6 +34,7 @@ JSON に projectId と action を指定する。登録と更新は保存後の�
 | update | id と変更する項目 | ID・種別を維持し、変更した出典との関連を更新する |
 | delete | id | 資料と関連を削除し、IDを廃止する |
 | confirmSpecs | id, version, specs | 設計書を、表示中の仕様書の版で確認済みにする。version は設計書の版、specs は対応する全仕様書の ID と版。保存済みの内容と違えば HTTP 409 で何も保存しない。応答は更新後の `{designChecks}` |
+| eraseVersion | id, no, digest, uses, approved | 過去の版の本文だけを消す。一覧で受け取った値をそのまま渡し、approved は true。最新の版、表示後に変わった版は HTTP 409 で何も消さない。壊れた最新の版は今の本文で直す。応答は result（erased または restored）と、更新後の一覧・`designChecks` |
 | plan | title, sourceIds, steps | 1件以上の資料から工程順に計画を登録する |
 
 設計書の create と、出典を変える update では、`designChecks.specs` の値を specVersions に指定できる。新しく出典にした仕様書の版が一致するときだけ、その版で確認したものとして記録する。省略した場合は記録しない（[仕様書との確認](../features/design-check.md)）。

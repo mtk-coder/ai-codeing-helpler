@@ -101,3 +101,56 @@ test('2つの実サーバーから同時に保存しても版が残り、控え�
   ]);
   assert.equal(bodies(c, second.id).at(-1), '乙7');
 });
+
+test('実サーバーで版の一覧・差・本文を返し、古い表示や別の案件からは消さず、相談などへ出さない', async (t) => {
+  const { repo, aux } = isolated(t, setup);
+  const { request } = await serve(t, realpathSync(aux));
+  const call = async (path, body, status = 200) => {
+    const response = await request('/api/' + path, body);
+    const data = await response.json();
+    assert.equal(response.status, status, data.error);
+    return data;
+  };
+  const { activeProjectId: projectId } = await call('projects', {
+    action: 'create',
+    directory: realpathSync(repo),
+    name: '合成案件',
+  });
+  const save = (body) => call('design', { projectId, ...body });
+  const long = '長い行'.repeat(200);
+  const old = ['目印の値', long, ...Array.from({ length: 300 }, (_, i) => '旧' + i)].join('\n');
+  const spec = await save({ action: 'create', type: 'SPEC', title: '受付', content: old });
+  for (const content of ['途中', '新しい本文'])
+    await save({ action: 'update', id: spec.id, content });
+  const at = (rest, status) =>
+    call('design?' + new URLSearchParams({ projectId, id: spec.id, ...rest }), undefined, status);
+  const { rows, odd, recorded } = await at({ versions: 1 });
+  assert.deepEqual([rows.length, odd, recorded], [3, 0, true]);
+  assert.equal(JSON.stringify(rows).includes('目印'), false);
+  const first = await at({ version: 1 });
+  assert.equal(first.body, old);
+  // その版から今までの変更を、行数でも長さでも省かない。
+  assert.equal(first.changes.length, 303);
+  assert.ok(first.changes.some((c) => c.text === long));
+  assert.equal(first.partial, false);
+  assert.equal((await at({ version: 3 })).same, true);
+  for (const version of ['0', '9', '1.5', 'x']) await at({ version }, 409);
+  await at({ id: 'SPEC-x', versions: 1 }, 409);
+
+  const erase = { projectId, action: 'eraseVersion', id: spec.id, approved: true };
+  const pick = ({ no, digest, uses }) => ({ no, digest, uses });
+  await call('design', { ...erase, ...pick(rows[2]) }, 409);
+  await call('design', { ...erase, ...pick(rows[0]), approved: false }, 409);
+  await call('design', { ...erase, ...pick(rows[0]), digest: rows[1].digest }, 409);
+  await call('design?expectedProjectId=other', { ...erase, ...pick(rows[0]) }, 409);
+  assert.equal((await at({ version: 1 })).body, old);
+  const before = await call('traceability?projectId=' + projectId);
+  const done = await call('design?expectedProjectId=' + projectId, { ...erase, ...pick(rows[0]) });
+  assert.deepEqual([done.result, done.rows[0].state], ['erased', 'erased']);
+  assert.equal((await at({ version: 1 })).body, null);
+  assert.deepEqual(await call('traceability?projectId=' + projectId), before);
+  for (const path of ['traceability', 'tasks', 'ai-rules', 'conflicts']) {
+    const text = await (await request('/api/' + path + '?projectId=' + projectId)).text();
+    for (const row of rows.slice(0, 2)) assert.equal(text.includes(row.digest), false, path);
+  }
+});

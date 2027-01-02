@@ -175,26 +175,20 @@ main input {
   margin: 8px 0;
   max-width: 100%;
 }
+#spec-change select {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #0c121a;
+  color: var(--text);
+  font: inherit;
+}
 #spec-change small {
   color: var(--muted);
 }
 #spec-change button {
   margin: 6px 8px 6px 0;
 }
-.revision-lines {
-  max-height: 16rem;
-  overflow: auto;
-  white-space: pre-wrap;
-}
-.revision-lines [data-side] {
-  border-left: 3px solid currentColor;
-  padding: 5px 10px;
-  color: var(--accent);
-}
-.revision-lines [data-side="旧"] {
-  color: #ffb3ab;
-}
-
 /* 引数なしの /design は、資料と計画の画面のまま変えない。 */
 body:not([data-view='nonfunctional']) #nonfunctional {
   display: none;

@@ -26,6 +26,13 @@ test('状態ごとの案内と操作を示し、差分に出ない変更を知�
   tell(box, '変わりました');
   assert.equal(dom.window.document.activeElement.textContent, '変わりました');
 
+  // 確認した版の本文が残っていれば、全部の変更を見られると案内する。
+  const confirmed = { digest: 'd', no: 3, kept: true };
+  show({ state: 'stale', specs: [row('stale', { missed: true, changed: false, confirmed })] });
+  assert.match(box.textContent, /第3版の仕様書で確認しました.*すべて見られます/);
+  assert.doesNotMatch(box.textContent, /2回以上/);
+  assert.equal(buttons()[0], '変更内容を見る');
+
   show({ state: 'unrecorded', specs: [row('unrecorded', { changed: false })] });
   assert.deepEqual(buttons(), ['仕様書を開く', '現在の版で確認済みにする']);
   assert.doesNotMatch(box.textContent, /2回以上|要再確認/);

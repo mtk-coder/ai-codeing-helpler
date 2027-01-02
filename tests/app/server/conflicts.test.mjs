@@ -1,12 +1,14 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { reply } from '../../helpers/ai-provider.mjs';
 import { code, conflictProject, conflicted, request, resolved, spec } from '../../helpers/conflicts.mjs';
 import { handle } from '../../../app/server/conflicts.mjs';
 import { attachments } from '../../../app/server/attachments.mjs';
 import { readProjects, updateProjects } from '../../../app/storage/projects.mjs';
 import { settings } from '../../../app/services/review/tools.mjs';
+import { catchUp, eraseVersion, inspectVersions } from '../../../app/storage/versions.mjs';
 
 // 照合には Git の起動が多く要る。照合済みの案件を1回だけ作り、各試験の前に元へ戻す。
 // 後片づけをファイル全体の終了時に行うため、フックの中では作らない。
@@ -671,4 +673,30 @@ test('仕様書を添付しただけのタスクも、照合をやり直す対�
   const { proposal } = await s.view();
   const seen = await s.post({ action: 'check', proposalId: proposal.id, edits: [proposal.edits[0].id] });
   assert.ok(seen.tasks.some((x) => x.title === '添付だけの作業'));
+});
+
+test('版の本文を消しても、反映の取り消し・矛盾の修正・照合の記録は変えない', async (t) => {
+  const s = await start(t);
+  const [first] = (await s.view()).findings;
+  const slot = first.slots.find((x) => x.target === 'spec:SPEC-a').id;
+  await s.fix('F1', item('spec:SPEC-a', '', { [slot]: '割引はしない。' }));
+  const before = s.project();
+  const sql = new DatabaseSync(':memory:');
+  t.after(() => sql.close());
+  updateProjects(s.c, (db) => {
+    const [project] = db.projects;
+    catchUp(sql, db);
+    const row = inspectVersions(sql, db, project, 'SPEC-a').rows.at(-2);
+    assert.equal(eraseVersion(sql, db, project, 'SPEC-a', row), 'erased');
+  });
+  const after = s.project();
+  assert.equal(JSON.stringify(after.specRevisions).includes(specLine), false);
+  // 画面と文書で「値が残ることがある」と案内する記録。
+  for (const field of ['draftUndos', 'conflictFixes', 'aiResults']) {
+    assert.ok(JSON.stringify(after[field]).includes(specLine), field);
+    assert.deepEqual(after[field], before[field]);
+  }
+  // 矛盾の修正を元に戻すと、消した値が本文へ戻る。
+  await s.undo((await s.view()).history[0].id);
+  assert.ok(s.project().documents[0].content.includes(specLine));
 });
