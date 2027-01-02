@@ -1,4 +1,6 @@
 import { digest, withoutApprovalMarks } from '../../core/patch.mjs';
+import { judgedOrder, outcome } from '../projects/signoffs.mjs';
+import { materialChange, noteMaterials } from './materials.mjs';
 
 const purposes = ['implementation', 'review', 'security', 'test'];
 const knowledgeRelation = 'contributesToChecklist';
@@ -188,7 +190,8 @@ function approvalOnly(project, target, run) {
   );
 }
 
-export function needsReview(project, run) {
+// 確認した後に対象そのものが変わったか。関係する設計資料の変更は materialChange で見分ける。
+export function targetChanged(project, run) {
   const target = project.records.find((x) => x.id === run.targetId);
   return (
     !target ||
@@ -197,6 +200,9 @@ export function needsReview(project, run) {
       !approvalOnly(project, target, run))
   );
 }
+
+export const needsReview = (project, run) =>
+  targetChanged(project, run) || !!materialChange(project, run);
 
 // 以前の照合値は、承認の操作が欄を書き換えると復元できない。照合用の情報がない記録も、部分承認の後は
 // 照合できない。今の変更案と一致する間に今の計算へ直す。すでに一致しない記録は古いまま残す。
@@ -246,10 +252,8 @@ export function retiredRuns(project, rows) {
   return retired;
 }
 
-const outcome = ({ status, location, reason }) =>
-  digest(JSON.stringify([status, location, reason]));
-
-// 適合と判定した時点で付いていた、同じ対象・観点表のほかの記録の不適合を控える。
+// 適合と判定した時点で付いていた、同じ対象・観点表のほかの記録の不適合を resolved に控える。
+// 不適合と判定した時点で付いていた適合は、日時のない以前の適合とも前後を比べられるよう against に控える。
 // 以前の記録も後から判定し直せるため、確認を始めた順だけでは、どちらの判定が新しいか分からない。
 function noteOutcome(project, run, item) {
   const others = project.inspections.filter(
@@ -260,22 +264,61 @@ function noteOutcome(project, run, item) {
       row.purpose === run.purpose,
   );
   // 同じ内容の不適合を付け直した場合も、解消していない判定に戻す。
-  for (const row of others) delete row.resolved?.[item.id]?.[run.id];
-  delete run.resolved?.[item.id];
-  if (item.status !== 'pass') return;
-  const failures = others.flatMap((row) => {
+  for (const row of [...others, run])
+    for (const notes of [row.resolved, row.against]) {
+      if (row === run) delete notes?.[item.id];
+      else delete notes?.[item.id]?.[run.id];
+    }
+  const [field, opposite] = item.status === 'pass' ? ['resolved', 'fail'] : ['against', 'pass'];
+  const found = others.flatMap((row) => {
     const old = row.items.find((entry) => entry.id === item.id);
-    return old?.status === 'fail' ? [[row.id, outcome(old)]] : [];
+    return old?.status === opposite ? [[row.id, outcome(old)]] : [];
   });
-  if (failures.length) (run.resolved ??= {})[item.id] = Object.fromEntries(failures);
+  if (found.length) (run[field] ??= {})[item.id] = Object.fromEntries(found);
 }
 
-// 以前の記録の不適合が、すべて後の記録の適合より前に付いたと分かるか。分からない場合は解消としない。
-export function resolves(run, earlier) {
-  return earlier.items.every(
-    (item) =>
-      item.status !== 'fail' || run.resolved?.[item.id]?.[earlier.id] === outcome(item),
+// 記録 run の適合と、同じ対象・観点表の記録 other の不適合のどちらが後かを調べる関数を作る。
+// 判定の日時を優先し、なければ判定した時の控えを使う。どちらでも分からなければ、どちらともしない。
+export function judgements(project) {
+  const order = judgedOrder(project);
+  function passedLater(run, other, item) {
+    const pass = run.items.find((entry) => entry.id === item.id);
+    if (pass?.status !== 'pass') return;
+    const difference = order([run, pass], [other, item]);
+    if (difference !== undefined) return difference > 0;
+    if (run.resolved?.[item.id]?.[other.id] === outcome(item)) return true;
+    if (other.against?.[item.id]?.[run.id] === outcome(pass)) return false;
+  }
+  const failures = (run) => run.items.filter((item) => item.status === 'fail');
+  return {
+    // 不適合が、すべて適合より前に付いたと分かるか。
+    resolves: (run, other) =>
+      failures(other).every((item) => passedLater(run, other, item) === true),
+    // 適合より後に付いたと分かる不適合があるか。
+    overrules: (other, run) =>
+      failures(other).some((item) => passedLater(run, other, item) === false),
+  };
+}
+
+// 最新の記録が適合でも、その後に以前の記録へ付けた不適合が残る対象について、その記録の ID を返す。
+// 工程完了チェックと同じ条件で、確認履歴の見出しに数える。
+export function lateFailures(project) {
+  const { overrules } = judgements(project);
+  const groups = Map.groupBy(project.inspections ?? [], (run) =>
+    JSON.stringify([run.purpose, run.targetId, run.checklistId]),
   );
+  return [...groups.values()].flatMap((runs) => {
+    const last = runs.at(-1);
+    const passed = last.items?.length && last.items.every((item) => item.status === 'pass');
+    if (runs.length < 2 || !passed) return [];
+    const changed = (run) => targetChanged(project, run) || !!tableChange(project, run);
+    if (changed(last) || materialChange(project, last)) return [];
+    const late = runs.findLast(
+      (run) =>
+        run.items?.some((item) => item.status === 'fail') && overrules(run, last) && !changed(run),
+    );
+    return late ? [late.id] : [];
+  });
 }
 
 function stepFor(project, task) {
@@ -383,10 +426,18 @@ export function overview(project) {
       return purposes.map((purpose) => resolveChecklist(project, task, step, purpose, tables));
     }),
     inspections: (project.inspections ?? []).map((run) => {
-      const targetChange = needsReview(project, run);
+      const targetChange = targetChanged(project, run);
+      const materials = materialChange(project, run);
       const change = tableChange(project, run);
-      return { ...run, needsReview: targetChange || !!change, targetChange, tableChange: change };
+      return {
+        ...run,
+        needsReview: targetChange || !!materials || !!change,
+        targetChange,
+        materialChange: materials,
+        tableChange: change,
+      };
     }),
+    lateFailures: lateFailures(project),
   };
 }
 
@@ -463,8 +514,12 @@ export function applyInspection(project, input, trace) {
   if (input.action === 'create') return edit(project, input, trace);
   if (input.action === 'record') {
     const run = find(project.inspections, input.inspectionId, '確認記録');
-    if (needsReview(project, run))
+    if (targetChanged(project, run))
       throw new Error('対象が変更または削除されました。再選択してください。');
+    if (materialChange(project, run))
+      throw new Error(
+        '確認を始めた後に、関係する設計資料が変更されました。資料を見直し、確認を始め直してください。',
+      );
     if (tableChange(project, run))
       throw new Error('観点表が変更または削除されました。再選択してください。');
     const item = find(run.items, input.itemId, '確認項目');
@@ -529,6 +584,7 @@ export function applyInspection(project, input, trace) {
   };
   const basis = reviewBasis(project, target);
   if (basis) run.reviewBasis = basis;
+  if (target.id.startsWith('CHANGE-')) Object.assign(run, noteMaterials(project, target));
   project.inspections.push(run);
   upsertRecord(project, { id: run.id, title: run.title, specIds: run.specIds });
   linkRecords(project, { fromId: run.id, toId: target.id, relation: 'inspects' });

@@ -15,6 +15,7 @@ import { findSecrets } from '../../../app/services/projects/backup.mjs';
 import { change } from '../../../app/services/projects/registry.mjs';
 import { sign } from '../../../app/services/projects/signoffs.mjs';
 import { editDiagram } from '../../../app/services/design/uml.mjs';
+import { materialChange } from '../../../app/services/inspection/materials.mjs';
 import { confirmSpecs, checkOverview } from '../../../app/services/design/spec-checks.mjs';
 import { effects } from '../../../app/services/review/conflict-history.mjs';
 import { destination, put, transaction } from '../../../app/storage/sqlite.mjs';
@@ -1126,6 +1127,49 @@ test('版の番号がおかしくても起動と保存は続け、控えで資�
   }
 });
 
+test('変更案の確認で控えた版は自動で消さず、控えが一部でも壊れていれば案件の版を消さない', (t) => {
+  const { c, create, update, edit, list } = prepare(t);
+  const a = create('SPEC', '甲', 'a0');
+  const b = create('SPEC', '乙', 'b0');
+  for (const n of [1, 2]) {
+    update(a.id, { content: 'a' + n });
+    update(b.id, { content: 'b' + n });
+  }
+  const materials = { [a.id]: list(a.id)[0].digest };
+  const sound = { id: 'INSPECTION-1', materials, materialsDigest: materialsDigest(materials) };
+  const choose = (inspections) => {
+    const db = readProjects(c);
+    db.projects[0].inspections = inspections;
+    const { rows } = transaction(c, (sql) =>
+      expendable(sql, db, db.projects[0], { versions: 0, bytes: 0 }),
+    );
+    return rows.map((r) => (r.item === a.id ? 'a' : 'b') + r.no).sort();
+  };
+  const old = { id: 'INSPECTION-0', targetHash: 'x', items: [] };
+  assert.deepEqual(choose(undefined), ['a1', 'a2', 'b1', 'b2']);
+  assert.deepEqual(choose([old]), ['a1', 'a2', 'b1', 'b2']);
+  assert.deepEqual(choose([old, sound]), ['a2', 'b1', 'b2']);
+  for (const broken of [
+    null,
+    'x',
+    { ...sound, materials: {} },
+    { ...sound, materials: null },
+    { ...sound, materials: { [a.id]: 'zz' } },
+    { ...sound, materialsDigest: undefined },
+    { id: 'INSPECTION-1', materialsDigest: sound.materialsDigest },
+  ])
+    assert.deepEqual(choose([old, sound, broken]), [], JSON.stringify(broken));
+  for (const broken of [null, 'x', 1, {}]) assert.deepEqual(choose(broken), []);
+  // 実際の保存でも、上限を超えたときに残る。
+  edit((p) => {
+    p.inspections = [sound];
+  });
+  for (let i = 3; i < versionLimits.versions + 3; i++) update(a.id, { content: 'a' + i });
+  const rows = list(a.id);
+  assert.ok(rows[0].bytes > 0);
+  assert.equal(rows[1].reason, 'limit');
+});
+
 // 画面と同じ手順で、表示した行をそのまま渡して操作する。
 function screen(t) {
   const made = prepare(t);
@@ -1245,9 +1289,13 @@ test('版の使い道を、確かめられたものと分からないものに�
     p.baselines = [baseline(item)];
     p.phaseDecisions = [decision({ [spec.id]: digest })];
     p.changeRequests = [{ id: 'CR-1', before: digest, item: spec.id }];
+    const materials = { [spec.id]: digest };
+    p.inspections = [{ id: 'INSPECTION-1', materials, materialsDigest: materialsDigest(materials) }];
     p.later = { item: spec.id };
   });
-  const all = ['設計書の確認', '基準の版', '工程の判定', '変更要求'].map((name) => use(name));
+  const all = ['設計書の確認', '変更案の確認', '基準の版', '工程の判定', '変更要求'].map((name) =>
+    use(name),
+  );
   assert.deepEqual(uses(1), [...all, use('ほかの記録', false)]);
   assert.deepEqual(uses(2), [use('ほかの記録', false)]);
 });
@@ -1439,4 +1487,62 @@ test('直前でない壊れた版を消しても、直前の仕様の写しは�
   assert.equal(view(spec.id).rows[0].previous, undefined);
   erase(spec.id, 1);
   assert.equal(project().specRevisions[spec.id].content, '二');
+});
+
+test('資料を削除すると変更案の確認に使った版も消し、確認は要再確認と理由を示す', (t) => {
+  const { c, create, update, save, edit, list } = prepare(t);
+  const spec = create('SPEC', '仕様', '本文');
+  for (const type of ['DESIGN', 'FLOW']) {
+    const doc = create(type, '受付', 'A', [spec.id]);
+    update(doc.id, { content: '秘密の値' });
+    const materials = { [doc.id]: list(doc.id).at(-1).digest };
+    const run = { id: 'INSPECTION-1', materials, materialsDigest: materialsDigest(materials) };
+    edit((p) => {
+      p.inspections = [run];
+      // 同じ版を工程の判定も使っていても残さない。
+      p.phaseDecisions = [decision(materials)];
+    });
+    update(doc.id, { content: 'B' });
+    save({ action: 'delete', id: doc.id });
+    assert.deepEqual(numbers(list(doc.id)), []);
+    const [project] = readProjects(c).projects;
+    assert.deepEqual(project.inspections, [run], '確認の記録は残す');
+    const [row] = materialChange(project, run).materials;
+    assert.equal(row.missing, true);
+    assert.match(row.label, /読めないか削除された/);
+  }
+});
+
+test('資料を削除すると、変更案の確認と工程の判定だけが使う版は消え、基準の版が使う版は残る', (t) => {
+  const { home, create, update, save, edit, old, list, body, project } = prepare(t);
+  const spec = create('SPEC', '仕様', '本文');
+  // 後の2件は、以前のアプリで削除し、次の起動で追いつく場合。
+  for (const [type, shared, later] of [
+    ['DESIGN', false, false],
+    ['FLOW', true, false],
+    ['DESIGN', true, true],
+    ['FLOW', false, true],
+  ]) {
+    const doc = create(type, '受付', '確認した本文', [spec.id]);
+    for (const content of ['判定した本文', '合意した本文', '今の本文']) update(doc.id, { content });
+    const [inspected, decided, agreed] = list(doc.id).map((row) => row.digest);
+    // shared では、基準の版と同じ版を確認と判定も使う。
+    const materials = { [doc.id]: shared ? agreed : inspected };
+    const run = { id: 'INSPECTION-1', materials, materialsDigest: materialsDigest(materials) };
+    const gate = decision({ [doc.id]: shared ? agreed : decided });
+    const base = baseline({ id: doc.id, version: agreed });
+    edit((p) => Object.assign(p, { inspections: [run], phaseDecisions: [gate], baselines: [base] }));
+    if (later) {
+      old((p) => {
+        for (const key of ['documents', 'records']) p[key] = p[key].filter((d) => d.id !== doc.id);
+        p.links = p.links.filter((link) => link.toId !== doc.id);
+      });
+      openRegistry(null, home);
+    } else save({ action: 'delete', id: doc.id });
+    assert.deepEqual(numbers(list(doc.id)), [3], type + shared + later);
+    assert.equal(body(doc.id, 3), '合意した本文');
+    const { inspections, phaseDecisions, baselines } = project();
+    assert.deepEqual([inspections, phaseDecisions, baselines], [[run], [gate], [base]]);
+    assert.equal(materialChange(project(), run).materials[0].missing, true);
+  }
 });

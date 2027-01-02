@@ -16,6 +16,7 @@ import {
   confirmSpecs,
   specVersion,
 } from '../../../../app/services/design/spec-checks.mjs';
+import { checkSignoffs } from '../../../../app/services/projects/signoffs.mjs';
 import * as trace from '../../../../app/core/trace.mjs';
 
 // 現在の仕様の版で設計書を確認した記録を作る。
@@ -558,8 +559,8 @@ test('手動対応だけの設計書と本文や索引が足りない設計書�
   assert.deepEqual(rows(), [['未確認', '索引を確認'], changed]);
 });
 
-// 画面と同じ操作で、観点表の作成・確認の開始・判定を記録する。
-function inspector(project, purpose) {
+// 画面と同じ操作で、観点表の作成・確認の開始・判定を記録する。signed なら判定の日時も残す。
+function inspector(project, purpose, signed = false) {
   const call = (body) => applyInspection(project, body, trace);
   for (const record of project.records) record.title ??= record.id;
   const table = (title = '表') =>
@@ -573,15 +574,19 @@ function inspector(project, purpose) {
       targetHash: overview(project).targets.find((t) => t.id === targetId).hash,
     });
   const judge = (run, ...states) => {
-    for (const [i, status] of states.entries())
+    for (const [i, status] of states.entries()) {
+      if (!status) continue;
+      const itemId = run.items[i].id;
       call({
         action: 'record',
         inspectionId: run.id,
-        itemId: run.items[i].id,
+        itemId,
         status,
         location: '1行目',
         reason: '理由',
       });
+      if (signed) checkSignoffs.record({}, project, run, itemId);
+    }
     return run;
   };
   const remove = (checklistId) => call({ action: 'delete', checklistId });
@@ -773,4 +778,227 @@ test('変更案のレビューで削除した観点表の記録は、以後の�
   // 適合した記録そのものが古くなれば、外した記録も戻す。
   project.checklists.find((t) => t.id === second.id).items[0].text = '変更';
   assert.deepEqual(states(), ['古い結果', '古い結果', '古い結果']);
+});
+
+// 後から付けた不適合の表示は、判定の日時だけでも、日時のない記録へ残した控えだけでも分かる。
+for (const [purpose, name, prefix, targetId] of [
+  ['review', 'レビュー', '', 'CHANGE-a'],
+  ['security', 'セキュリティ', '人の確認：', 'CHANGE-a'],
+  ['review', '設計', '設計レビュー：', 'DESIGN-a'],
+])
+  for (const source of ['日時', '控え'])
+    test(name + 'は、適合の後に以前の記録へ付けた不適合を' + source + 'から失敗と示す', () => {
+      const project = sample();
+      project.inspections = [];
+      const { table, start, judge } = inspector(project, purpose, source === '日時');
+      const act = (run, ...states) => {
+        judge(run, ...states);
+        if (source === '日時')
+          for (const row of project.inspections) {
+            delete row.resolved;
+            delete row.against;
+          }
+        return run;
+      };
+      const rows = () =>
+        phase(project, name).evidence.filter(
+          (e) => e.reason.startsWith(prefix) && e.ids[1]?.startsWith('INSPECTION-'),
+        );
+      const state = () => rows().map((e) => e.state);
+      const list = table();
+      const first = act(start(list.id, targetId), 'pass', 'pass');
+      const second = act(start(list.id, targetId), 'pass', 'pass');
+      assert.deepEqual(state(), ['確認済み']);
+      act(first, null, 'fail');
+      assert.deepEqual(state(), ['失敗']);
+      assert.equal(rows()[0].reason, prefix + '適合の後に以前の記録へ不適合');
+      assert.equal(rows()[0].ids[1], first.id);
+      assert.match(rows()[0].href, new RegExp('view=history.*inspectionId=' + first.id));
+      assert.equal(gateTool(project).status, 'failed');
+      // 別の項目の適合では外さず、同じ項目の適合で外す。
+      act(second, 'pass');
+      assert.deepEqual(state(), ['失敗']);
+      act(second, null, 'pass');
+      assert.deepEqual(state(), ['確認済み']);
+      // 付け直しも、不適合から適合へ直した場合も、最後の判定に従う。
+      act(first, null, 'fail');
+      assert.deepEqual(state(), ['失敗']);
+      act(first, null, 'pass');
+      assert.deepEqual(state(), ['確認済み']);
+      // 不適合の後に始めた確認が適合すれば、戻らない。
+      act(first, 'fail');
+      const third = act(start(list.id, targetId), 'pass', 'pass');
+      assert.deepEqual(state(), ['確認済み']);
+      act(third, 'fail');
+      act(third, 'pass');
+      assert.deepEqual(state(), ['確認済み']);
+      // 別の観点表の記録へ付けた不適合は、その表の行に示す。
+      const other = table('別の表');
+      act(start(other.id, targetId), 'fail');
+      assert.deepEqual(state(), ['確認済み', '失敗']);
+    });
+
+test('判定の前後が分からない以前の記録は、工程完了チェックの表示を変えない', () => {
+  const project = sample();
+  project.inspections = [];
+  const { table, start, judge } = inspector(project, 'review', true);
+  const list = table();
+  const first = judge(start(list.id, 'CHANGE-a'), 'pass', 'pass');
+  const second = judge(start(list.id, 'CHANGE-a'), 'pass', 'pass');
+  judge(first, 'fail');
+  const states = () => phase(project, 'レビュー').evidence.map((e) => e.state);
+  assert.deepEqual(states(), ['失敗']);
+  for (const run of [first, second]) {
+    delete run.resolved;
+    delete run.against;
+  }
+  const { signoffs } = project;
+  for (const unknown of [
+    undefined,
+    'こわれた値',
+    signoffs.filter((row) => row.targetId !== second.id),
+    signoffs.map((row) => ({ ...row, outcome: 'zz' })),
+    signoffs.map((row) => ({ ...row, at: null })),
+  ]) {
+    project.signoffs = unknown;
+    assert.deepEqual(states(), ['確認済み']);
+  }
+  // 日時のない以前の適合でも、これから付ける不適合は後だと分かる。
+  delete project.signoffs;
+  judge(first, 'fail');
+  assert.deepEqual(states(), ['失敗']);
+});
+
+test('後から付けた人のセキュリティ確認の不適合は、確認を始め直しても、再提案しても残す', () => {
+  const project = sample();
+  project.inspections = [];
+  const { table, start, judge } = inspector(project, 'security', true);
+  const list = table();
+  const first = judge(start(list.id, 'CHANGE-a'), 'pass', 'pass');
+  judge(start(list.id, 'CHANGE-a'), 'pass', 'pass');
+  judge(first, 'fail');
+  const human = (id) =>
+    phase(project, 'セキュリティ')
+      .evidence.filter((e) => e.reason.startsWith('人の確認') && e.ids[0] === id)
+      .map((e) => e.state);
+  start(list.id, 'CHANGE-a');
+  assert.deepEqual(human('CHANGE-a'), ['失敗']);
+  project.inspections.pop();
+  const [change] = project.records;
+  change.status = 'superseded';
+  project.records.push({ ...change, id: 'CHANGE-b', status: 'proposed', approvals: [] });
+  assert.deepEqual(human('CHANGE-b'), ['未確認', '失敗']);
+  judge(start(list.id, 'CHANGE-b'), 'pass', 'pass');
+  assert.deepEqual(human('CHANGE-b'), ['確認済み']);
+});
+
+test('確認後に関係する資料の本文が変わると要再確認とし、変わった資料を画面だけに示す', () => {
+  const project = sample();
+  project.inspections = [];
+  const design = project.documents.find((d) => d.id === 'DESIGN-a');
+  design.title = '秘密の設計名';
+  const review = inspector(project, 'review');
+  const security = inspector(project, 'security');
+  const runs = [review, security].map(({ table, start, judge }) =>
+    judge(start(table().id, 'CHANGE-a'), 'pass', 'pass'),
+  );
+  const rows = () =>
+    ['レビュー', 'セキュリティ'].flatMap((name) =>
+      phase(project, name).evidence.filter((e) => e.ids[1]?.startsWith('INSPECTION-')),
+    );
+  const states = () => rows().map((e) => e.state);
+  assert.deepEqual(states(), ['確認済み', '確認済み']);
+  design.content += '  \n';
+  design.title += '（改名）';
+  assert.deepEqual(states(), ['確認済み', '確認済み']);
+  const before = design.content;
+  design.content = '直した設計';
+  assert.deepEqual(states(), ['要再確認', '要再確認']);
+  for (const row of rows()) {
+    assert.match(row.reason, /資料が変更。再確認：設計書「秘密の設計名（改名）」$/);
+    assert.equal(row.ids.at(-1), design.id);
+    assert.match(row.href, /view=history/);
+  }
+  // 相談・Tool の結果には、変わった事実だけを含める。
+  const sent = JSON.stringify(gateTool(project).details.filter((d) => /^(レビュー|セキュリティ)/.test(d)));
+  assert.match(sent, /要再確認 確認後に関係する資料が変更/);
+  assert.doesNotMatch(sent + gateSummary(project), /DESIGN-a|秘密/);
+  for (const version of Object.values(runs[0].materials))
+    assert.ok(!(sent + gateSummary(project)).includes(version));
+  // 確認を始めた後に変わった場合は判定を保存せず、始め直せば進められる。
+  const [item] = runs[0].items;
+  const record = { action: 'record', inspectionId: runs[0].id, itemId: item.id };
+  assert.throws(
+    () => applyInspection(project, { ...record, status: 'pass', location: 'a', reason: 'b' }, trace),
+    /設計資料が変更されました.*始め直して/,
+  );
+  review.judge(review.start(runs[0].checklistId, 'CHANGE-a'), 'pass', 'pass');
+  security.judge(security.start(runs[1].checklistId, 'CHANGE-a'), 'fail', 'pass');
+  assert.deepEqual(states(), ['確認済み', '失敗']);
+  design.content = before;
+  assert.match(rows()[1].reason, /不適合の記録後に関係する資料が変更/);
+  // 控えのない以前の記録は、今までどおり資料の変更では古くしない。
+  for (const run of project.inspections) {
+    delete run.materials;
+    delete run.materialsDigest;
+  }
+  assert.deepEqual(states(), ['確認済み', '失敗']);
+});
+
+test('後から付けた不適合は、以前の記録だけが控えた資料が変わっても残す', () => {
+  for (const [purpose, name] of [
+    ['review', 'レビュー'],
+    ['security', 'セキュリティ'],
+  ]) {
+    const project = sample();
+    project.inspections = [];
+    const { table, start, judge } = inspector(project, purpose, true);
+    const list = table();
+    project.documents.push({ id: 'DESIGN-b', type: 'DESIGN', specIds: [], content: '別の設計' });
+    const [plan] = project.plans;
+    plan.sourceIds = ['DESIGN-a', 'DESIGN-b'];
+    const first = start(list.id, 'CHANGE-a');
+    plan.sourceIds = ['DESIGN-a'];
+    const second = judge(start(list.id, 'CHANGE-a'), 'pass', 'pass');
+    const row = () => phase(project, name).evidence.find((e) => e.ids[1]?.startsWith('INSPECTION-'));
+    judge(first, 'fail');
+    assert.equal(row().state, '失敗');
+    project.documents.at(-1).content = '直した設計';
+    assert.deepEqual([row().state, row().ids[1]], ['失敗', first.id]);
+    assert.deepEqual(overview(project).lateFailures, [first.id]);
+    judge(second, 'pass');
+    assert.equal(row().state, '確認済み');
+    assert.deepEqual(overview(project).lateFailures, []);
+  }
+});
+
+test('最後の判定の日時が壊れた記録では、以前の同じ判定の日時で前後を決めない', () => {
+  const project = sample();
+  project.inspections = [];
+  const { table, start, judge } = inspector(project, 'review', true);
+  const list = table();
+  const first = start(list.id, 'CHANGE-a');
+  const second = start(list.id, 'CHANGE-a');
+  judge(second, 'pass', 'pass');
+  judge(first, 'fail');
+  judge(second, 'pass');
+  for (const run of [first, second]) {
+    delete run.resolved;
+    delete run.against;
+  }
+  const state = () => phase(project, 'レビュー').evidence[0].state;
+  assert.equal(state(), '確認済み');
+  project.signoffs.at(-1).at = null;
+  assert.equal(state(), '確認済み');
+});
+
+test('控えを読めない不適合の記録では、資料が変わったと言い切らない', () => {
+  const project = sample();
+  project.inspections = [];
+  const { table, start, judge } = inspector(project, 'security');
+  const run = judge(start(table().id, 'CHANGE-a'), 'fail');
+  run.materialsDigest = 'zz';
+  const row = phase(project, 'セキュリティ').evidence.find((e) => e.ids[1] === run.id);
+  assert.equal(row.state, '要再確認');
+  assert.match(row.reason, /不適合の記録あり。確認した資料の控えを読めません/);
 });

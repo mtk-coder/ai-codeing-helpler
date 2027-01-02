@@ -250,3 +250,89 @@ test('確認の開始と判定に日時と名前を示し、判定を保存す�
   assert.match(second.textContent, /判定した日時：2027.*名前 田中.*保存しました/);
   assert.match(history.querySelector('.judgements').textContent, /これまでの判定 1件.*名前 田中：不適合「観点J」/);
 });
+
+test('確認後に変わった設計資料を示し、その資料へ移れる。読めない控えと消えた資料は理由だけを示す', async (t) => {
+  const dom = frontPage(
+    t,
+    readFileSync(new URL('pages/inspection/inspection.html', root), 'utf8'),
+    'http://localhost/inspection?purpose=review#abc',
+  );
+  const { document } = dom.window;
+  const run = (id, materialChange) => ({
+    id, checklistId: 'A', title: '表', purpose: 'review', targetId: 'T', targetTitle: '変更',
+    needsReview: true, targetChange: false, tableChange: null, materialChange,
+    items: [{ id: 'I', text: '観点', status: 'pass', location: 'a', reason: 'b' }],
+  });
+  const data = {
+    projectId: 'p',
+    name: '合成',
+    targets: [{ id: 'T', hash: 'H', title: '変更' }],
+    checklists: [{ id: 'A', title: '表', purpose: 'review', items: [{ id: 'I', text: '観点' }] }],
+    inspections: [
+      run('R1', { unreadable: true, materials: [] }),
+      run('R2', {
+        materials: [
+          { id: 'DESIGN-1', label: '設計書「<img>」' },
+          { id: 'SPEC-1', label: '読めないか削除された仕様書（SPEC-1）', missing: true },
+        ],
+      }),
+    ],
+  };
+  t.mock.method(globalThis, 'fetch', async (path) =>
+    Response.json(path === '/api/projects' ? { activeProjectId: 'p' } : data),
+  );
+  await import(new URL('pages/inspection/ui.js', root).href + '?materials');
+  for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve));
+  const [second, first] = document.querySelectorAll('#history section');
+  assert.match(second.textContent, /関係する設計資料が変わったため、この記録は読み取り専用/);
+  assert.doesNotMatch(second.textContent, /対象の変更・削除/);
+  const links = second.querySelectorAll('ul a[href*="document="]');
+  assert.equal(links.length, 1);
+  assert.equal(links[0].textContent, '設計書「<img>」');
+  assert.equal(
+    links[0].getAttribute('href'),
+    '/design?view=documents&document=DESIGN-1#abc',
+  );
+  assert.match(second.textContent, /読めないか削除された仕様書/);
+  assert.match(first.textContent, /設計資料の記録を読めないため/);
+  for (const row of [first, second]) assert.match(row.textContent, /再確認用に表と対象を選択/);
+});
+
+test('適合の後から以前の記録へ付けた不適合も見出しに数え、判定を保存するとその場で更新する', async (t) => {
+  const dom = frontPage(
+    t,
+    readFileSync(new URL('pages/inspection/inspection.html', root), 'utf8'),
+    'http://localhost/inspection?purpose=review#abc',
+  );
+  const { document } = dom.window;
+  const run = (id, status, purpose = 'review') => ({
+    id, checklistId: 'A', title: '表', purpose, targetId: 'T', targetTitle: '変更',
+    needsReview: false, targetChange: false, tableChange: null, materialChange: null,
+    items: [{ id: 'I', text: '観点', status, location: 'a', reason: 'b' }],
+  });
+  const data = {
+    projectId: 'p',
+    name: '合成',
+    targets: [{ id: 'T', hash: 'H', title: '変更' }],
+    checklists: [{ id: 'A', title: '表', purpose: 'review', items: [{ id: 'I', text: '観点' }] }],
+    inspections: [run('R1', 'fail'), run('R2', 'pass'), run('R3', 'fail', 'security')],
+    lateFailures: ['R1', 'R3'],
+  };
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/api/projects') return Response.json({ activeProjectId: 'p' });
+    if (!options.body) return Response.json(data);
+    return Response.json({ lateFailures: [] });
+  });
+  const settle = async () => {
+    for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  await import(new URL('pages/inspection/ui.js', root).href + '?late');
+  await settle();
+  const note = document.getElementById('history-note');
+  assert.equal(note.textContent, '不適合あり 1件');
+  const [form] = document.querySelectorAll('#history form');
+  form.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+  await settle();
+  assert.match(form.textContent, /保存しました/);
+  assert.equal(note.textContent, '');
+});

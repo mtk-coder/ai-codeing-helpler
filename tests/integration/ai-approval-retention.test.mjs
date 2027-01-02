@@ -42,7 +42,7 @@ for (const [name, steps] of [
       f.edit((p) => Object.assign(p, structuredClone(saved)));
     }
     verifyKept(f, '元に戻した後');
-    // 観点表と設計は、それを根拠にした記録だけを古くする。
+    // 観点表と設計は、それを根拠にした記録だけを古くする。設計は、変更案のブロックの根拠にも使っている。
     const table = (purpose) => (p) =>
       void (p.checklists.find((c) => c.purpose === purpose).items[0].text = '別の観点');
     for (const [expected, change] of [
@@ -50,7 +50,15 @@ for (const [name, steps] of [
       [['security'], table('security')],
       [['test', 'case'], table('test')],
       [['implementation'], table('implementation')],
-      [['case'], (p) => void (p.documents.find((d) => d.id === f.design.id).content = '別の設計')],
+      [
+        ['review', 'security', 'test', 'implementation', 'case'],
+        (p) => void (p.documents.find((d) => d.id === f.design.id).content = '別の設計'),
+      ],
+      // 同じ仕様を持つだけで根拠に使っていない設計書では、どれも古くしない。
+      [
+        [],
+        (p) => void p.documents.push({ ...p.documents.find((d) => d.id === f.design.id), id: 'DESIGN-z' }),
+      ],
     ]) {
       f.edit(change);
       const { inspections, testCases } = f.app.project();

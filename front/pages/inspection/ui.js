@@ -190,9 +190,10 @@ function summarizeHistory() {
   const open = latest.filter(
     (run) => !run.needsReview && run.items.some((item) => item.status === 'pending'),
   ).length;
-  const failed = latest.filter(
-    (run) => !run.needsReview && run.items.some((item) => item.status === 'fail'),
-  ).length;
+  // 適合の後から以前の記録へ付けた不適合は、サーバーが判定の順を比べて示す。
+  const failed =
+    latest.filter((run) => !run.needsReview && run.items.some((item) => item.status === 'fail'))
+      .length + runs.filter((run) => data.lateFailures?.includes(run.id)).length;
   byId('history-count').textContent = runs.length + '件';
   byId('history-note').textContent = [
     pending.size && '未保存の判定 ' + pending.size + '件',
@@ -393,6 +394,27 @@ const tableReasons = {
   changed: '観点表の項目が変わったため、この記録は読み取り専用です。',
   deleted: '観点表が削除されたため、この記録は読み取り専用です。',
 };
+// 変わった資料を示し、見直す資料をここから開けるようにする。
+function changedMaterials({ unreadable, materials }) {
+  const reason = element(
+    'strong',
+    unreadable
+      ? '確認を始めた時の設計資料の記録を読めないため、この記録は読み取り専用です。'
+      : '確認を始めた後に、関係する設計資料が変わったため、この記録は読み取り専用です。',
+  );
+  const list = element('ul');
+  for (const { id, label, missing } of materials) {
+    const item = element('li', missing ? label : undefined);
+    if (!missing) {
+      const link = element('a', label);
+      link.href =
+        '/design?' + new URLSearchParams({ view: 'documents', document: id }) + location.hash;
+      item.append(link);
+    }
+    list.append(item);
+  }
+  return materials.length ? [reason, list] : [reason];
+}
 // 履歴だけの表示には開始ボタンも表の編集欄もないため、操作できる画面へ移る。
 function moveTo(view) {
   if (document.body.dataset.view === 'history')
@@ -458,6 +480,7 @@ function render(id, wanted) {
     details.append(started, judgements(run));
     if (run.needsReview) {
       if (run.tableChange) details.append(element('strong', tableReasons[run.tableChange]));
+      if (run.materialChange) details.append(...changedMaterials(run.materialChange));
       if (run.targetChange ?? !run.tableChange)
         details.append(element('strong', '対象の変更・削除により、この記録は読み取り専用です。'));
       if (!data.targets.some((x) => x.id === run.targetId))
@@ -732,6 +755,7 @@ async function submit(input, afterSave, growingItems) {
         input,
       );
       run.signoffs = result.signoffs;
+      data.lateFailures = result.lateFailures;
     } else
       await load(
         input.action === 'create' ? result.id : input.action === 'assign' ? undefined : table.value,
@@ -745,7 +769,7 @@ async function submit(input, afterSave, growingItems) {
     if (stopped) return;
     if (error.status === 403 || /プロジェクト|作業対象が変わり/.test(error.message))
       return stop(error);
-    if (saved || (sent && !error.status) || /(対象|観点表)が変更/.test(error.message)) {
+    if (saved || (sent && !error.status) || /(対象|観点表|設計資料)が変更/.test(error.message)) {
       byId('reload').hidden = false;
       byId('message').textContent =
         error.message +
