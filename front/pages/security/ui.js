@@ -113,14 +113,41 @@ function showTarget() {
 
 const standingText = {
   excluded: '再提案前などの対象外の変更案',
+  carried: '再提案前の変更案に残る指摘',
   covered: '以後の検査で検査し直し済み',
   confirmed: '人が確認済み',
   stale: '要再確認',
 };
 
+const range = (s) => s.path + '（' + s.startLine + '〜' + s.endLine + ' 行）';
+
+// 何を確かめたことになるかを、押す前に示す。
+function askConfirm(result) {
+  confirming = result;
+  const { findings, unchecked, activeChangeId, changeId } = result;
+  byId('confirm-target').textContent =
+    '記録 ' +
+    result.id +
+    ' ／ 候補 ' +
+    findings.length +
+    ' 件 ／ 現在の変更案 ' +
+    activeChangeId +
+    (activeChangeId === changeId ? '' : '（検査時は ' + changeId + '）');
+  const places = findings.length
+    ? findings.map((f) => f.path + '（' + f.line + ' 行目） ' + (state.checks[f.item] ?? f.item))
+    : (result.scanned?.map(range) ?? ['検査したファイルの記録がありません。']);
+  byId('confirm-places').replaceChildren(...places.map((text) => el('li', text)));
+  byId('confirm-unchecked').textContent = unchecked.length
+    ? '次のファイルは、現在の変更案で検査していません：' +
+      unchecked.join('、') +
+      '。残っているファイルは、先に検査してください。名前変更や削除で検査できない場合だけ、移した先も含めて問題がないことを自分で確かめてから進めてください。'
+    : '';
+  confirmDialog.showModal();
+}
+
 function historyEntry(result, open) {
   const entry = el('details');
-  const unresolved = result.standing === 'stale' || result.standing === 'found';
+  const unresolved = ['stale', 'found', 'carried'].includes(result.standing);
   const status = standingText[result.standing] ?? '現在の変更案の検査結果';
   const summary = el(
     'summary',
@@ -133,7 +160,7 @@ function historyEntry(result, open) {
       result.table.name +
       ' ｜ ' +
       new Date(result.checkedAt).toLocaleString('ja-JP'),
-    result.standing === 'stale' ? 'stale' : 'current',
+    ['stale', 'carried'].includes(result.standing) ? 'stale' : 'current',
   );
   entry.append(
     summary,
@@ -156,8 +183,7 @@ function historyEntry(result, open) {
   }
   entry.append(list);
   if (result.scanned) {
-    const ranges = result.scanned.map((s) => s.path + '（' + s.startLine + '〜' + s.endLine + ' 行）');
-    entry.append(el('p', '検査した範囲：' + ranges.join('、')));
+    entry.append(el('p', '検査した範囲：' + result.scanned.map(range).join('、')));
   } else if (unresolved) {
     entry.append(
       el('p', '検査したファイルの記録がない以前の形式です。検査し直しても、この記録は残ります。'),
@@ -167,14 +193,18 @@ function historyEntry(result, open) {
     const button = el('button', '確認済みにする');
     button.type = 'button';
     button.onclick = () => {
-      confirming = result;
-      byId('confirm-target').textContent =
-        result.changeId + ' ／ ' + result.id + ' ／ 候補 ' + result.findings.length + ' 件';
-      confirmDialog.showModal();
+      askConfirm(result);
     };
     entry.append(button);
-  } else if (result.standing === 'stale') {
-    entry.append(el('p', '現在の変更案を検査すると、この記録を確認済みにできます。'));
+  } else if (unresolved) {
+    entry.append(
+      el(
+        'p',
+        '現在の変更案 ' +
+          result.activeChangeId +
+          ' を同じ観点表（削除済みなら別の表）で検査すると、この記録を確認済みにできます。',
+      ),
+    );
   }
   return resultFold(entry, result.id, open);
 }
@@ -365,7 +395,7 @@ async function refresh(body) {
     const stale = count(true, 'stale');
     byId('results-count').textContent = data.results.length + '件';
     const found = count(true, 'found');
-    const earlier = count(false, 'stale', 'found');
+    const earlier = count(false, 'stale', 'found', 'carried');
     byId('results-note').textContent = [
       stale && '要再確認 ' + stale + '件',
       found && '最新の検査で指摘の候補あり ' + found + '件',
@@ -435,12 +465,15 @@ byId('confirm-delete').onclick = () => {
 byId('cancel-confirm').onclick = () => confirmDialog.close();
 byId('accept-confirm').onclick = () => {
   if (!confirmDialog.open || !confirming) return;
-  const { id, changeId } = confirming;
+  const { id, activeChangeId, unchecked } = confirming;
+  const items = state.tables.find((row) => row.id === confirming.table.id)?.items ?? null;
   confirmDialog.close();
   refresh({
     action: 'confirm',
     resultId: id,
-    expectedChangeVersion: state.changeVersions?.[changeId],
+    expectedChangeVersion: state.changeVersions?.[activeChangeId],
+    expectedItems: items,
+    acceptedUnchecked: unchecked,
   });
 };
 byId('inspection').onsubmit = (event) => event.preventDefault();

@@ -56,16 +56,25 @@ function editTable(body, id) {
 }
 
 // 検査では外せない結果（古い形式、削除したファイル、誤検出など）を人の判断で解消する。
-function confirmResult(project, data, { resultId, expectedChangeVersion }) {
+// 利用者が見た変更案、観点表、検査していないファイルが今と同じ場合だけ受け付ける。
+function confirmResult(
+  project,
+  data,
+  { resultId, expectedChangeVersion, expectedItems, acceptedUnchecked },
+) {
   const row = standings(project).find((r) => r.result.id === resultId);
   if (!row) throw new Error('検査の記録が見つかりません。');
   if (!row.confirmable)
     throw new Error('確認済みにできません。現在の変更案を検査し、最新の記録を確認してください。');
-  const change = project.records.find((r) => r.id === row.result.changeId);
+  const { change } = row;
   const version = changeVersion(change);
   if (!version || expectedChangeVersion !== version)
     throw new Error('変更案の版が一致しません。最新の変更案を確認してください。');
   const table = data.tables.find((t) => t.id === row.result.table?.id);
+  if (!isDeepStrictEqual(expectedItems, table?.items ?? null))
+    throw new Error('観点表の確認項目が変更されました。最新の表と記録を確認してください。');
+  if (!isDeepStrictEqual(acceptedUnchecked, row.unchecked))
+    throw new Error('現在の変更案で検査していないファイルがあります。対象を確認してください。');
   row.result.confirmation = confirmation(change, table);
   return { id: resultId, confirmation: row.result.confirmation };
 }
@@ -137,13 +146,20 @@ export async function handle({ c, method, url, body }, load = dependencies) {
       tables,
       results: results.map((result) => {
         const change = records.get(result.changeId);
-        const { standing = 'excluded', latest = false, confirmable = false } =
-          judged.get(result) ?? {};
+        const {
+          standing = 'excluded',
+          latest = false,
+          confirmable = false,
+          unchecked = [],
+          change: active,
+        } = judged.get(result) ?? {};
         return {
           ...result,
           standing,
           latest,
           confirmable,
+          unchecked,
+          activeChangeId: active?.id,
           needsRecheck: needsRecheck(result, change, byId.get(result.table.id), contexts),
         };
       }),

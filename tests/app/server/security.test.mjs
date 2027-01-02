@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { handle } from '../../../app/server/security.mjs';
 import { digest } from '../../../app/core/patch.mjs';
 import { phaseGate } from '../../../app/services/tasks/phase-gate.mjs';
+import { fixture } from '../../helpers/implementation.mjs';
 
 const url = new URL('http://localhost/api/security');
 const change = { id: 'CHANGE-1', specIds: ['SPEC-1', 'SPEC-2'], digest: 'a'.repeat(64) };
@@ -133,11 +134,19 @@ test('観点表を選んで検出し、編集・削除後も実行時の観点�
 test('同じ差分を再提案しても旧案の履歴だけを再確認対象とし、新規検査を拒否する', async () => {
   const { get, post, project } = setup();
   const { id: tableId } = await post(create);
-  const original = { ...change, status: 'proposed' };
+  const original = { ...change, taskId: 'TASK-1', status: 'proposed' };
   project.records[0] = original;
   const first = await post({ ...inspect, tableId });
   assert.deepEqual((await get()).results, [
-    { ...first, needsRecheck: false, standing: 'found', latest: true, confirmable: true },
+    {
+      ...first,
+      needsRecheck: false,
+      standing: 'found',
+      latest: true,
+      confirmable: true,
+      unchecked: [],
+      activeChangeId: 'CHANGE-1',
+    },
   ]);
 
   const current = { ...original, id: 'CHANGE-2' };
@@ -151,8 +160,24 @@ test('同じ差分を再提案しても旧案の履歴だけを再確認対象�
   assert.equal(second.changeId, current.id);
   assert.deepEqual(second.findings, first.findings);
   assert.deepEqual((await get()).results, [
-    { ...first, needsRecheck: true, standing: 'excluded', latest: true, confirmable: false },
-    { ...second, needsRecheck: false, standing: 'found', latest: true, confirmable: true },
+    {
+      ...first,
+      needsRecheck: true,
+      standing: 'covered',
+      latest: false,
+      confirmable: false,
+      unchecked: [],
+      activeChangeId: 'CHANGE-2',
+    },
+    {
+      ...second,
+      needsRecheck: false,
+      standing: 'found',
+      latest: true,
+      confirmable: true,
+      unchecked: [],
+      activeChangeId: 'CHANGE-2',
+    },
   ]);
 });
 
@@ -178,11 +203,11 @@ test('無効な入力には元の値を含めず、未実施と候補ゼロを�
 });
 
 // 検査の記録から、工程完了チェックと一覧の両方の数え方を確かめる。
-function judged(items = ['secretLog']) {
-  const base = setup();
+function judged(items = ['secretLog'], base = setup()) {
   const { project, get, post } = base;
   const patch = 'diff --git a/auth.js b/auth.js\n+synthetic\n';
-  const row = { ...change, status: 'proposed', approvals: [], patch, digest: digest(patch) };
+  const row = { ...change, taskId: 'TASK-1', status: 'proposed', approvals: [] };
+  Object.assign(row, { patch, digest: digest(patch) });
   project.records[0] = row;
   const revise = (text) => Object.assign(row, { patch: text, digest: digest(text) });
   let tableId;
@@ -194,16 +219,23 @@ function judged(items = ['secretLog']) {
       blocks: Object.entries(files).map(([path, code]) => ({ path, startLine, code })),
     });
   }
-  const confirm = async (id, version) =>
-    post({
+  // 画面と同じく、表示した変更案、観点表、検査していないファイルを送る。
+  async function confirm(id, edits) {
+    const { results, tables, changeVersions } = await get();
+    const shown = results.find((r) => r.id === id);
+    return post({
       action: 'confirm',
       resultId: id,
-      expectedChangeVersion: version ?? (await get()).changeVersions[row.id],
+      expectedChangeVersion: changeVersions[shown?.activeChangeId],
+      expectedItems: tables.find((t) => t.id === shown?.table.id)?.items ?? null,
+      acceptedUnchecked: shown?.unchecked,
+      ...edits,
     });
+  }
   async function counts() {
     const gate = phaseGate(project).find((p) => p.phase === 'セキュリティ').evidence;
     const { results } = await get();
-    const open = results.filter((r) => ['stale', 'found'].includes(r.standing));
+    const open = results.filter((r) => ['stale', 'found', 'carried'].includes(r.standing));
     // 工程完了チェックが挙げる記録と、画面が数える記録は常に同じになる。
     assert.deepEqual(
       gate.filter((e) => e.state !== '確認済み' && e.state !== '不足').map((e) => e.ids[1]),
@@ -250,14 +282,17 @@ test('一部だけの検査と失敗した検査では以前の指摘を外さ�
 });
 
 test('版が変わった後は、以前のファイルを検査し直すまで要再確認が残る', async () => {
-  const { scan, counts, revise } = judged();
+  const { scan, counts, revise, confirm } = judged();
   await scan({ 'auth.js': safe });
   revise('diff --git a/auth.js b/auth.js\n+next\n');
   assert.deepEqual(await counts(), ['古い結果']);
   await scan({ 'other.js': safe });
   assert.deepEqual(await counts(), ['古い結果', '確認済み']);
+  // 版が違うと行番号を比べられないため、検査し直した後に人が確認する。
   await scan({ 'auth.js': safe });
-  assert.deepEqual(await counts(), ['確認済み']);
+  assert.deepEqual(await counts(), ['古い結果', '確認済み']);
+  await confirm('SEC-2');
+  assert.deepEqual(await counts(), ['確認済み', '確認済み']);
 });
 
 test('名前変更や削除で検査できないファイルは、今の版を検査した後に確認済みにできる', async () => {
@@ -270,7 +305,16 @@ test('名前変更や削除で検査できないファイルは、今の版を�
   assert.deepEqual(await counts(), ['古い結果', '確認済み']);
   const version = (await get()).changeVersions[change.id];
   for (const bad of ['x', version.toUpperCase()])
-    await assert.rejects(confirm(old.id, bad), /版が一致しません/);
+    await assert.rejects(
+      confirm(old.id, { expectedChangeVersion: bad }),
+      /版が一致しません/,
+    );
+  // 対象のファイルを検査していないことを、利用者が了承していなければ受け付けない。
+  assert.deepEqual((await get()).results[0].unchecked, ['auth.js']);
+  for (const acceptedUnchecked of [undefined, [], ['login.js']])
+    await assert.rejects(confirm(old.id, { acceptedUnchecked }), /検査していないファイル/);
+  for (const expectedItems of [undefined, null, ['permission']])
+    await assert.rejects(confirm(old.id, { expectedItems }), /確認項目が変更/);
   await assert.rejects(confirm('SEC-none'), /見つかりません/);
   await confirm(old.id);
   assert.deepEqual(await counts(), ['確認済み', '確認済み']);
@@ -304,6 +348,7 @@ test('ファイルの記録がない以前の結果と、観点表を削除し�
 
 test('承認だけが進んだ場合は、検査結果と確認済みを維持する', async () => {
   const { scan, counts, confirm, row } = judged();
+  const body = 'let x;\n' + leak;
   const file = 'diff --git a/a.js b/a.js';
   const header = file + '\n--- a/a.js\n+++ b/a.js\n';
   const patch = header + '@@ -1 +1,2 @@\n a\n+b\n@@ -20 +21 @@\n-x\n+y\n';
@@ -311,7 +356,7 @@ test('承認だけが進んだ場合は、検査結果と確認済みを維持�
   Object.assign(row, { patch, digest: digest(patch) });
   const first = await scan({ 'a.js': leak });
   await confirm(first.id);
-  await scan({ 'b.js': leak });
+  await scan({ 'b.js': body });
   await scan({ 'c.js': safe });
   const before = await counts();
   assert.deepEqual(before, ['確認済み', '失敗', '確認済み']);
@@ -328,5 +373,106 @@ test('承認だけが進んだ場合は、検査結果と確認済みを維持�
   assert.deepEqual(await counts(), before);
   // 承認後に検査し直しても、以前の指摘を正しく外せる。
   await scan({ 'b.js': safe });
+  assert.deepEqual(await counts(), before);
+  await scan({ 'b.js': 'let x;\n' + safe });
   assert.deepEqual(await counts(), ['確認済み', '確認済み']);
 });
+
+const log = 'console.log(\n  token\n);';
+const block = (path, code, startLine = 1) => ({ path, startLine, code });
+
+test('同じコードを分けて検査しても、複数行にまたがる指摘は外れない', async () => {
+  const { scan, counts, post, table } = judged();
+  const again = (...blocks) => post({ ...inspect, tableId: table(), blocks });
+  await scan({ 'a.js': log });
+  assert.deepEqual(await counts(), ['失敗']);
+  await again(block('a.js', '  token\n);', 2));
+  assert.deepEqual(await counts(), ['失敗', '確認済み']);
+  await again(block('a.js', 'console.log('), block('a.js', '  token\n);', 2));
+  assert.deepEqual(await counts(), ['失敗', '確認済み']);
+  await again(block('a.js', 'let x;\nlet y;\nlet z;'));
+  assert.deepEqual(await counts(), ['確認済み']);
+});
+
+test('項目を増やした後の一部だけの検査では、要再確認を外さない', async () => {
+  const { scan, counts, post, table, get } = judged();
+  const code = 'let x;\n'.repeat(50) + 'deleteUser();\n';
+  await scan({ 'a.js': code });
+  const items = ['secretLog', 'permission'];
+  await post({ action: 'update', tableId: table(), name: 'T', items });
+  await scan({ 'a.js': 'let x;' });
+  assert.deepEqual(await counts(), ['古い結果', '確認済み']);
+  await scan({ 'a.js': code });
+  assert.deepEqual(await counts(), ['失敗']);
+  assert.equal((await get()).results[0].standing, 'covered');
+});
+
+test('差分が変わって行がずれたら、元の行の検査では指摘を外さない', async () => {
+  const { scan, counts, revise, confirm } = judged();
+  const old = await scan({ 'a.js': 'let x;\n'.repeat(4) + leak });
+  revise('diff --git a/a.js b/a.js\n+moved\n');
+  await scan({ 'a.js': 'let x;\n'.repeat(10) });
+  assert.deepEqual(await counts(), ['古い結果', '確認済み']);
+  await confirm(old.id);
+  assert.deepEqual(await counts(), ['確認済み', '確認済み']);
+});
+
+for (const partial of [false, true])
+  test(
+    (partial ? '部分承認の残りを' : '同じ差分を') +
+      '再提案しても、以前の指摘を新しい変更案に引き継ぎ、解消できる',
+    async (t) => {
+      const real = fixture(t);
+      const { project, call, impact, propose, approval } = real;
+      let seq = 0;
+      const load = () => ({ ...real.tools, createId: (prefix) => prefix + '-' + ++seq });
+      const base = {
+        project,
+        get: () => handle({ url, method: 'GET' }, load),
+        post: (body) =>
+          handle({ url, method: 'POST', body: { projectId: project.id, ...body } }, load),
+      };
+      await impact();
+      const first = await call('propose', propose);
+      const spare = project.records[0];
+      const { counts, confirm, get, post } = judged(['secretLog'], base);
+      project.records[0] = spare;
+      const { id: tableId } = await post(create);
+      const scan = (changeId, blocks) => post({ ...inspect, tableId, changeId, blocks });
+      const old = await scan(first.id, [block('note.txt', leak), block('b.js', safe)]);
+      const states = () =>
+        phaseGate(project)
+          .find((p) => p.phase === 'セキュリティ')
+          .evidence.map((e) => e.state);
+      assert.deepEqual(states(), ['失敗']);
+
+      let again = propose;
+      if (partial) {
+        await call('apply', approval(first));
+        await impact();
+        const { patch } = project.records.find((r) => r.id === first.id);
+        again = { ...propose, patch, annotations: propose.annotations.slice(1) };
+      }
+      const next = await call('propose', again);
+      // 新しい変更案は未検査で、以前の指摘も残る。未検査のままでは確認済みにできない。
+      assert.deepEqual(states(), ['不足', '失敗']);
+      await assert.rejects(confirm(old.id), /現在の変更案を検査/);
+      await scan(next.id, [block('other.js', safe)]);
+      assert.deepEqual(states(), ['失敗', '確認済み']);
+      assert.deepEqual(await counts(), ['失敗', '確認済み']);
+      const [shown] = (await get()).results;
+      assert.equal(shown.standing, 'carried');
+      assert.equal(shown.latest, false);
+      assert.equal(shown.activeChangeId, next.id);
+      assert.deepEqual(shown.unchecked, ['note.txt']);
+
+      await scan(next.id, [block('note.txt', safe)]);
+      if (partial) {
+        // 反映済みの部分にあった指摘は、行番号を比べられないため人が確認する。
+        assert.deepEqual(await counts(), ['失敗', '確認済み']);
+        assert.deepEqual((await get()).results[0].unchecked, []);
+        await confirm(old.id);
+        assert.deepEqual(await counts(), ['確認済み', '確認済み']);
+      } else assert.deepEqual(await counts(), ['確認済み']);
+    },
+  );

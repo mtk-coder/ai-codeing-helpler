@@ -32,10 +32,14 @@
       </dialog>
       <dialog id="confirm-dialog" aria-labelledby="confirm-question">
         <p id="confirm-question">
-          この記録を確認済みにしますか？
-          指摘の場所と現在の変更案を見て、問題がないと判断した場合だけ進めてください。工程完了チェックでは「確認済み」になります。変更案か観点表の項目が変わると、もう一度確認が必要です。
+          この記録を確認済みにしますか？ 取り消す操作はありません。
         </p>
         <p id="confirm-target"></p>
+        <ul id="confirm-places" tabindex="0" aria-label="対象のパスと行"></ul>
+        <p id="confirm-unchecked"></p>
+        <p>
+          上の場所と現在の変更案を自分で見て、問題がないと判断した場合だけ進めてください。工程完了チェックでは「確認済み」になります。変更案か観点表の項目が変わると、もう一度確認が必要です。
+        </p>
         <div class="actions">
           <button id="cancel-confirm" autofocus>キャンセル</button>
           <button id="accept-confirm">確認済みにする</button>
@@ -85,7 +89,7 @@
         <section data-panel="history">
           <h2 id="history" tabindex="-1">検査履歴</h2>
           <p>
-            候補がなくても安全性は保証されません。要再確認の記録は最新の表と変更案で再検査してください。以前の指摘は、同じファイルの同じ行と項目を検査し直すか、「確認済みにする」を押すまで残ります。
+            候補がなくても安全性は保証されません。要再確認の記録は最新の表と変更案で再検査してください。以前の指摘は、再提案した後も残ります。変更案の差分が同じなら、以前に検査した範囲の全体を1つのブロックで検査し直すと外れます。差分が変わった場合は、現在の変更案を検査してから「確認済みにする」を押してください。
           </p>
           <details id="results-fold" class="fold" open>
             <summary>

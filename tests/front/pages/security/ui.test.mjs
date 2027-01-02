@@ -270,6 +270,7 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
   data.results = [
     ['found', false, true],
     ['stale', false, false],
+    ['carried', false, true],
     ['covered', false, false],
     ['confirmed', false, false],
     ['excluded', true, false],
@@ -280,6 +281,9 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
     standing,
     latest,
     confirmable,
+    activeChangeId: 'CHANGE-1',
+    changeId: standing === 'carried' ? 'CHANGE-old' : 'CHANGE-1',
+    unchecked: standing === 'carried' ? ['auth.js'] : [],
     findings: [finding],
     scanned: i ? [{ path: 'auth.js', startLine: 1, endLine: 4 }] : undefined,
   }));
@@ -288,13 +292,14 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
   await tick();
   assert.equal(
     id('results-note').textContent,
-    '最新の検査で指摘の候補あり 1件・以前の検査に未確認の指摘か要再確認あり 2件',
+    '最新の検査で指摘の候補あり 1件・以前の検査に未確認の指摘か要再確認あり 3件',
   );
   const entries = [...id('results').children].reverse().map((node) => node.textContent);
   assert.match(entries[0], /以前の形式です/);
-  assert.match(entries[1], /要再確認.*解決は未確認.*現在の変更案を検査すると/s);
-  assert.match(entries[2], /検査し直し済み.*auth\.js（1〜4 行）/s);
-  for (const i of [2, 3, 4]) assert.doesNotMatch(entries[i], /解決は未確認|確認済みにする/);
+  assert.match(entries[1], /要再確認.*解決は未確認.*現在の変更案 CHANGE-1 を.*検査すると/s);
+  assert.match(entries[2], /再提案前の変更案に残る指摘.*解決は未確認/s);
+  assert.match(entries[3], /検査し直し済み.*auth\.js（1〜4 行）/s);
+  for (const i of [3, 4, 5]) assert.doesNotMatch(entries[i], /解決は未確認|確認済みにする/);
   const { prototype } = window.HTMLDialogElement;
   prototype.showModal ??= function () {
     this.open = true;
@@ -303,19 +308,26 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
     this.open = false;
   };
   const buttons = id('results').querySelectorAll('button');
-  assert.equal(buttons.length, 2);
-  buttons[1].click();
+  assert.equal(buttons.length, 3);
+  buttons[2].click();
   assert.match(id('confirm-target').textContent, /SEC-0/);
+  assert.match(id('confirm-places').textContent, /auth\.js（1 行目） 権限/);
+  assert.match(id('confirm-dialog').textContent, /取り消す操作はありません/);
+  assert.equal(id('confirm-unchecked').textContent, '');
   id('cancel-confirm').click();
   id('accept-confirm').click();
   assert.equal(requests.filter((r) => r.options.body).length, 1);
   buttons[1].click();
+  assert.match(id('confirm-target').textContent, /SEC-2.*CHANGE-1（検査時は CHANGE-old）/);
+  assert.match(id('confirm-unchecked').textContent, /検査していません：auth\.js/);
   id('accept-confirm').click();
   await tick();
   assert.deepEqual(JSON.parse(requests.findLast((r) => r.options.body).options.body), {
     projectId: 'A',
     action: 'confirm',
-    resultId: 'SEC-0',
+    resultId: 'SEC-2',
     expectedChangeVersion: version,
+    expectedItems: ['permission'],
+    acceptedUnchecked: ['auth.js'],
   });
 });

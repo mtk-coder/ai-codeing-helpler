@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { setup, launch } from '../helpers/review.mjs';
+import { setup, launch, patch } from '../helpers/review.mjs';
 import { context } from '../../app/integrations/git.mjs';
 import { change } from '../../app/services/projects/registry.mjs';
 import { updateProjects } from '../../app/storage/projects.mjs';
 import { upsertRecord } from '../../app/core/trace.mjs';
+import { browserTest } from '../helpers/browser-test.mjs';
+import { reviewPage, reviewWorkspace, taskRecords } from '../helpers/review-browser.mjs';
 
 test('専用観点表を保存して明示検査し、項目変更後の再確認とプロジェクト分離を確認する', async (t) => {
   const { repo, aux } = setup(t);
@@ -278,6 +280,119 @@ test('専用観点表を保存して明示検査し、項目変更後の再確�
   if (integrated) await verifyNavigation(page, url, marker);
   assert.equal(leaked, false);
   assert.equal(inspections, 4);
+});
+
+browserTest('一部だけの検査と再提案では指摘を消さず、工程確認から履歴へ進んで解消できる', async (t) => {
+  const { repo, aux, registry, launch: start } = reviewWorkspace(t);
+  const plan = { stepId: null, planId: 'PLAN-1', dependsOn: [], specIds: [] };
+  const task = { id: 'TASK-1', title: '更新', status: 'pending', ...plan };
+  updateProjects(registry, (db) => {
+    db.activeProjectId = 'PROJECT-1';
+    db.projects.push({
+      id: 'PROJECT-1',
+      name: '試験案件',
+      directory: repo,
+      ...taskRecords([task]),
+      checklists: [
+        {
+          id: 'CHECKLIST-1',
+          purpose: 'implementation',
+          title: '確認',
+          items: [{ id: 'ITEM-1', text: '範囲' }],
+        },
+      ],
+      aiRules: {
+        instructions: [
+          {
+            id: 'INSTRUCTION-1',
+            taskId: task.id,
+            ai: 'Codex',
+            instruction: '更新',
+            policy: { allowedPaths: ['note.txt'], deniedPaths: [], maxFiles: 1, maxLines: 4 },
+          },
+        ],
+      },
+    });
+  });
+  const { url } = await start();
+  const page = await reviewPage(t, { viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(15000);
+  const at = (id) => page.locator('#' + id);
+  const open = async (path) => {
+    await page.goto(url.origin + path + url.hash);
+    await page.locator('#app-nav[data-project-state=ready]').waitFor();
+    await page.waitForLoadState('networkidle');
+  };
+  async function propose(text, name) {
+    await open('/review?view=proposal');
+    await at('patch-file').setInputFiles(patch(aux, repo, 'initial\n', text, name));
+    await at('reasons').fill('処理を更新');
+    await at('propose-ai').click();
+    await page.locator('#ai-review input').waitFor();
+  }
+  async function scan(path, line, code) {
+    await open('/security?view=scan');
+    await at('table').selectOption({ index: 1 });
+    await at('target').selectOption({ index: 1 });
+    await page.locator('#blocks .path').fill(path);
+    await page.locator('#blocks .line').fill(line);
+    await page.locator('#blocks textarea').fill(code);
+    await at('inspect').click();
+    await page.getByText('検査しました。').waitFor();
+  }
+  const note = () => at('results-note').textContent();
+  async function gate() {
+    await open('/tasks?view=list');
+    await at('check-phase').click();
+    const phase = page.locator('#phase-results details', { hasText: 'セキュリティ' });
+    await phase.locator(':scope > summary').click();
+    return phase;
+  }
+  await open('/review?view=impact');
+  await at('targets').fill('note.txt');
+  await at('analyze').click();
+  await at('impact').filter({ hasText: '直接変更' }).waitFor();
+  await propose('first\n', 'first.diff');
+  await open('/security?view=tables');
+  await at('name').fill('点検');
+  for (const box of await page.getByRole('checkbox').all()) await box.check();
+  await at('save').click();
+  await page.getByText('観点表を保存しました。').waitFor();
+
+  // 同じコードを2行目からだけ検査しても、複数行にまたがる指摘は残る。
+  await scan('note.txt', '1', 'console.log(\n  token\n);');
+  assert.equal(await note(), '最新の検査で指摘の候補あり 1件');
+  await scan('note.txt', '2', '  token\n);');
+  const earlier = '以前の検査に未確認の指摘か要再確認あり 1件';
+  assert.equal(await note(), earlier);
+  assert.match(await (await gate()).innerText(), /失敗 1件、確認済み 1件/);
+
+  // 再提案した後に別のファイルだけを検査しても、以前の指摘は残る。
+  await propose('second\n', 'second.diff');
+  await scan('other.js', '1', 'const a = 1;');
+  assert.equal(await note(), earlier);
+  const phase = await gate();
+  assert.match(await phase.innerText(), /失敗 1件、確認済み 1件/);
+  await phase.getByRole('link', { name: '検査履歴で確認' }).click();
+  await at('results').waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('view'), 'history');
+  const entry = page.locator('#results > details', { hasText: '再提案前の変更案に残る指摘' });
+  await entry.locator(':scope > summary').click();
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await entry.getByRole('button', { name: '確認済みにする' }).click();
+    const text = await at('confirm-dialog').innerText();
+    assert.match(text, /取り消す操作はありません/);
+    assert.match(text, /note\.txt（2 行目）/);
+    assert.match(text, /現在の変更案で検査していません：note\.txt/);
+    const box = await at('confirm-dialog').boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= width && box.height <= 800);
+    if (width === 360) await page.keyboard.press('Escape');
+  }
+  await at('accept-confirm').click();
+  await page.getByText('記録を確認済みにしました。').waitFor();
+  assert.equal(await note(), '');
+  assert.match(await (await gate()).innerText(), /セキュリティ\s確認済み 2件/);
 });
 
 async function verifyOnFocus(page) {

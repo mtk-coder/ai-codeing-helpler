@@ -129,7 +129,7 @@ test('以前の検査の指摘を、別のファイルの新しい検査で消�
   assert.equal(gateTool(project).status, 'failed');
   assert.match(
     gateTool(project).details.join('\n'),
-    /失敗 以前の検査：指摘候補 1件を確認 CHANGE-a SEC-old/,
+    /失敗 以前の検査：指摘候補 1件を確認 CHANGE-a SEC-old 検査履歴で確認 \/security\?view=history/,
   );
   assert.match(gateSummary(project), /セキュリティ\s失敗 1件、確認済み 1件/);
   project.security.results.push({ ...clean, id: 'SEC-new', scanned: scanned('a.js') });
