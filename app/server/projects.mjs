@@ -1,9 +1,11 @@
 import { pickFolder } from '../integrations/folder-picker.mjs';
-import { gitRoot } from '../integrations/git.mjs';
+import { findSecrets, restoreGuide, restoreSteps } from '../services/projects/backup.mjs';
+import { inspectFolder, readSource } from '../storage/backup.mjs';
+import { git, gitRoot } from '../integrations/git.mjs';
 import { candidate, selectGit, selection } from '../services/projects/git-selection.mjs';
 import { randomUUID } from 'node:crypto';
-import { destination } from '../storage/sqlite.mjs';
-import { moveRegistry, readProjects, updateProjects } from '../storage/projects.mjs';
+import { destination, original, originals } from '../storage/sqlite.mjs';
+import { backupRegistry, moveRegistry, readProjects, updateProjects } from '../storage/projects.mjs';
 import { digest } from '../core/patch.mjs';
 import { related } from '../core/trace.mjs';
 import { safeStoredInstructionForDisplay } from '../core/ai-results.mjs';
@@ -70,8 +72,84 @@ async function storage(c, method, body, pick) {
   throw new Error('保存先を再確認してください。');
 }
 
+const backups = new WeakMap();
+const listAttachments = (sql, db) =>
+  db.projects.flatMap((p) =>
+    originals(sql, p.id).map((item) => ({ item, project: p.name, name: item.name })),
+  );
+// 作成前の確認では控えを作らず、置き場所、大きさ、認証情報らしい値の有無を示す。
+function previewBackup(c, folder) {
+  const target = inspectFolder(c, folder);
+  const { db, items } = readSource(c, (sql, data) => ({
+    db: data,
+    items: listAttachments(sql, data),
+  }));
+  let inGit = true;
+  try {
+    // .git の中は作業ツリーではないため、管理情報の場所を求めて判定する。
+    git(target.folder, ['rev-parse', '--git-dir']);
+  } catch {
+    inGit = false;
+  }
+  // 調べる間に他の保存を待たせないよう、添付は1件ずつ読む。
+  const secrets = findSecrets(
+    db,
+    items.map((row) => ({ ...row, read: () => readSource(c, (sql) => original(sql, row.item)) })),
+  );
+  const choice = { folder: target.folder, confirmation: randomUUID() };
+  backups.set(c, choice);
+  return {
+    ...target,
+    ...choice,
+    inGit,
+    projects: db.projects.length,
+    attachments: items.length,
+    secrets,
+  };
+}
+async function backup(c, method, body, pick) {
+  if (!c.sqlite) throw new Error('通常起動でのみ控えを作れます。');
+  if (method === 'GET') return { data: c.dir, steps: restoreSteps };
+  const choice = backups.get(c);
+  backups.delete(c);
+  if (body?.action === 'cancel') return { cancelled: true };
+  if (body?.action === 'preview') {
+    let folder = body.folder;
+    if (!folder) {
+      if (picking) throw new Error('別のフォルダ選択が進行中です。');
+      picking = true;
+      try {
+        folder = await pick('backup');
+      } catch (cause) {
+        throw new Error('フォルダを選択できません。絶対パスを手入力してください。', { cause });
+      } finally {
+        picking = false;
+      }
+    }
+    return folder === null ? { cancelled: true } : previewBackup(c, folder);
+  }
+  if (
+    body?.action === 'create' &&
+    choice &&
+    body.confirmation === choice.confirmation &&
+    body.folder === choice.folder
+  ) {
+    const { inspected, ...result } = backupRegistry(c, choice.folder, {
+      guide: restoreGuide,
+      inspect: (db, sql) =>
+        findSecrets(
+          db,
+          listAttachments(sql, db).map((row) => ({ ...row, read: () => original(sql, row.item) })),
+        ),
+    });
+    return { ...result, secrets: inspected };
+  }
+  throw new Error('控えを置くフォルダを確認し直してください。');
+}
+
 export function handle({ c, method, url, body }, pick = pickFolder) {
   if (url.pathname === '/api/projects/storage') return storage(c, method, body, pick);
+  if (url.pathname === '/api/projects/backup') return backup(c, method, body, pick);
   if (method === 'POST' && url.pathname === '/api/projects/git-preview')
     return candidate(readProjects(c), body);
   if (method === 'POST' && url.pathname === '/api/projects/git-select')

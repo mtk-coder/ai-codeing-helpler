@@ -19,7 +19,7 @@
 | `/review` | `/review?view=impact` タスクの影響分析と[矛盾の詳細](features/conflicts.md)（既定）、`/review?view=proposal` 観点設定と AI 結果・差分ファイルの登録、`/review?view=blocks` ブロック単位の承認、`/review?view=cli` CLI 計画・工程承認・サマリー、`/review?view=git` Git 状態と差分。 |
 | `/security` | `/security?view=tables` 専用観点表、`/security?view=scan` 変更案の検査、`/security?view=history` 検査履歴。 |
 | `/testing` | `/testing?step=test` ケース生成、`/testing?step=record` 手動実行・実測値の記録、`/testing?step=results` 判定・履歴と修正案。 |
-| `/settings` | `/settings?view=menu` 接続・案件・ナレッジへの入口、`/settings?view=tools` Tool設定、`/settings?view=storage` データ保存先。 |
+| `/settings` | `/settings?view=menu` 接続・案件・ナレッジへの入口、`/settings?view=tools` Tool設定、`/settings?view=storage` データ保存先の変更と[案件の控え](database/README.md#案件の控えを取る)。 |
 | `/knowledge` | `/knowledge?view=search` 事例の検索と再発防止、`/knowledge?view=create` 事例登録。 |
 | `/github` | `/github?view=connect` 接続と設定方法、`/github?view=repositories` リポジトリ検索と詳細。 |
 | `/ai-settings` | `/ai-settings?view=codex` Codex の接続、`/ai-settings?view=claude` Claude の設定確認。 |

@@ -1,4 +1,5 @@
 import { ownerKeys, protectOriginals } from './attachments.mjs';
+import { createBackup } from './backup.mjs';
 import { transaction, put, originals, registry, relocate } from './sqlite.mjs';
 import { isAbsolute, join } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -197,3 +198,5 @@ function checkRegistry(db) {
 }
 export const openRegistry = (repo, home) => registry(repo, checkRegistry, home);
 export const moveRegistry = (c, path) => relocate(c, path, checkRegistry);
+export const backupRegistry = (c, folder, options) =>
+  createBackup(c, folder, checkRegistry, options);

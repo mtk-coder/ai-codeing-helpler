@@ -46,6 +46,7 @@ const pages = new Map([
   ['/static/pages/ai-rules/view.js', ['pages/ai-rules/view.js', 'text/javascript']],
   ['/static/pages/ai-rules/ui.css', ['pages/ai-rules/ui.css', 'text/css']],
   ['/static/pages/settings/ui.js', ['pages/settings/ui.js','text/javascript']],
+  ['/static/pages/settings/backup.js', ['pages/settings/backup.js','text/javascript']],
   ['/static/pages/settings/ui.css', ['pages/settings/ui.css','text/css']],
   ['/settings', ['pages/settings/settings.html', 'text/html']],
   ['/static/layouts/routes.js', ['layouts/routes.js', 'text/javascript']],
