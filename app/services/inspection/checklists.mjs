@@ -100,6 +100,13 @@ function reviewConditions(project, target, count) {
   });
 }
 
+// 実装チャットの変更案では、影響、処理の流れ、根拠、試験の案もブロックごとに確認する。
+function chatNotes(target, count) {
+  const blocks = target.approvals.slice(count).flatMap((part) => part.blocks);
+  if (target.status === 'proposed') blocks.push(...target.blocks);
+  return digest(JSON.stringify(blocks.map((b) => JSON.stringify(b.chat ?? null)).sort()));
+}
+
 function reviewBasis(project, target) {
   if (
     !target.id.startsWith('CHANGE-') ||
@@ -112,15 +119,13 @@ function reviewBasis(project, target) {
     return;
   const count = target.approvals.length;
   const conditions = reviewConditions(project, target, count);
-  if (conditions) return { count, conditions, hunks: hunkHashes(target) };
+  if (conditions)
+    return { count, conditions, hunks: hunkHashes(target), notes: chatNotes(target, count) };
 }
 
-// 変更案の内容を人が確認する用途。承認だけが進んだ場合は、確認した内容が同じなら結果を維持する。
-const judged = ['review', 'security'];
-
+// 承認だけが進んだ場合は、どの用途でも、確認した内容が同じなら人の確認を維持する。
 function approvalOnly(project, target, run) {
   if (
-    !judged.includes(run.purpose) ||
     !target.id.startsWith('CHANGE-') ||
     !['proposed', 'applied'].includes(target.status) ||
     !Array.isArray(target.approvals) ||
@@ -171,6 +176,8 @@ function approvalOnly(project, target, run) {
   return (
     current.length > 0 &&
     current.every((hash) => hunks.delete(hash)) &&
+    // この控えがない以前の記録は、今までの照合だけで判断する。
+    (!basis.notes || basis.notes === chatNotes(target, basis.count)) &&
     reviewConditions(project, target, basis.count) === basis.conditions
   );
 }
@@ -185,15 +192,17 @@ export function needsReview(project, run) {
   );
 }
 
-// 以前の照合値は、承認の操作が欄を書き換えると復元できない。今の変更案と一致する間に今の計算へ直す。
+// 以前の照合値は、承認の操作が欄を書き換えると復元できない。照合用の情報がない記録も、部分承認の後は
+// 照合できない。今の変更案と一致する間に今の計算へ直す。すでに一致しない記録は古いまま残す。
 export function renewInspections(project, target) {
   const saved = savedFingerprint(project, target);
   const targetHash = fingerprint(project, target);
-  if (saved === targetHash) return;
   for (const run of project.inspections ?? []) {
-    if (run.targetId !== target.id || run.targetHash !== saved) continue;
+    if (run.targetId !== target.id || ![saved, targetHash].includes(run.targetHash)) continue;
+    if (run.targetHash === targetHash && run.reviewBasis) continue;
     run.targetHash = targetHash;
-    if (run.reviewBasis) run.reviewBasis = reviewBasis(project, target);
+    const basis = reviewBasis(project, target);
+    if (basis) run.reviewBasis = basis;
   }
 }
 
@@ -209,10 +218,6 @@ export function tableChange(project, run) {
     items.every((i) => table.items.some((t) => t.id === i.id && t.text === i.text));
   return same ? null : 'changed';
 }
-
-// 工程完了チェックが観点表も照合する用途では、履歴でも同じ理由で再確認を求める。
-const judgedTableChange = (project, run) =>
-  judged.includes(run.purpose) ? tableChange(project, run) : null;
 
 // 削除した観点表では再確認できない。以後に別の表で全項目が適合すれば、その記録を外して行き止まりを防ぐ。
 // rows は同じ対象の記録を古い順に並べたもの。表を変更しただけの記録は、同じ表で確認できるため残す。
@@ -373,7 +378,7 @@ export function overview(project) {
     }),
     inspections: (project.inspections ?? []).map((run) => {
       const targetChange = needsReview(project, run);
-      const change = judgedTableChange(project, run);
+      const change = tableChange(project, run);
       return { ...run, needsReview: targetChange || !!change, targetChange, tableChange: change };
     }),
   };
@@ -454,7 +459,7 @@ export function applyInspection(project, input, trace) {
     const run = find(project.inspections, input.inspectionId, '確認記録');
     if (needsReview(project, run))
       throw new Error('対象が変更または削除されました。再選択してください。');
-    if (judgedTableChange(project, run))
+    if (tableChange(project, run))
       throw new Error('観点表が変更または削除されました。再選択してください。');
     const item = find(run.items, input.itemId, '確認項目');
     if (!['pass', 'fail'].includes(input.status))
@@ -516,10 +521,8 @@ export function applyInspection(project, input, trace) {
     purpose: table.purpose,
     items: table.items.map((item) => ({ ...item, status: 'pending' })),
   };
-  if (judged.includes(table.purpose)) {
-    const basis = reviewBasis(project, target);
-    if (basis) run.reviewBasis = basis;
-  }
+  const basis = reviewBasis(project, target);
+  if (basis) run.reviewBasis = basis;
   project.inspections.push(run);
   upsertRecord(project, { id: run.id, title: run.title, specIds: run.specIds });
   linkRecords(project, { fromId: run.id, toId: target.id, relation: 'inspects' });

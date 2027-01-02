@@ -17,6 +17,12 @@ function downgrade(p, changeId) {
   const range = (b) => b.range.replace(/^@@ -\d+/, '@@ -');
   for (const run of p.inspections) {
     run.targetHash = full(change);
+    // 以前の版は、テストと実装の用途に照合用の情報を付けていない。
+    if (['test', 'implementation'].includes(run.purpose)) {
+      delete run.reviewBasis;
+      continue;
+    }
+    delete run.reviewBasis.notes;
     run.reviewBasis.count = approvals.length;
     run.reviewBasis.conditions = full({
       ...conditions,
@@ -92,5 +98,5 @@ test('承認を止めた理由と直前の試験結果が付いても外れて�
     change.lastTest.conditions = selectionConditions(p, change, change.lastTest);
   });
   const rows = f.stale();
-  assert.ok(rows.length === 6 && rows.every((x) => x === false));
+  assert.ok(rows.length === 10 && rows.every((x) => x === false));
 });

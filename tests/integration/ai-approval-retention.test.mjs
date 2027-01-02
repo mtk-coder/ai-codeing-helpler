@@ -45,18 +45,19 @@ for (const [name, steps] of [
     // 観点表と設計は、それを根拠にした記録だけを古くする。
     const table = (purpose) => (p) =>
       void (p.checklists.find((c) => c.purpose === purpose).items[0].text = '別の観点');
-    for (const [kind, change] of [
-      ['review', table('review')],
-      ['security', table('security')],
-      ['test', table('test')],
-      ['test', (p) => void (p.documents.find((d) => d.id === f.design.id).content = '別の設計')],
+    for (const [expected, change] of [
+      [['review'], table('review')],
+      [['security'], table('security')],
+      [['test', 'case'], table('test')],
+      [['implementation'], table('implementation')],
+      [['case'], (p) => void (p.documents.find((d) => d.id === f.design.id).content = '別の設計')],
     ]) {
       f.edit(change);
       const { inspections, testCases } = f.app.project();
-      const kinds = [...inspections.map((r) => r.purpose), ...testCases.map(() => 'test')];
+      const kinds = [...inspections.map((r) => r.purpose), ...testCases.map(() => 'case')];
       assert.deepEqual(
         f.stale(),
-        kinds.map((k) => k === kind),
+        kinds.map((k) => expected.includes(k)),
         String(change),
       );
       f.edit((p) => Object.assign(p, structuredClone(saved)));

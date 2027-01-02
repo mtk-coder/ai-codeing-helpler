@@ -70,7 +70,8 @@ export async function prepare(
   const { status, body: change } = await app.take(made.resultId);
   assert.equal(status, 200, JSON.stringify(change));
   assert.equal(change.blocks.length, reasons.length);
-  const tables = {};
+  // 実装の観点表を増やすと候補の根拠が変わるため、実装の用途は変更案と同じ表で確認する。
+  const tables = { implementation: app.project().checklists.find((c) => c.id === 'CHECKLIST-a') };
   for (const purpose of ['review', 'security', 'test'])
     tables[purpose] = await post('/api/inspection', {
       action: 'create',
@@ -98,8 +99,7 @@ export async function prepare(
   };
   // 確認とテストを1組ずつ記録する。
   const record = async () => {
-    await inspect('review');
-    await inspect('security');
+    for (const purpose of Object.keys(tables)) await inspect(purpose);
     const pair = { checklistId: tables.test.id, itemId: tables.test.items[0].id };
     const { cases } = await post('/api/testing/generate', {
       changeId: change.id,
