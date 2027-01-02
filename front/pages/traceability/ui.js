@@ -117,7 +117,22 @@ function show(row, key) {
       );
       d.append(s);
       const reason = recheck[item?.state];
-      if (reason) {
+      if (reason && key === 'review') {
+        const link = el('a', '確認履歴で確認し直す');
+        link.href =
+          '/inspection?' +
+          new URLSearchParams({ view: 'history', purpose: 'review', inspectionId: t.id }) +
+          location.hash;
+        d.append(
+          el(
+            'p',
+            t.unreadable
+              ? '確認を始めた時の設計資料の記録を読めないため、本文が変わったか確かめられません。'
+              : '変更案の確認を始めた後に、関係する設計資料の本文が変わりました。',
+          ),
+          link,
+        );
+      } else if (reason) {
         const link = el('a', '設計書を開いて見直す');
         link.href =
           '/design?' +

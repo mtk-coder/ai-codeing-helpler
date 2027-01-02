@@ -1,5 +1,5 @@
 import { textItem, unsoundBaselines } from '../core/baselines.mjs';
-import { textVersion, unsoundDecisions } from '../core/version.mjs';
+import { soundMaterials, textVersion, unsoundDecisions } from '../core/version.mjs';
 
 // 資料の過去の本文。案件の記録（登録簿の JSON）とは別の表に置き、普段の読み書きを重くしない。
 // 以前のアプリは、この表を無視して同じデータベースを使える。
@@ -76,6 +76,18 @@ function readRecords(value, found) {
   }
 }
 
+// 観点表の確認。変更案の確認は、関係する資料の版を控える。控えを1件でも読めなければ、どの版が
+// 失われたか分からないため、その案件の版をすべて使用中とする。控えのない記録は版を使わない。
+function readInspections(value, found) {
+  if (!Array.isArray(value)) return (found.all = true);
+  for (const row of value) {
+    if (!isRecord(row)) return (found.all = true);
+    if (!Object.hasOwn(row, 'materials') && !Object.hasOwn(row, 'materialsDigest')) continue;
+    if (!soundMaterials(row)) return (found.all = true);
+    for (const version of Object.values(row.materials)) found.digests.add(version);
+  }
+}
+
 // 基準の版。同じ本文の別の資料の版は使わないため、資料の ID と照合値の組で決める。
 // 1件でも記録の一部を読めなければ、どの版が失われたか分からないため、その案件の版を
 // すべて使用中とする。
@@ -132,10 +144,11 @@ export const projectFields = {
   changeRequests: readRecords,
   designChecks: readChecks,
   signoffs: readSignoffs,
+  inspections: readInspections,
   ...Object.fromEntries(
     (
       'id name directory language framework defaults records links documents umlDiagrams plans tasks ' +
-      'aiRules aiResults registrations conflictFixes checklists inspections testCases security ' +
+      'aiRules aiResults registrations conflictFixes checklists testCases security ' +
       'toolSettings nonfunctional specRevisions draftUndos impacts localBranchLinks branchPlans ' +
       'githubIssueProgress retiredIds retiredChecklistIds traceLinks ' +
       'requirements requirementLinks decisions outline'
@@ -188,6 +201,7 @@ function usage(db, project) {
 // 画面に示す、版を使う記録の種類。最後は、その記録が使う資料の種類。
 const purposes = [
   ['設計書の確認', ['designChecks', 'signoffs'], /^SPEC-/],
+  ['変更案の確認', ['inspections'], /^/],
   ['基準の版', ['baselines'], /^/],
   ['工程の判定', ['phaseDecisions'], /^/],
   ['変更要求', ['changeRequests'], /^/],
@@ -323,11 +337,16 @@ function writer(sql) {
   return { add, append, follow, original, last };
 }
 
-// 利用者が削除した資料の版を消す。設計の確認と工程の判定に使った版も、画面で確かめた上での削除なので
-// 残さない。判定の記録と照合値は残り、「判定後に変更あり」に削除を示す。
-// 確認の日時と名前は残り、設計書の「これまでの確認」には「削除した仕様書」と出る。
+// 利用者が削除した資料の版を消す。設計書と変更案の確認、工程の判定に使った版も、画面で確かめた上での
+// 削除なので残さない。判定の記録と照合値は残り、「判定後に変更あり」に削除を示す。確認の記録も残り、
+// 設計書の「これまでの確認」には「削除した仕様書」、変更案の確認には「要再確認」と出る。
 function removeUnused(sql, db, project, item) {
-  const rest = { ...project, designChecks: undefined, phaseDecisions: undefined };
+  const rest = {
+    ...project,
+    designChecks: undefined,
+    inspections: undefined,
+    phaseDecisions: undefined,
+  };
   if (Array.isArray(rest.signoffs))
     rest.signoffs = rest.signoffs.filter((row) => row?.kind !== 'designCheck');
   const used = usage(db, rest);

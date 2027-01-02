@@ -4,6 +4,8 @@ import { digest } from '../../../../app/core/patch.mjs';
 import { specVersion } from '../../../../app/services/design/spec-checks.mjs';
 import { editNonfunctional } from '../../../../app/services/design/nonfunctional.mjs';
 import { applyInspection } from '../../../../app/services/inspection/checklists.mjs';
+import { noteMaterials } from '../../../../app/services/inspection/materials.mjs';
+import { checkSignoffs } from '../../../../app/services/projects/signoffs.mjs';
 import {
   conditions,
   fingerprint,
@@ -890,4 +892,60 @@ test('根拠の決め方を変えたら、番号を上げ忘れていないか�
     '状態の判定の誤りを直して、隠れていた問題が見えるようになる場合だけは、番号を増やさずに控えを直します。今の値：';
   for (const key of new Set([...Object.keys(evidenceRecord), ...Object.keys(now)]))
     assert.deepEqual(now[key], evidenceRecord[key], key + help + JSON.stringify(now[key]));
+});
+
+test('適合の後に付けた不適合は、判定の前からあった分も後から付けた分も「判定後に変更あり」に出す', () => {
+  for (const [purpose, name] of [
+    ['review', 'レビュー'],
+    ['security', 'セキュリティ'],
+  ]) {
+    const { project, judge, changed, phase } = desk();
+    const [item] = project.checklists[0].items;
+    const sign = (run) => checkSignoffs.record({}, project, run, item.id);
+    const first = project.inspections.find((run) => run.purpose === purpose);
+    const second = inspect(project, purpose);
+    sign(first);
+    sign(second);
+    judge('build');
+    assert.deepEqual(changed(), {});
+    first.items[0].status = 'fail';
+    sign(first);
+    const shown = { build: [new RegExp('変更案「貸出の変更」' + name + '：.*失敗 1件')] };
+    const verify = () => {
+      assert.deepEqual(Object.keys(changed()), ['build']);
+      assert.match(changed().build.join(), shown.build[0]);
+    };
+    verify();
+    // 直す前の版は、不適合を見落としたまま「確認済み」を根拠に残した。前後が分からない状態で再現する。
+    const { signoffs } = project;
+    delete project.signoffs;
+    assert.equal(phase('build').reasonRequired, false);
+    judge('build');
+    assert.deepEqual(changed(), {});
+    project.signoffs = signoffs;
+    verify();
+    // 不適合を含めて判定し直せば消え、適合に直ればその変化を出す。
+    judge('build', { result: 'conditional', reason: '既知の問題' });
+    assert.deepEqual(changed(), {});
+    second.items[0].status = 'pass';
+    sign(second);
+    assert.match(changed().build.join(), new RegExp(name + '：.*失敗 1件 → '));
+  }
+});
+
+test('関係する資料が変わった確認を、製造の判定の後の変更として示す', () => {
+  const { project, judge, changed } = desk();
+  const change = project.records[0];
+  const spec = project.documents[0];
+  judge('build');
+  for (const run of project.inspections) Object.assign(run, noteMaterials(project, change));
+  assert.deepEqual(changed(), {}, '控えを足しただけでは出さない');
+  const before = spec.content;
+  spec.content += '  \n';
+  assert.deepEqual(changed(), {});
+  spec.content = '変わった仕様';
+  assert.match(changed().build.join(), /レビュー：確認済み 1件 → 要再確認 1件/);
+  assert.match(changed().build.join(), /セキュリティ：.*要再確認 1件/);
+  spec.content = before;
+  assert.deepEqual(changed(), {});
 });
