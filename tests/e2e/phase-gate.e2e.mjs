@@ -25,7 +25,7 @@ test('工程確認は計画なしでも不足と解消先を表示し、オフ�
     await results.getByText(/仕様.*不足/).waitFor();
     await results.locator('summary').first().click();
     assert.ok(
-      (await results.locator('a').first().getAttribute('href')).startsWith(
+      (await results.locator('details > a').first().getAttribute('href')).startsWith(
         '/design?view=documents#',
       ),
     );

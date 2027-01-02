@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { digest } from '../../../../app/core/patch.mjs';
 import { gateSummary, gateTool, phaseGate } from '../../../../app/services/tasks/phase-gate.mjs';
+import { editNonfunctional } from '../../../../app/services/design/nonfunctional.mjs';
 import { fingerprint, selectionConditions } from '../../../../app/services/testing/current.mjs';
 import { handle } from '../../../../app/server/tasks.mjs';
 import { handle as testing } from '../../../../app/server/testing.mjs';
@@ -355,4 +356,65 @@ test('生成候補の仕様変更を検出し、再登録後は同じ試験条�
   assert.equal(project.testCases.length, 6);
   assert.equal(gateTool(project).status, 'passed');
   assert.match(gateSummary(project), /テスト\s確認済み 3件/);
+});
+
+test('非機能要件の抜けを仕様の段に示し、他の工程と AI へ渡す結果は変えない', () => {
+  const project = sample();
+  const shared = () => [gateTool(project), gateSummary(project)];
+  const spec = () => phaseGate(project).find((p) => p.phase === '仕様');
+  const others = () => phaseGate(project).filter((p) => p.phase !== '仕様');
+  const before = [shared(), others()];
+  const link = { href: '/design?view=nonfunctional', action: '非機能要件を入力' };
+  assert.deepEqual(spec().evidence.slice(1), [
+    { state: '未確認', reason: '非機能要件は未入力', ids: [], ...link },
+  ]);
+  assert.deepEqual(spec().counts, ['未確認 1件', '確認済み 1件']);
+  editNonfunctional(project, {
+    revision: null,
+    items: {
+      availability: { decision: 'needed', target: '秘密の目標' },
+      performance: { decision: 'needed' },
+      security: { decision: 'undecided' },
+    },
+  });
+  assert.deepEqual(spec().counts, ['不足 2件', '未確認 3件', '確認済み 2件']);
+  assert.ok(spec().evidence.slice(1).every((row) => row.href === link.href));
+  assert.doesNotMatch(JSON.stringify(spec()), /秘密の目標/);
+  // 保存しても、テスト・レビュー・検査の結果は古くならず、AI へ渡す集計にも加えない。
+  assert.deepEqual([shared(), others()], before);
+  // 対象外であることは、入力の状況が伝わらないよう、いつも同じ文で示す。
+  const categories = Object.keys(project.nonfunctional.items);
+  for (const row of [
+    { decision: 'undecided' },
+    { decision: 'needed', target: '秘密の目標' },
+    { decision: 'unneeded', reason: '秘密の理由' },
+    { decision: '' },
+  ]) {
+    editNonfunctional(project, {
+      revision: project.nonfunctional.revision,
+      items: Object.fromEntries(categories.map((key) => [key, row])),
+    });
+    assert.deepEqual([shared(), others()], before);
+  }
+  const notice = /対象外\s非機能要件はこの結果に含みません。タスク画面の工程確認で確認してください$/;
+  assert.equal(gateTool(project).status, 'passed');
+  assert.match(gateTool(project).details.at(-1), notice);
+  assert.match(gateSummary(project), notice);
+  assert.equal(JSON.stringify(shared()).match(/非機能/g).length, 2);
+});
+
+test('仕様書がない案件では、非機能要件の行があっても仕様書の未登録と確認先を示す', () => {
+  const project = sample();
+  project.documents = [];
+  const [spec, design] = phaseGate(project);
+  assert.deepEqual(spec.evidence[0], {
+    state: '不足',
+    reason: '仕様書が未登録',
+    ids: [],
+    href: '/design?view=documents',
+    action: '仕様を確認',
+  });
+  assert.equal(spec.evidence.length, 2);
+  assert.equal(design.evidence[0].reason, '対象なし');
+  assert.match(gateTool(project).details[0], /^仕様 不足 仕様書が未登録 仕様を確認/);
 });
