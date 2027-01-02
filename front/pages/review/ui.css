@@ -52,6 +52,7 @@ pre{font:13px/1.5 ui-monospace,Consolas,monospace;background:#0b121b;padding:12p
 .review-row > section {margin:0;min-width:0}
 .review-row > section > h2:first-child {margin-top:0;color:var(--accent);font-size:1.25rem}
 .review-row .diff {white-space:pre;overflow:auto}
+#ai-review pre:not(.diff) {white-space:pre-wrap;overflow-wrap:anywhere}
 .review-row #review {padding:0;border:0;border-top:1px solid var(--border);border-radius:0;padding-top:16px}
 @media(max-width:760px){
   .review-row,.review-dashboard .destinations {grid-template-columns:minmax(0,1fr)}
