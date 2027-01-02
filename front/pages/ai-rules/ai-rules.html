@@ -22,7 +22,7 @@
           外部送信は任意です。結果は自動実行しません。本文はローカルに保存されます。認証情報などの秘密は入力しないでください。
         </p>
       </header>
-      <p id="state" role="status">プロジェクトを確認中…</p>
+      <p id="state" role="status" tabindex="-1">プロジェクトを確認中…</p>
       <a id="projects" href="/projects" hidden>プロジェクト管理を開く</a>
       <button id="reload" hidden>再読込</button>
       <div id="workspace" hidden>
@@ -156,6 +156,10 @@
           </div>
           <p id="notice" role="status"></p>
         </section>
+        <div id="withdrawn" data-panel="compose" tabindex="-1" hidden>
+          <p id="withdrawal" role="alert"></p>
+          <button type="button" id="dismiss">閉じる</button>
+        </div>
         <section data-panel="compose">
           <h2>選択した AI に直接送信</h2>
           <p>

@@ -11,7 +11,6 @@ let data;
 let draft;
 let historyVersion = 0;
 let historyPending = false;
-let recordedTask;
 const nav = $('app-nav').dataset;
 let revision = 0;
 let stopped = false;
@@ -19,9 +18,17 @@ let suspended = true;
 // URL で指定されたタスクを使えない状態。先頭の別タスクを選ばず、選び直しを待つ。
 let invalidTask = false;
 let instruction = '';
-// コピー済みの入力と照合用IDだけを保持し、復帰時に本文を再生成する。
 let copied;
 let outgoing;
+// コピーの処理中だけ持つ。書き込みを始めたか、終えたかを、画面を離れた後も引き継ぐ。
+let copying;
+// 画面を離れて中断し、もう一度押すよう案内しているコピー。
+let uncopied;
+// 画面を離れたときの指示と操作。復帰後に作り直した内容と照合し、同じなら続ける。
+let held;
+// 操作を押した時点と、画面を離れた時点のフォーカス。
+let origin;
+let leave;
 const manual = new Map();
 let attachments;
 let unmount;
@@ -88,9 +95,9 @@ function materials() {
           )
             return;
           checkDraft?.reset();
+          supersede();
           $('text').value += ($('text').value ? '\n\n' : '') + text;
           showDraft();
-          invalidate();
           $('status').textContent = '下書きに追加しました。本文を確認して更新してください。';
         },
       });
@@ -131,18 +138,104 @@ function chooseTargets(codexReady) {
   view.renderTargets(draft, data?.targets, codexReady);
 }
 
-function invalidate() {
-  recordedTask = null;
-  draft = null;
-  chooseTargets();
-  copied = null;
+// 案内と選択は残し、指示と送信内容だけを使えなくする。
+function conceal() {
+  draft = copied = copying = uncopied = outgoing = null;
   instruction = '';
-  $('record').disabled = $('copy').disabled = true;
-  $('preview').value = $('feedback').textContent = $('notice').textContent = '';
+  $('record').disabled = $('copy').disabled = $('deliver').disabled = true;
+  $('preview').value = $('payload').value = '';
 }
 
+function invalidate() {
+  conceal();
+  chooseTargets();
+  $('feedback').textContent = $('notice').textContent = '';
+}
+
+// 案内を閉じた後は、次に押すボタンへ移る。
+let following = 'generate';
+function notify(text, next = 'generate') {
+  following = next;
+  uncopied = null;
+  $('withdrawn').hidden = !text;
+  $('withdrawal').textContent = text;
+  reserve();
+}
+
+// 端に留まる案内が入力欄を隠さないよう、案内の高さだけ離してスクロールさせる。
+function reserve() {
+  $('workspace').style.setProperty('--notice', $('withdrawn').offsetHeight + 'px');
+}
+// 欄に案内が重なるときだけ、重ならない位置まで動かす。
+function uncover(element) {
+  if ($('withdrawn').hidden || $('withdrawn').contains(element)) return;
+  const notice = $('withdrawn').getBoundingClientRect();
+  const { top, bottom } = element.getBoundingClientRect();
+  if (top < notice.bottom && bottom > notice.top) element.scrollIntoView({ block: 'nearest' });
+}
+
+const basis = () => JSON.stringify([activeTask()?.ruleSource, activeTask()?.ruleIds]);
+function snapshot() {
+  if (!draft) return null;
+  const input = draft;
+  return {
+    input,
+    instruction,
+    copied: copied === input,
+    copying,
+    uncopied,
+    outgoing,
+    basis: basis(),
+    targets: Array.from($('targets').querySelectorAll(':checked'), (box) => box.value),
+  };
+}
+// 応答を待っている操作。読み終えた指示と送信内容の表示は含めない。
+const waiting = (op) =>
+  Boolean(op && (op.copying || !op.input.previewId || (op.outgoing && !op.outgoing.confirmation)));
+
+// 終わっていない操作を示し、以前のクリップボードの内容を指示と取り違えないようにする。
+function remark({ copying: active, uncopied: stopped, copied: done, outgoing: sending }) {
+  const copy = active ?? stopped;
+  return (
+    (copy?.written || done
+      ? 'コピー済みの指示は貼り付けないでください。'
+      : copy?.result
+        ? 'コピーできたか確認できません。クリップボードの内容を貼り付けないでください。'
+        : copy
+          ? 'コピーしていません。クリップボードに残っている以前の内容を貼り付けないでください。'
+          : '') + (sending ? '送信していません。' : '')
+  );
+}
+
+function withdraw(reason, op) {
+  invalidate();
+  notify(
+    reason +
+      (op.input.previewId ? '指示を取り下げました。' : '指示を作成していません。') +
+      remark(op) +
+      '「指示を確認」を押して、もう一度作成してください。入力した依頼文は残しています。',
+  );
+  return $('withdrawn');
+}
+
+// 入力や選択を変えたら古い指示を捨てる。操作の途中なら、終わっていないことも示す。
+function supersede() {
+  const op = snapshot();
+  if (waiting(op) || op?.uncopied) withdraw('入力や選択を変えたため、', op);
+  else invalidate();
+}
+
+const typing = (element) =>
+  element?.matches("textarea:not([readonly]), select, input:not([type='checkbox'])");
+
 function stop(message) {
+  const op = held ?? snapshot();
+  // 送信や記録の途中では、成否を決めつけない。
+  const unfinished = !$('editor').inert && waiting(op);
+  if (unfinished) message += remark({ ...op, copied: false });
   stopped = true;
+  held = null;
+  notify('');
   detach();
   manual.clear();
   revision++;
@@ -154,6 +247,7 @@ function stop(message) {
   $('state').textContent = message;
   $('reload').hidden = false;
   $('projects').hidden = false;
+  if (unfinished) $('state').focus();
 }
 
 function mismatch() {
@@ -207,17 +301,20 @@ async function post(path, body) {
   if ((await verify(version)) && version === revision) return result;
 }
 
-function report(error, output) {
-  if (error.status === 413) {
-    $(output).textContent =
-      '依頼用 JSON の上限は 1 MiB です。依頼・パス・選択件数を減らしてください。旧サーバーでは 4,096 バイトまでです。';
-    return;
-  }
+// 作業対象を使えない場合は停止し、何も返さない。
+function explain(error) {
+  if (error.status === 413)
+    return '依頼用 JSON の上限は 1 MiB です。依頼・パス・選択件数を減らしてください。旧サーバーでは 4,096 バイトまでです。';
   if (error.status === 403 || error.message.includes('作業対象') || error.message.includes('URL')) {
     stop(error.message);
     return;
   }
-  $(output).textContent = error.status ? error.message : '通信に失敗しました。再度お試しください。';
+  return error.status ? error.message : '通信に失敗しました。再度お試しください。';
+}
+
+function report(error, output) {
+  const text = explain(error);
+  if (text) $(output).textContent = text;
 }
 
 function edit() {
@@ -239,7 +336,11 @@ async function history() {
   const generation = revision;
   const taskId = $('task').value;
   historyPending = Boolean(taskId);
-  if (taskId) $('review').href = '/review?' + new globalThis.URLSearchParams({view:'proposal',projectId:data.projectId,taskId}) + location.hash;
+  if (taskId)
+    $('review').href =
+      '/review?' +
+      new globalThis.URLSearchParams({ view: 'proposal', projectId: data.projectId, taskId }) +
+      location.hash;
   const list = $('history');
   list.textContent = taskId ? '履歴を読込中…' : '先にタスクを登録してください。';
   view.heading('history', '', taskId ? '読込中' : '');
@@ -270,7 +371,7 @@ async function saveRules(inherit) {
   if (suspended || $('compose').inert || !data) return;
   const task = activeTask();
   if (!task?.canSetRules) return;
-  invalidate();
+  supersede();
   lock(true);
   try {
     const result = await post('', {
@@ -357,7 +458,7 @@ function lock(busy) {
 
 async function save(action) {
   if (suspended || $('editor').inert || !data) return;
-  invalidate();
+  supersede();
   lock(true);
   $('status').textContent = '保存中…';
   let saved = false;
@@ -392,10 +493,25 @@ async function save(action) {
   lock(false);
 }
 
+function showInstruction(input, result) {
+  input.previewId = result.previewId;
+  draft = input;
+  chooseTargets(result.codexReady);
+  $('preview').value = instruction = result.instruction;
+  $('record').disabled = $('copy').disabled = false;
+}
+
+function describePreview(input, result) {
+  $('feedback').textContent = input.ai + ' に渡す指示を作成しました。';
+  if (result.cautions?.length) $('feedback').append(describeCautions(result));
+}
+
 const paths = (id) => $(id).value.split('\n').filter(Boolean);
 async function preview(event) {
   event.preventDefault();
   if (suspended || !data || $('compose').inert || $('compose').hidden) return;
+  origin = document.activeElement;
+  notify('');
   invalidate();
   const input = {
     taskId: $('task').value,
@@ -422,6 +538,7 @@ async function preview(event) {
     return;
   }
   draft = input;
+  const version = revision;
   $('feedback').textContent = '指示を作成中…';
   try {
     const result = await post(log, { ...input, action: 'preview' });
@@ -438,35 +555,30 @@ async function preview(event) {
       $('feedback').textContent = '初期値が変わりました。選択を再確認してください。';
       return;
     }
-    input.previewId = result.previewId;
-    chooseTargets(result.codexReady);
-    $('preview').value = instruction = result.instruction;
-    $('record').disabled = $('copy').disabled = false;
-    $('feedback').textContent = input.ai + ' に渡す指示を作成しました。';
-    if (result.cautions?.length) $('feedback').append(describeCautions(result));
+    showInstruction(input, result);
+    describePreview(input, result);
     $('preview').focus();
   } catch (error) {
-    if (draft !== input) return;
+    // 復帰後は同じ入力で続けるため、離れる前の要求の失敗は版で見分ける。
+    if (version !== revision || draft !== input) return;
     if (!input.ruleIds && error.status === 409) {
       try {
         await load(data.projectId, revision, true);
       } catch {
-        if (draft === input) stop('初期値を確認できません。再読込してください。');
+        if (version === revision && draft === input)
+          stop('初期値を確認できません。再読込してください。');
         return;
       }
     }
-    if (draft !== input) return;
+    if (version !== revision || draft !== input) return;
     invalidate();
     report(error, 'feedback');
   }
 }
 
-function showRecorded() {
-  $('notice').textContent = '指示を記録しました。';
-}
-
 async function record() {
   if (suspended || !draft?.previewId || $('record').disabled) return;
+  notify('');
   lock(true);
   $('record').disabled = $('copy').disabled = true;
   $('notice').textContent = '記録中…';
@@ -474,8 +586,7 @@ async function record() {
     if (!(await post(log, { ...draft, action: 'record' }))) return;
     invalidate();
     $('compose').dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
-    recordedTask = $('task').value;
-    showRecorded();
+    $('notice').textContent = '指示を記録しました。';
   } catch (error) {
     invalidate();
     if (!error.status) {
@@ -489,50 +600,104 @@ async function record() {
   if (data) await history();
 }
 
+async function writeCopy(op) {
+  const current = draft;
+  const version = revision;
+  op.result = (async () => {
+    try {
+      await navigator.clipboard.writeText(instruction);
+      op.written = true;
+    } catch {
+      /* 下で手動のコピーを案内する */
+    }
+  })();
+  await op.result;
+  op.result = null;
+  // 画面を離れた場合は、書き込めたかだけを控え、復帰後に示す。
+  if (version !== revision || draft !== current) return;
+  copying = null;
+  if (op.written) {
+    copied = current;
+    $('notice').textContent = '全文をコピーしました。';
+  } else {
+    $('preview').select();
+    $('notice').textContent = 'コピーしていません。全文を選択しました。手動でコピーしてください。';
+  }
+  $('copy').disabled = false;
+}
+
 $('copy').onclick = async () => {
   if (suspended || $('copy').disabled || !draft?.previewId) return;
   const current = draft;
   const version = revision;
+  origin = document.activeElement;
+  notify('');
+  copied = null;
+  copying = {};
   $('copy').disabled = $('record').disabled = true;
   $('preview').value = '';
   $('notice').textContent = '作業対象を確認中…';
   try {
     const result = await post(log, { ...current, action: 'preview' });
+    // 画面を離れた場合はコピーせず、復帰後にもう一度押すよう示す。
     if (!result || version !== revision || current !== draft) return;
     if (result.previewId !== current.previewId || result.instruction !== instruction) {
-      invalidate();
-      $('notice').textContent = '指示の内容が変わりました。再確認してください。';
+      withdraw('指示の内容が変わりました。', snapshot()).focus();
       return;
     }
   } catch (error) {
     if (version !== revision || current !== draft) return;
-    invalidate();
-    report(error, 'notice');
+    const reason = explain(error);
+    if (reason) withdraw(reason, snapshot()).focus();
     return;
   }
   $('preview').value = instruction;
   $('record').disabled = false;
-  try {
-    await navigator.clipboard.writeText(instruction);
-    if (version === revision && draft === current) {
-      copied = current;
-      $('notice').textContent = '全文をコピーしました。';
-    }
-  } catch {
-    if (version !== revision || draft !== current) return;
-    $('preview').select();
-    $('notice').textContent = '全文を選択しました。手動でコピーしてください。';
-  } finally {
-    if (version === revision && draft === current) $('copy').disabled = false;
-  }
+  await writeCopy(copying);
 };
 $('review').href = '/review?view=proposal' + location.hash;
+function showOutgoing(input, result) {
+  outgoing = input;
+  input.confirmation = result.confirmation;
+  $('destination').textContent = [
+    result.endpoint,
+    result.payload.model,
+    result.analysisId,
+    ...result.targetPaths,
+  ].join(' · ');
+  $('payload').value = JSON.stringify(result.payload, null, 2);
+  $('outgoing').hidden = $('deliver').disabled = false;
+  if (result.cautions?.length) {
+    const label = document.createElement('label');
+    const box = Object.assign(document.createElement('input'), {
+      type: 'checkbox',
+      checked: Boolean(input.acknowledged),
+    });
+    box.onchange = () => {
+      input.acknowledged = box.checked;
+      $('deliver').disabled = !box.checked;
+    };
+    label.append(box, ' 示された箇所を確認し、機密ではないと判断しました');
+    $('doubts').append(describeCautions(result), label);
+    $('deliver').disabled = !box.checked;
+    $('doubts').hidden = false;
+  }
+  $('delivery').textContent = '';
+}
+
 $('targets').onchange = () => {
+  const op = snapshot();
+  if (op?.outgoing && !op.outgoing.confirmation)
+    notify(
+      '送信するファイルを変えたため、確認を中止しました。送信していません。「送信内容を確認」をもう一度押してください。',
+    );
   clearDelivery();
   view.countTargets();
 };
 $('prepare').onclick = async () => {
   if (!draft?.previewId || suspended || $('external').inert) return;
+  origin = document.activeElement;
+  notify('');
   clearDelivery();
   const targetPaths = Array.from($('targets').querySelectorAll(':checked'), (box) => box.value);
   if (!targetPaths.length) {
@@ -542,35 +707,15 @@ $('prepare').onclick = async () => {
   }
   const input = { ...draft, targetPaths };
   outgoing = input;
+  const version = revision;
   $('delivery').textContent = '版と内容を確認中…';
   try {
     const result = await post(log, { ...input, action: 'providerPreview' });
     if (!result || outgoing !== input) return;
-    input.confirmation = result.confirmation;
-    $('destination').textContent = [
-      result.endpoint,
-      result.payload.model,
-      result.analysisId,
-      ...result.targetPaths,
-    ].join(' · ');
-    $('payload').value = JSON.stringify(result.payload, null, 2);
-    $('outgoing').hidden = $('deliver').disabled = false;
-    if (result.cautions?.length) {
-      const label = document.createElement('label');
-      const box = Object.assign(document.createElement('input'), { type: 'checkbox' });
-      box.onchange = () => {
-        input.acknowledged = box.checked;
-        $('deliver').disabled = !box.checked;
-      };
-      label.append(box, ' 示された箇所を確認し、機密ではないと判断しました');
-      $('doubts').append(describeCautions(result), label);
-      $('deliver').disabled = true;
-      $('doubts').hidden = false;
-    }
-    $('delivery').textContent = '';
+    showOutgoing(input, result);
     $('payload').focus();
   } catch (error) {
-    if (outgoing !== input) return;
+    if (version !== revision || outgoing !== input) return;
     invalidate();
     report(error, 'delivery');
   }
@@ -608,7 +753,8 @@ $('remove').onclick = () =>
   confirm('「' + $('item').selectedOptions[0].textContent + '」を削除しますか？') && save('delete');
 $('task').onchange = () => {
   invalidTask = false;
-  invalidate();
+  notify('');
+  supersede();
   $('compose').reset();
   showCompose();
   renderRules();
@@ -616,28 +762,40 @@ $('task').onchange = () => {
   document.dispatchEvent(new document.defaultView.Event('ach:selection'));
 };
 $('rules').onchange = () => {
-  invalidate();
+  supersede();
   const selected = selectedRules();
   manual.set($('task').value, selected);
   view.describeRules(activeTask(), 'manual', selected);
 };
 $('resetRules').onclick = () => {
-  invalidate();
+  supersede();
   manual.delete($('task').value);
   renderRules();
 };
 $('storeRules').onclick = () => saveRules(false);
 $('inheritRules').onclick = () => saveRules(true);
 $('editor').oninput = () => {
-  invalidate();
+  supersede();
   showDraft();
 };
 $('render').ontoggle = () => {
   if (data) showDraft();
 };
-$('compose').oninput = invalidate;
+$('compose').oninput = supersede;
 $('compose').onsubmit = preview;
 $('record').onclick = record;
+$('dismiss').onclick = () => {
+  const next = $(following);
+  notify('');
+  (next.querySelector('summary') ?? next).focus();
+};
+globalThis.addEventListener('resize', reserve);
+// 文字の入力欄はカーソルの行だけが見えるように動くため、Tab で移ったときに欄の全体を案内から離す。
+// マウスで押したときは、押している途中で位置がずれないよう動かさない。
+let tabbing = false;
+document.addEventListener('keydown', (event) => (tabbing = event.key === 'Tab'), true);
+document.addEventListener('pointerdown', () => (tabbing = false), true);
+$('workspace').addEventListener('focusin', ({ target }) => tabbing && uncover(target));
 $('reload').onclick = () => location.reload();
 $('projects').href = '/projects' + location.hash;
 
@@ -650,37 +808,91 @@ function suspend() {
   revision++;
   // 復帰後にGETだけを再開できるよう、未完了の印を残して旧応答を無効化する。
   historyVersion++;
-  suspended = true;
-  $('workspace').inert = true;
-  const previous = copied;
-  const recorded = recordedTask;
-  invalidate();
-  if (nav.projectState === 'ready' || nav.projectState === 'loading') {
-    copied = previous;
-    recordedTask = recorded;
+  if (!suspended) {
+    held = snapshot();
+    leave = document.activeElement;
+    // 押したボタンは処理中に無効になり、フォーカスを失っている場合がある。
+    if (!$('workspace').contains(leave)) leave = waiting(held) ? origin : null;
   }
+  suspended = true;
+  conceal();
+  $('workspace').inert = true;
+  if (nav.projectState === 'ready' || nav.projectState === 'loading') return;
+  // 切替の開始や確認の失敗では対象を保証できない。内容は捨て、終わっていないことだけを控える。
+  invalidate();
+  if (held && !held.lost) held = { ...held, lost: true, instruction: '', targets: [] };
 }
 
-async function recheckCopy(version) {
-  const { previewId, ...input } = copied;
+// 離れる前の指示を作り直して照合し、同じなら表示と操作を続ける。フォーカスを移す先を返す。
+async function restore(version) {
+  const op = held;
+  const { input, outgoing: sending } = op;
+  const { previewId, ...request } = input;
+  if (op.lost) return withdraw('作業対象を確認できない状態になったため、', op);
+  if (!input.ruleIds && op.basis !== basis()) return withdraw('規約の初期値が変わりました。', op);
+  let result;
+  let provider;
+  const kept = new Set(data.targets?.[input.taskId]);
+  const missing = op.targets.some((path) => !kept.has(path));
   try {
-    const result = await send(log, { ...input, action: 'preview' });
-    if (!(await verify(version)) || version !== revision || !copied) return;
-    if (result.previewId === previewId) {
-      draft = copied;
-      chooseTargets(result.codexReady);
-      $('preview').value = instruction = result.instruction;
-      $('record').disabled = $('copy').disabled = false;
-      $('notice').textContent = 'コピーした指示と同じ内容であることを再確認しました。';
-      return;
+    result = await send(log, { ...request, action: 'preview' });
+    if (version !== revision) return;
+    if (previewId && (result.previewId !== previewId || result.instruction !== op.instruction))
+      return (await verify(version)) && withdraw('指示の内容が変わりました。', op);
+    if (sending && !missing) {
+      const body = { ...sending, confirmation: undefined, acknowledged: undefined };
+      provider = await send(log, { ...body, action: 'providerPreview' });
     }
-    invalidate();
-    $('notice').textContent = '指示の内容が変わりました。再読込して確認してください。';
+    if (!(await verify(version)) || version !== revision) return;
   } catch (error) {
     if (version !== revision) return;
-    invalidate();
-    report(error, 'notice');
+    const reason = explain(error);
+    return reason && withdraw(reason, op);
   }
+  showInstruction(input, result);
+  let landing;
+  if (!previewId) {
+    describePreview(input, result);
+    landing = $('preview');
+  }
+  for (const box of $('targets').querySelectorAll('input'))
+    box.checked = op.targets.includes(box.value);
+  view.countTargets();
+  const confirmed = sending?.confirmation;
+  let text = '';
+  let next;
+  if (missing || (confirmed && provider.confirmation !== confirmed)) {
+    text =
+      (missing ? '送信するファイルの候補が変わりました。' : '送信する内容が変わりました。') +
+      (sending ? '送信していません。' : '') +
+      'ファイルを選び直し、「送信内容を確認」を押してください。';
+    next = missing ? 'targets-fold' : 'prepare';
+  } else if (sending) {
+    showOutgoing(sending, provider);
+    $('delivery').textContent = '';
+    if (!confirmed) landing = $('payload');
+  }
+  // 離れている間に別の内容をコピーした場合があるため、自動では書き込まない。
+  const copy = op.copying ?? (text ? op.uncopied : null);
+  if (copy?.written || op.copied) {
+    copied = input;
+    $('notice').textContent = copy
+      ? '全文をコピーしました。'
+      : 'コピーした指示と同じ内容であることを再確認しました。';
+  } else if (copy) {
+    $('notice').textContent = '';
+    text =
+      (copy.result ? 'コピーできたか確認できません。' : 'まだコピーしていません。') +
+      'クリップボードに残っている内容を貼り付けず、「全文をコピー」をもう一度押してください。指示と入力は残しています。' +
+      text;
+    next = 'copy';
+  }
+  if (text) {
+    notify(text, next);
+    landing = $('withdrawn');
+  }
+  uncopied = copy && !copy.written ? copy : op.uncopied;
+  return landing;
 }
 
 async function resume() {
@@ -691,7 +903,9 @@ async function resume() {
   $('state').textContent = '作業対象を確認中…';
   if (nav.projectState !== 'ready') {
     if (nav.projectState === 'error' || !nav.projectState) {
-      $('state').textContent = 'ナビで作業対象を確認できません。再読込してください。';
+      $('state').textContent =
+        'ナビで作業対象を確認できません。再読込してください。' +
+        (waiting(held) ? remark({ ...held, copied: false }) : '');
       $('reload').hidden = false;
     }
     return;
@@ -707,12 +921,17 @@ async function resume() {
     return;
   }
   if (version !== revision) return;
-  if (copied) await recheckCopy(version);
-  if (version !== revision) return;
-  if (recordedTask === $('task').value) showRecorded();
+  const pressed = waiting(held);
+  const landing = held && (await restore(version));
+  if (stopped || version !== revision) return;
+  held = null;
   suspended = $('workspace').inert = false;
   $('reload').hidden = true;
   $('state').textContent = '';
+  // 押した操作の結果だけにフォーカスを移す。自動の再確認では、離れる前の入力位置に戻す。
+  if (landing && pressed && (!typing(leave) || leave === origin)) landing.focus();
+  else if (document.activeElement === document.body) leave?.focus({ preventScroll: true });
+  if (typing(document.activeElement)) uncover(document.activeElement);
 }
 
 async function start() {
