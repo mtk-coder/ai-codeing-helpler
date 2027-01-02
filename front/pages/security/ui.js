@@ -11,6 +11,7 @@ const message = byId('message');
 const endpoint = '/api/security';
 const nav = byId('app-nav');
 const deleteDialog = byId('delete-dialog');
+const confirmDialog = byId('confirm-dialog');
 bindFold(byId('checks-fold'), 'security-checks');
 bindFold(byId('results-fold'), 'security-results');
 const resultFold = entryFolds();
@@ -20,6 +21,7 @@ let revision = 0;
 let resyncRequested = false;
 let suspended = false;
 let draft;
+let confirming;
 
 function option(id, title) {
   const node = el('option', title);
@@ -109,22 +111,29 @@ function showTarget() {
   availability();
 }
 
+const standingText = {
+  excluded: '再提案前などの対象外の変更案',
+  covered: '以後の検査で検査し直し済み',
+  confirmed: '人が確認済み',
+  stale: '要再確認',
+};
+
 function historyEntry(result, open) {
   const entry = el('details');
-  // 別のファイルを検査しても指摘は解決しない。解決したと読める言葉を使わない。
-  const status = result.needsRecheck ? '要再確認' : '現在の変更案の検査結果';
+  const unresolved = result.standing === 'stale' || result.standing === 'found';
+  const status = standingText[result.standing] ?? '現在の変更案の検査結果';
   const summary = el(
     'summary',
     status +
       ' ｜ 候補 ' +
       result.findings.length +
       ' 件' +
-      (result.findings.length ? '（解決は未確認）' : '') +
+      (unresolved && result.findings.length ? '（解決は未確認）' : '') +
       ' ｜ ' +
       result.table.name +
       ' ｜ ' +
       new Date(result.checkedAt).toLocaleString('ja-JP'),
-    result.needsRecheck ? 'stale' : 'current',
+    result.standing === 'stale' ? 'stale' : 'current',
   );
   entry.append(
     summary,
@@ -146,6 +155,27 @@ function historyEntry(result, open) {
     list.append(item);
   }
   entry.append(list);
+  if (result.scanned) {
+    const ranges = result.scanned.map((s) => s.path + '（' + s.startLine + '〜' + s.endLine + ' 行）');
+    entry.append(el('p', '検査した範囲：' + ranges.join('、')));
+  } else if (unresolved) {
+    entry.append(
+      el('p', '検査したファイルの記録がない以前の形式です。検査し直しても、この記録は残ります。'),
+    );
+  }
+  if (result.confirmable) {
+    const button = el('button', '確認済みにする');
+    button.type = 'button';
+    button.onclick = () => {
+      confirming = result;
+      byId('confirm-target').textContent =
+        result.changeId + ' ／ ' + result.id + ' ／ 候補 ' + result.findings.length + ' 件';
+      confirmDialog.showModal();
+    };
+    entry.append(button);
+  } else if (result.standing === 'stale') {
+    entry.append(el('p', '現在の変更案を検査すると、この記録を確認済みにできます。'));
+  }
   return resultFold(entry, result.id, open);
 }
 
@@ -168,6 +198,8 @@ function pause() {
 
 function clear(keepDraft = false) {
   if (deleteDialog.open) deleteDialog.close();
+  if (confirmDialog.open) confirmDialog.close();
+  confirming = undefined;
   if (!keepDraft) draft = undefined;
   ++revision;
   busy = false;
@@ -327,19 +359,13 @@ async function refresh(body) {
     showTarget();
     const results = byId('results');
     results.replaceChildren();
-    // 変更案と観点表の組み合わせごとの最新の結果。結果は古い順に並ぶ。
-    const latest = [
-      ...new Map(
-        data.results.map((row) => [JSON.stringify([row.changeId, row.table.id]), row]),
-      ).values(),
-    ];
-    const stale = latest.filter((row) => row.needsRecheck).length;
+    // 工程完了チェックと同じサーバーの判定を数える。画面では判定し直さない。
+    const count = (latest, ...kinds) =>
+      data.results.filter((row) => row.latest === latest && kinds.includes(row.standing)).length;
+    const stale = count(true, 'stale');
     byId('results-count').textContent = data.results.length + '件';
-    const found = latest.filter((row) => !row.needsRecheck && row.findings.length).length;
-    // 結果には検査したファイルの記録がなく、新しい検査が以前の指摘を確かめたとは限らない。
-    const earlier = data.results.filter(
-      (row) => !latest.includes(row) && (row.needsRecheck || row.findings.length),
-    ).length;
+    const found = count(true, 'found');
+    const earlier = count(false, 'stale', 'found');
     byId('results-note').textContent = [
       stale && '要再確認 ' + stale + '件',
       found && '最新の検査で指摘の候補あり ' + found + '件',
@@ -359,7 +385,9 @@ async function refresh(body) {
         ? '検査しました。'
         : body.action === 'delete'
           ? '観点表を削除しました。'
-          : '観点表を保存しました。';
+          : body.action === 'confirm'
+            ? '記録を確認済みにしました。'
+            : '観点表を保存しました。';
     if (body) byId(body.action === 'inspect' ? 'history' : 'message').focus();
   } catch (error) {
     if (!current(version, id)) return;
@@ -403,6 +431,17 @@ byId('confirm-delete').onclick = () => {
   if (!deleteDialog.open) return;
   deleteDialog.close();
   refresh({ action: 'delete', tableId: table.value });
+};
+byId('cancel-confirm').onclick = () => confirmDialog.close();
+byId('accept-confirm').onclick = () => {
+  if (!confirmDialog.open || !confirming) return;
+  const { id, changeId } = confirming;
+  confirmDialog.close();
+  refresh({
+    action: 'confirm',
+    resultId: id,
+    expectedChangeVersion: state.changeVersions?.[changeId],
+  });
 };
 byId('inspection').onsubmit = (event) => event.preventDefault();
 byId('inspect').onclick = () => {

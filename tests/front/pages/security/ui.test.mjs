@@ -132,6 +132,8 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
     specIds: [],
     checkedAt: '2026-12-01T00:00:00Z',
     needsRecheck: true,
+    standing: 'stale',
+    latest: true,
     findings: [],
   });
   id('retry').click();
@@ -259,4 +261,61 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
   assert.equal(id('inspect').disabled, true);
   id('inspect').click();
   assert.equal(requests.filter((r) => r.options.body).length, 1);
+
+  // 件数はサーバーの判定を数え、確認済みにする操作は版と記録の ID だけを送る。
+  const row = data.results[0];
+  const finding = { path: 'auth.js', line: 1, item: 'permission', reason: '確認' };
+  const version = 'b'.repeat(64);
+  data.changeVersions['CHANGE-1'] = version;
+  data.results = [
+    ['found', false, true],
+    ['stale', false, false],
+    ['covered', false, false],
+    ['confirmed', false, false],
+    ['excluded', true, false],
+    ['found', true, true],
+  ].map(([standing, latest, confirmable], i) => ({
+    ...row,
+    id: 'SEC-' + i,
+    standing,
+    latest,
+    confirmable,
+    findings: [finding],
+    scanned: i ? [{ path: 'auth.js', startLine: 1, endLine: 4 }] : undefined,
+  }));
+  publish('loading');
+  publish('ready');
+  await tick();
+  assert.equal(
+    id('results-note').textContent,
+    '最新の検査で指摘の候補あり 1件・以前の検査に未確認の指摘か要再確認あり 2件',
+  );
+  const entries = [...id('results').children].reverse().map((node) => node.textContent);
+  assert.match(entries[0], /以前の形式です/);
+  assert.match(entries[1], /要再確認.*解決は未確認.*現在の変更案を検査すると/s);
+  assert.match(entries[2], /検査し直し済み.*auth\.js（1〜4 行）/s);
+  for (const i of [2, 3, 4]) assert.doesNotMatch(entries[i], /解決は未確認|確認済みにする/);
+  const { prototype } = window.HTMLDialogElement;
+  prototype.showModal ??= function () {
+    this.open = true;
+  };
+  prototype.close ??= function () {
+    this.open = false;
+  };
+  const buttons = id('results').querySelectorAll('button');
+  assert.equal(buttons.length, 2);
+  buttons[1].click();
+  assert.match(id('confirm-target').textContent, /SEC-0/);
+  id('cancel-confirm').click();
+  id('accept-confirm').click();
+  assert.equal(requests.filter((r) => r.options.body).length, 1);
+  buttons[1].click();
+  id('accept-confirm').click();
+  await tick();
+  assert.deepEqual(JSON.parse(requests.findLast((r) => r.options.body).options.body), {
+    projectId: 'A',
+    action: 'confirm',
+    resultId: 'SEC-0',
+    expectedChangeVersion: version,
+  });
 });

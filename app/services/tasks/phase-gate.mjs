@@ -1,5 +1,5 @@
 import { needsReview } from '../inspection/checklists.mjs';
-import { needsRecheck } from '../security/recheck.mjs';
+import { owned, standings } from '../security/standing.mjs';
 import { current, replacementKey, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
 
@@ -64,14 +64,7 @@ function activeCases(project, tests) {
 }
 
 export function phaseGate(project) {
-  const local = (rows = []) =>
-    rows.filter(
-      (row) =>
-        row &&
-        !row.deleted &&
-        !row.deletedAt &&
-        (!Object.hasOwn(row, 'projectId') || row.projectId === project.id),
-    );
+  const local = (rows) => owned(project, rows);
   const records = local(project.records);
   const indexed = new Set(records.map((r) => r.id));
   const documents = local(project.documents);
@@ -145,8 +138,7 @@ export function phaseGate(project) {
       add('実装', unknown, '対応する変更案を確認', task.id);
   }
   const reviews = local(project.inspections).filter((r) => r.purpose === 'review');
-  const scans = local(project.security?.results);
-  const tables = local(project.security?.tables);
+  const scans = standings(project);
   const cases = local(project.testCases);
   for (const change of changes) {
     const id = change.id;
@@ -186,26 +178,19 @@ export function phaseGate(project) {
       else if (items.every((i) => i.status === 'pass')) record(ok, '全項目合格');
       else record(unknown, '未判定項目あり');
     }
-    const results = latest(
-      scans.filter((r) => r.changeId === id),
-      (r) => r.table?.id,
-    );
+    const results = scans.filter((r) => r.result.changeId === id);
     if (!results.length) add('セキュリティ', missing, '検査履歴なし', id);
-    for (const result of results) {
-      const record = (state, reason) => add('セキュリティ', state, reason, id, result.id);
-      if (!result.table?.id || !result.changeDigest || !Array.isArray(result.findings))
+    for (const { result, standing, latest: newest } of results) {
+      const record = (state, reason) =>
+        add('セキュリティ', state, (newest ? '' : '以前の検査：') + reason, id, result.id);
+      if (standing === 'stale' && (!result.table?.id || !result.changeDigest || !result.findings))
         record(unknown, '照合根拠なし');
-      else if (
-        needsRecheck(
-          result,
-          change,
-          tables.find((t) => t.id === result.table.id),
-        )
-      )
-        record(stale, '対象・検査条件を再確認');
-      else if (result.findings.length)
+      else if (standing === 'stale') record(stale, '対象・検査条件を再確認');
+      else if (standing === 'found')
         record(failed, '指摘候補 ' + result.findings.length + '件を確認');
-      else record(ok, '指摘候補なし');
+      else if (standing === 'confirmed') record(ok, '人が確認済み');
+      // 指摘のない結果は、観点表ごとの最新だけを根拠に示す。
+      else if (standing === 'ok' && newest) record(ok, '指摘候補なし');
     }
     const tests = cases.filter((t) => t.changeId === id);
     if (!tests.length) add('テスト', missing, 'ケースなし', id);
