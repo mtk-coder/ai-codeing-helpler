@@ -63,6 +63,7 @@ export const evidenceRecord = {
   task: {
     番号: 1,
     そのまま: '確認済み TASK-a',
+    承認待ちのタスク: '不足 TASK-a',
     仕様書だけ: '未確認 TASK-a',
     タスクなし: 'なし',
     先行タスクが未完了: '不足 TASK-a TASK-b',
@@ -79,6 +80,7 @@ export const evidenceRecord = {
   approval: {
     番号: 1,
     そのまま: '確認済み CHANGE-a',
+    部分承認: '不足 CHANGE-a',
     変更案なし: 'なし',
     未承認: '不足 CHANGE-a',
     承認の記録が合わない: '未確認 CHANGE-a',
@@ -99,6 +101,7 @@ export const evidenceRecord = {
   review: {
     番号: 1,
     そのまま: '確認済み CHANGE-a INSPECTION-review0 0 41f0 4f53',
+    部分承認: '古い結果 CHANGE-a INSPECTION-review0 0 41f0 4f53',
     変更案なし: 'なし',
     未承認: '古い結果 CHANGE-a INSPECTION-review0 0 41f0 4f53',
     承認の記録が合わない: '古い結果 CHANGE-a INSPECTION-review0 0 41f0 4f53',
@@ -112,6 +115,7 @@ export const evidenceRecord = {
   scan: {
     番号: 1,
     そのまま: '確認済み CHANGE-a SEC-0 0 20d9 4f53',
+    人が確認済みにした検査: '確認済み CHANGE-a SEC-1 1 20d9 3371',
     変更案なし: 'なし',
     差分の変更: '古い結果 CHANGE-a SEC-0 0 20d9 4f53',
     確認の記録なし: '不足 CHANGE-a',
@@ -123,6 +127,7 @@ export const evidenceRecord = {
   securityReview: {
     番号: 1,
     そのまま: '確認済み CHANGE-a INSPECTION-security1 0 41f0 4f53',
+    部分承認: '古い結果 CHANGE-a INSPECTION-security1 0 41f0 4f53',
     変更案なし: 'なし',
     未承認: '古い結果 CHANGE-a INSPECTION-security1 0 41f0 4f53',
     承認の記録が合わない: '古い結果 CHANGE-a INSPECTION-security1 0 41f0 4f53',
@@ -149,6 +154,7 @@ export const evidenceRecord = {
   '内容 changes': {
     番号: 1,
     そのまま: '25a568a3',
+    部分承認: '1a24bba6',
     変更案なし: '44136fa3',
     未承認: 'a22501c6',
     承認の記録が合わない: '0733d228',
@@ -161,6 +167,8 @@ export const evidenceRecord = {
     資料の索引なし: '古い結果 CHANGE-a TEST-a RUN-a',
     資料の本文が空: '古い結果 CHANGE-a TEST-a RUN-a',
     資料の本文が文字でない: '古い結果 CHANGE-a TEST-a RUN-a',
+    部分承認: '古い結果 CHANGE-a TEST-a RUN-a',
+    条件が足りないテストの候補: '未確認 CHANGE-a TEST-a',
     仕様書だけ: '古い結果 CHANGE-a TEST-a RUN-a',
     変更案なし: 'なし',
     未承認: '古い結果 CHANGE-a TEST-a RUN-a',
@@ -176,6 +184,7 @@ export const evidenceRecord = {
   '内容 cases': {
     番号: 1,
     そのまま: 'a3443880',
+    条件が足りないテストの候補: '90c2872e',
     変更案なし: '44136fa3',
     再提案: '44136fa3',
     ケースなし: '44136fa3',

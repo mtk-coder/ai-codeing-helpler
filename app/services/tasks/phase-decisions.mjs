@@ -235,19 +235,19 @@ function differences(project, before, now, categories) {
   const found = new Map();
   const note = (id, text) => found.set(id, [...(found.get(id) ?? []), text]);
   const moved = new Set();
-  function contents(old, next, changed) {
+  function contents(old, next, changed, gone = '対象から外れました') {
     for (const id of new Set([...Object.keys(old), ...Object.keys(next)])) {
       const inBoth = Object.hasOwn(old, id) && Object.hasOwn(next, id);
       if (inBoth) {
         if (changed(id, old[id], next[id])) note(id, '内容が変わりました');
       } else if (!moved.has(id)) {
         moved.add(id);
-        note(id, Object.hasOwn(old, id) ? '対象から外れました' : '対象に加わりました');
+        note(id, Object.hasOwn(old, id) ? gone : '対象に加わりました');
       }
     }
   }
   const differs = (id, a, b) => a !== b;
-  if (before.materials) contents(before.materials, now.materials, differs);
+  if (before.materials) contents(before.materials, now.materials, differs, '削除されました');
   for (const [group, next] of Object.entries(now.contents)) {
     const old = before.contents?.[group];
     if (!isRecord(old)) continue;

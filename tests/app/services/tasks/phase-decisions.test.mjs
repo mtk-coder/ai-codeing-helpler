@@ -9,6 +9,8 @@ import {
   fingerprint,
   selectionConditions,
 } from '../../../../app/services/testing/current.mjs';
+import { sourceVersion } from '../../../../app/services/testing/proposals.mjs';
+import { confirmation } from '../../../../app/services/security/standing.mjs';
 import { gateSummary, gateTool } from '../../../../app/services/tasks/phase-gate.mjs';
 import {
   decide,
@@ -303,7 +305,7 @@ test('中身・対象・状態のどれか1つが変われば、その工程だ�
       (p) => (p.umlDiagrams[0].content = '別'),
       { design: ['UML の図「全体図」内容が変わりました'] },
     ],
-    ['図の削除', (p) => (p.umlDiagrams = []), { design: ['UML の図「全体図」対象から外れました'] }],
+    ['図の削除', (p) => (p.umlDiagrams = []), { design: ['UML の図「全体図」削除されました'] }],
     [
       '設計書の追加',
       (p) => {
@@ -480,6 +482,22 @@ const variants = {
   資料の索引なし: (p) => ['SPEC-a', 'DESIGN-a'].forEach((id) => index(p, id)),
   資料の本文が空: (p) => p.documents.forEach((doc) => (doc.content = ' ')),
   資料の本文が文字でない: (p) => p.documents.forEach((doc) => (doc.content = null)),
+  承認待ちのタスク: (p) => (p.tasks[0].status = 'awaiting_approval'),
+  部分承認: (p) =>
+    Object.assign(p.records[0], {
+      status: 'proposed',
+      approvals: [{ changeId: 'CHANGE-a', digest: 'x', blocks: [], files: [] }],
+    }),
+  人が確認済みにした検査: (p) => {
+    scan(p, [finding(1)]);
+    p.security.results.at(-1).confirmation = confirmation(p.records[0], p.security.tables[0]);
+  },
+  条件が足りないテストの候補: (p) => {
+    const [row] = p.testCases;
+    row.runs = [];
+    row.proposal = { incomplete: true, specVersion: sourceVersion(p, row.specIds) };
+    row.conditionsHash = conditions(row);
+  },
   仕様書だけ: (p) => only(p, 'SPEC-a') && (p.plans = []),
   設計書だけ: (p) => only(p, 'DESIGN-a'),
   仕様の変更: (p) => (p.documents[0].content = '返す'),

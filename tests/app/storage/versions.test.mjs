@@ -699,7 +699,7 @@ test('確認や固定に使った版の参照が読めなければ、その資�
 });
 
 test('工程の判定が使う版は消さず、一部でも壊れていれば、その案件の版を1つも消さない', (t) => {
-  const { c, home, create, update, edit, save, list, body } = prepare(t);
+  const { c, home, create, update, edit, list, body } = prepare(t);
   const a = create('SPEC', '甲', 'a0');
   const b = create('DESIGN', '乙', 'b0');
   for (const n of [1, 2]) {
@@ -740,13 +740,38 @@ test('工程の判定が使う版は消さず、一部でも壊れていれば�
     assert.deepEqual(choose([row]), [], JSON.stringify(row));
     assert.deepEqual(choose([decision(first), row]), [], JSON.stringify(row));
   }
-  // 資料を削除しても、判定が使う版だけは本文ごと残り、次の起動でも消えない。
   edit((p) => void (p.phaseDecisions = [decision(first)]));
-  save({ action: 'delete', id: b.id });
-  assert.deepEqual(numbers(list(b.id)), [2]);
   openRegistry(null, home);
   assert.equal(body(b.id, 2), 'b1');
   assert.equal(body(a.id, 1), 'a0');
+});
+
+test('利用者が資料を削除したら、工程の判定だけが使う版も消し、ほかの記録が使う版は残す', (t) => {
+  const { home, create, update, edit, old, save, list, project } = prepare(t);
+  const docs = ['甲', '乙', '丙', '丁'].map((title) => create('DESIGN', title, title + '0'));
+  const [judged, based, dropped, left] = docs.map((doc) => doc.id);
+  for (const id of [judged, based, dropped, left]) update(id, { content: '次' });
+  const first = Object.fromEntries(docs.map(({ id }) => [id, list(id)[0].digest]));
+  const rows = [decision(first)];
+  edit((p) => {
+    p.phaseDecisions = rows;
+    p.baselines = [{ id: 'BASE-1', items: [{ id: based, version: first[based] }] }];
+  });
+  save({ action: 'delete', id: judged });
+  save({ action: 'delete', id: based });
+  assert.deepEqual(numbers(list(judged)), []);
+  assert.deepEqual(numbers(list(based)), [1]);
+  // 以前のアプリで削除した場合も、次の起動で同じように消す。
+  old((p) => {
+    for (const key of ['documents', 'records']) p[key] = p[key].filter((d) => d.id !== dropped);
+  });
+  openRegistry(null, home);
+  assert.deepEqual(numbers(list(dropped)), []);
+  assert.deepEqual(project().phaseDecisions, rows, '判定の記録と照合値は変えない');
+  // 版の一覧が壊れた判定があっても、利用者の削除では残さない。
+  edit((p) => void (p.phaseDecisions = [{ ...rows[0], materials: {} }]));
+  save({ action: 'delete', id: left });
+  assert.deepEqual(numbers(list(left)), []);
 });
 
 test('判定の根拠を登録簿と同じ保存で残し、失敗したら両方とも残さない', (t) => {

@@ -305,10 +305,11 @@ function writer(sql) {
   return { add, follow, original, last };
 }
 
-// 利用者が削除した資料の版を消す。設計の確認に使った版も、画面で確かめた上での削除なので残さない。
+// 利用者が削除した資料の版を消す。設計の確認と工程の判定に使った版も、画面で確かめた上での削除なので
+// 残さない。判定の記録と照合値は残り、「判定後に変更あり」に削除を示す。
 // 確認の日時と名前は残り、設計書の「これまでの確認」には「削除した仕様書」と出る。
 function removeUnused(sql, db, project, item) {
-  const rest = { ...project, designChecks: undefined };
+  const rest = { ...project, designChecks: undefined, phaseDecisions: undefined };
   if (Array.isArray(rest.signoffs))
     rest.signoffs = rest.signoffs.filter((row) => row?.kind !== 'designCheck');
   const used = usage(db, rest);

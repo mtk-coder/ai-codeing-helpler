@@ -204,3 +204,22 @@ test('控えの認証情報の検査で、判定の理由を調べ、根拠の�
     ['工程の判定'],
   );
 });
+
+test('資料を削除すると本文の版は残らず、判定には削除されたことを示す', (t) => {
+  const { save, get, phase, judge, versions, project } = prepare(t);
+  const doc = save({ action: 'create', type: 'DESIGN', title: '画面', content: '目印の本文' });
+  judge('design');
+  save({ action: 'update', id: doc.id, content: '直した本文' });
+  const before = project().phaseDecisions;
+  save({ action: 'delete', id: doc.id });
+  assert.deepEqual(versions(doc.id), []);
+  assert.deepEqual(project().phaseDecisions, before);
+  assert.ok(before[0].materials[doc.id]);
+  const { changes, notes } = phase('design');
+  assert.deepEqual(
+    changes.map((row) => [row.label, row.text, row.href]),
+    [['設計書「画面」', '削除されました', undefined]],
+  );
+  assert.deepEqual(notes, []);
+  assert.deepEqual(get({ id: before[0].id }).rows[0].targets, ['画面']);
+});
