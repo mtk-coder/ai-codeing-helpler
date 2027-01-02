@@ -7,6 +7,8 @@ import { sourceRows, undecided } from '../tasks/materials.mjs';
 
 const numberColumn = /^(?:番号|No\.?|項番|連番|通番|#)$/i;
 const idColumn = /^(?:ID|要件ID)$/i;
+// 列の数を、値ではなく番号とみなす見出し。
+const codeColumn = /^(?:(?:要件|機能)?ID|(?:要件|機能)番号)$/i;
 // 値の行のこともある見出し。候補に出し、初めはチェックしない。
 const maybeColumn = /^(?:要件番号|機能ID|機能番号|要件|項目)$/i;
 const fenceLine = /^(`{3,}|~{3,})[^`]*$/;
@@ -34,16 +36,31 @@ function splitHead(text) {
   return { code: !!code, head, body: full.slice(head.length).replace(/^[\s:、,/]+/, '') };
 }
 export const bodyOf = (text) => splitHead(text).body;
-// 「1.5 秒以内」のように、行頭の数字が番号でなく値かもしれない文。まとめて引き継ぐ対象にしない。
-export function valueHead(text) {
-  const { code, head, body } = splitHead(text);
-  return (
-    !code &&
-    !!head &&
-    /^(?:[%℃°]|[a-z]{1,3}(?![a-z])|[秒分時日週月年件円人個回本台倍行割点枚度]|か月|文字|ページ|以[上下内]|未満|まで|ミリ|キロ|メガ|ギガ)/i.test(
-      body,
-    )
-  );
+const valueUnit =
+  /^(?:[%℃°]|[a-z]{1,3}(?![a-z])|[秒分時日週月年件円人個回本台倍行割点枚度]|か月|文字|ページ|以[上下内]|未満|まで|ミリ|キロ|メガ|ギガ)/i;
+// 行頭が、値ではなく番号とはっきり分かるかを返す関数を作る。まとめて引き継ぐ対象を選ぶために使う。
+// 「REQ-1」「(1)」「①」「#1」と、ID の列の数は番号とみなす。「1.1」「1-2」は値と同じ形なので、
+// 隣の番号の行がほかにあり、同じ番号の行がないときだけにする。「12 桁」などの数だけの行頭は含めない。
+export function numberCheck(texts) {
+  const levelOf = (head) => /^((?:\d+[.-])+)(\d+)[.)]?$/.exec(head);
+  const counts = new Map();
+  for (const text of texts) {
+    const level = levelOf(splitHead(text).head);
+    if (level) counts.set(level[1] + level[2], (counts.get(level[1] + level[2]) ?? 0) + 1);
+  }
+  return (text, inIdColumn = false) => {
+    const { code, head, body } = splitHead(text);
+    if (!head || code || /^[(#]/.test(head)) return true;
+    const level = levelOf(head);
+    if (!level) return inIdColumn;
+    const [, parent, last] = level;
+    return (
+      inIdColumn ||
+      (!valueUnit.test(body) &&
+        counts.get(parent + last) === 1 &&
+        [-1, 1].some((step) => counts.has(parent + (Number(last) + step))))
+    );
+  };
 }
 
 const unquote = (cell) => /^"((?:[^"]|"")*)"$/.exec(cell)?.[1].replaceAll('""', '"') ?? cell;
@@ -131,6 +148,7 @@ function* readRows(content) {
     if (!piped && !tabbed) block = null;
 
     const marks = [];
+    let inIdColumn = false;
     let hint = null;
     // 「#1 …」は見出しではない。番号付きの見出しは、要件のこともあるため候補に出す。
     if (!block && /^#(?!\t|\d)/.test(value)) {
@@ -151,7 +169,7 @@ function* readRows(content) {
       if (margin < 0) continue;
       const first = normal(cells[margin]);
       const start = !block || headed || block.piped !== piped;
-      if (start) block = { piped, margin: piped ? 0 : margin, number: -1, run: null };
+      if (start) block = { piped, margin: piped ? 0 : margin, number: -1, run: null, ids: false };
       const named = cells.length > margin + 1;
       // 項目名が「ID」や「番号」の値の行を隠さない。見出しとみなすのは表の最初の行だけにし、
       // 途中の「No」などは候補に残して示す。
@@ -160,6 +178,7 @@ function* readRows(content) {
         block.number = margin;
         block.run = null;
       }
+      if (start) block.ids = named && codeColumn.test(first);
       const known =
         numbered || (named && start && (idColumn.test(first) || maybeColumn.test(first)));
       if (known || (start && headed)) {
@@ -169,7 +188,8 @@ function* readRows(content) {
           continue;
         }
         hint = '表の見出し';
-      }
+      } else if (/\p{L}/u.test(first) && !/\d/.test(first)) block.ids = false;
+      inIdColumn = block.ids && margin === block.margin;
       let cut = Math.min(block.margin, margin);
       if (block.number >= 0 && !hint) {
         const cell = cells[block.number] ?? '';
@@ -224,7 +244,7 @@ function* readRows(content) {
     if (/^!\[[^\]]*\]\([^)]*\)$/.test(text)) hint = '画像';
     if (/^\[[^\]]*\]\(#[^)]*\)$/.test(text)) hint = '目次のリンク';
     // 欄の区切りも照合に含める。1つの欄だけなら、文の照合値と同じになる。
-    yield { line, text, key: textVersion(cells.join('\t')), hint, marks };
+    yield { line, text, key: textVersion(cells.join('\t')), hint, marks, inIdColumn };
   }
   if (fence) yield { unclosed: opened };
 }
@@ -235,7 +255,8 @@ export function readUnits(content) {
   const units = new Map();
   const skipped = [];
   let unclosed = null;
-  for (const { line, text, key, hint, marks, skip, unclosed: start } of readRows(content)) {
+  for (const row of readRows(content)) {
+    const { line, text, key, hint, marks, inIdColumn, skip, unclosed: start } = row;
     if (start) unclosed = start;
     if (skip) skipped.push({ line, reason: skip, text });
     if (start || skip) continue;
@@ -244,6 +265,7 @@ export function readUnits(content) {
       same.lines.push(line);
       same.marks.push(...marks);
       same.hint &&= hint;
+      same.inIdColumn &&= inIdColumn;
     } else
       units.set(key, {
         key,
@@ -252,6 +274,7 @@ export function readUnits(content) {
         lines: [line],
         marks: [...marks],
         hint,
+        inIdColumn,
         unclear: undecided(text),
       });
   }

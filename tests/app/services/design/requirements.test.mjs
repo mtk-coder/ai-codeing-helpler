@@ -822,6 +822,95 @@ test('番号だけが変わった要件は、1対1で合うものだけをまと
   );
 });
 
+test('値の変更は「番号だけが変わった」に含めず、番号とはっきり分かる振り直しだけを含める', () => {
+  const moved = (before, after) => {
+    const { write, confirmAll, view } = prepare(before);
+    confirmAll();
+    write(after);
+    return view()
+      .confirmed.filter(({ move }) => move)
+      .map(({ text, move }) => text + ' → ' + move.text);
+  };
+  const values = [
+    ['12 桁以上', '8 桁以上'],
+    ['3 段階で承認', '2 段階で承認'],
+    ['2 名で承認', '1 名で承認'],
+    ['100 ユーザーまで', '50 ユーザーまで'],
+    ['5 営業日以内', '3 営業日以内'],
+    ['24 時間', '12 時間'],
+    ['1.5 秒以内', '3.5 秒以内'],
+    ['3 世代保管', '5 世代保管'],
+    ['2 要素で認証', '1 要素で認証'],
+    ['10 項目', '20 項目'],
+    ['99.9 %', '90.9 %'],
+    ['8 GB 以上', '4 GB 以上'],
+    ['1,000 件', '2,000 件'],
+    ['7 日間', '3 日間'],
+    ['3 階層まで', '4 階層まで'],
+    ['256 ビット', '128 ビット'],
+    ['10 MB まで', '20 MB まで'],
+    ['4 桁', '6 桁'],
+    ['5 台', '7 台'],
+    ['30 歳以上', '20 歳以上'],
+    // 章番号と同じ形の値と、番号の後に続く値。
+    ['1.5 メートル以内', '2.5 メートル以内'],
+    ['1-2 営業日', '2-3 営業日'],
+    ['10.0.0.1 へ接続', '10.0.0.9 へ接続'],
+    ['① 12 桁以上', '② 8 桁以上'],
+    ['(1) 12 桁以上', '(2) 8 桁以上'],
+  ];
+  const sections = (names) => names.map((name, i) => `1.${i + 1} ${name}`).join('\n');
+  for (const [a, b] of values) {
+    assert.deepEqual(moved(`${a}のA\n${a}のB\n`, `${b}のA\n${b}のB\n`), [], a);
+    // 本当の番号の振り直しに混ざっても、値の変更だけを除く。
+    const mixed = moved(
+      sections(['検索', '登録', '削除']) + `\n\n${a}とする\n`,
+      sections(['新規', '検索', '登録', '削除']) + `\n\n${b}とする\n`,
+    );
+    assert.deepEqual(mixed, ['1.1 検索 → 1.2 検索', '1.2 登録 → 1.3 登録', '1.3 削除 → 1.4 削除']);
+  }
+  const table = (head, rows) =>
+    [`| ${head} | 内容 |`, '|---|---|', ...rows.map((row) => `| ${row.join(' | ')} |`)].join('\n');
+  const tabbed = (head, rows) => [[head, '内容'], ...rows].map((row) => row.join('\t')).join('\n');
+  const old = [
+    [1, '登録件数'],
+    [2, '検索結果'],
+  ];
+  const now = [
+    [1, '新規'],
+    [2, '登録件数'],
+    [3, '検索結果'],
+  ];
+  for (const form of [table, tabbed]) {
+    for (const head of ['上限', '件数', '項目', '要件'])
+      assert.deepEqual(moved(form(head, old), form(head, now)), [], head);
+    for (const head of ['ID', '要件ID', '要件番号', '機能ID'])
+      assert.equal(moved(form(head, old), form(head, now)).length, 2, head);
+    // IDの表に続く別の表の値は、番号とみなさない。
+    const after = (rows) => form('ID', old) + '\n' + form('上限', rows).split('\n')[0] + '\n';
+    const tail = (value) => (form === table ? `| ${value} | 応答 |` : `${value}\t応答`);
+    assert.deepEqual(moved(after([]) + tail(100), after([]) + tail(500)), []);
+  }
+  const numbers = [
+    (i) => `(${i}) `,
+    (i) => `（${i}）`,
+    (i) => '①②③④'[i - 1],
+    (i) => `#${i} `,
+    (i) => `2.${i} `,
+    (i) => `3.1.${i} `,
+    (i) => `1-${i} `,
+    (i) => `REQ-${i} `,
+    (i) => `[F-01-${i}] `,
+    (i) => `要件${i}：`,
+  ];
+  for (const mark of numbers) {
+    const list = (names) => names.map((name, i) => mark(i + 1) + name).join('\n');
+    // 単位と同じ字で始まる文も、番号とはっきり分かれば含める。
+    const names = ['検索できる', '登録できる', '削除できる'];
+    assert.equal(moved(list(names), list(['新規', ...names])).length, 3, mark(1));
+  }
+});
+
 test('直前のまとめた確定と対象外だけを取り消し、後で触った要件は残す', (t) => {
   // 2つの組が同じ時刻でも、後の組を直前とする。
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-03T00:00:00Z') });
@@ -849,4 +938,11 @@ test('直前のまとめた確定と対象外だけを取り消し、後で触�
   );
   confirmAll();
   assert.equal(new Set(project.requirements.map(({ number }) => number)).size, 6);
+  // 候補に戻して記録がなくなった行は、残す件数に数えない。
+  const next = prepare('- a\n- b\n- c\n');
+  const [first, ...others] = next.view().candidates.map(({ key }) => key);
+  next.act('confirm', { confirm: [first], exclude: others });
+  next.act('restore', { id: next.view().excluded[0].id });
+  const { confirmed, excluded, kept } = next.view().last;
+  assert.deepEqual([confirmed, excluded, kept], [1, 1, 0]);
 });

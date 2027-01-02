@@ -4,7 +4,7 @@ import {
   bodyOf,
   compareMarks,
   readUnits,
-  valueHead,
+  numberCheck,
 } from '../../../../app/services/design/requirement-rows.mjs';
 
 const units = (content) => readUnits(content).units;
@@ -352,7 +352,18 @@ test('引き継ぎの手がかりでは、いろいろな番号の形を外し�
   for (const text of ['(1)検索', '(1) 検索', '①検索', '1.1 検索', '1-2 検索', '#1 検索', '1.検索'])
     assert.equal(bodyOf(text), '検索', text);
   for (const text of ['1.5 秒以内に返す', '99.9 %以上', '100 ms以内'])
-    assert.equal(valueHead(text), true, text);
-  for (const text of ['1.1 検索', 'REQ-1 秒で返す', '検索', '(1) 検索'])
-    assert.equal(valueHead(text), false, text);
+    assert.equal(numberCheck([text])(text), false, text);
+  const isNumber = numberCheck([
+    '1.1 検索',
+    '1.2 登録',
+    '2.1 削除',
+    '3.1 通知',
+    '3.1 通知2',
+    '3.2 印刷',
+  ]);
+  for (const text of ['1.1 検索', 'REQ-1 秒で返す', '検索', '(1) 本人確認', '①検索', '#1 検索'])
+    assert.equal(isNumber(text), true, text);
+  for (const text of ['2.1 削除', '3.1 通知', '12 桁', '1.1 秒'])
+    assert.equal(isNumber(text), false, text);
+  assert.equal(isNumber('12 / 検索', true), true);
 });

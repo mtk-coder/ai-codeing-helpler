@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { digest } from '../../core/patch.mjs';
 import { textVersion } from '../../core/version.mjs';
 import { readName } from '../projects/signoffs.mjs';
-import { bodyOf, compareMarks, readUnits, valueHead } from './requirement-rows.mjs';
+import { bodyOf, compareMarks, numberCheck, readUnits } from './requirement-rows.mjs';
 
 // 1つの仕様書で一度に扱う候補の数。超えた分は件数を示し、確定した後に続きを出す。
 export const candidateLimit = 2000;
@@ -86,6 +86,13 @@ function relate(spec) {
     ({ text }) => body(text),
   );
   const waiting = Map.groupBy(review, ({ text }) => body(text ?? ''));
+  // 確定した時の文には列の見出しがないため、ID の列かどうかは、今の行で決める。
+  const isNumber = {
+    before: numberCheck(
+      rows.filter(({ status }) => status === 'confirmed').map(({ text }) => text ?? ''),
+    ),
+    now: numberCheck((spec.units ?? []).map(({ text }) => text)),
+  };
   const settled = new Set(rows.filter((row) => row.status === 'confirmed'));
   for (const row of review) settled.delete(row);
   // 今の仕様書で新しく現れた番号。あれば、番号を振り直した可能性がある。
@@ -108,13 +115,13 @@ function relate(spec) {
       owner: others(text)[0]?.number ?? null,
       // 番号を除くと同じ文の行が、別の要件として確定済み。取り下げると選べる。
       rival: others(own).find((item) => settled.has(item))?.number ?? null,
-      // 1対1で合い、番号だけが変わったとみられる行。人が一覧で確かめて、まとめて引き継ぐ。
+      // 1対1で合い、番号とはっきり分かる行頭だけが変わった行。人が一覧で確かめて、まとめて引き継ぐ。
       move:
         all.length === 1 &&
         waiting.get(own).length === 1 &&
         !['withdrawn', 'excluded'].includes(held.get(only)?.status) &&
-        !valueHead(row.text) &&
-        !valueHead(only.text)
+        isNumber.before(row.text, only.inIdColumn) &&
+        isNumber.now(only.text, only.inIdColumn)
           ? only
           : null,
     });
@@ -223,7 +230,7 @@ function lastBatch(spec) {
 function lastView(spec) {
   const last = lastBatch(spec);
   if (!last) return null;
-  const { id, at, name, size, rows } = last;
+  const { id, at, name, rows } = last;
   const confirmed = rows.filter(({ status }) => status === 'confirmed').length;
   return {
     id,
@@ -231,7 +238,8 @@ function lastView(spec) {
     name,
     confirmed,
     excluded: rows.length - confirmed,
-    kept: Math.max(0, size - rows.length) || 0,
+    // 候補に戻して記録がなくなった行は数えない。
+    kept: spec.rows.filter((row) => list(row.history)[0]?.batch?.id === id).length - rows.length,
   };
 }
 // 画面に示した文と記録。行の位置と、1からの連番のずれだけの違いは含めない。
@@ -406,7 +414,7 @@ function confirm(spec, { confirm: chosen, exclude }, { numberOf, stamp }) {
   if (!keys.size || keys.size !== chosen.length + exclude.length || units.length !== keys.size)
     throw again();
   const confirmed = new Set(chosen);
-  const batch = { id: randomUUID(), size: units.length };
+  const batch = { id: randomUUID() };
   const made = units.map((unit) => {
     const status = confirmed.has(unit.key) ? 'confirmed' : 'excluded';
     return {
