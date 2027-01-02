@@ -247,6 +247,19 @@ body:not([data-view='requirements']) #requirements {
   height: 1.1em;
   accent-color: var(--accent);
 }
+.requirement-list small {
+  display: block;
+}
+.requirement-choice small {
+  display: inline;
+}
+.requirement-all {
+  display: block;
+  margin: 0.6rem 0;
+}
+.requirement-all[hidden] {
+  display: none;
+}
 .requirement-target {
   display: grid;
   gap: 0.3rem;

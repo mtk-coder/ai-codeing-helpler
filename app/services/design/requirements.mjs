@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { digest } from '../../core/patch.mjs';
-import { comparable, textVersion } from '../../core/version.mjs';
+import { textVersion } from '../../core/version.mjs';
 import { readName } from '../projects/signoffs.mjs';
-import { specRows } from '../tasks/materials.mjs';
+import { bodyOf, compareMarks, readUnits } from './requirement-rows.mjs';
 
 // 1つの仕様書で一度に扱う候補の数。超えた分は件数を示し、確定した後に続きを出す。
 export const candidateLimit = 2000;
@@ -16,25 +16,6 @@ const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArr
 const isText = (value) => typeof value === 'string';
 const list = (value) => (Array.isArray(value) ? value : []);
 const upper = (value) => value.toUpperCase();
-
-// 仕様書の行を、要件の単位で読む。同じ文が何行あっても1件とし、行番号を並べる。
-// 「No」などの列がある表では、行を足すだけで変わる行番号を文に含めない。見出しのない表や
-// 別の名前の列の数字は、意味のある値かもしれないため含める。
-export function readUnits(content) {
-  const units = new Map();
-  let numbered = false;
-  for (const { line, raw, text: full, code, heading, unclear } of specRows(content)) {
-    if (!/[|\t]/.test(raw)) numbered = false;
-    if (heading) numbered = /^(?:番号|No\.?|項番) \/ /i.test(full);
-    if (full === undefined || heading) continue;
-    const text = comparable(numbered ? full.replace(/^\d+ \/ (?=\S)/, '') : full);
-    const key = textVersion(text);
-    const same = units.get(key);
-    if (same) same.lines.push(line);
-    else units.set(key, { key, text, code: code ?? null, lines: [line], unclear });
-  }
-  return [...units.values()];
-}
 
 // 欄が配列でなくても、読めない記録として残す。
 const savedRows = (project) =>
@@ -50,6 +31,8 @@ const readable = (row) =>
 const shorten = (text) =>
   text.length <= textLimit ? text : text.slice(0, textLimit).toWellFormed() + '…';
 
+const marksOf = (row) => list(row.marks).filter((mark) => isRecord(mark) && isText(mark.value));
+
 // 要件と今の行を対応させる。文が同じ行を先に決め、残りは番号が1対1で合うときだけ結ぶ。
 // それ以外は推測せず、対応する文がないものとして人に任せる。
 function match(rows, units) {
@@ -60,44 +43,83 @@ function match(rows, units) {
   for (const row of [...active, ...ended]) {
     const unit = free.get(row.digest);
     if (!unit) continue;
-    found.set(row, { unit, state: 'same' });
+    const marks = compareMarks(marksOf(row), unit.marks);
+    found.set(row, { unit, marks, state: marks && !marks.shift ? 'renumbered' : 'same' });
     free.delete(row.digest);
   }
   const byCode = (items) => Map.groupBy(items, ({ code }) => (isText(code) ? upper(code) : null));
   const left = byCode(active.filter((row) => !found.has(row)));
   const open = byCode([...free.values()]);
+  // 番号が同じ行の文が変わった要件。その行は、ほかの要件の引き継ぎ先にも選べる。
+  const held = new Map();
   for (const [code, targets] of left) {
     const lines = open.get(code) ?? [];
     if (code === null || targets.length !== 1 || lines.length !== 1) continue;
     found.set(targets[0], { unit: lines[0], state: 'changed' });
+    held.set(lines[0], targets[0]);
     free.delete(lines[0].key);
   }
-  return { found, free: [...free.values()] };
+  return { found, held, free: [...free.values()] };
+}
+
+// 行頭の番号を除くと同じ文になる行を、要確認の要件ごとに示す。番号の振り直しや入れ替えで、
+// 番号だけを頼りに別の要件の文を選ばせないため。決めるのは人で、自動では結ばない。
+function twins({ rows, found, held, free }) {
+  const body = (text) => bodyOf(text) || null;
+  const open = [...free, ...held.keys()].sort((a, b) => a.lines[0] - b.lines[0]);
+  const lines = Map.groupBy(open, ({ text }) => body(shorten(text)));
+  const owners = Map.groupBy(
+    rows.filter(({ status, text }) => status !== 'excluded' && text !== null),
+    ({ text }) => body(text),
+  );
+  return (row) => {
+    const own = body(row.text ?? '');
+    const now = found.get(row)?.unit;
+    const same = (own && lines.get(own)) || [];
+    const text = now && body(shorten(now.text));
+    const other = text && owners.get(text)?.find((item) => item !== row);
+    return {
+      twins: same.filter((unit) => unit !== now).slice(0, nearLimit),
+      // 番号が同じ行の文が、別の要件の文と同じ。
+      owner: other ? other.number : null,
+    };
+  };
 }
 
 // 対応する文がない要件ごとに、前後の要件が同じ位置にある候補を近い順に選ぶ。
-// 並べるだけで、引き継ぎ先は人が決める。
+// 並べるだけで、引き継ぎ先は人が決める。free は行の順に並んでいる。
 function nearby(rows, { found, free }) {
-  const lineOf = (row) => found.get(row)?.unit.lines[0];
   const near = new Map();
+  const after = (line) => {
+    let [low, high] = [0, free.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (free[middle].lines[0] > line) high = middle;
+      else low = middle + 1;
+    }
+    return low;
+  };
   let before = 0;
   let waiting = [];
-  function settle(after) {
-    const between = free.filter(({ lines: [line] }) => line > before && line < after);
-    for (const [place, row] of waiting.entries())
+  function settle(line) {
+    const [start, end] = [after(before), after(line)];
+    for (const [place, row] of waiting.entries()) {
+      const from = Math.max(start, Math.min(start + place, end) - nearLimit);
       near.set(
         row,
-        between
-          .map(({ key }, i) => ({ key, far: Math.abs(i - place) }))
+        free
+          .slice(from, Math.min(end, from + 2 * nearLimit + 1))
+          .map(({ key }, i) => ({ key, far: Math.abs(from + i - start - place) }))
           .sort((a, b) => a.far - b.far)
           .slice(0, nearLimit)
           .map(({ key }) => key),
       );
+    }
     waiting = [];
   }
   for (const row of rows) {
     if (row.status !== 'confirmed') continue;
-    const line = lineOf(row);
+    const line = found.get(row)?.unit.lines[0];
     if (line === undefined) waiting.push(row);
     else {
       if (waiting.length) settle(line);
@@ -125,36 +147,46 @@ function readSpecs(project) {
         deleted: true,
       });
   return specs.map(({ content, ...spec }) => {
-    const units = isText(content) ? readUnits(content) : null;
+    const { units, commented } = isText(content)
+      ? readUnits(content)
+      : { units: null, commented: 0 };
     const own = rows.get(spec.id) ?? [];
-    return { ...spec, rows: own, units, ...match(own, units ?? []) };
+    return { ...spec, content, rows: own, units, commented, ...match(own, units ?? []) };
   });
 }
 
 const stateOf = (spec, row) => (spec.units ? (spec.found.get(row)?.state ?? 'missing') : 'unknown');
 const unsettled = (spec) =>
   spec.rows.filter(
-    (row) => row.status === 'confirmed' && ['changed', 'missing'].includes(stateOf(spec, row)),
+    (row) => row.status === 'confirmed' && !['same', 'unknown'].includes(stateOf(spec, row)),
   ).length;
-// 画面に示した文と記録。行の位置だけの違いは含めない。
+// 画面に示した文と記録。行の位置と、1からの連番のずれだけの違いは含めない。
 const shownOf = ({ id, units, rows }) =>
   digest(
     JSON.stringify([
       id,
-      units?.map(({ key }) => key).sort() ?? null,
+      units
+        ?.map(({ key, marks }) => [
+          key,
+          ...marks.filter(({ from }) => from !== 1).map(({ value }) => value),
+        ])
+        .sort(([a], [b]) => (a < b ? -1 : 1)) ?? null,
       rows.map((row) => [row.id, row.status, row.digest, row.text === null, row.history?.length]),
     ]),
   );
-const unitView = ({ key, text, code, lines, unclear }) => ({
+const valuesOf = (marks) => marks.map(({ value }) => value);
+const unitView = ({ key, text, code, lines, marks, hint, unclear }) => ({
   key,
   text: shorten(text),
   code,
   lines,
+  marks: valuesOf(marks),
+  hint,
   unclear,
 });
 
 function rowView(spec, row) {
-  const unit = spec.found.get(row)?.unit;
+  const { unit, marks } = spec.found.get(row) ?? {};
   return {
     id: row.id,
     number: row.number ?? null,
@@ -162,9 +194,18 @@ function rowView(spec, row) {
     text: row.text,
     lines: unit?.lines ?? [],
     present: !!unit,
+    marks: valuesOf(marksOf(row)),
+    // 行に付く番号が変わったときだけ、今の番号を示す。
+    nowMarks: marks ? valuesOf(unit.marks) : null,
     history: list(row.history)
       .filter(isRecord)
-      .map(({ action, at, name }) => ({ action, at, name }))
+      .map(({ action, at, name, before }) => ({
+        action,
+        at,
+        name,
+        // null は、消した文。
+        ...(isRecord(before) && before.text !== undefined && { before: before.text }),
+      }))
       .reverse(),
   };
 }
@@ -195,6 +236,7 @@ export function overview(db, project, specId) {
     ({ code }) => upper(code),
   );
   const near = nearby(spec.rows, spec);
+  const related = twins(spec);
   const pick = (status) => spec.rows.filter((row) => row.status === status);
   return {
     ...view,
@@ -205,6 +247,9 @@ export function overview(db, project, specId) {
       duplicate: !!unit.code && codes.get(upper(unit.code)).length > 1,
     })),
     rest: Math.max(0, spec.free.length - candidateLimit),
+    commented: spec.commented,
+    // 番号が同じ要件の「今の文」になっている行。ほかの要件からも引き継げる。
+    held: [...spec.held].map(([unit, row]) => ({ ...unitView(unit), number: row.number })),
     confirmed: pick('confirmed').map((row) => {
       const state = stateOf(spec, row);
       const extra =
@@ -212,8 +257,10 @@ export function overview(db, project, specId) {
           ? { now: unitView(spec.found.get(row).unit) }
           : state === 'missing'
             ? { near: near.get(row) ?? [] }
-            : {};
-      return { ...rowView(spec, row), state, ...extra };
+            : null;
+      if (!extra) return { ...rowView(spec, row), state };
+      const { twins: same, owner } = related(row);
+      return { ...rowView(spec, row), state, ...extra, twins: same.map(unitView), owner };
     }),
     excluded: pick('excluded').map((row) => rowView(spec, row)),
     withdrawn: pick('withdrawn').map((row) => rowView(spec, row)),
@@ -263,8 +310,9 @@ function confirm(spec, { confirm: chosen, exclude }, { numberOf, stamp }) {
         code: unit.code,
         text: shorten(unit.text),
         digest: unit.key,
+        marks: unit.marks,
         status,
-        history: [stamp(status === 'confirmed' ? 'confirm' : 'exclude')],
+        history: [stamp(status === 'confirmed' ? 'confirm' : 'exclude', { digest: unit.key })],
       },
     };
   });
@@ -287,29 +335,52 @@ function changeOne(spec, input, statusNow, change) {
 }
 const signed = (row, entry, values) => ({
   ...row,
-  ...values,
   history: [...list(row.history), entry],
+  ...values,
 });
+
+// 今の文と番号に置き換える。前の内容は履歴に残し、後から何を確定していたかを確かめられるようにする。
+function replace(spec, row, unit, entry) {
+  const { text, digest: key, code, marks } = row;
+  return signed(row, entry, {
+    specTitle: spec.title,
+    code: unit.code,
+    text: shorten(unit.text),
+    digest: unit.key,
+    marks: unit.marks,
+    history: [
+      ...list(row.history),
+      {
+        ...entry,
+        digest: unit.key,
+        before: { ...(key !== unit.key && { text }), digest: key, code, marks },
+      },
+    ],
+  });
+}
 
 const actions = {
   confirm,
   // 文が変わった要件を、人が選んだ今の文で確定し直す。ID と画面の番号は変えない。
   carry: (spec, input, { stamp }) =>
     changeOne(spec, input, 'confirmed', (row) => {
-      const state = stateOf(spec, row);
-      const now = spec.found.get(row)?.unit;
-      const unit = [...(state === 'changed' ? [now] : []), ...spec.free].find(
-        ({ key }) => key === input.key,
-      );
-      if (state === 'same' || !unit) throw again();
-      const { key, code, text } = unit;
-      return signed(row, stamp('carry'), {
-        specTitle: spec.title,
-        code,
-        text: shorten(text),
-        digest: key,
-      });
+      // 文が同じ行に結ばれた要件の行は含まないため、2つの要件が同じ行を引き継ぐことはない。
+      const unit = [...spec.free, ...spec.held.keys()].find(({ key }) => key === input.key);
+      if (!['changed', 'missing'].includes(stateOf(spec, row)) || !unit) throw again();
+      return replace(spec, row, unit, stamp('carry'));
     }),
+  // 文は同じで、行の番号だけが変わった要件を、今の番号で確定し直す。
+  renumber: (spec, { ids }, { stamp }) => {
+    const chosen = new Set(Array.isArray(ids) ? ids : []);
+    const rows = spec.rows.filter(
+      (row) =>
+        chosen.has(row.id) && row.status === 'confirmed' && stateOf(spec, row) === 'renumbered',
+    );
+    if (!rows.length || rows.length !== ids.length) throw again();
+    return spec.rows.map((row) =>
+      rows.includes(row) ? replace(spec, row, spec.found.get(row).unit, stamp('renumber')) : row,
+    );
+  },
   withdraw: (spec, input, { stamp }) =>
     changeOne(spec, input, 'confirmed', (row) =>
       signed(row, stamp('withdraw'), { status: 'withdrawn' }),
@@ -319,14 +390,22 @@ const actions = {
     spec.rows.some(({ id, status }) => id === input.id && status === 'excluded')
       ? changeOne(spec, input, 'excluded', () => null)
       : changeOne(spec, input, 'withdrawn', (row) => {
-          if (row.text === null) throw new Error('文を消した要件は、確定に戻せません。');
-          return signed(row, stamp('restore'), { status: 'confirmed' });
+          if (row.text !== null) return signed(row, stamp('restore'), { status: 'confirmed' });
+          // 文を消した要件は、同じ文が仕様書にあるときだけ、その文で戻す。
+          const unit = spec.found.get(row)?.unit;
+          if (!unit)
+            throw new Error('文を消した要件は、同じ文が仕様書にあるときだけ確定に戻せます。');
+          return { ...replace(spec, row, unit, stamp('restore')), status: 'confirmed' };
         }),
-  // 誤って書いた値を消せるよう、取り下げた要件の文だけを消す。照合値は、候補に出さないため残す。
+  // 誤って書いた値を消せるよう、取り下げた要件の文と、履歴に残る前の文を消す。
+  // 照合値は、候補に二重に出さないため残す。
   erase: (spec, input, { stamp }) =>
     changeOne(spec, input, 'withdrawn', (row) => {
       if (row.text === null) throw again();
-      return signed(row, stamp('erase'), { text: null });
+      const history = list(row.history).map((entry) =>
+        isText(entry?.before?.text) ? { ...entry, before: { ...entry.before, text: null } } : entry,
+      );
+      return signed({ ...row, history }, stamp('erase'), { text: null });
     }),
 };
 
@@ -342,9 +421,11 @@ export function editRequirements(db, project, input) {
     throw new Error('表示した後に、仕様書か要件が変わりました。読み込み直して確かめてください。');
   const at = new Date().toISOString();
   const name = readName(db);
+  // どの本文を見て操作したかを照合値で残す。
+  const source = spec.deleted ? null : textVersion(spec.content);
   const rows = actions[input.action](spec, input, {
     numberOf: numbering(project, specs),
-    stamp: (action) => ({ action, at, name }),
+    stamp: (action, more) => ({ action, at, name, spec: source, ...more }),
   });
   const own = new Set(spec.rows);
   project.requirements = [...savedRows(project).filter((row) => !own.has(row)), ...rows];

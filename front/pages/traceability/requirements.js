@@ -5,16 +5,22 @@ import { el } from '/static/utils/dom.js';
 
 // 長い一覧は少しずつ示す。候補は、示した分だけを確定の対象にする。
 const steps = { candidates: 100, review: 10, confirmed: 50, excluded: 50, withdrawn: 50 };
+// 「…した日時」と、これまでの操作の両方に使うため、した形で書く。
 const operations = {
-  confirm: '確定',
-  exclude: '対象外',
-  carry: '今の文で確定',
-  withdraw: '取り下げ',
-  restore: '取り下げをやめた',
+  confirm: '確定した',
+  exclude: '対象外にした',
+  carry: '選んだ文で確定し直した',
+  renumber: '今の番号で確定し直した',
+  withdraw: '取り下げた',
+  restore: '確定に戻した',
   erase: '文を消した',
 };
+const operated = (line) => operations[line?.action] ?? '操作した';
+const reviewed = ['changed', 'missing', 'renumbered'];
 const rowsText = (lines) =>
   lines.slice(0, 3).join('、') + (lines.length > 3 ? ' ほか' + (lines.length - 3) : '') + '行';
+const marksText = (marks) =>
+  marks.slice(0, 3).join('、') + (marks.length > 3 ? ' ほか' + (marks.length - 3) : '') || 'なし';
 const short = (text) => (text.length > 60 ? text.slice(0, 60) + '…' : text).replace(/\s+/g, ' ');
 const specName = ({ title, deleted }) => (title || '名前なし') + (deleted ? '（削除済み）' : '');
 
@@ -72,14 +78,18 @@ export function mountRequirements(root, projectId, request = api) {
     wanted = new URL(view.location.href).searchParams.get('specId');
   function draft() {
     if (!drafts.has(data.specId))
-      drafts.set(data.specId, { off: new Set(), picks: new Map(), pages: {} });
+      drafts.set(data.specId, { choices: new Map(), picks: new Map(), pages: {}, all: false });
     return drafts.get(data.specId);
   }
+  const chosen = () => {
+    const memory = drafts.get(data?.specId);
+    return memory ? memory.choices.size + memory.picks.size : 0;
+  };
   // 共通ナビが、画面を離れる前の確認に使う。
   const mark = () =>
     root.toggleAttribute(
       'data-unsaved',
-      [...drafts.values()].some(({ off, picks }) => off.size || picks.size),
+      [...drafts.values()].some(({ choices, picks }) => choices.size || picks.size),
     );
 
   async function call(path, options, text, place) {
@@ -114,8 +124,19 @@ export function mountRequirements(root, projectId, request = api) {
   }
   async function reload(place = message) {
     if (busy) return;
-    if (await load(data?.specId ?? wanted, place))
-      message.textContent = '一覧を最新の内容にしました。選んでいた内容は残しています。';
+    const before = chosen();
+    if (await load(data?.specId ?? wanted, place)) {
+      const lost = before - chosen();
+      message.textContent =
+        '一覧を最新の内容にしました。' +
+        (lost > 0
+          ? '選んでいた内容のうち' +
+            lost +
+            '件は、対象の行か要件が一覧からなくなったため外しました。'
+          : before
+            ? '選んでいた内容は残しています。'
+            : '');
+    }
     if (!closed) show(place.isConnected ? place : message);
   }
   picker.onchange = async () => {
@@ -201,8 +222,8 @@ export function mountRequirements(root, projectId, request = api) {
     const memory = draft();
     // 一覧からなくなった行の選択だけを忘れる。
     const keys = new Set(data.candidates.map(({ key }) => key));
-    for (const key of memory.off) if (!keys.has(key)) memory.off.delete(key);
-    const review = data.confirmed.filter(({ state }) => ['changed', 'missing'].includes(state));
+    for (const key of memory.choices.keys()) if (!keys.has(key)) memory.choices.delete(key);
+    const review = data.confirmed.filter(({ state }) => reviewed.includes(state));
     for (const id of memory.picks.keys())
       if (!review.some((row) => row.id === id)) memory.picks.delete(id);
     mark();
@@ -247,13 +268,15 @@ export function mountRequirements(root, projectId, request = api) {
       fold.element.dataset.group = key;
       const total = key === 'candidates' ? rows.length + data.rest : rows.length;
       fold.count.textContent = total + '件';
-      const told = notice?.group === key ? noticeLine(notice.text) : undefined;
+      const text = typeof notice?.text === 'function' ? notice.text() : notice?.text;
+      const told = notice?.group === key ? noticeLine(text) : undefined;
       if (key === 'candidates') {
         if (told) fold.element.append(told);
         fold.element.append(rows.length ? candidateForm(rows, review) : emptyCandidates(spec));
-      } else if (rows.length || told)
+      } else if (rows.length || told) {
+        if (key === 'review') fold.element.append(...renumberAll(rows));
         fold.element.append(...listed(key, rows, item, told, notice?.at));
-      else fold.element.append(el('p', 'まだありません。'));
+      } else fold.element.append(el('p', 'まだありません。'));
       body.append(fold.element);
     }
   }
@@ -302,7 +325,14 @@ export function mountRequirements(root, projectId, request = api) {
   }
 
   function candidateForm(rows, review) {
-    const { off, pages } = draft();
+    const memory = draft();
+    const { choices, pages } = memory;
+    // 要件でなさそうな行は、初めはチェックしない。変えた行だけを覚える。
+    const isOn = (row) => choices.get(row.key) ?? !row.hint;
+    const choose = (row, on) => {
+      if (on === !row.hint) choices.delete(row.key);
+      else choices.set(row.key, on);
+    };
     const form = el('form', undefined, 'requirement-form');
     form.setAttribute('aria-label', '候補を確定する');
     form.autocomplete = 'off';
@@ -312,6 +342,10 @@ export function mountRequirements(root, projectId, request = api) {
         '要件でない行はチェックを外します。外した行は「対象外」として残り、次からは候補に出ません。後で候補に戻せます。',
       ),
     );
+    if (data.commented)
+      form.append(
+        el('p', '複数行のコメントの中の' + data.commented + '行は、候補に含めていません。'),
+      );
     const missing = review.filter(({ state }) => state === 'missing').length;
     if (missing)
       form.append(
@@ -326,33 +360,65 @@ export function mountRequirements(root, projectId, request = api) {
     const boxes = [];
     const save = el('button', '', 'primary');
     const rest = el('p');
+    const all = el('input');
+    all.type = 'checkbox';
+    all.checked = memory.all;
+    const allText = el('span');
+    const allLine = el('label', undefined, 'requirement-all');
+    allLine.append(all, ' ', allText);
+    // 確定に送る行。表示していない行は、人が選んだときだけ含める。
+    const sending = () => (all.checked ? rows : rows.slice(0, boxes.length));
     function count() {
-      const on = boxes.filter(({ input }) => input.checked).length;
-      const out = boxes.length - on;
-      save.textContent = on
-        ? '選んだ' + on + '件を確定' + (out ? '（外した' + out + '件は対象外）' : '')
-        : '外した' + out + '件を対象外にする';
-      const left = rows.length + data.rest - boxes.length;
-      rest.textContent = left ? '表示していない' + left + '件は変わらず、候補に残ります。' : '';
+      const target = sending();
+      const on = target.filter(isOn).length;
+      const out = target.length - on;
+      const unseen = target.length - boxes.length;
+      save.textContent =
+        (on
+          ? '選んだ' + on + '件を確定' + (out ? '（外した' + out + '件は対象外）' : '')
+          : '外した' + out + '件を対象外にする') +
+        (unseen ? '。うち' + unseen + '件は表示していません' : '');
+      const hidden = rows.slice(boxes.length);
+      allLine.hidden = !hidden.length;
+      const hinted = hidden.filter((row) => !isOn(row)).length;
+      allText.textContent =
+        '表示していない' +
+        hidden.length +
+        '件も、まとめて処理する' +
+        (hinted ? '（うち' + hinted + '件は対象外）' : '');
+      const left = rows.length + data.rest - target.length;
+      rest.textContent = left
+        ? (all.checked ? '一度に処理できる件数を超えた' : '表示していない') +
+          left +
+          '件は変わらず、候補に残ります。'
+        : '';
       rest.hidden = !left;
       mark();
     }
+    all.onchange = () => {
+      memory.all = all.checked;
+      count();
+    };
     function item(row) {
       const node = el('li');
       const line = el('label', undefined, 'requirement-choice');
       const input = el('input');
       input.type = 'checkbox';
       input.value = row.key;
-      input.checked = !off.has(row.key);
+      input.checked = isOn(row);
       input.onchange = () => {
-        if (input.checked) off.delete(row.key);
-        else off.add(row.key);
+        choose(row, input.checked);
         count();
       };
-      boxes.push({ input });
+      boxes.push({ input, row });
       const text = el('span', row.text, 'requirement-text');
       line.append(input, el('small', rowsText(row.lines)), text);
       node.append(line);
+      if (row.marks?.length) node.append(el('small', '行の番号 ' + marksText(row.marks)));
+      if (row.hint)
+        node.append(
+          el('small', row.hint + 'のようです。要件なら、チェックを付けてください。', 'attention'),
+        );
       if (row.duplicate)
         node.append(
           el(
@@ -370,45 +436,48 @@ export function mountRequirements(root, projectId, request = api) {
       next();
       count();
     };
-    const all = (checked) => () => {
-      for (const { input } of boxes)
-        if (input.checked !== checked) {
-          input.checked = checked;
-          if (checked) off.delete(input.value);
-          else off.add(input.value);
-        }
+    const every = (checked) => () => {
+      for (const { input, row } of boxes) {
+        input.checked = checked;
+        choose(row, checked);
+      }
       count();
     };
-    const choose = el('div', undefined, 'actions');
-    choose.append(
-      button('表示中をすべて選ぶ', all(true)),
-      button('表示中の選択をすべて外す', all(false)),
+    const pickers = el('div', undefined, 'actions');
+    pickers.append(
+      button('表示中をすべて選ぶ', every(true)),
+      button('表示中の選択をすべて外す', every(false)),
     );
     const actions = el('div', undefined, 'actions');
     actions.append(save);
     const result = status();
-    form.append(choose, list, more, rest, signerNote(document, data.signer), actions, result);
+    form.append(pickers, list, more);
+    if (rows.length > boxes.length) form.append(allLine);
+    form.append(rest, signerNote(document, data.signer), actions, result);
     count();
     form.onsubmit = (event) => {
       event.preventDefault();
-      const pick = (on) =>
-        boxes.filter(({ input }) => input.checked === on).map(({ input }) => input.value);
-      const [chosen, exclude] = [pick(true), pick(false)];
-      const parts = [
-        chosen.length && chosen.length + '件を確定しました。',
-        exclude.length && exclude.length + '件を対象外にしました。',
-      ];
-      const text = parts.filter(Boolean).join('');
+      const target = sending();
+      const keysOf = (on) => target.filter((row) => isOn(row) === on).map(({ key }) => key);
+      const [confirm, exclude] = [keysOf(true), keysOf(false)];
+      const text = () => {
+        const left = data.candidates.length + data.rest;
+        return [
+          confirm.length && confirm.length + '件を確定しました。',
+          exclude.length && exclude.length + '件を対象外にしました。',
+          left && '候補がまだ' + left + '件残っています。',
+        ]
+          .filter(Boolean)
+          .join('');
+      };
       return send(
-        { action: 'confirm', confirm: chosen, exclude },
+        { action: 'confirm', confirm, exclude },
         result,
-        {
-          group: 'candidates',
-          text,
-        },
+        { group: 'candidates', text },
         () => {
-          for (const key of exclude) off.delete(key);
+          for (const { key } of target) choices.delete(key);
           delete pages.candidates;
+          memory.all = false;
         },
       );
     };
@@ -441,12 +510,34 @@ export function mountRequirements(root, projectId, request = api) {
   function history(row) {
     const [latest] = row.history;
     const lines = row.history.map(
-      (line) => (operations[line.action] ?? '操作') + '　' + signedText(line),
+      (line) =>
+        operated(line) +
+        '　' +
+        signedText(line) +
+        (line.before === undefined
+          ? ''
+          : '　前の文：' + (line.before === null ? '消しました' : line.before)),
     );
     return [
-      el('p', (operations[latest?.action] ?? '操作') + 'した日時　' + signedText(latest), 'signed'),
+      el('p', operated(latest) + '日時　' + signedText(latest), 'signed'),
       ...(lines.length > 1 ? [folds(signedList(document, 'これまでの操作', lines), row.id)] : []),
     ];
+  }
+  // 表の番号の列や「1.」の番号。文には含めず、別に示す。
+  function marksNote(row) {
+    if (row.nowMarks)
+      return [
+        el(
+          'small',
+          '行の番号 ' +
+            marksText(row.marks) +
+            ' → ' +
+            marksText(row.nowMarks) +
+            (row.state === 'same' ? '（行の追加や移動による連番のずれとみなしています）' : ''),
+          row.state === 'same' ? undefined : 'attention',
+        ),
+      ];
+    return row.marks?.length ? [el('small', '行の番号 ' + marksText(row.marks))] : [];
   }
   const numberNote = (row) =>
     row.code && row.code.toUpperCase() !== row.number?.toUpperCase()
@@ -464,19 +555,83 @@ export function mountRequirements(root, projectId, request = api) {
       known.set(row.key, option);
       group.append(option);
     }
-    return { group, known };
+    // 番号が同じ要件の「今の文」になっている行。番号の入れ替えでは、ここから選ぶ。
+    const taken = (data.held ?? []).map((row) => {
+      const option = el('option', short(row.text) + '（' + rowsText(row.lines) + '）');
+      option.value = row.key;
+      return { option, number: row.number };
+    });
+    return { group, known, taken };
   }
-  function reviewItem(row, { group, known }, at) {
+  const settleNumbers = (rows, result, at) =>
+    send({ action: 'renumber', ids: rows.map(({ id }) => id) }, result, {
+      group: 'review',
+      at,
+      text:
+        rows.length > 1
+          ? '番号だけが変わった' + rows.length + '件を、今の行の番号で確定し直しました。'
+          : rows[0].number + 'を、今の行の番号で確定し直しました。',
+    });
+  function renumberAll(review) {
+    const rows = review.filter(({ state }) => state === 'renumbered');
+    if (rows.length < 2) return [];
+    const result = status();
+    const actions = el('div', undefined, 'actions');
+    actions.append(
+      button('番号だけが変わった' + rows.length + '件を、まとめて確定し直す', () =>
+        settleNumbers(rows, result),
+      ),
+    );
+    return [actions, result];
+  }
+  function reviewItem(row, { group, known, taken }, at) {
     const { picks } = draft();
     const changed = row.state === 'changed';
     const { node, actions, result, label } = entry(row, row.number);
+    if (row.state === 'renumbered') {
+      node.append(
+        el('p', '文は同じですが、行の番号が変わりました。', 'attention'),
+        ...marksNote(row),
+        el('small', rowsText(row.lines)),
+        el('small', '別の要件に変わったときは取り下げます。'),
+        ...history(row),
+      );
+      actions.append(
+        label('今の番号で確定し直す', () => settleNumbers([row], result, at)),
+        withdrawal(row, label, result, 'review', at),
+      );
+      node.append(actions, result);
+      return node;
+    }
+    const twins = row.twins ?? [];
+    // 番号が同じ行の文が別の要件の文らしいときは、初めから選ばない。
+    const doubt = changed && !!(twins.length || row.owner);
     node.append(
       el(
         'p',
         changed ? '番号が同じ行の文が変わりました。' : '対応する文がありません。',
         'attention',
       ),
+      ...(twins.length
+        ? [
+            el(
+              'p',
+              '行頭の番号を除くと同じ文の行があります。番号だけが変わったときは、その行を選んでください。',
+              'attention',
+            ),
+          ]
+        : []),
+      ...(row.owner
+        ? [
+            el(
+              'p',
+              '番号が同じ行の今の文は、' + row.owner + 'の文と、行頭の番号を除いて同じです。',
+              'attention',
+            ),
+          ]
+        : []),
       ...numberNote(row),
+      ...marksNote(row),
     );
     const select = el('select');
     const save = label(changed ? '選んだ文で確定し直す' : '引き継ぐ', () => {
@@ -500,28 +655,56 @@ export function mountRequirements(root, projectId, request = api) {
       now.append(el('span', row.now.text, 'requirement-text'));
       node.append(now);
     }
-    if (changed || known.size) {
-      const first = el(
-        'option',
-        changed
-          ? '番号が同じ行：' + short(row.now.text) + '（' + rowsText(row.now.lines) + '）'
-          : '選んでください',
-      );
-      first.value = changed ? row.now.key : '';
-      select.append(first);
+    const listed = new Set(twins.map(({ key }) => key));
+    const others = taken.filter(({ option }) => option.value !== row.now?.key);
+    if (changed || known.size || twins.length || others.length) {
+      if (!changed || doubt) {
+        const none = el('option', '選んでください');
+        none.value = '';
+        select.append(none);
+      }
+      const add = (name, options) => {
+        const rest = options.filter(({ value }) => !listed.has(value));
+        if (!rest.length) return;
+        const place = el('optgroup');
+        place.label = name;
+        place.append(...rest.map((option) => option.cloneNode(true)));
+        select.append(place);
+      };
+      if (twins.length) {
+        const place = el('optgroup');
+        place.label = '番号を除くと同じ文の行';
+        for (const twin of twins) {
+          const option = el('option', short(twin.text) + '（' + rowsText(twin.lines) + '）');
+          option.value = twin.key;
+          place.append(option);
+        }
+        select.append(place);
+      }
+      if (changed) {
+        const now = el(
+          'option',
+          '番号が同じ行：' + short(row.now.text) + '（' + rowsText(row.now.lines) + '）',
+        );
+        now.value = row.now.key;
+        select.append(now);
+      }
       const near = (row.near ?? []).filter((key) => known.has(key));
-      if (near.length) {
-        const close = el('optgroup');
-        close.label = '近い位置の候補';
-        close.append(...near.map((key) => known.get(key).cloneNode(true)));
-        select.append(close);
+      add(
+        '近い位置の候補',
+        near.map((key) => known.get(key)),
+      );
+      add(
+        'ほかの要件と番号が同じ行',
+        others.map(({ option }) => option),
+      );
+      for (const key of near) listed.add(key);
+      if ([...known.keys()].some((key) => !listed.has(key))) {
+        const rest = group.cloneNode(true);
+        for (const option of [...rest.children]) if (listed.has(option.value)) option.remove();
+        select.append(rest);
       }
-      if (known.size > near.length) {
-        const others = group.cloneNode(true);
-        for (const option of [...others.children]) if (near.includes(option.value)) option.remove();
-        select.append(others);
-      }
-      const initial = first.value;
+      const initial = changed && !doubt ? row.now.key : '';
       select.value = picks.get(row.id) ?? initial;
       // 選んでいた候補がなくなれば、別の候補を選んだことにしない。
       if (select.selectedIndex < 0) {
@@ -562,10 +745,11 @@ export function mountRequirements(root, projectId, request = api) {
     const state = {
       changed: '文が変わりました（上の「要確認」で確かめてください）',
       missing: '対応する文がありません（上の「要確認」で確かめてください）',
+      renumbered: '行の番号が変わりました（上の「要確認」で確かめてください）',
     }[row.state];
     if (state) node.append(el('small', state, 'attention'));
     else if (row.lines.length) node.append(el('small', rowsText(row.lines)));
-    node.append(...numberNote(row), ...history(row));
+    node.append(...numberNote(row), ...marksNote(row), ...history(row));
     // 要確認の要件は、上の欄で文を見比べてから取り下げる。
     if (data.readable && !state) actions.append(withdrawal(row, label, result, 'confirmed', at));
     node.append(actions, result);
@@ -603,6 +787,22 @@ export function mountRequirements(root, projectId, request = api) {
       node.append(el('small', '仕様書には、この文が残っています（' + rowsText(row.lines) + '）。'));
     node.append(...history(row));
     const place = el('div');
+    if (data.readable && row.text === null) {
+      if (row.present)
+        actions.append(
+          label('仕様書の文で確定に戻す', () =>
+            send({ action: 'restore', id: row.id }, result, {
+              group: 'withdrawn',
+              at,
+              text: row.number + 'を、仕様書の今の文で確定に戻しました。',
+            }),
+          ),
+        );
+      else
+        node.append(
+          el('small', '同じ文を仕様書に書くと、確定に戻せます。別の文は候補から確定します。'),
+        );
+    }
     if (data.readable && row.text !== null) {
       const ask = label('文を消す', () => {
         actions.hidden = true;
@@ -615,7 +815,11 @@ export function mountRequirements(root, projectId, request = api) {
           question,
           el(
             'p',
-            '誤って書いた値などを、この記録から消します。番号と日時は残りますが、確定には戻せません。消した文は元に戻せません。',
+            '誤って書いた値などを、この要件の記録から消します。これまでの操作に残る前の文も消します。消した文は元に戻せません。番号、日時、照合用の値（SHA-256）は残ります。',
+          ),
+          el(
+            'p',
+            '同じ文が仕様書に残っていても、候補には出ません。もう一度要件にするときは、仕様書に同じ文がある間に「仕様書の文で確定に戻す」を押します。',
           ),
           el(
             'p',

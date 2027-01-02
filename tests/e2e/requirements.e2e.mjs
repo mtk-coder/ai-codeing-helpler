@@ -57,10 +57,14 @@ async function prepare(t) {
     });
   const fits = () =>
     page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth);
-  const shot = async (name) => {
+  // 長い一覧では、part の範囲だけを撮る。
+  const shot = async (name, part) => {
     if (!shots) return;
     mkdirSync(shots, { recursive: true });
-    await page.screenshot({ path: join(shots, name + '.png'), fullPage: true });
+    const path = join(shots, name + '.png');
+    if (!part) return page.screenshot({ path, fullPage: true });
+    await part.scrollIntoViewIfNeeded();
+    await page.screenshot({ path });
   };
   const group = (key) => page.locator('#requirements [data-group=' + key + ']');
   const told = async (key, text) => {
@@ -118,7 +122,10 @@ test('キーボードだけで要件を確定し、仕様書の変更後に引�
     await shot('review-' + width);
   }
   // 幅360のまま、番号が同じ行、引き継ぎ、取り下げの順に処理する。
-  const item = (number) => group('review').locator('li', { hasText: number }).first();
+  const item = (number) =>
+    group('review')
+      .locator('li')
+      .filter({ has: page.locator('strong', { hasText: number }) });
   await item('REQ-01').getByRole('button', { name: '確定し直す' }).press('Enter');
   await told('review', 'REQ-01を、選んだ文で確定しました');
   const target = page.getByLabel('R-2の引き継ぎ先');
@@ -246,5 +253,108 @@ test('案件を切り替えると前の案件の選択と仕様書を引き継�
   await page.goto(url.origin + '/traceability?view=requirements&specId=SPEC-none' + url.hash);
   await page.getByText(/仕様書が見つかりません/).waitFor();
   await group('confirmed').getByText('備品を貸し出せる').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('番号の入れ替え、表の番号の変更、100件を超える確定、文を消した後の戻し方を画面で確かめる', async (t) => {
+  const { page, open, save, spec, group, told, fits, shot, rows, errors } = await prepare(t);
+  const text = (pair, number, more = []) =>
+    [
+      '99.9%以上の稼働率とする',
+      'REQ-01 ' + pair[0],
+      'REQ-02 ' + pair[1],
+      '',
+      '| 番号 | 要件 |',
+      '|---|---|',
+      '| ' + number + ' | 通知できる |',
+      '',
+      '| 用語 | 説明 |',
+      '|---|---|',
+      '| 備品 | 貸し出す物 |',
+      '',
+      ...more,
+    ].join('\n');
+  const many = Array.from({ length: 140 }, (_, i) => '- 条件その' + i);
+  save({
+    action: 'update',
+    id: spec.id,
+    content: text(['検索できる', '登録できる'], 101, many),
+  });
+  await open();
+  const header = group('candidates').locator('li', { hasText: '用語 / 説明' });
+  assert.equal(await header.locator('input').isChecked(), false);
+  await header.getByText('表の見出しのようです').waitFor();
+  const all = page.getByLabel(/表示していない46件も、まとめて処理する/);
+  await all.press('Space');
+  const confirm = group('candidates').getByRole('button', { name: /を確定/ });
+  assert.equal(
+    await confirm.textContent(),
+    '選んだ145件を確定（外した1件は対象外）。うち46件は表示していません',
+  );
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    assert.ok(await fits());
+    await shot('many-' + width, confirm);
+  }
+  await confirm.press('Enter');
+  await told('candidates', '145件を確定しました。1件を対象外にしました。');
+  assert.equal(rows().length, 146);
+  assert.equal(rows()[0].text, '99.9%以上の稼働率とする');
+
+  save({
+    action: 'update',
+    id: spec.id,
+    content: text(['登録できる', '検索できる'], 201, many).replace('99.9%', '90.9%'),
+  });
+  await open();
+  assert.equal(await group('review').locator('[data-id]').count(), 4);
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    assert.ok(await fits());
+    if (shots)
+      await group('review').screenshot({ path: join(shots, 'renumber-' + width + '.png') });
+  }
+  for (const [number, body] of [
+    ['REQ-01', 'REQ-02 検索できる（3行）'],
+    ['REQ-02', 'REQ-01 登録できる（2行）'],
+  ]) {
+    const target = page.getByLabel(number + 'の引き継ぎ先');
+    assert.equal(await target.inputValue(), '');
+    await target.selectOption({ label: body });
+    await page
+      .getByRole('button', { name: new RegExp('^' + number + 'を(選んだ文で確定し直す|引き継ぐ)') })
+      .press('Enter');
+    await told('review', number + 'を、選んだ文で確定しました');
+  }
+  await page.getByRole('button', { name: /今の番号で確定し直す/ }).press('Enter');
+  await told('review', '今の行の番号で確定し直しました');
+  const find = (word) => rows().find((row) => row.text?.includes(word));
+  assert.deepEqual(
+    [find('検索').number, find('登録').number, find('通知').marks[0].value],
+    ['REQ-01', 'REQ-02', '201'],
+  );
+
+  const { id, number } = find('検索');
+  const item = (key) => group(key).locator('[data-id="' + id + '"]');
+  const folded = item('confirmed').locator('summary');
+  await folded.press('Enter');
+  await item('confirmed').getByText('前の文：REQ-01 検索できる').waitFor();
+  await item('confirmed').getByRole('button', { name: '取り下げ' }).press('Enter');
+  await told('confirmed', number + 'を取り下げました');
+  await group('withdrawn').locator(':scope > summary').press('Enter');
+  await item('withdrawn').getByRole('button', { name: '文を消す' }).press('Enter');
+  await item('withdrawn').getByText('もう一度要件にするときは').waitFor();
+  await shot('erase-360', item('withdrawn'));
+  await item('withdrawn')
+    .getByRole('button', { name: '文を消す', exact: true })
+    .last()
+    .press('Enter');
+  await told('withdrawn', number + 'の文を消しました');
+  assert.ok(!JSON.stringify(rows()).includes('検索できる'));
+  assert.ok(await fits());
+  await shot('erased-360', item('withdrawn'));
+  await item('withdrawn').getByRole('button', { name: '仕様書の文で確定に戻す' }).press('Enter');
+  await told('withdrawn', number + 'を、仕様書の今の文で確定に戻しました');
+  assert.equal(rows().find((row) => row.id === id).text, 'REQ-02 検索できる');
   assert.deepEqual(errors, []);
 });

@@ -40,7 +40,9 @@ function reply(more = {}) {
     withdrawn: [],
     ...more,
   };
-  const review = data.confirmed.filter((r) => ['changed', 'missing'].includes(r.state)).length;
+  const review = data.confirmed.filter((r) =>
+    ['changed', 'missing', 'renumbered'].includes(r.state),
+  ).length;
   data.specs ??= [
     {
       id: 'SPEC-a',
@@ -275,13 +277,17 @@ test('取り下げ・対象外を戻し、文を消す前に確かめる。結�
 
   const gone = group('withdrawn').querySelector('[data-id="REQ-v"]');
   assert.match(gone.textContent, /文は消しました/);
-  assert.equal(gone.querySelectorAll('button').length, 0);
+  assert.deepEqual(
+    [...gone.querySelectorAll('button')].map((b) => b.textContent),
+    ['仕様書の文で確定に戻す'],
+  );
   const item = group('withdrawn').querySelector('[data-id="REQ-w"]');
-  assert.match(item.textContent, /取り下げした日時.*名前なし/);
+  assert.match(item.textContent, /取り下げた日時.*名前なし/);
   assert.match(item.textContent, /これまでの操作 2件/);
   await click('文を消す', item);
   assert.equal(state.posts.length, 1, '確かめるまで送らない');
-  assert.match(item.textContent, /元に戻せません/);
+  assert.match(item.textContent, /元に戻せません.*照合用の値.*残ります/);
+  assert.match(item.textContent, /候補には出ません。もう一度要件にするときは/);
   await click('やめる', item);
   assert.equal(document.activeElement.textContent, '文を消す');
   await click('文を消す', item);
@@ -307,6 +313,187 @@ test('表示していない候補は確定の対象に含めず、件数を示�
   state.next = reply();
   await submit();
   assert.equal(state.posts[0].confirm.length, 150);
+});
+
+test('表示していない候補は、選んだときだけ一度に確定し、件数を必ず示す', async (t) => {
+  const candidates = Array.from({ length: 250 }, (_, i) =>
+    unit('k' + i, '要件' + i, [i + 1], i === 240 && { hint: '画像' }),
+  );
+  const { section, state, submit, set, group } = await setup(t, reply({ candidates, rest: 30 }));
+  const save = () => section.querySelector('form .primary').textContent;
+  const all = section.querySelector('.requirement-all input');
+  assert.equal(all.checked, false);
+  assert.match(
+    section.querySelector('.requirement-all').textContent,
+    /表示していない150件も、まとめて処理する（うち1件は対象外）/,
+  );
+  set(all, true);
+  assert.equal(save(), '選んだ249件を確定（外した1件は対象外）。うち150件は表示していません');
+  assert.match(section.textContent, /一度に処理できる件数を超えた30件は変わらず/);
+  state.next = reply({ candidates: candidates.slice(0, 30) });
+  await submit();
+  assert.equal(state.posts[0].confirm.length, 249);
+  assert.deepEqual(state.posts[0].exclude, ['k240']);
+  assert.equal(
+    group('candidates').querySelector('[data-notice]').textContent,
+    '249件を確定しました。1件を対象外にしました。候補がまだ30件残っています。',
+  );
+});
+
+test('要件でなさそうな行は理由を示して初めから外し、選べば要件にできる', async (t) => {
+  const first = reply({
+    candidates: [
+      unit('k1', '貸し出せる', [1], { marks: ['101'] }),
+      unit('k2', '用語 / 説明', [2], { hint: '表の見出し' }),
+    ],
+    commented: 3,
+  });
+  const { section, state, click, submit, set } = await setup(t, first);
+  const box = () => section.querySelector('input[value=k2]');
+  assert.equal(box().checked, false);
+  assert.ok(!section.hasAttribute('data-unsaved'));
+  assert.match(section.textContent, /行の番号 101/);
+  assert.match(section.textContent, /表の見出しのようです/);
+  assert.match(section.textContent, /複数行のコメントの中の3行/);
+  set(box(), true);
+  assert.ok(section.hasAttribute('data-unsaved'));
+  state.next = first;
+  await click('一覧を読み込み直す');
+  assert.equal(box().checked, true);
+  state.next = reply();
+  await submit();
+  assert.deepEqual(state.posts[0].confirm, ['k1', 'k2']);
+});
+
+test('ほかの画面が先に処理して選択がなくなれば、残したと伝えない', async (t) => {
+  const { section, state, click, set } = await setup(
+    t,
+    reply({ candidates: [unit('k1', '貸し出せる'), unit('k2', '参考')] }),
+  );
+  const told = () => section.querySelector(':scope > [role=status]').textContent;
+  set(section.querySelector('input[value=k2]'), false);
+  state.next = reply({ candidates: [unit('k1', '貸し出せる')] });
+  await click('一覧を読み込み直す');
+  assert.match(told(), /選んでいた内容のうち1件は.*外しました/);
+  await click('一覧を読み込み直す');
+  assert.equal(told(), '一覧を最新の内容にしました。');
+});
+
+test('番号の振り直しでは、番号が同じ行を初めから選ばず、ほかの要件の行も選べる', async (t) => {
+  const third = unit('k3', 'REQ-03 登録できる', [3]);
+  const second = unit('k2', 'REQ-02 ログインできる', [2]);
+  const { state, click, group, set, document } = await setup(
+    t,
+    reply({
+      held: [
+        { ...second, number: 'REQ-02' },
+        { ...third, number: 'REQ-03' },
+      ],
+      confirmed: [
+        row('REQ-b', 'REQ-02', 'REQ-02 登録できる', {
+          state: 'changed',
+          now: second,
+          twins: [third],
+          owner: null,
+        }),
+        row('REQ-c', 'REQ-03', 'REQ-03 削除できる', {
+          state: 'changed',
+          now: third,
+          twins: [],
+          owner: 'REQ-02',
+        }),
+      ],
+    }),
+  );
+  const [b, c] = ['REQ-b', 'REQ-c'].map((id) => group('review').querySelector(`[data-id=${id}]`));
+  assert.match(b.textContent, /番号だけが変わったときは、その行を選んでください/);
+  assert.match(c.textContent, /番号が同じ行の今の文は、REQ-02の文と/);
+  const options = (item) =>
+    [...item.querySelectorAll('option')].map(({ value, parentNode }) => [
+      value,
+      parentNode.label ?? '',
+    ]);
+  assert.deepEqual(options(b), [
+    ['', ''],
+    ['k3', '番号を除くと同じ文の行'],
+    ['k2', ''],
+  ]);
+  assert.deepEqual(options(c), [
+    ['', ''],
+    ['k3', ''],
+    ['k2', 'ほかの要件と番号が同じ行'],
+  ]);
+  for (const item of [b, c]) assert.equal(item.querySelector('select').value, '');
+  await click('選んだ文で確定し直す', b);
+  assert.equal(state.posts.length, 0);
+  assert.equal(document.activeElement, b.querySelector('select'));
+  set(b.querySelector('select'), 'k3');
+  state.next = reply();
+  await click('選んだ文で確定し直す', b);
+  assert.deepEqual([state.posts[0].action, state.posts[0].key], ['carry', 'k3']);
+});
+
+test('番号だけの変更を示し、1件ずつでもまとめてでも確定し直せる', async (t) => {
+  const numbered = (id, from, to) =>
+    row(id, id, '要件' + id, { state: 'renumbered', marks: [from], nowMarks: [to] });
+  const first = reply({
+    confirmed: [
+      numbered('a', '101', '201'),
+      numbered('b', '102', '101'),
+      row('c', 'c', '要件c', { marks: ['1'], nowMarks: ['2'] }),
+    ],
+  });
+  const { state, click, group } = await setup(t, first);
+  assert.match(group('review').textContent, /文は同じですが、行の番号が変わりました/);
+  assert.match(group('review').textContent, /101 → 201/);
+  const still = group('confirmed').querySelector('[data-id=c]');
+  assert.match(still.textContent, /行の番号 1 → 2（行の追加や移動による連番のずれ/);
+  state.next = first;
+  await click('今の番号で確定し直す', group('review').querySelector('[data-id=b]'));
+  await click('番号だけが変わった2件を、まとめて確定し直す');
+  assert.deepEqual(
+    state.posts.map(({ action, ids }) => [action, ids]),
+    [
+      ['renumber', ['b']],
+      ['renumber', ['a', 'b']],
+    ],
+  );
+});
+
+test('全部の操作で、日時と前の文を正しい言葉で示す', async (t) => {
+  const words = {
+    confirm: '確定した',
+    exclude: '対象外にした',
+    carry: '選んだ文で確定し直した',
+    renumber: '今の番号で確定し直した',
+    withdraw: '取り下げた',
+    restore: '確定に戻した',
+    erase: '文を消した',
+    unknown: '操作した',
+  };
+  const actions = Object.keys(words);
+  for (const latest of actions) {
+    const { group } = await setup(
+      t,
+      reply({
+        confirmed: actions.map((other) =>
+          row('REQ-' + other, 'R-' + other, '文', {
+            history: [
+              { action: latest, at, name: '田中', before: '前の<b>文' },
+              { action: other, at, name: null, before: null },
+            ],
+          }),
+        ),
+      }),
+    );
+    for (const other of actions) {
+      const text = group('confirmed').querySelector(`[data-id=REQ-${other}]`).textContent;
+      assert.ok(text.includes(words[latest] + '日時　'), text);
+      assert.ok(text.includes(words[other] + '　'), text);
+      assert.ok(text.includes('前の文：前の<b>文') && text.includes('前の文：消しました'));
+      assert.doesNotMatch(text, /したした|外した日時/);
+    }
+  }
 });
 
 test('仕様書がない・削除済み・本文を読めない・読めない記録がある場合を示す', async (t) => {

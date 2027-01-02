@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { textVersion } from '../../../../app/core/version.mjs';
 import * as trace from '../../../../app/core/trace.mjs';
 import { saveDocument } from '../../../../app/server/design.mjs';
 import {
   candidateLimit,
   editRequirements,
   overview,
-  readUnits,
   textLimit,
 } from '../../../../app/services/design/requirements.mjs';
 
@@ -328,7 +328,9 @@ test('仕様書を全部書き換えても、削除しても、確定した要�
 });
 
 test('取り下げた要件の文だけを消せる。番号と記録は残り、文が戻っても候補に出ない', () => {
-  const { project, confirmAll, view, act, candidates } = prepare('- 合言葉は synthetic-value\n');
+  const { project, confirmAll, view, act, candidates, write } = prepare(
+    '- 合言葉は synthetic-value\n',
+  );
   confirmAll();
   const { id } = view().confirmed[0];
   assert.throws(() => act('erase', { id }), /選び直して/);
@@ -337,7 +339,18 @@ test('取り下げた要件の文だけを消せる。番号と記録は残り�
   assert.ok(!JSON.stringify(project.requirements).includes('synthetic-value'));
   assert.deepEqual([view().withdrawn[0].number, view().withdrawn[0].text], ['R-1', null]);
   assert.deepEqual(candidates(), []);
-  assert.throws(() => act('restore', { id }), /文を消した/);
+  // 同じ文が仕様書に残っていれば、その文で要件に戻せる。なければ断る。
+  const { digest } = project.requirements[0];
+  write('- 別の文\n');
+  assert.throws(() => act('restore', { id }), /同じ文が仕様書にあるとき/);
+  write('- 別の文\n- 合言葉は synthetic-value\n');
+  act('restore', { id });
+  const [row] = view().confirmed;
+  assert.deepEqual(
+    [row.id, row.number, row.text, row.state],
+    [id, 'R-1', '合言葉は synthetic-value', 'same'],
+  );
+  assert.equal(project.requirements[0].digest, digest);
 });
 
 test('表示した後に仕様書か要件が変わると保存せず、行が動いただけなら保存する', () => {
@@ -424,15 +437,197 @@ test('確定しても、資料・タスク・索引を変えない', () => {
   assert.deepEqual(rest, before);
 });
 
-test('見出し、表の見出し、コード、コメントは候補にしない', () => {
+test('番号の振り直しでは、番号を除いた文が同じ行を示し、番号が同じ行を正しい引き継ぎ先とみなさない', () => {
+  const { write, confirmAll, view, act, states, candidates } = prepare(
+    'REQ-01 検索できる\nREQ-02 登録できる\nREQ-03 削除できる\n',
+  );
+  confirmAll();
+  const ids = view().confirmed.map(({ id }) => id);
+  write('REQ-01 検索できる\nREQ-02 ログインできる\nREQ-03 登録できる\nREQ-04 削除できる\n');
+  const [, second, third] = view().confirmed;
   assert.deepEqual(
-    readUnits(
-      '# 見出し\n\n| ID | 内容 |\n|---|---|\n| A-1 | 保存 |\n\n```\nコード\n```\n<!-- 注 -->\n- 未定\n',
-    ).map(({ text, unclear }) => [text, unclear]),
+    [second, third].map((row) => [row.state, row.now.text, row.twins.map(({ text }) => text)]),
     [
-      ['A-1 / 保存', false],
-      ['未定', true],
+      ['changed', 'REQ-02 ログインできる', ['REQ-03 登録できる']],
+      ['changed', 'REQ-03 登録できる', ['REQ-04 削除できる']],
     ],
   );
-  assert.deepEqual(readUnits('# 見出しだけ\n'), []);
+  assert.equal(third.owner, 'REQ-02', '今の文が、別の要件の文と同じことを示す');
+  assert.deepEqual(
+    view().held.map(({ text, number }) => [text, number]),
+    [
+      ['REQ-02 ログインできる', 'REQ-02'],
+      ['REQ-03 登録できる', 'REQ-03'],
+    ],
+  );
+  const { key } = second.twins[0];
+  act('carry', { id: ids[1], key });
+  assert.throws(() => act('carry', { id: ids[2], key }), /選び直して/, '2件で同じ行を引き継がない');
+  act('carry', { id: ids[2], key: view().confirmed[2].twins[0].key });
+  assert.deepEqual(states(), [
+    ['REQ-01', 'REQ-01 検索できる', 'same'],
+    ['REQ-02', 'REQ-03 登録できる', 'same'],
+    ['REQ-03', 'REQ-04 削除できる', 'same'],
+  ]);
+  assert.deepEqual(candidates(), ['REQ-02 ログインできる']);
+  assert.deepEqual(
+    view().confirmed.map(({ id }) => id),
+    ids,
+  );
+});
+
+test('番号を入れ替えた2件も、取り下げずにそれぞれの文へ引き継げる', () => {
+  const { write, confirmAll, view, act, states } = prepare(
+    'REQ-01 検索できる\nREQ-02 登録できる\n',
+  );
+  confirmAll();
+  write('REQ-01 登録できる\nREQ-02 検索できる\n');
+  for (const i of [0, 1]) {
+    const row = view().confirmed[i];
+    assert.equal(row.twins.length, 1);
+    act('carry', { id: row.id, key: row.twins[0].key });
+  }
+  assert.deepEqual(states(), [
+    ['REQ-01', 'REQ-02 検索できる', 'same'],
+    ['REQ-02', 'REQ-01 登録できる', 'same'],
+  ]);
+});
+
+test('文だけを直した要件と、番号だけを直した要件の引き継ぎ先も示す', () => {
+  const { write, confirmAll, view } = prepare('REQ-01 検索できる\n1.1 登録できる\n');
+  confirmAll();
+  write('REQ-01 すぐ検索できる\n2.1 登録できる\n');
+  const [first, second] = view().confirmed;
+  assert.deepEqual([first.state, first.twins, first.owner], ['changed', [], null]);
+  assert.deepEqual(
+    [second.state, second.twins.map(({ text }) => text)],
+    ['missing', ['2.1 登録できる']],
+  );
+});
+
+test('表の番号だけが変わると、文は同じまま番号の変更として確認を求める', () => {
+  const table = (...rows) => ['| 番号 | 要件 |', '|---|---|', ...rows].join('\n');
+  const { write, confirmAll, view, act, project } = prepare(
+    table('| 101 | 検索できる |', '| 102 | 登録できる |'),
+  );
+  assert.deepEqual(
+    view().candidates.map(({ text, marks }) => [text, marks]),
+    [
+      ['検索できる', ['101']],
+      ['登録できる', ['102']],
+    ],
+  );
+  confirmAll();
+  assert.deepEqual(project.requirements[0].marks, [{ value: '101', from: 101 }]);
+  const states = () => view().confirmed.map((r) => [r.state, r.marks, r.nowMarks]);
+  write(table('| 201 | 検索できる |', '| 102 | 登録できる |'));
+  assert.deepEqual(states(), [
+    ['renumbered', ['101'], ['201']],
+    ['same', ['102'], null],
+  ]);
+  assert.equal(view().specs[0].review, 1);
+  write(table('| 102 | 検索できる |', '| 101 | 登録できる |'));
+  assert.deepEqual(
+    states().map(([state]) => state),
+    ['renumbered', 'renumbered'],
+  );
+  const ids = view().confirmed.map(({ id }) => id);
+  assert.throws(() => act('renumber', { ids: [ids[0], 'REQ-x'] }), /選び直して/);
+  assert.throws(() => act('renumber', {}), /選び直して/);
+  act('renumber', { ids });
+  assert.deepEqual(states(), [
+    ['same', ['102'], null],
+    ['same', ['101'], null],
+  ]);
+  assert.deepEqual(project.requirements[0].history.at(-1).before.marks, [
+    { value: '101', from: 101 },
+  ]);
+  assert.throws(() => act('renumber', { ids }), /選び直して/);
+});
+
+test('行を挿入して連番がずれただけなら、大量の確認を求めず、番号のずれだけを示す', () => {
+  const body = Array.from({ length: 300 }, (_, i) => '要件その' + i);
+  for (const first of [1, 101]) {
+    const table = (rows) =>
+      ['No\t内容', ...rows.map((text, i) => first + i + '\t' + text)].join('\n');
+    const { write, confirmAll, view } = prepare(table(body));
+    confirmAll();
+    write(table(['先頭に足す', ...body.slice(0, 100), '途中に足す', ...body.slice(100)]));
+    assert.equal(view().specs[0].review, 0);
+    assert.equal(view().candidates.length, 2);
+    const row = view().confirmed[0];
+    assert.deepEqual(
+      [row.state, row.marks, row.nowMarks],
+      ['same', [String(first)], [String(first + 1)]],
+    );
+  }
+});
+
+test('前の表から続く連番も、前の表に行を足したずれとして扱う', () => {
+  const two = (a, b) => {
+    let n = 0;
+    const table = (rows) => ['| No | 内容 |', '|---|---|', ...rows.map((x) => `| ${++n} | ${x} |`)];
+    return [...table(a), '', '続き', '', ...table(b)].join('\n');
+  };
+  const { write, confirmAll, view } = prepare(two(['a1', 'a2'], ['b1', 'b2']));
+  confirmAll();
+  write(two(['a0', 'a1', 'a2'], ['b1', 'b2']));
+  const state = (text) => view().confirmed.find((row) => row.text === text)?.state;
+  assert.deepEqual(['a1', 'a2', 'b1', 'b2', '続き'].map(state), Array(5).fill('same'));
+});
+
+test('表示した後に表の番号が変わると保存せず、連番がずれただけなら保存する', () => {
+  const { db, project, spec, view, write } = prepare('No\t内容\n101\t検索できる\n');
+  const send = (shown) =>
+    editRequirements(db, project, {
+      specId: spec.id,
+      shown,
+      action: 'confirm',
+      confirm: [view().candidates[0].key],
+      exclude: [],
+    });
+  let { shown } = view();
+  write('No\t内容\n201\t検索できる\n');
+  assert.throws(() => send(shown), /表示した後に/);
+  write('No\t内容\n1\t登録できる\n2\t検索できる\n');
+  ({ shown } = view());
+  write('No\t内容\n1\t検索できる\n2\t登録できる\n');
+  send(shown);
+});
+
+test('引き継ぐ前の文と、確定・引き継ぎの時の仕様書の照合値を残す。文を消すと前の文も消える', () => {
+  const { project, write, confirmAll, view, act } = prepare('REQ-01 合言葉は old-value\n');
+  const old = textVersion(project.documents[0].content);
+  confirmAll();
+  const { id } = view().confirmed[0];
+  const from = project.requirements[0].digest;
+  write('REQ-01 合言葉は new-value\n');
+  act('carry', { id, key: view().confirmed[0].now.key });
+  const [first, second] = project.requirements[0].history;
+  assert.deepEqual([first.spec, first.digest], [old, from]);
+  assert.equal(second.spec, textVersion(project.documents[0].content));
+  assert.equal(second.digest, project.requirements[0].digest);
+  assert.deepEqual(second.before, {
+    text: 'REQ-01 合言葉は old-value',
+    digest: from,
+    code: 'REQ-01',
+    marks: [],
+  });
+  assert.equal(view().confirmed[0].history[0].before, 'REQ-01 合言葉は old-value');
+  act('withdraw', { id });
+  act('erase', { id });
+  assert.ok(!/old-value|new-value/.test(JSON.stringify(project.requirements)));
+  assert.equal(view().withdrawn[0].history.find(({ action }) => action === 'carry').before, null);
+});
+
+test('全部を書き換えても、同じ位置の候補を近い順に出す', () => {
+  const text = (word) => Array.from({ length: 300 }, (_, i) => '- ' + word + i).join('\n');
+  const { write, view, confirmAll } = prepare(text('要件'));
+  confirmAll();
+  write(text('変更'));
+  const { confirmed, candidates } = view();
+  const near = (i) => confirmed[i].near.map((key) => candidates.findIndex((r) => r.key === key));
+  assert.deepEqual(near(0), [0, 1, 2, 3, 4]);
+  assert.deepEqual(near(10), [10, 9, 11, 8, 12]);
+  assert.deepEqual(near(299), [299, 298, 297, 296, 295]);
 });
