@@ -61,7 +61,7 @@ function setting(dir) {
 function publish(c) {
   save({ ...c, file: join(c.dir, 'storage.json') }, { version: 1, path: c.sqlite, id: c.storeId });
 }
-function connect(path, create = false) {
+export function connect(path, create = false) {
   if (!create) {
     check(regular(path, Infinity).size > 0);
     check(realpathSync(dirname(path)) === dirname(path));
@@ -155,7 +155,7 @@ function validateItem(p, item) {
       item.size <= max,
   );
 }
-function verify(sql, id, validate) {
+export function verify(sql, id, validate) {
   const db = audit(sql, id);
   JSON.stringify(db, secret);
   sql.prepare('SELECT source,digest,projects,attachments FROM imports').all();

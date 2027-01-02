@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { frontPage, root } from '../../../helpers/front.mjs';
+
+const secrets = { rows: [], more: 0, unread: 0, complete: true };
+
+test('確認してから作り、結果・失敗・取消をその場に示す', async (t) => {
+  const dom = frontPage(t, readFileSync(new URL('pages/settings/settings.html', root), 'utf8'));
+  const byId = (id) => dom.window.document.getElementById(id);
+  const sent = [];
+  let reply;
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (!options.body) return Response.json({ data: 'C:\\home', steps: ['終了する', '戻す'] });
+    sent.push(JSON.parse(options.body));
+    const { status = 200, ...data } = reply;
+    return Response.json(data, { status });
+  });
+  const press = async (id) => {
+    byId(id).click();
+    for (let i = 0; i < 20 && byId('backup-choose').disabled; i++)
+      await new Promise((resolve) => setImmediate(resolve));
+  };
+  assert.ok(byId('backup-choose').disabled, '読み込むまで操作できない');
+  const { secretNotes, size } = await import('../../../../front/pages/settings/backup.js');
+  for (let i = 0; i < 20 && byId('backup-choose').disabled; i++)
+    await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(byId('backup-steps').children.length, 2);
+
+  reply = { status: 409, error: 'フォルダが見つかりません。' };
+  await press('backup-choose');
+  assert.equal(byId('backup-status').textContent, 'フォルダが見つかりません。');
+  assert.equal(byId('backup-status').dataset.state, 'error');
+  assert.ok(byId('backup-check').hidden);
+
+  const preview = {
+    folder: 'D:\\控え',
+    confirmation: 'one',
+    bytes: 2048,
+    free: null,
+    unfinished: 1,
+    inGit: true,
+    projects: 2,
+    attachments: 3,
+    secrets: { ...secrets, rows: [{ project: 'A', area: 'タスク', likely: 1, possible: 0 }] },
+  };
+  reply = preview;
+  await press('backup-choose');
+  assert.equal(byId('backup-check').hidden, false);
+  assert.match(byId('backup-plan').textContent, /D:\\控え.*2 案件、添付 3 件.*2\.0 KB/);
+  assert.match(byId('backup-notes').textContent, /Git の作業フォルダ.*未完成の控え.*「A」のタスク/);
+  assert.equal(dom.window.document.activeElement, byId('backup-create'));
+
+  reply = { status: 409, error: '空き容量が足りません。' };
+  await press('backup-create');
+  assert.deepEqual(sent.at(-1), { action: 'create', folder: 'D:\\控え', confirmation: 'one' });
+  assert.ok(byId('backup-check').hidden);
+  assert.ok(byId('backup-result').hidden);
+  assert.match(byId('backup-status').textContent, /空き容量/);
+
+  reply = preview;
+  await press('backup-choose');
+  reply = {
+    path: 'D:\\控え\\案件の控え-20270102-030405',
+    createdAt: '2027-01-02T03:04:05.000Z',
+    bytes: 3 * 1024 * 1024,
+    projects: 2,
+    attachments: 3,
+    secrets,
+  };
+  await press('backup-create');
+  assert.match(byId('backup-status').textContent, /控えができました/);
+  assert.match(byId('backup-made').textContent, /2027.*案件の控え-20270102-030405.*3\.0 MB/);
+  assert.equal(dom.window.document.activeElement, byId('backup-status'));
+
+  reply = preview;
+  await press('backup-choose');
+  assert.ok(byId('backup-result').hidden, '前の結果を新しい確認と並べない');
+  reply = { cancelled: true };
+  await press('backup-cancel');
+  assert.match(byId('backup-status').textContent, /取り消しました/);
+
+  reply = preview;
+  await press('backup-choose');
+  byId('backup-folder').value = 'D:\\別';
+  byId('backup-folder').oninput();
+  assert.ok(byId('backup-check').hidden, '場所を変えたら確認し直す');
+
+  assert.equal(size(10), '10 バイト');
+  assert.equal(size(500 * 1024 ** 3), '500 GB');
+  assert.match(secretNotes(secrets).join(), /見つかりませんでした/);
+  const partial = secretNotes({ rows: [], more: 0, unread: 2, complete: false }).join();
+  assert.doesNotMatch(partial, /見つかりませんでした/);
+  assert.match(partial, /途中まで.*Excel の添付 2 件/);
+});
+
+test('控えに入るもの・入らないもの・暗号化しないことを操作の前に示す', () => {
+  const html = readFileSync(new URL('pages/settings/settings.html', root), 'utf8');
+  const at = (text) => html.indexOf(text);
+  for (const text of ['控えに入らないもの', 'CLI の計画・パッチ', 'API キー', '暗号化されません'])
+    assert.ok(at(text) > 0 && at(text) < at('id="backup-choose"'), text);
+});
