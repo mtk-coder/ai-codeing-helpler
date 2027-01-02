@@ -121,16 +121,18 @@
         <div id="backup" role="region" aria-labelledby="backup-title">
           <h2 id="backup-title">案件の控え（バックアップ）</h2>
           <p>全案件の記録と添付を、指定したフォルダへ控えます。アプリを使ったままで構いません。作るたびに新しいフォルダを追加し、以前の控えや既存のファイルは上書きしません。</p>
-          <div class="backup-scope">
+          <details id="backup-scope" class="fold" open>
+            <summary><h3 class="fold-title">控えに入るもの・入らないもの</h3></summary>
+            <div class="backup-scope">
             <div>
-              <h3>控えに入るもの</h3>
+              <h4>控えに入るもの</h4>
               <ul>
                 <li>全案件の仕様書・設計書・タスク・レビューやテストの記録・設定</li>
                 <li>添付した原本（Markdown、Excel）</li>
               </ul>
             </div>
             <div>
-              <h3>控えに入らないもの</h3>
+              <h4>控えに入らないもの</h4>
               <ul>
                 <li>ソースコードと Git の履歴</li>
                 <li>CLI の計画・パッチとレビュー履歴。各案件の Git 管理領域（通常は .git）の coding-change-review にあります。必要なら手で複製してください。</li>
@@ -138,7 +140,8 @@
                 <li>接続用の API キーとログイン情報。このアプリの記録には保存していません。</li>
               </ul>
             </div>
-          </div>
+            </div>
+          </details>
           <p class="backup-caution">控えには案件の内容がそのまま入り、暗号化されません。共有フォルダや Git の作業フォルダを避け、他の人が見られない場所に置いてください。故障に備えるなら、別のディスクが安心です。</p>
           <label for="backup-folder">控えを置くフォルダの絶対パス</label>
           <input id="backup-folder" placeholder="空欄ならフォルダを選択" autocomplete="off" disabled />

@@ -160,6 +160,7 @@ folder.oninput = () => {
   say('');
 };
 
+bindFold(byId('backup-scope'), 'settings-backup-scope');
 bindFold(byId('backup-restore'), 'settings-backup-restore', false);
 async function load() {
   try {
