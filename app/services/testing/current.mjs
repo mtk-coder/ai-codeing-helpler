@@ -1,7 +1,12 @@
-import { digest } from '../../core/patch.mjs';
+import { digest, withoutApprovalMarks } from '../../core/patch.mjs';
 import { proposalIssue, sourceVersion } from './proposals.mjs';
 
 export function fingerprint(project, change, designId) {
+  return savedFingerprint(project, change && withoutApprovalMarks(change), designId);
+}
+
+// 以前の版は、承認の操作が書いた欄も照合値に含めて保存していた。
+function savedFingerprint(project, change, designId) {
   const design = project.records.find((r) => r.id === designId);
   if (!change || !design || change.status === 'superseded') return null;
   const content = project.documents?.find((doc) => doc.id === designId)?.content;
@@ -84,6 +89,21 @@ export function approvalContext(project, change, designId) {
   return fingerprint(project, { ...proposal, annotations }, designId);
 }
 
+// 以前の照合値は、承認の操作が欄を書き換えると復元できない。今の変更案と一致する間に今の計算へ直す。
+export function renewCases(project, change) {
+  for (const row of project.testCases ?? []) {
+    if (row.changeId !== change.id || !row.sourceHash) continue;
+    const sourceHash = fingerprint(project, change, row.designId);
+    if (
+      row.sourceHash === sourceHash ||
+      row.sourceHash !== savedFingerprint(project, change, row.designId)
+    )
+      continue;
+    row.sourceHash = sourceHash;
+    if (row.approvalHash) row.approvalHash = approvalContext(project, change, row.designId);
+  }
+}
+
 export function scope(project, changeId, designId) {
   const change = project.records.find((r) => r.id === changeId);
   const design = project.records.find((r) => r.id === designId);
@@ -122,7 +142,12 @@ export function matchesSources(project, row, shared = scope(project, row.changeI
     const table = testTable(project, row.checklistId);
     if (table?.items.find((i) => i.id === row.itemId)?.text.trim() !== row.point) return false;
   }
-  if (fingerprint(project, change, row.designId) === row.sourceHash) return true;
+  if (
+    [fingerprint, savedFingerprint].some(
+      (hash) => hash(project, change, row.designId) === row.sourceHash,
+    )
+  )
+    return true;
   if (!change.approvals?.length) return false;
   if (!row.approvalHash) {
     // 旧形式は最終承認直前のレコードを完全に照合できる場合だけ引き継ぐ。

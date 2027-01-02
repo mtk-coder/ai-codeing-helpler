@@ -1,4 +1,4 @@
-import { digest } from '../../core/patch.mjs';
+import { digest, withoutApprovalMarks } from '../../core/patch.mjs';
 
 const purposes = ['implementation', 'review', 'security', 'test'];
 const knowledgeRelation = 'contributesToChecklist';
@@ -22,6 +22,14 @@ function find(rows, id, label) {
   return row;
 }
 function fingerprint(project, record) {
+  return savedFingerprint(
+    project,
+    record.id.startsWith('CHANGE-') ? withoutApprovalMarks(record) : record,
+  );
+}
+
+// 以前の版は、承認の操作が書いた欄も照合値に含めて保存していた。
+function savedFingerprint(project, record) {
   // 共通レコードには設計資料の本文が含まれないため、保存された資料全体も照合する。
   const doc = project.documents?.find((entry) => entry.id === record.id);
   return digest(JSON.stringify(doc ? [record, doc] : record));
@@ -172,8 +180,21 @@ export function needsReview(project, run) {
   return (
     !target ||
     target.status === 'superseded' ||
-    (fingerprint(project, target) !== run.targetHash && !approvalOnly(project, target, run))
+    (![fingerprint, savedFingerprint].some((hash) => hash(project, target) === run.targetHash) &&
+      !approvalOnly(project, target, run))
   );
+}
+
+// 以前の照合値は、承認の操作が欄を書き換えると復元できない。今の変更案と一致する間に今の計算へ直す。
+export function renewInspections(project, target) {
+  const saved = savedFingerprint(project, target);
+  const targetHash = fingerprint(project, target);
+  if (saved === targetHash) return;
+  for (const run of project.inspections ?? []) {
+    if (run.targetId !== target.id || run.targetHash !== saved) continue;
+    run.targetHash = targetHash;
+    if (run.reviewBasis) run.reviewBasis = reviewBasis(project, target);
+  }
 }
 
 // 確認を始めた後に観点表の項目が変わったか、表が削除されたかを返す。名前と並び順は問わない。

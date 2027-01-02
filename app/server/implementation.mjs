@@ -1,12 +1,12 @@
 import { localRows } from '../services/review/next-task.mjs';
 import { dashboard } from './dashboard.mjs';
 import { claudeKey } from '../integrations/ai-session.mjs';
-import { selectionConditions } from '../services/testing/current.mjs';
+import { renewCases, selectionConditions } from '../services/testing/current.mjs';
 import { callTool } from '../services/ai-rules/chat.mjs';
 import { runChecks, runnerCurrent } from '../services/testing/runner.mjs';
 import { settings, requireTool, requireAvailable, testsFor } from '../services/review/tools.mjs';
 import { parseResponse, expectedTargets } from '../services/review/ai-result.mjs';
-import { overview as inspectionOverview } from '../services/inspection/checklists.mjs';
+import { overview as inspectionOverview, renewInspections } from '../services/inspection/checklists.mjs';
 import { validatePolicy } from '../core/ai-rules.mjs';
 import { statSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
@@ -382,6 +382,9 @@ function approve(c, project, task, body, tools) {
     requireAvailable(project, task);
     checkChatEvidence(tools.db, project, record, tools);
   }
+  // ここから先は変更案の欄を書き換える。以前の版で始めた確認とテストの照合値を先に直す。
+  renewInspections(project, record);
+  renewCases(project, record);
   const { accepted, pending, reasons } = partition(record.patch, record.blocks, body.blockIds);
   const selected = record.blocks.filter((b) => body.blockIds.includes(b.id));
   const remaining = record.blocks.filter((b) => !body.blockIds.includes(b.id));
