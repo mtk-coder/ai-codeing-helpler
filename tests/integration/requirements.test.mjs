@@ -66,6 +66,23 @@ test('要件の記録は相談・依頼・Tool の結果・要約に入れず、
     confirm: first.candidates.map((row) => row.key),
     exclude: [],
   });
+  // 人の結び付けも、確定した要件と同じく画面だけで使う。
+  const traced = '/api/traceability/requirements';
+  const requirementId = saved.confirmed[0].id;
+  const { detail } = await app.ok(
+    traced + '?' + new URLSearchParams({ projectId, planId: '', requirementId }),
+  );
+  const [task] = detail.choices;
+  await app.ok(traced, {
+    projectId,
+    planId: '',
+    requirementId,
+    taskId: task.id,
+    action: 'link',
+    revision: task.revision,
+  });
+  assert.equal(project().requirementLinks.length, 1);
+  assert.deepEqual(await outputs(), before, '結び付けの前後で同じ');
   const withdrawn = await app.ok(path, {
     projectId,
     specId: 'SPEC-a',
@@ -79,13 +96,16 @@ test('要件の記録は相談・依頼・Tool の結果・要約に入れず、
   for (const row of project().requirements)
     for (const value of [row.id, row.digest, row.history[0].at, '目印の名前'])
       assert.ok(!after.join().includes(value), value);
+  const [link] = project().requirementLinks;
+  for (const value of [link.digest, link.content, link.history[0].at])
+    assert.ok(!after.join().includes(value), value);
 });
 
 test('MCP の道具と AI の結果の反映に、要件を確定する操作がない', async (t) => {
   const app = await start(t);
   const before = app.project().requirements;
   for (const tool of catalog) assert.doesNotMatch(tool.name, /requirement/i);
-  for (const name of ['confirm_requirements', 'requirements', 'withdraw_requirement']) {
+  for (const name of ['confirm_requirements', 'requirements', 'withdraw_requirement', 'link_requirement']) {
     const { status } = await app.call('/api/implementation/tools/call', {
       name,
       arguments: app.ids,
