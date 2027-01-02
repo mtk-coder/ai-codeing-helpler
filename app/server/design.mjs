@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { digest } from '../core/patch.mjs';
 import { generateSpec, registerOnce } from '../services/tasks/materials.mjs';
 import { createRequire } from 'node:module';
+import { eraseVersion, findVersion, inspectVersions, readVersion } from '../storage/versions.mjs';
+import { textVersion } from '../core/version.mjs';
+import { fullDifference } from '../services/review/spec-change.mjs';
 import { createPlan, editDocument } from '../services/design/catalog.mjs';
 import { readName } from '../services/projects/signoffs.mjs';
 import {
@@ -108,8 +111,7 @@ export function saveDocument(project, body, trace, db) {
   const doc = editDocument(project, body, trace);
   if (body.action === 'delete') {
     if (project.designChecks) delete project.designChecks[doc.id];
-  } else if (doc.type === 'DESIGN')
-    recordNew(project, doc, before, body.specVersions, db);
+  } else if (doc.type === 'DESIGN') recordNew(project, doc, before, body.specVersions, db);
   if (previous?.type === 'SPEC') {
     if (body.action === 'delete') {
       if (project.specRevisions) delete project.specRevisions[doc.id];
@@ -126,35 +128,62 @@ export function saveDocument(project, body, trace, db) {
   return doc.type === 'SPEC' ? generateSpec(project, doc, previous, trace) : doc;
 }
 
+const checks = (project, sql) =>
+  checkOverview(project, (id, digest, at) =>
+    findVersion(sql, project.id, id, digest, typeof at === 'string' ? at : undefined),
+  );
+
+// 過去の版を返すのは、画面の操作に答えるときだけ。相談、依頼、MCP には渡さない。
+function versioned(project, id, sql) {
+  const rows = [...(project.documents ?? []), ...(project.umlDiagrams ?? [])];
+  const item = rows.find((row) => row?.id === id);
+  if (!item) throw new Error('資料が見つかりません。再読み込みしてください。');
+  if (!sql) throw new Error('過去の版は、通常起動でのみ使えます。');
+  return item;
+}
+function showVersion(sql, project, item, no) {
+  const row = Number.isSafeInteger(no) && no > 0 && readVersion(sql, project.id, item.id, no);
+  if (!row) throw new Error('過去の版が見つかりません。再読み込みしてください。');
+  const { title, body, digest } = row;
+  if (body === null || typeof item.content !== 'string') return { no, title, body };
+  const same = digest === textVersion(item.content);
+  return { no, title, body, same, ...fullDifference(body, item.content) };
+}
+function get(db, sql, query) {
+  const project = select(db, query.get('projectId'));
+  const { documents = [], plans = [] } = project;
+  const id = query.get('id');
+  if (id === null)
+    return { documents, plans, designChecks: checks(project, sql), signer: readName(db) };
+  if (query.has('versions')) {
+    versioned(project, id, sql);
+    return inspectVersions(sql, db, project, id);
+  }
+  if (query.has('version'))
+    return showVersion(sql, project, versioned(project, id, sql), Number(query.get('version')));
+  const item = [...documents, ...plans].find((entry) => entry.id === id);
+  if (!item) throw new Error('資料または計画が見つかりません。');
+  if (!query.has('undo')) return item;
+  if (project.id !== db.activeProjectId || !['SPEC', 'DESIGN'].includes(item.type))
+    throw new Error('取消対象を確認してください。');
+  const record = project.draftUndos?.[id];
+  if (
+    record &&
+    (record.id !== id ||
+      record.projectId !== project.id ||
+      record.hash !== digest(JSON.stringify(item)))
+  )
+    throw new Error('反映記録と資料の版が一致しません。');
+  return { document: item, record, selectionRevision: db.selectionRevision };
+}
+
 export function handle({ c, method, url, body, registrationId }, dependencies = {}) {
   if (url.pathname !== '/api/design' || !['GET', 'POST'].includes(method)) return;
   const storage = dependencies.storage ?? require('../storage/projects.mjs');
-  if (method === 'GET') {
-    const db = storage.readProjects(c);
-    const project = select(db, url.searchParams.get('projectId'));
-    const { documents = [], plans = [] } = project;
-    const id = url.searchParams.get('id');
-    if (id === null)
-      return { documents, plans, designChecks: checkOverview(project), signer: readName(db) };
-    const item = [...documents, ...plans].find((entry) => entry.id === id);
-    if (!item) throw new Error('資料または計画が見つかりません。');
-    if (url.searchParams.has('undo')) {
-      if (project.id !== db.activeProjectId || !['SPEC', 'DESIGN'].includes(item.type))
-        throw new Error('取消対象を確認してください。');
-      const record = project.draftUndos?.[id];
-      if (
-        record &&
-        (record.id !== id ||
-          record.projectId !== project.id ||
-          record.hash !== digest(JSON.stringify(item)))
-      )
-        throw new Error('反映記録と資料の版が一致しません。');
-      return { document: item, record, selectionRevision: db.selectionRevision };
-    }
-    return item;
-  }
+  if (method === 'GET')
+    return storage.readWithVersions(c, (db, sql) => get(db, sql, url.searchParams));
   const trace = dependencies.trace ?? require('../core/trace.mjs');
-  return storage.updateProjects(c, (db) => {
+  return storage.updateProjects(c, (db, sql) => {
     // 画面を開いてから保存ロック取得までに別タブが作業対象を切り替えた場合は書き込まない。
     const expected = url.searchParams.getAll('expectedProjectId');
     if (
@@ -169,7 +198,14 @@ export function handle({ c, method, url, body, registrationId }, dependencies = 
     if (body.action === 'plan') return createPlan(project, body, trace);
     if (body.action === 'confirmSpecs') {
       confirmSpecs(project, body, db);
-      return { designChecks: checkOverview(project) };
+      return { designChecks: checks(project, sql) };
+    }
+    if (body.action === 'eraseVersion') {
+      const { id } = versioned(project, body.id, sql);
+      if (body.approved !== true) throw new Error('消す版を確認してください。');
+      const result = eraseVersion(sql, db, project, id, body);
+      const versions = inspectVersions(sql, db, project, id);
+      return { result, ...versions, designChecks: checks(project, sql) };
     }
     const save = () => saveDocument(project, body, trace, db);
     return body.type === 'SPEC'

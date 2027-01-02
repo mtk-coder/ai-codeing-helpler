@@ -12,7 +12,7 @@ const url = new URL('http://localhost/api/design?projectId=p');
 test('対象外のルートを通過し、指定プロジェクトだけを返す', () => {
   assert.equal(handle({ method: 'GET', url: new URL('/', url) }), undefined);
   const storage = {
-    readProjects: () => ({ projects: [{ id: 'other', documents: [{}] }, { id: 'p' }] }),
+    readWithVersions: (_, fn) => fn({ projects: [{ id: 'other', documents: [{}] }, { id: 'p' }] }),
   };
   const get = (query) => handle({ method: 'GET', url: new URL(query, url) }, { storage });
   assert.deepEqual(get('?projectId=p'), {
