@@ -13,6 +13,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 .primary{background:var(--accent);color:#10241d}
 .draft-check{min-width:0;margin:12px 0;padding:12px;background:var(--panel);border-left:3px solid var(--accent);overflow-wrap:anywhere}
 .draft-check[hidden]{display:none}
+.draft-notice [tabindex="-1"]{scroll-margin-top:6rem}
 .draft-undo pre,.draft-notice pre,.draft-check pre{max-height:24rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text);font-size:.9rem}
 .draft-check button{margin:6px 6px 0 0;white-space:normal}
 .draft-check textarea{display:block;width:100%;min-height:5em;resize:vertical}

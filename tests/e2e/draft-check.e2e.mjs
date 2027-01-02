@@ -507,6 +507,217 @@ test('反映直前の確認に再確認が重なっても反映し、設定が�
   assert.equal(calls.length, 3);
 });
 
+// 送信か確認の応答を、release() まで画面へ渡さない。
+async function holdCheck(page, glob, match) {
+  const arrived = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const delivered = Promise.withResolvers();
+  const handler = async (route) => {
+    if (!match(route.request())) return route.fallback();
+    const response = await route.fetch();
+    arrived.resolve();
+    await gate.promise;
+    // 画面が読み込み直された後は、応答を渡す先がない。
+    await route.fulfill({ response }).catch(() => {});
+    delivered.resolve();
+  };
+  await page.route(glob, handler);
+  return {
+    arrived: arrived.promise,
+    async release() {
+      gate.resolve();
+      await delivered.promise;
+      await page.unroute(glob, handler);
+    },
+  };
+}
+const sends = (request) => request.method() === 'POST' && request.postDataJSON().action === 'send';
+const gets = (request) => request.method() === 'GET';
+const returnToWindow = (page) =>
+  page.evaluate(() => {
+    for (const name of ['blur', 'focus']) globalThis.dispatchEvent(new globalThis.Event(name));
+  });
+
+for (const [path, kind] of [
+  ['/design', '設計書'],
+  ['/ai-rules.html', '規約'],
+  ['/inspection', '観点表'],
+])
+  test(
+    'AIチェック中に別の画面から戻っても結果を示し、設定が変われば理由を示す：' + kind,
+    async (t) => {
+      const { c, page, go, calls } = await fixture(t);
+      const toggle = (value) =>
+        updateProjects(c, (db) => {
+          db.projects[0].defaults.draftCheck = value;
+        });
+      toggle(true);
+      await go(path);
+      await page.locator('#title').fill('合成');
+      const body = page.locator(
+        { '/design': '#content', '/ai-rules.html': '#text', '/inspection': '#items textarea' }[
+          path
+        ],
+      );
+      await body.first().fill('項目1/項目2');
+      const box = page.locator('.draft-check');
+      await box.locator('select').selectOption('Claude');
+      const start = async () => {
+        await box.getByText('送信内容を確認').click();
+        await box.getByText('承認して送信').waitFor();
+        const held = await holdCheck(page, '**/api/draft-check', sends);
+        await box.getByText('承認して送信').click();
+        await held.arrived;
+        return held;
+      };
+      const first = await start();
+      // 案件の再確認が終わる前に、送信の応答が届く順番にする。
+      const project = await holdCheck(page, '**/api/projects', gets);
+      await returnToWindow(page);
+      await project.arrived;
+      await first.release();
+      await project.release();
+      await box.getByText('不足機能の可能性').waitFor();
+      assert.equal(calls.length, 1);
+      const second = await start();
+      toggle(false);
+      toggle(true);
+      await second.release();
+      const notice = page.locator('.draft-notice');
+      await notice
+        .getByText(/変わったため、AIチェックの結果を表示していません.*送信は済んでいます/)
+        .waitFor();
+      assert.equal(await box.getByText('不足機能の可能性').count(), 0);
+      assert.equal(await body.first().inputValue(), '項目1/項目2');
+      assert.equal(calls.length, 2);
+    },
+  );
+
+test('AIチェック中に案件が切り替わると、読み込み直した画面で送信済みと示す', async (t) => {
+  const { c, page, go, calls } = await fixture(t);
+  updateProjects(c, (db) => {
+    db.projects[0].defaults.draftCheck = true;
+    db.projects.push({ ...db.projects[0], id: 'PROJECT-B', name: '合成2', documents: [] });
+  });
+  await go('/design');
+  await page.fill('#title', '合成');
+  await page.fill('#content', '項目1/項目2');
+  const box = page.locator('.draft-check');
+  await box.locator('select').selectOption('Claude');
+  await box.getByText('送信内容を確認').click();
+  await box.getByText('承認して送信').waitFor();
+  const held = await holdCheck(page, '**/api/draft-check', sends);
+  await box.getByText('承認して送信').click();
+  await held.arrived;
+  updateProjects(c, (db) => {
+    db.activeProjectId = 'PROJECT-B';
+  });
+  await Promise.all([page.waitForEvent('load'), returnToWindow(page)]);
+  await held.release();
+  const notice = page.locator('.draft-notice');
+  await notice.getByText(/前に送信したAIチェックの結果を表示していません/).waitFor();
+  assert.doesNotMatch(await notice.textContent(), /項目/);
+  await notice.getByText('案内を閉じる').click();
+  await page.reload();
+  await box.waitFor();
+  assert.equal(await notice.isVisible(), false);
+  assert.equal(calls.length, 1);
+});
+
+for (const width of [1280, 360])
+  test('反映しなかった理由を画面内に示し、別の資料には出さない：幅' + width, async (t) => {
+    const { c, page, go } = await fixture(t);
+    await page.setViewportSize({ width, height: 800 });
+    updateProjects(c, (db) => {
+      db.projects[0].defaults.draftCheck = true;
+    });
+    await go('/design');
+    const box = page.locator('.draft-check');
+    const notice = page.locator('.draft-notice');
+    const apply = box.getByText('選択した提案を反映');
+    const choose = async () => {
+      await page.fill('#title', '合成');
+      await page.fill('#content', '項目1/項目2');
+      await box.locator('select').selectOption('Claude');
+      await box.getByText('送信内容を確認').click();
+      await box.getByText('承認して送信').click();
+      await box.getByRole('checkbox').first().check();
+      await box.locator('textarea').first().fill('長い文案'.repeat(300));
+    };
+    await choose();
+    // 定期の再確認が先に気づかないよう、反映を押すまで確認の要求をサーバーへ渡さない。
+    const pressed = Promise.withResolvers();
+    const wait = async (route) => {
+      if (gets(route.request())) await pressed.promise;
+      await route.continue();
+    };
+    await page.route('**/api/draft-check', wait);
+    for (const value of [false, true])
+      updateProjects(c, (db) => {
+        db.projects[0].defaults.draftCheck = value;
+      });
+    await apply.press('Enter');
+    pressed.resolve();
+    const reason = notice.locator('p').first();
+    await reason.and(page.locator(':focus')).waitFor();
+    await page.unroute('**/api/draft-check', wait);
+    const shown = await reason.evaluate((node) => {
+      const { top, bottom, left, right } = node.getBoundingClientRect();
+      const front = globalThis.document.elementFromPoint((left + right) / 2, top + 4);
+      return {
+        inside: top >= 0 && bottom <= globalThis.innerHeight,
+        clear: node.contains(front),
+        fits: globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
+      };
+    });
+    assert.deepEqual(shown, { inside: true, clear: true, fits: true });
+    const focused = (locator) =>
+      locator.evaluate((node) => node === globalThis.document.activeElement);
+    await notice.getByText('控えを閉じる').press('Enter');
+    assert.equal(await notice.isVisible(), false);
+    assert.equal(await focused(page.locator('#content')), true);
+    await choose();
+    const held = await holdCheck(page, '**/api/draft-check', gets);
+    await apply.click();
+    await held.arrived;
+    await page.locator('#add').click();
+    const answered = page.waitForResponse('**/api/draft-check');
+    await held.release();
+    await answered;
+    await page.evaluate(
+      () => new Promise((resolve) => globalThis.requestAnimationFrame(() => setTimeout(resolve))),
+    );
+    assert.equal(await notice.isVisible(), false);
+    assert.equal(await page.inputValue('#content'), '');
+  });
+
+test('元に戻す確認に案件の再確認が重なっても、下書きを元に戻す', async (t) => {
+  const { c, page, go } = await fixture(t);
+  updateProjects(c, (db) => {
+    db.projects[0].defaults.draftCheck = true;
+  });
+  await go('/design');
+  await page.fill('#title', '合成');
+  await page.fill('#content', '項目1/項目2');
+  const box = page.locator('.draft-check');
+  await box.locator('select').selectOption('Claude');
+  await box.getByText('送信内容を確認').click();
+  await box.getByText('承認して送信').click();
+  await box.getByRole('checkbox').first().check();
+  await box.getByText('選択した提案を反映').click();
+  await box.getByText(/下書きに反映しました/).waitFor();
+  const version = await holdCheck(page, '**/api/draft-check', gets);
+  await page.getByText('直前のAI反映を元に戻す').click();
+  await version.arrived;
+  const project = await holdCheck(page, '**/api/projects', gets);
+  await returnToWindow(page);
+  await project.arrived;
+  await version.release();
+  await project.release();
+  await page.getByText(/下書きで元に戻しました/).waitFor();
+  assert.equal(await page.inputValue('#content'), '項目1/項目2');
+});
+
 test('長文の提案を保存・再読込して取消でき、記録込み上限超過時は下書きと取消を保つ', async (t) => {
   const { c, page, go, calls } = await fixture(t);
   page.setDefaultTimeout(60000);

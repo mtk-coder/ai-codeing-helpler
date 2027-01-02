@@ -1,8 +1,21 @@
-﻿import { mountUndo } from './draft-undo.js';
+﻿import { mountUndo, settled, waiting } from './draft-undo.js';
 import { api } from '/static/api/client.js';
 import { createFold, reveal } from './fold.js';
 
 const path = '/api/draft-check';
+// 結果を受け取る前に画面が読み込み直されたことを、次の画面で示すための印。内容は残さない。
+const sentKey = 'ach-draft-sent';
+function markSent(value) {
+  const { sessionStorage } = document.defaultView;
+  try {
+    const marked = sessionStorage.getItem(sentKey) !== null;
+    if (value) sessionStorage.setItem(sentKey, '1');
+    else sessionStorage.removeItem(sentKey);
+    return marked;
+  } catch {
+    return false; // 保存領域を使えない場合は、読み込み直した後の案内だけを省く
+  }
+}
 const post = (body) =>
   api(path, {
     method: 'POST',
@@ -167,6 +180,12 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
   let timer;
   // 提案を表示している間だけ、選択または修正した文案を返す関数を持つ。
   let drafts;
+  // AIに送信して、結果をまだ示していない間だけ true にする。
+  let sending = false;
+  // 画面側が対象を変えるか、確認をやり直すたびに進める。前の対象の案内を新しい対象に出さない。
+  let subject = 0;
+  // 読み込み直した後の案内は資料によらないため、資料を開いても残す。
+  let pinned = false;
   const nav = document.getElementById('app-nav');
   function ready() {
     return nav.dataset.projectState === 'ready' && nav.dataset.activeProjectId === projectId();
@@ -179,56 +198,77 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
   notice.hidden = true;
   box.after(notice);
   function clearNotice() {
+    pinned = false;
     notice.hidden = true;
     notice.replaceChildren();
   }
-  function withdrawn(texts) {
-    const close = node('button', '控えを閉じる');
-    close.onclick = clearNotice;
-    notice.replaceChildren(
-      node(
-        'p',
-        '案件・設定・下書きのいずれかが変わったため、AIの提案を反映していません。入力中の下書きは残しています。' +
-          '続ける場合は「送信内容を確認」からやり直してください。ボタンがない場合は、プロジェクト管理の初期設定を確認してください。',
-      ),
-      node('p', '選択または修正した文案の控えです。必要な部分をコピーして使えます。'),
-      ...texts.map((text) => node('pre', text)),
-      close,
-    );
+  const area = editor ?? form;
+  // 操作していた欄が消えた場合だけ、理由の先頭へ移る。ほかの欄に入力している間は移さない。
+  function announce(reason, rest, focus, name = '案内を閉じる') {
+    const close = node('button', name);
+    close.onclick = () => {
+      clearNotice();
+      const back = editor ?? (box.hidden ? form.querySelector('textarea, input, select') : preview);
+      back?.focus();
+    };
+    const lead = node('p', reason);
+    lead.tabIndex = -1;
+    notice.replaceChildren(lead, ...rest, close);
     notice.hidden = false;
     reveal(notice);
+    if (!focus) return;
+    lead.focus({ preventScroll: true });
+    lead.scrollIntoView?.({ block: 'start' });
   }
-  // 案件の再確認中や保存中は結論を出さず、終わるまで待つ。
-  async function settled() {
-    const waiting = () =>
-      box.isConnected &&
-      (nav.dataset.projectState === 'loading' || editor.closest('[inert], [hidden]'));
-    while (waiting())
-      await new Promise((resolve) => {
-        const observer = new document.defaultView.MutationObserver(() => {
-          if (waiting()) return;
-          observer.disconnect();
-          resolve();
-        });
-        observer.observe(document.documentElement, {
-          subtree: true,
-          childList: true,
-          attributeFilter: ['hidden', 'inert', 'data-project-state'],
-        });
-      });
+  const idle = () =>
+    !document.activeElement ||
+    document.activeElement === document.body ||
+    box.contains(document.activeElement);
+  function withdrawn(texts, focus) {
+    announce(
+      '案件・設定・下書きのいずれかが変わったため、AIの提案を反映していません。入力中の下書きは残しています。' +
+        '続ける場合は「送信内容を確認」からやり直してください。ボタンがない場合は、プロジェクト管理の初期設定を確認してください。',
+      [
+        node('p', '選択または修正した文案の控えです。必要な部分をコピーして使えます。'),
+        ...texts.map((text) => node('pre', text)),
+      ],
+      focus,
+      '控えを閉じる',
+    );
+  }
+  function unseen(answered, focus) {
+    announce(
+      '案件・設定・下書き・送信先のAIのいずれかが変わったため、AIチェックの結果を表示していません。' +
+        (answered ? 'AIへの送信は済んでいます。' : 'AIへの送信は済んでいる可能性があります。'),
+      [
+        node(
+          'p',
+          '「送信内容を確認」からやり直すと、もう一度送信します。ボタンがない場合は、プロジェクト管理の初期設定を確認してください。',
+        ),
+      ],
+      focus,
+    );
   }
   function reset() {
     ++generation;
     drafts = undefined;
+    sending = false;
     clearTimeout(timer);
     output.replaceChildren();
     preview.disabled = false;
     box.hidden = !version || !ready() || !supported();
   }
+  // 結果を待つ間に条件が変わったら、送信済みであることを示す。
+  function interrupt() {
+    const focus = sending && idle();
+    const sent = sending;
+    reset();
+    if (sent) unseen(false, focus);
+  }
   async function refresh() {
     const serial = ++statusRequest;
-    // 同じ案件の再確認では提案を残す。確認が終わると、この関数がもう一度呼ばれる。
-    if (drafts && nav.dataset.projectState === 'loading') return;
+    // 同じ案件の再確認では提案と送信中の表示を残す。確認が終わると、この関数がもう一度呼ばれる。
+    if ((drafts || sending) && nav.dataset.projectState === 'loading') return;
     let state;
     let failed = false;
     try {
@@ -239,14 +279,15 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
     }
     if (serial !== statusRequest) return;
     // 反映の直前に必ず照合し直すため、一時的な通信の失敗では提案と修正中の文案を捨てない。
-    if (failed && drafts) return watch();
+    if (failed && (drafts || sending)) return watch();
     const next =
       state?.enabled && state.projectId === projectId() && ready() ? state.version : undefined;
     if (next !== version) {
       const texts = drafts?.();
+      const focus = box.contains(document.activeElement);
       version = next;
-      reset();
-      if (texts?.length) withdrawn(texts);
+      interrupt();
+      if (texts?.length) withdrawn(texts, focus);
     }
     if (next && output.childNodes.length) watch();
   }
@@ -256,11 +297,12 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
   }
   // 別の資料を開くなど、画面側が対象を変えたときは控えも片付ける。
   function discard() {
-    clearNotice();
+    subject++;
+    if (!pinned) clearNotice();
     reset();
   }
   function invalidate(event) {
-    if (!box.contains(event.target)) reset();
+    if (!box.contains(event.target)) interrupt();
   }
   form.addEventListener('input', invalidate);
   form.addEventListener('change', invalidate);
@@ -269,14 +311,16 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
   window.addEventListener('pagehide', reset);
   provider.oninput = (event) => {
     event.stopPropagation();
-    reset();
+    interrupt();
   };
-  provider.onchange = reset;
+  provider.onchange = interrupt;
   cancel.onclick = reset;
   preview.onclick = async () => {
+    clearNotice();
     discard();
     if (box.hidden) return;
     const id = generation;
+    const own = subject;
     const input = { projectId: projectId(), version, provider: provider.value, draft: read() };
     const snapshot = JSON.stringify(input.draft);
     function valid() {
@@ -290,6 +334,36 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
         return true;
       reset();
       return false;
+    }
+    // 定期の再確認とは別に照合する。重なった再確認に取り消されず、最後に確かめた状態で決める。
+    async function confirm() {
+      const closed = () => subject !== own || !box.isConnected;
+      do {
+        await settled(nav, area, box);
+        if (closed()) return 'closed';
+        if (!valid()) return 'changed';
+        let state;
+        try {
+          state = await api(path);
+        } catch {
+          if (closed()) return 'closed';
+          if (generation !== id) return 'changed';
+          if (waiting(nav, area)) continue;
+          return 'unknown';
+        }
+        if (closed()) return 'closed';
+        if (
+          generation !== id ||
+          !state.enabled ||
+          state.projectId !== input.projectId ||
+          state.version !== input.version
+        ) {
+          if (generation === id) reset();
+          refresh();
+          return 'changed';
+        }
+      } while (waiting(nav, area));
+      return valid() ? 'same' : 'changed';
     }
     function failure(error) {
       if (!valid()) return;
@@ -322,54 +396,45 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
       send.onclick = async () => {
         if (!valid() || !output.contains(send)) return;
         output.textContent = 'AIチェック中…';
+        sending = true;
+        markSent(true);
+        let response;
+        let problem;
         try {
-          const response = await post({
+          response = await post({
             ...input,
             action: 'send',
             approved: true,
             confirmation: result.confirmation,
           });
-          if (!valid()) return;
-          await refresh();
-          if (!valid()) return;
+        } catch (error) {
+          problem = error;
+        }
+        try {
+          const outcome = await confirm();
+          if (outcome === 'closed') return;
+          // 一時的に確認できないだけなら、届いた結果を捨てない。反映の直前には必ず照合する。
+          if (outcome === 'changed')
+            return unseen(
+              !problem || problem.message.startsWith('AIへの送信は済んでいます'),
+              idle(),
+            );
+          sending = false;
+          if (problem) return failure(problem);
           drafts = display(
             output,
             response.findings,
             editor &&
               (async (selected) => {
                 const texts = drafts?.() ?? selected.map(({ after }) => after);
-                let content;
-                // 定期の再確認とは別に照合する。重なった再確認に取り消されず、最後に確かめた状態で決める。
-                do {
-                  await settled();
-                  if (!box.isConnected) return;
-                  if (!valid()) return withdrawn(texts);
-                  content = revised(input.draft.content, selected);
-                  let state;
-                  try {
-                    state = await api(path);
-                  } catch {
-                    if (generation === id)
-                      throw new Error(
-                        '案件と設定を確認できないため、反映していません。接続を確認して、もう一度「選択した提案を反映」を押してください。',
-                      );
-                  }
-                  if (!box.isConnected) return;
-                  if (
-                    generation !== id ||
-                    !state.enabled ||
-                    state.projectId !== input.projectId ||
-                    state.version !== input.version
-                  ) {
-                    if (generation === id) reset();
-                    withdrawn(texts);
-                    return refresh();
-                  }
-                } while (
-                  nav.dataset.projectState === 'loading' ||
-                  editor.closest('[inert], [hidden]')
-                );
-                if (!valid()) return withdrawn(texts);
+                const content = revised(input.draft.content, selected);
+                const outcome = await confirm();
+                if (outcome === 'closed') return;
+                if (outcome === 'changed') return withdrawn(texts, idle());
+                if (outcome === 'unknown')
+                  throw new Error(
+                    '案件と設定を確認できないため、反映していません。接続を確認して、もう一度「選択した提案を反映」を押してください。',
+                  );
                 undo.remember(input.draft.content, selected, input.version, content);
                 editor.dispatchEvent(new Event('input', { bubbles: true }));
                 editor.focus();
@@ -377,17 +442,28 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
               }),
           );
           preview.disabled = false;
+          watch();
         } catch (error) {
           failure(error);
+        } finally {
+          markSent(false);
         }
       };
     } catch (error) {
       failure(error);
     }
   };
+  if (markSent(false)) {
+    announce(
+      '結果を受け取る前に案件が変わったか、画面を離れたため、前に送信したAIチェックの結果を表示していません。AIへの送信は済んでいる可能性があります。',
+      [node('p', '「送信内容を確認」からやり直すと、もう一度送信します。')],
+    );
+    pinned = true;
+  }
   refresh();
   return {
     reset: discard,
+    interrupt,
     refresh,
     undo,
     dispose() {
