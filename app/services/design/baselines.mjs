@@ -30,10 +30,14 @@ export function gather(project) {
       const body = text(content);
       // 本文のない図は、画面では未登録として扱う。
       const empty = field === 'umlDiagrams' && body !== null && !body.trim();
+      let version;
       rows.set(id, {
         ...{ id, type: typeOf(id), title: text(title) ?? '', body, empty },
         ...(field === 'umlDiagrams' ? { kind } : {}),
-        version: body === null ? null : textVersion(body),
+        // 使うときだけ、1回だけ計算する。
+        get version() {
+          return (version ??= body === null ? null : textVersion(body));
+        },
       });
     }
   }
@@ -178,8 +182,7 @@ export const isTitle = (value) =>
   !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value.trim());
 
 // 今の資料を全部固定するときの対象と、表示した内容の照合値。工程の判定と同時に作るときに使う。
-export function fixable(project) {
-  const all = gather(project);
+export function fixable(project, all = gather(project)) {
   const ids = all.shown.filter((row) => row.version !== null).map((row) => row.id);
   return { revision: revisionOf(project, all), ids, unreadable: all.shown.length - ids.length };
 }

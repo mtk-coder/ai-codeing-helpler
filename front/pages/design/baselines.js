@@ -617,5 +617,7 @@ export async function mountBaselines(root, projectId, api, verify) {
     return node;
   }
 
-  await load();
+  if (!(await load())) return;
+  const wanted = new URLSearchParams(document.defaultView.location.search).get('required');
+  if (wanted !== null) required.reach(wanted);
 }

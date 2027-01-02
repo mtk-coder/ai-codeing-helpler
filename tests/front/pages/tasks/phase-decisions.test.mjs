@@ -13,7 +13,7 @@ const phase = (key, more) => ({
       counts: ['不足 1件'],
       href: '/design',
       action: '確認',
-      evidence: [{ state: '不足', reason: '<b>なし', ids: ['ID-1'] }],
+      evidence: [{ state: '不足', reason: '<b>なし', ids: ['ID-1', 'NEED-1'] }],
     },
   ],
   shown: 'shown-' + key,
@@ -100,6 +100,8 @@ test('4つの工程に根拠と判定を示し、値をHTMLとして扱わない
     Object.values(names),
   );
   assert.equal(results.querySelector('b'), null);
+  assert.match(results.textContent, /<b>なし\u3000ID-1/);
+  assert.doesNotMatch(results.textContent, /NEED-/);
   assert.match(get('phase-design').textContent, /未判定/);
   const changes = Array.from({ length: 12 }, (_, i) => ({
     id: 'SPEC-' + i,
@@ -326,4 +328,48 @@ test('その時の根拠は押したときだけ読み、読めなければ理�
   await settle();
   assert.equal(state.gets.at(-1), '/api/phase-decisions?projectId=P&id=GATE-1');
   assert.match(globalThis.document.activeElement.textContent, /設計\s不足\s本文なし\s<u>設計書/);
+});
+
+test('応答が届かなくても記録されていた判定は、確認し直すと記録済みと示し、もう一度送らせない', async (t) => {
+  const { state, get, submit, write, settle } = await setup(t);
+  const status = () => get('phase-design').querySelector('.phase-status').textContent;
+  const recheck = async (decisions, more) => {
+    state.error = null;
+    state.next = reply({ design: { decisions, ...more } });
+    get('phase-retry-design').click();
+    await settle();
+  };
+  const send = async () => {
+    state.error = new TypeError('fetch failed');
+    await submit('design');
+  };
+  get('phase-decide-design').click();
+  get('phase-form-design-baseline').click();
+  write('design', ' 了承 ');
+  await send();
+  // ほかの人の判定は、今送った分とみなさない。
+  const other = decision('GATE-2', '完了', { reason: '別の人' });
+  await recheck([other]);
+  assert.match(status(), /^根拠を確認し直しました/);
+  await send();
+  const baseline = { title: '設計 2027-01-02', released: false };
+  const made = decision('GATE-3', '完了', { reason: '了承', baseline });
+  await recheck([made, other], { baselineTitle: '設計 2027-01-02（2）' });
+  assert.equal(get('phase-form-design'), null);
+  assert.match(status(), /記録されていました。基準の版「設計 2027-01-02」も残っています/);
+  assert.equal(state.focus.at(-1), 'phase-decide-design');
+  // 送った後に書き足していれば、入力を残す。
+  get('phase-decide-design').click();
+  write('design', '二回目');
+  await send();
+  write('design', '二回目に書き足す');
+  await recheck([decision('GATE-4', '完了', { reason: '二回目' }), made, other]);
+  assert.match(status(), /今の入力欄の内容は、まだ記録していません/);
+  assert.equal(get('phase-form-design-reason').value, '二回目に書き足す');
+  // 送る前からある同じ内容の判定は、今送った分とみなさない。
+  write('design', '二回目');
+  await send();
+  await recheck([decision('GATE-4', '完了', { reason: '二回目' }), made, other]);
+  assert.match(status(), /^根拠を確認し直しました/);
+  assert.ok(get('phase-form-design'));
 });

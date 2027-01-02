@@ -65,7 +65,10 @@ for (const width of [1280, 360])
         area.getByRole('button', { name, exact }).first().press('Enter');
 
       await go('/design?view=documents');
-      await page.locator('.screen-links').getByRole('link', { name: '基準の版' }).press('Enter');
+      await page
+        .locator('.screen-links')
+        .getByRole('link', { name: '必要な資料・基準の版' })
+        .press('Enter');
       await area.getByText('基準の版はまだありません。').waitFor();
       assert.equal(await page.locator('#editor').isVisible(), false);
       await shot('empty');

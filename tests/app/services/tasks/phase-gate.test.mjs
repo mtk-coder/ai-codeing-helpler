@@ -463,7 +463,6 @@ test('必要な資料は工程ごとに示し、一覧が空なら何も変え�
     need('NEED-4', 'test', null),
   ];
   const after = phaseGate(project);
-  const link = { href: '/design?view=baselines', action: '必要な資料を見る' };
   const added = {
     仕様: ['requiredSpec', '確認済み', '「秘密のNEED-1」：登録済み', ['NEED-1', 'SPEC-a']],
     設計: [
@@ -480,6 +479,8 @@ test('必要な資料は工程ごとに示し、一覧が空なら何も変え�
     const rows = [...before[0][i].evidence];
     if (extra) {
       const [kind, state, text, ids] = extra;
+      const href = '/design?view=baselines&required=' + ids[0];
+      const link = { href, action: '必要な資料を見る' };
       rows.push({ kind, state, reason: '必要な資料' + text, ids, ...link });
     }
     assert.deepEqual(row.evidence, rows, row.phase);
@@ -920,7 +921,9 @@ test('確認後に関係する資料の本文が変わると要再確認とし�
     assert.match(row.href, /view=history/);
   }
   // 相談・Tool の結果には、変わった事実だけを含める。
-  const sent = JSON.stringify(gateTool(project).details.filter((d) => /^(レビュー|セキュリティ)/.test(d)));
+  const sent = JSON.stringify(
+    gateTool(project).details.filter((d) => /^(レビュー|セキュリティ)/.test(d)),
+  );
   assert.match(sent, /要再確認 確認後に関係する資料が変更/);
   assert.doesNotMatch(sent + gateSummary(project), /DESIGN-a|秘密/);
   for (const version of Object.values(runs[0].materials))
@@ -929,7 +932,8 @@ test('確認後に関係する資料の本文が変わると要再確認とし�
   const [item] = runs[0].items;
   const record = { action: 'record', inspectionId: runs[0].id, itemId: item.id };
   assert.throws(
-    () => applyInspection(project, { ...record, status: 'pass', location: 'a', reason: 'b' }, trace),
+    () =>
+      applyInspection(project, { ...record, status: 'pass', location: 'a', reason: 'b' }, trace),
     /設計資料が変更されました.*始め直して/,
   );
   review.judge(review.start(runs[0].checklistId, 'CHANGE-a'), 'pass', 'pass');
@@ -960,7 +964,8 @@ test('後から付けた不適合は、以前の記録だけが控えた資料�
     const first = start(list.id, 'CHANGE-a');
     plan.sourceIds = ['DESIGN-a'];
     const second = judge(start(list.id, 'CHANGE-a'), 'pass', 'pass');
-    const row = () => phase(project, name).evidence.find((e) => e.ids[1]?.startsWith('INSPECTION-'));
+    const row = () =>
+      phase(project, name).evidence.find((e) => e.ids[1]?.startsWith('INSPECTION-'));
     judge(first, 'fail');
     assert.equal(row().state, '失敗');
     project.documents.at(-1).content = '直した設計';

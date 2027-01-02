@@ -27,6 +27,8 @@ export const evidenceRecord = {
     設計書だけ: '不足 DESIGN-a',
     仕様の変更: 'なし',
     仕様の版の記録なし: 'なし',
+    必要な資料の本文が空: '不足 DESIGN-a',
+    必要な資料の本文を読めない: '未確認 DESIGN-a',
   },
   specCheck: {
     番号: 1,
@@ -180,6 +182,8 @@ export const evidenceRecord = {
     ケースの条件の変更: '古い結果 CHANGE-a TEST-a RUN-a',
     ケースが未実行: '未確認 CHANGE-a TEST-a',
     テストの失敗: '失敗 CHANGE-a TEST-a RUN-b',
+    必要な資料の本文が空: '古い結果 CHANGE-a TEST-a RUN-a',
+    必要な資料の本文を読めない: '古い結果 CHANGE-a TEST-a RUN-a',
   },
   '内容 cases': {
     番号: 1,
@@ -200,6 +204,8 @@ export const evidenceRecord = {
     番号: 1,
     そのまま: '44136fa3',
     '必要な資料の不足・割り当て済み': '76fbbf1c',
+    必要な資料の本文が空: 'f81d4c94',
+    必要な資料の本文を読めない: 'f81d4c94',
   },
   requiredDesign: {
     番号: 1,
@@ -216,5 +222,7 @@ export const evidenceRecord = {
     番号: 1,
     そのまま: 'なし',
     '必要な資料の不足・割り当て済み': '不足 NEED-3、確認済み NEED-x3 SPEC-a',
+    必要な資料の本文が空: '不足 NEED-1 DESIGN-a',
+    必要な資料の本文を読めない: '未確認 NEED-1 DESIGN-a',
   },
 };

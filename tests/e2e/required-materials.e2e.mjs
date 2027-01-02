@@ -74,8 +74,10 @@ for (const width of [1280, 360])
       assert.equal(await page.locator('#phase-results').getByText('必要な資料').count(), 0);
 
       await go('/design?view=baselines');
-      await area.locator('summary').waitFor();
-      await area.locator('summary').press('Enter');
+      // 空でも機能に気づけるよう、説明と追加の操作を見せる。
+      await visible(area.getByRole('button', { name: '＋ 必要な資料を足す' }));
+      await visible(page.locator('.screen-links').getByText('必要な資料・基準の版'));
+      await shot('required-empty');
       await press('＋ 必要な資料を足す');
       await area.locator('[name=phase]').selectOption({ label: '設計' });
       await area.locator('[name=title]').fill('画面設計書');
@@ -100,16 +102,22 @@ for (const width of [1280, 360])
         await request('/api/baselines?' + new URLSearchParams({ projectId }))
       ).json();
       await post('baselines', {
-        ...{ projectId, action: 'require', ...row, title: '一覧表の設計書' },
+        ...{ projectId, action: 'require', ...row, title: '一覧表の設計書', phase: 'build' },
         revision: shown.required.rows[1].revision,
       });
       await press('保存');
       await visible(area.getByText(/保存していません。表示した後に、別の画面で/));
       await shot('required-conflict');
       await press('一覧を読み込み直す');
-      await visible(area.getByText(/最新の内容にしました。入力は残しています/));
+      await visible(area.getByText(/最新の内容にしました。別の画面と食い違う欄/));
       await area.getByText('一覧表の設計書', { exact: true }).waitFor();
       assert.equal(await area.locator('[name=title]').inputValue(), '帳票の設計書');
+      // 触っていない工程は最新の値になり、食い違う名前は今の値を示す。
+      assert.equal(await area.locator('[name=phase]').inputValue(), 'build');
+      await visible(area.getByText(/今の値：名前は「一覧表の設計書」。/));
+      await shot('required-reloaded');
+      await audit('#baselines');
+      await area.locator('[name=phase]').selectOption({ label: '設計' });
       await press('保存');
       await visible(area.getByText('「帳票の設計書」（設計）を保存しました。'));
 
@@ -123,6 +131,23 @@ for (const width of [1280, 360])
       await gate.getByText(/不足\s必要な資料「画面設計書」：割り当てた資料が削除済み/).waitFor();
       await gate.getByText(/不足\s必要な資料「帳票の設計書」：割り当てなし/).waitFor();
       await shot('gate');
+      assert.doesNotMatch(await gate.innerText(), /NEED-/);
+      // 一覧を閉じた記録があっても、欄を開いて対象の行へ移る。
+      await page.evaluate(() =>
+        globalThis.sessionStorage.setItem('ach-folds', '{"design-required-materials":false}'),
+      );
+      const needs = gate.getByRole('link', { name: '必要な資料を見る' });
+      await needs.nth(1).press('Enter');
+      const target = area.getByRole('button', { name: '「帳票の設計書」を直す' });
+      await visible(target);
+      assert.ok(await target.evaluate((node) => node === globalThis.document.activeElement));
+      await shot('required-reached');
+      await area.getByText(/作り直した資料があれば/).waitFor();
+      await page.evaluate(() => globalThis.sessionStorage.removeItem('ach-folds'));
+      await go('/tasks?view=list');
+      await page.locator('#workspace').waitFor();
+      await page.locator('#check-phase').press('Enter');
+      await phase.getByText('未判定').waitFor();
 
       // 足りないままでも判定でき、同時に基準の版を残せる。
       await page.locator('#phase-decide-design').press('Enter');

@@ -77,6 +77,7 @@ test('割り当てた資料を削除すると不足と示し、名前だけを�
   const { id } = add('画面設計書', 'DESIGN-1');
   const removed = project.documents.pop();
   assert.deepEqual(states(), ['不足 割り当てた資料が削除済み']);
+  assert.match(readRequired(project).rows[0].advice, /「直す」で選び直して/);
   edit(id, { title: '画面の設計書' });
   assert.deepEqual([rows()[0].title, rows()[0].documentId], ['画面の設計書', 'DESIGN-1']);
   edit(id, { documentId: null });

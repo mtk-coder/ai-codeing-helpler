@@ -490,6 +490,14 @@ const variants = {
       need('NEED-x' + i, key, 'SPEC-a'),
     ])),
   割り当てた資料の削除: (p) => (p.requiredMaterials = [need('NEED-1', 'design', 'DESIGN-gone')]),
+  必要な資料の本文が空: (p) => {
+    p.documents[1].content = ' ';
+    p.requiredMaterials = [need('NEED-1', 'test', 'DESIGN-a')];
+  },
+  必要な資料の本文を読めない: (p) => {
+    p.documents[1].content = null;
+    p.requiredMaterials = [need('NEED-1', 'test', 'DESIGN-a')];
+  },
   必要な資料の記録を読めない: (p) => (p.requiredMaterials = [null]),
   資料の索引なし: (p) => ['SPEC-a', 'DESIGN-a'].forEach((id) => index(p, id)),
   資料の本文が空: (p) => p.documents.forEach((doc) => (doc.content = ' ')),
@@ -932,7 +940,47 @@ test('必要な資料の一覧を使い始めても以前の判定を変更あ�
     assert.deepEqual(changed(), {});
   }
   edit(0, { documentId: 'FLOW-a' });
-  assert.equal(phase('design').changes[0].href, '/design?view=baselines');
+  assert.equal(phase('design').changes[0].href, '/design?view=baselines&required=NEED-1');
+});
+
+test('割り当てた資料の本文が変われば4工程とも示し、空白・改行と改名では示さず、1つの資料を1行にまとめる', () => {
+  const flow = (text) => 'フロー図「貸出の流れ」' + text;
+  for (const key of ['requirements', 'design', 'build', 'test']) {
+    const { project, judge, changed, phase } = desk();
+    project.requiredMaterials = [need('NEED-1', key, 'FLOW-a'), need('NEED-2', key, 'FLOW-a')];
+    const row = judge(key, { reason: '了承' });
+    const doc = project.documents[2];
+    assert.ok(row.materials['FLOW-a'], '使った版を残す');
+    doc.content = '流れ  \r\n\r\n';
+    doc.title = '流れの図';
+    assert.deepEqual(changed(), {}, key);
+    doc.title = '貸出の流れ';
+    doc.content = '別の流れ';
+    assert.deepEqual(changed(), { [key]: [flow('内容が変わりました')] });
+    assert.match(phase(key).changes[0].href, /document=FLOW-a/);
+    const lost = (text) => ({
+      [key]: [
+        flow(
+          text +
+            ['1', '2']
+              .map((n) => '、必要な資料「資料' + n + '」は確認済み 1件 → 不足 1件')
+              .join(''),
+        ),
+      ],
+    });
+    doc.content = ' ';
+    assert.deepEqual(changed(), lost('内容が変わりました'));
+    project.documents.splice(2, 1);
+    assert.deepEqual(changed(), lost('削除されました'));
+    assert.equal(phase(key).changes[0].href, '/design?view=baselines&required=NEED-1');
+    project.documents.push({ ...doc, content: '流れ' });
+    assert.deepEqual(changed(), {});
+    // 割り当てを替えたときは、必要な資料の行だけに示す。
+    project.requiredMaterials = [need('NEED-1', key, 'DESIGN-a'), need('NEED-2', key, 'DESIGN-a')];
+    assert.equal(changed()[key].length, 2);
+    for (const text of changed()[key])
+      assert.match(text, /^必要な資料「資料\d」.*関係する対象が変わりました$/);
+  }
 });
 
 test('判定と同時に今の資料を基準の版として残し、どちらかが残せなければ判定もしない', () => {

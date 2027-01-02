@@ -30,17 +30,22 @@ function stateOf({ rows, gone }, { documentId }) {
   const found = rows.get(documentId);
   if (!found)
     return gone(documentId)
-      ? ['不足', '割り当てた資料が削除済み']
+      ? [
+          '不足',
+          '割り当てた資料が削除済み',
+          '作り直した資料があれば、「直す」で選び直してください。',
+        ]
       : ['未確認', '割り当てた資料を読めない'];
   if (found.body === null) return ['未確認', '割り当てた資料の本文を読めない'];
   return found.body.trim() ? ['確認済み', '登録済み'] : ['不足', '割り当てた資料の本文なし'];
 }
 
-export function readRequired(project) {
+// materials は、読み込み済みの資料。なければここで読む。
+export function readRequired(project, materials) {
   const all = saved(project);
   const rows = all.filter(readable);
   // 一覧が空なら、資料を調べない。
-  const found = rows.length ? gather(project) : null;
+  const found = rows.length ? (materials ?? gather(project)) : null;
   return {
     titleLimit,
     countLimit,
@@ -48,8 +53,12 @@ export function readRequired(project) {
     unreadable: all.length - rows.length,
     rows: rows.map((row) => {
       const { id, phase, title, documentId } = row;
-      const [state, reason] = stateOf(found, row);
-      return { id, phase, title, documentId, state, reason, revision: revisionOf(row) };
+      const [state, reason, advice] = stateOf(found, row);
+      return {
+        ...{ id, phase, title, documentId, state, reason },
+        ...(advice ? { advice } : {}),
+        revision: revisionOf(row),
+      };
     }),
   };
 }

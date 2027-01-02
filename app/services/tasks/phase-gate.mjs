@@ -431,7 +431,7 @@ export function phaseGate(project, { shared = false } = {}) {
     for (const { kind, state, reason, ids } of required)
       if (evidenceKinds[kind].phase === p.phase)
         Object.assign(add(kind, state, reason, ...ids), {
-          href: '/design?view=baselines',
+          href: '/design?view=baselines&required=' + encodeURIComponent(ids[0] ?? ''),
           action: '必要な資料を見る',
         });
     p.counts = labels.flatMap((state) => {

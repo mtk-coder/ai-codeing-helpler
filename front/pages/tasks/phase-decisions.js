@@ -27,7 +27,9 @@ export function phaseDecisions(root, api, run) {
     const group = el('details', undefined, 'fold');
     const list = el('ul');
     for (const { state, reason, ids, href: to, action: label } of evidence) {
-      const item = el('li', [state, reason, ...ids].join('　'));
+      // 必要な資料の名前は理由に含まれるため、内部の ID は示さない。
+      const shown = ids.filter((id) => !id.startsWith('NEED-'));
+      const item = el('li', [state, reason, ...shown].join('　'));
       if (to) item.append('　', link(label, to));
       list.append(item);
     }
@@ -232,6 +234,7 @@ export function phaseDecisions(root, api, run) {
       problem.replaceChildren(el('p', '記録しています…'));
       const { projectId } = data;
       const key = draftKey(phase);
+      const sending = contentOf(draft, phase);
       run(async (current) => {
         try {
           const next = await api('/api/phase-decisions', {
@@ -256,8 +259,13 @@ export function phaseDecisions(root, api, run) {
           return reach(phase.key);
         } catch (error) {
           if (!(await current().catch(() => false))) return;
+          const refused = [400, 409, 413].includes(error.status);
+          if (!refused) {
+            draft.sent ??= { latest: phase.decisions[0]?.id, rows: [] };
+            draft.sent.rows.push(sending);
+          }
           return failed(
-            [400, 409, 413].includes(error.status)
+            refused
               ? (baseline ? '判定も基準の版も残していません。' : '記録していません。') +
                   error.message
               : '記録できたか確認できません。根拠を確認し直して、判定が残っているかを確かめてください。' +
@@ -275,6 +283,36 @@ export function phaseDecisions(root, api, run) {
     section?.querySelector('.phase-status')?.scrollIntoView?.({ block: 'nearest' });
     return 'phase-decide-' + key;
   }
+
+  // 応答が届かなかった判定が実は記録されていたら、同じ入力をもう一度記録させない。
+  function settle(phase) {
+    const key = draftKey(phase);
+    const draft = drafts.get(key);
+    if (!draft?.sent) return;
+    const { latest, rows } = draft.sent;
+    const past = phase.decisions.findIndex((row) => row.id === latest);
+    const added = past < 0 ? phase.decisions : phase.decisions.slice(0, past);
+    const same = (a, b) => a.result === b.result && a.reason === b.reason && a.title === b.title;
+    const recorded = added
+      .map(({ result, reason, baseline }) => ({ result, reason, title: baseline?.title ?? null }))
+      .find((row) => rows.some((sent) => same(sent, row)));
+    if (!recorded) return;
+    // 名前を変えていなければ、次の候補の名前に替わっていても、送った時のままとみなす。
+    if (same(recorded, contentOf(draft, { baselineTitle: recorded.title ?? '' }))) {
+      drafts.delete(key);
+      return (
+        '先ほど送った判定は、記録されていました。' +
+        (recorded.title === null ? '' : '基準の版「' + recorded.title + '」も残っています。')
+      );
+    }
+    delete draft.sent;
+    return '先ほど送った判定は、記録されていました。今の入力欄の内容は、まだ記録していません。';
+  }
+  const contentOf = (draft, phase) => ({
+    result: draft.result,
+    reason: draft.reason.trim(),
+    title: draft.baseline ? (draft.title ?? phase.baselineTitle).trim() : null,
+  });
 
   function section(phase, message) {
     const box = el('div', undefined, 'phase-decision');
@@ -359,7 +397,8 @@ export function phaseDecisions(root, api, run) {
         ),
       );
     for (const phase of data.phases)
-      if (phase.gate || phase.decisions.length) root.append(section(phase, messages[phase.key]));
+      if (phase.gate || phase.decisions.length)
+        root.append(section(phase, settle(phase) ?? messages[phase.key]));
   }
 
   // key があれば、確認し直した後にその工程の入力へ戻る。
@@ -375,7 +414,7 @@ export function phaseDecisions(root, api, run) {
         if (!key) return;
         if (document.getElementById('phase-form-' + key)) {
           const status = document.querySelector('#phase-' + key + ' .phase-status');
-          status.textContent = '根拠を確認し直しました。上の根拠を見てから記録してください。';
+          status.textContent ||= '根拠を確認し直しました。上の根拠を見てから記録してください。';
           status.scrollIntoView?.({ block: 'nearest' });
           return 'phase-save-' + key;
         }
