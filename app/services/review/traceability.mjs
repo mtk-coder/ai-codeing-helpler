@@ -50,7 +50,11 @@ function outdated(project, r, docs) {
       const expected = r.expectedTargets.filter((value) => value !== absent);
       return (
         applied.length > 0 &&
-        trackedFiles(project, applied).some((f, i) => digest(f.text) !== expected[i])
+        // Git が改行を変換する案件では、保存した版は CRLF、読み取る本文は LF になる。
+        trackedFiles(project, applied).some(
+          ({ text }, i) =>
+            ![text, text.replace(/\r?\n/g, '\r\n')].some((value) => digest(value) === expected[i]),
+        )
       );
     } catch {
       return true;

@@ -131,9 +131,8 @@ export function expectedTargets(
     if (expected)
       requireValid(
         expected[i] === digest(raw) ||
-          // core.autocrlf が作業ツリーを CRLF で書いた場合も、作成済みの同じ内容として扱う。
-          (newPaths.includes(path) &&
-            expected[i] === digest(raw.toString('utf8').replaceAll('\r\n', '\n'))),
+          // core.autocrlf が承認した内容を CRLF で書いた場合も、同じ内容として扱う。
+          expected[i] === digest(raw.toString('utf8').replaceAll('\r\n', '\n')),
       );
     const index = files.findIndex((f) => f.path === path);
     if (index < 0 && !candidate) return digest(raw);
