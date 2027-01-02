@@ -255,8 +255,14 @@ test('表示名と記録の日時は、相談・依頼・Tool の結果のどれ
     const text = JSON.stringify(value);
     assert.ok(!text.includes(name), label);
     for (const { at } of app.project().signoffs) assert.ok(!text.includes(at), label + ' の日時');
+    // 変更案の確認で控えた資料の版も送らない。
+    for (const { materials, materialsDigest } of app.project().inspections)
+      for (const version of [materialsDigest, ...Object.values(materials)])
+        assert.ok(!text.includes(version), label + ' の資料の版');
   };
   assert.ok(judged.signoffs.history.length);
+  const [noted] = app.project().inspections;
+  assert.ok(Object.keys(noted.materials).length, '確認に使った資料を控えている');
   const { choices } = await app.ok('/api/ai-rules/instructions?tracked');
   const sourceIds = choices
     .map((row) => row.id)

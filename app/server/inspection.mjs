@@ -1,7 +1,7 @@
 import { generationResult, registerOnce } from '../services/tasks/materials.mjs';
 import { createRequire } from 'node:module';
 import { checkSignoffs, index, readName, runSignoffs } from '../services/projects/signoffs.mjs';
-import { overview, applyInspection } from '../services/inspection/checklists.mjs';
+import { applyInspection, lateFailures, overview } from '../services/inspection/checklists.mjs';
 
 function active(db) {
   const project = db.projects.find((p) => p.id === db.activeProjectId);
@@ -38,7 +38,11 @@ export function handle({ c, method, url, body, registrationId }, storage, trace)
         if (body.action === 'select') checkSignoffs.start(db, project, result);
         if (body.action === 'record') {
           checkSignoffs.record(db, project, result, body.itemId);
-          return { ...result, signoffs: runSignoffs(index(project), result) };
+          return {
+            ...result,
+            signoffs: runSignoffs(index(project), result),
+            lateFailures: lateFailures(project),
+          };
         }
         return ['create', 'update'].includes(body.action)
           ? generationResult(project, result)

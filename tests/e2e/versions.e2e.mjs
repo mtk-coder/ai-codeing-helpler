@@ -4,8 +4,10 @@ import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { reviewWorkspace, reviewPage } from '../helpers/review-browser.mjs';
-import { readProjects } from '../../app/storage/projects.mjs';
+import { materialsDigest } from '../../app/core/version.mjs';
+import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 import { transaction } from '../../app/storage/sqlite.mjs';
+import { listVersions } from '../../app/storage/versions.mjs';
 
 const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 
@@ -27,6 +29,11 @@ async function open(t, width) {
     save({ action: 'create', type, title, content, ...rest });
   const checks = async () =>
     (await (await request('/api/design?projectId=' + projectId)).json()).designChecks;
+  const baseline = async (ids) => {
+    const { materials } = await (await request('/api/baselines?projectId=' + projectId)).json();
+    const { revision } = materials;
+    return post('baselines', { projectId, action: 'create', title: '合意', revision, ids });
+  };
   const page = await reviewPage(t, { viewport: { width, height: 800 }, bypassCSP: true });
   page.setDefaultTimeout(10000);
   const problems = [];
@@ -57,7 +64,7 @@ async function open(t, width) {
     assert.equal(found, 0);
   };
   return {
-    ...{ aux, registry, projectId, save, create, checks, page, go, visible, shot, audit },
+    ...{ aux, registry, projectId, save, create, checks, baseline, page, go, visible, shot, audit },
     clean: () => assert.equal(problems.length, 0),
     sql: (text) => transaction(registry, (db) => db.exec(text), true),
   };
@@ -187,5 +194,52 @@ test('UMLの図でも過去の版を開いて見られ、削除の前に版も�
   });
   await form.getByRole('button', { name: '図を削除' }).click();
   assert.match(asked, /過去の版も消え、元に戻せません。基準の版に使った版は残ります。基準の版の記録を読めないときは、過去の版をすべて残します/);
+  clean();
+});
+
+test('資料の削除は、変更案の確認と工程の判定だけが使う版を消し、確認文のとおり基準の版が使う版は残す', async (t) => {
+  const { page, go, clean, create, save, baseline, registry, projectId } = await open(t, 1280);
+  const spec = await create('SPEC', '受付の仕様', '氏名は必須');
+  const design = await create('DESIGN', '受付画面', '秘密の値', { sourceIds: [spec.id] });
+  const rows = () => transaction(registry, (sql) => listVersions(sql, projectId, design.id));
+  await save({ action: 'update', id: design.id, content: '判定した本文' });
+  await save({ action: 'update', id: design.id, content: '合意した本文' });
+  await baseline([design.id]);
+  const noted = (no) => {
+    const materials = { [design.id]: rows()[no - 1].digest };
+    return { materials, materialsDigest: materialsDigest(materials) };
+  };
+  const target = { purpose: 'review', targetId: 'CHANGE-a', items: [] };
+  const run = { id: 'INSPECTION-a', ...target, ...noted(1) };
+  const decision = { id: 'GATE-a', phase: 'design', result: 'done', reason: '', ...noted(2) };
+  updateProjects(registry, (db) => {
+    const [project] = db.projects;
+    project.inspections = [run];
+    project.phaseDecisions = [decision];
+  });
+  await save({ action: 'update', id: design.id, content: '直した本文' });
+  await go('/design?view=documents&document=' + design.id);
+  const past = page.locator('#versions');
+  await past.locator('summary', { hasText: '過去の版' }).press('Enter');
+  for (const name of ['変更案の確認', '工程の判定', '基準の版'])
+    await past.getByText(new RegExp(name)).first().waitFor();
+  assert.equal(rows().length, 4);
+  let asked;
+  page.once('dialog', (dialog) => {
+    asked = dialog.message();
+    return dialog.accept();
+  });
+  await page.locator('#remove').click();
+  await page.waitForFunction(
+    (id) => !globalThis.document.querySelector('#documents, main')?.textContent.includes(id),
+    design.id,
+  );
+  assert.match(asked, /過去の版も消え、元に戻せません。基準の版に使った版は残ります/);
+  assert.deepEqual(
+    rows().map((row) => row.no),
+    [3],
+  );
+  const [project] = readProjects(registry).projects;
+  assert.deepEqual([project.inspections, project.phaseDecisions], [[run], [decision]]);
   clean();
 });
