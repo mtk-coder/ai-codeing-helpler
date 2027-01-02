@@ -436,14 +436,21 @@ async function load(id) {
   workspace.disabled = invalidTask;
   selectedTask = task.value;
   byId('project').textContent = data.name;
-  const previous = target.value || selectedTask;
+  // 工程完了チェックのリンクは、タスクではなく確認する変更案を対象に指定する。
+  const requested = initial ? query.get('targetId') : null;
+  const previous = requested ?? (target.value || selectedTask);
   target.replaceChildren(...data.targets.map((x) => option(x.id, x.title + ' · ' + x.id)));
   if (targetIds.has(previous)) target.value = previous;
   if (!data.targets.length) target.append(option('', '対象が登録されていません'));
-  if (invalidTask) target.selectedIndex = -1;
+  const lost = requested !== null && !targetIds.has(requested);
+  if (invalidTask || lost) target.selectedIndex = -1;
   render(id);
   workspace.hidden = false;
-  message.textContent = invalidTask ? invalidMessage : '';
+  message.textContent = invalidTask
+    ? invalidMessage
+    : lost
+      ? '指定された確認対象が見つかりません。変更または削除された可能性があります。対象を選び直してください。'
+      : '';
 }
 const nav = byId('app-nav');
 let stopped = false;

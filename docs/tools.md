@@ -193,7 +193,7 @@ get_files、get_viewpoints、get_template、get_history は情報源専用の設
 | compare_spec | 仕様・実装観点と差分を比較 | AI とプログラム・必須 | 空欄でも保存。必須判定を追加 |
 | check_scope | 送信対象、許可・禁止パス、Git ステージ・作業ファイル、元の行と指定関数の本文範囲を照合 | プログラム・必須 | note.txt +1 -1。重複や範囲外を拒否 |
 | check_rules | 文章規約と行数・件数制限を検査 | AI とプログラム・必須 | 上限10行に対し12行なら縮小 |
-| check_traceability | [要件対応表](features/traceability.md)の工程別件数 | 読取専用・任意 | テスト 未実施1件。不足は failed、対象なしは skipped |
+| check_traceability | [要件対応表](features/traceability.md)の工程別件数 | 読取専用・任意 | テスト 未実施1件。不足は failed、対象なしと、設計書に版の記録がない場合は skipped |
 | check_consistency | 依頼と資料、資料間の矛盾を検出 | AI とプログラム・必須 | 空欄許可が仕様と矛盾。確認まで停止 |
 | check_phase_gate | [工程別の根拠と確認先](features/phase-gate.md)。[非機能要件](features/nonfunctional.md)は含まず、末尾にその旨を示す | プログラム・任意 | テストが古い場合は再生成 |
 | run_tests | Docker の案件ツールまたは旧関数試験 | プログラム・Docker 選択中または当該タスクに旧定義あり | テスト1 一致。不一致なら修正 |

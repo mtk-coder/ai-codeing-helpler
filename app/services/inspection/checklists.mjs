@@ -107,9 +107,12 @@ function reviewBasis(project, target) {
   if (conditions) return { count, conditions, hunks: hunkHashes(target) };
 }
 
+// 変更案の内容を人が確認する用途。承認だけが進んだ場合は、確認した内容が同じなら結果を維持する。
+const judged = ['review', 'security'];
+
 function approvalOnly(project, target, run) {
   if (
-    run.purpose !== 'review' ||
+    !judged.includes(run.purpose) ||
     !target.id.startsWith('CHANGE-') ||
     !['proposed', 'applied'].includes(target.status) ||
     !Array.isArray(target.approvals) ||
@@ -418,7 +421,7 @@ export function applyInspection(project, input, trace) {
     purpose: table.purpose,
     items: table.items.map((item) => ({ ...item, status: 'pending' })),
   };
-  if (table.purpose === 'review') {
+  if (judged.includes(table.purpose)) {
     const basis = reviewBasis(project, target);
     if (basis) run.reviewBasis = basis;
   }

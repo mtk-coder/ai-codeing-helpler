@@ -64,17 +64,21 @@ function sample() {
     tasks,
     records: [change, ...documents, ...tasks, ...plans],
     links: [],
-    checklists: [{ id: 'CL-a', items: [item], purpose: 'review' }],
-    inspections: [
-      {
-        id: 'INSPECTION-a',
-        targetId: change.id,
-        checklistId: 'CL-a',
-        targetHash: digest(JSON.stringify(change)),
-        purpose: 'review',
-        items: [{ ...item, status: 'pass' }],
-      },
+    checklists: [
+      { id: 'CL-a', items: [item], purpose: 'review' },
+      { id: 'CL-sec', items: [item], purpose: 'security' },
     ],
+    inspections: [
+      ['INSPECTION-a', 'CL-a', 'review'],
+      ['INSPECTION-sec', 'CL-sec', 'security'],
+    ].map(([id, checklistId, purpose]) => ({
+      id,
+      targetId: change.id,
+      checklistId,
+      targetHash: digest(JSON.stringify(change)),
+      purpose,
+      items: [{ ...item, status: 'pass' }],
+    })),
     security: {
       tables: [table],
       results: [
@@ -118,7 +122,15 @@ test('全工程の根拠を照合し案件を変更せず、集計に本文と�
   project.records[0].status = 'proposed';
   project.records[0].patch = 'new';
   project.records[0].digest = digest('new');
-  assert.equal(phaseGate(project).filter((p) => p.counts.includes('古い結果 1件')).length, 3);
+  const old = phaseGate(project).filter((p) => p.counts.some((c) => c.startsWith('古い結果')));
+  assert.deepEqual(
+    old.map((p) => [p.phase, p.counts[0]]),
+    [
+      ['レビュー', '古い結果 1件'],
+      ['セキュリティ', '古い結果 2件'],
+      ['テスト', '古い結果 1件'],
+    ],
+  );
   assert.match(gateTool(project).details.join(' '), /部分承認/);
 });
 test('不足、未確認、別案件、設定オフと切替を区別する', () => {
@@ -157,7 +169,7 @@ test('以前の検査の指摘を、別のファイルの新しい検査で消�
     gateTool(project).details.join('\n'),
     /失敗 以前の検査：指摘候補 1件を確認 CHANGE-a SEC-old 検査履歴で確認 \/security\?view=history/,
   );
-  assert.match(gateSummary(project), /セキュリティ\s失敗 1件、確認済み 1件/);
+  assert.match(gateSummary(project), /セキュリティ\s失敗 1件、確認済み 2件/);
   project.security.results.push({ ...clean, id: 'SEC-new', scanned: scanned('a.js') });
   assert.equal(gateTool(project).status, 'passed');
   project.security.results = [{ ...old, scanned: undefined }, clean];
@@ -565,4 +577,87 @@ test('設計書を確認済みにしても、資料と同じ版のテスト・�
   });
   assert.deepEqual(others(), before);
   assert.deepEqual(phase(project, '設計').counts, ['確認済み 2件']);
+});
+
+const security = (project) =>
+  phase(project, 'セキュリティ').evidence.map((e) => [e.reason.startsWith('人の確認'), e.state]);
+
+test('自動検査と人のセキュリティ確認を別の根拠として示し、一方の合格で他方を省かない', () => {
+  const project = sample();
+  assert.deepEqual(security(project), [
+    [false, '確認済み'],
+    [true, '確認済み'],
+  ]);
+  const { inspections, security: scans } = project;
+  // 自動検査だけが合格
+  project.inspections = inspections.filter((r) => r.purpose !== 'security');
+  assert.deepEqual(security(project), [
+    [false, '確認済み'],
+    [true, '未確認'],
+  ]);
+  assert.equal(
+    phase(project, 'セキュリティ').evidence[1].href,
+    '/inspection?view=check&purpose=security&targetId=CHANGE-a',
+  );
+  assert.equal(gateTool(project).status, 'skipped');
+  // 人の確認だけが合格
+  project.inspections = inspections;
+  project.security = { tables: [], results: [] };
+  assert.deepEqual(security(project), [
+    [false, '不足'],
+    [true, '確認済み'],
+  ]);
+  // 人の不適合を、指摘のない自動検査で消さない。
+  project.security = scans;
+  inspections[1].items[0].status = 'fail';
+  assert.deepEqual(security(project), [
+    [false, '確認済み'],
+    [true, '失敗'],
+  ]);
+  assert.equal(gateTool(project).status, 'failed');
+  // レビューの記録やタスクを対象にした記録を、変更案のセキュリティ確認に数えない。
+  inspections[1].targetId = 'TASK-a';
+  assert.deepEqual(security(project)[1], [true, '未確認']);
+});
+
+test('セキュリティ確認がない古い案件は、失敗にせず未確認と示す', () => {
+  const project = sample();
+  for (const key of ['checklists', 'inspections', 'security', 'designChecks']) delete project[key];
+  project.checklists = undefined;
+  assert.deepEqual(security(project), [
+    [false, '不足'],
+    [true, '未確認'],
+  ]);
+  assert.equal(gateTool(project).status, 'skipped');
+});
+
+test('再提案しても人が記録した不適合を残し、現在の変更案を確認し直すと解消する', () => {
+  const project = sample();
+  const { table, start, judge, remove } = inspector(project, 'security');
+  project.inspections = [];
+  const list = table();
+  const [first] = project.records;
+  judge(start(list.id, first.id), 'fail');
+  first.status = 'superseded';
+  const next = { ...first, id: 'CHANGE-b', status: 'proposed', approvals: [] };
+  const other = { ...next, id: 'CHANGE-other', taskId: 'TASK-other' };
+  project.records.push(next, other);
+  const human = (id) =>
+    phase(project, 'セキュリティ')
+      .evidence.filter((e) => e.reason.startsWith('人の確認') && e.ids[0] === id)
+      .map((e) => e.state);
+  assert.deepEqual(human(next.id), ['未確認', '失敗']);
+  // 別のタスクの変更案には付けない。
+  assert.deepEqual(human(other.id), ['未確認']);
+  const run = start(list.id, next.id);
+  assert.deepEqual(human(next.id), ['失敗']);
+  judge(run, 'pass', 'pass');
+  assert.deepEqual(human(next.id), ['確認済み']);
+  // 表を削除して同じ表で確認できない場合も、別の表の全項目適合で解消できる。
+  project.inspections.pop();
+  const second = table('別の表');
+  remove(list.id);
+  assert.deepEqual(human(next.id), ['未確認', '失敗']);
+  judge(start(second.id, next.id), 'pass', 'pass');
+  assert.deepEqual(human(next.id), ['確認済み']);
 });

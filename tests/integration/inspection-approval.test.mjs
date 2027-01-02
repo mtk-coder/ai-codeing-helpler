@@ -12,13 +12,17 @@ const skip =
     (path) => !existsSync(new URL(path, app)),
   ) && '実装支援・共通基盤・AI規約の統合後に実行';
 
-for (const [partial, replace] of [
+// 人が行うセキュリティの確認も、承認だけが進む間はレビューと同じく維持する。
+for (const [partial, replace, purpose = 'review'] of [
   [true, false],
   [false, false],
   [true, true],
+  [true, false, 'security'],
+  [false, false, 'security'],
 ]) {
   test(
-    (replace ? '部分承認後の別ファイル再提案' : partial ? '部分承認後の全承認' : '一括承認') +
+    (purpose === 'security' ? '人のセキュリティ確認 ' : '') +
+      (replace ? '部分承認後の別ファイル再提案' : partial ? '部分承認後の全承認' : '一括承認') +
       'でレビュー結果と履歴を維持する',
     { skip },
     async (t) => {
@@ -98,14 +102,14 @@ for (const [partial, replace] of [
       };
       const table = inspect({
         action: 'create',
-        purpose: 'review',
+        purpose,
         title: '確認',
         items: [{ text: '先頭' }, { text: '末尾' }],
       });
       const start = (id) =>
         inspect({
           action: 'select',
-          purpose: 'review',
+          purpose,
           checklistId: table.id,
           targetId: id,
           targetHash: inspect().targets.find((x) => x.id === id).hash,
