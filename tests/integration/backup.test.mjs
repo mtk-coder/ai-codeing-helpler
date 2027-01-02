@@ -31,6 +31,12 @@ test('実HTTPで控えを作り、別のホームへ手順どおりに戻して�
     directory: root,
     name: '合成案件',
   });
+  // 認証情報のない仕様書だけなら、自動で付く ID があっても何も知らせない。
+  const plain = { action: 'create', projectId, type: 'SPEC', title: '一覧', sourceIds: [] };
+  await post(a, '/api/design', { ...plain, content: '一覧を保存する。画面に件数を表示する。' });
+  assert.ok(readProjects(openRegistry(null, home)).projects[0].tasks.length);
+  const clean = await post(a, api, { action: 'preview', folder });
+  assert.deepEqual(clean.secrets, { rows: [], more: 0, unread: 0, complete: true });
   const spec = { action: 'create', projectId, type: 'SPEC', title: '要件', sourceIds: [] };
   await post(a, '/api/design', { ...spec, content: '保存する。\n' + password });
   const saved = readProjects(openRegistry(null, home));
@@ -38,7 +44,7 @@ test('実HTTPで控えを作り、別のホームへ手順どおりに戻して�
     '/api/attachments?kind=spec&projectId=' +
     projectId +
     '&ownerId=' +
-    saved.projects[0].documents[0].id;
+    saved.projects[0].documents.at(-1).id;
   const bytes = Buffer.from('添付の原本');
   const item = await post(a, attachment + '&action=upload&name=long.md', bytes);
 
@@ -69,6 +75,8 @@ test('実HTTPで控えを作り、別のホームへ手順どおりに戻して�
   await post(a, api, { ...create, confirmation: ready.confirmation }, 409);
   const inRepo = await post(a, api, { action: 'preview', folder: root });
   assert.equal(inRepo.inGit, true);
+  for (const path of [join(root, '.git'), join(root, '.git', 'refs')])
+    assert.equal((await post(a, api, { action: 'preview', folder: path })).inGit, true);
   assert.equal(git(repo, 'status', '--porcelain'), '');
 
   // 別の PC で一度アプリを起動した後に戻す。
@@ -99,6 +107,13 @@ test('フォルダ選択の取消・失敗と、通常起動以外を案内す�
   const call = (body, pick, context = c) =>
     handle({ c: context, method: 'POST', url: new URL('http://localhost' + api), body }, pick);
   const body = { action: 'preview', folder: '' };
+  const asked = [];
+  for (const path of ['backup', 'storage'])
+    await handle(
+      { c, method: 'POST', url: new URL('http://localhost/api/projects/' + path), body },
+      async (...args) => (asked.push(args[0]), null),
+    );
+  assert.deepEqual(asked, ['backup', undefined]);
   assert.deepEqual(await call(body, async () => null), { cancelled: true });
   await assert.rejects(
     call(body, async () => {

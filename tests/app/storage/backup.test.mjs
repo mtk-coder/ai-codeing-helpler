@@ -8,6 +8,7 @@ import { basename, join } from 'node:path';
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -123,7 +124,7 @@ test('別プロセスが更新を続けていても、登録簿と添付の組�
      storeOriginal(sql,{id:randomUUID(),projectId:p.id,kind:'rule',ownerId:null,name:'a.md',size:bytes.length},bytes);
      p.name=String(n);
      put(sql,c.storeId,db);
-    },true);if(n===2)console.log('ready');n++;}catch(e){if(!/locked|busy/.test(e.message))throw e;}
+    },true);if(n===2)console.log('ready');n++;}catch(e){if(e.errcode!==5)throw e;}
     await new Promise(r=>setTimeout(r,5));
    }`,
       JSON.stringify(c),
@@ -206,6 +207,82 @@ test('フォルダなし、相対パス、ファイル、保存先の中は理�
   assert.equal(inspectFolder(current, folder).folder, folder);
   // 保存先を変える前から動いているサーバーは、古い記録を控えない。
   assert.throws(() => backupRegistry(c, folder), /再起動/);
+});
+
+test('保存先の中を別の書き方で指定しても、同じ場所と分かって止める', (t) => {
+  const { c, folder } = prepare(t);
+  const inner = join(c.dir, '中');
+  mkdirSync(inner);
+  const forms = [inner];
+  if (process.platform === 'win32') {
+    forms.push('\\\\?\\' + inner);
+    const short = execFileSync('cmd', ['/c', 'for %I in ("' + inner + '") do @echo %~sI'], {
+      encoding: 'utf8',
+      windowsVerbatimArguments: true,
+    }).trim();
+    if (short !== inner) forms.push(short);
+    // 管理用の共有を使えない PC では、この書き方は調べない。
+    const share = '\\\\localhost\\' + inner.replace(/^(\w):/, '$1$');
+    if (existsSync(share)) forms.push(share);
+  }
+  for (const path of forms) {
+    assert.throws(() => inspectFolder(c, path), /今の保存先の中/, path);
+    assert.throws(() => backupRegistry(c, path), /今の保存先の中/, path);
+  }
+  assert.deepEqual(readdirSync(inner), []);
+  assert.equal(inspectFolder(c, folder).folder, folder);
+});
+
+test(
+  '長すぎる場所は、書く前に長さが理由と示す',
+  { skip: process.platform !== 'win32' && 'Windows だけの上限' },
+  (t) => {
+    const { c, folder } = prepare(t);
+    const long = (length) => {
+      const path = join(folder, 'x'.repeat(length - folder.length - 1));
+      mkdirSync(path);
+      return path;
+    };
+    assert.ok(backupRegistry(c, long(191)).bytes);
+    for (const path of [long(192), long(193)]) {
+      assert.throws(() => inspectFolder(c, path), /場所の名前が長すぎます/);
+      assert.throws(() => backupRegistry(c, path), /場所の名前が長すぎます/);
+      assert.deepEqual(readdirSync(path), []);
+    }
+  },
+);
+
+test('記録が使用中・破損・見つからないときは、確認でも作成でも日本語で理由を示す', (t) => {
+  const { c, folder } = prepare(t);
+  const preview = () => inspectFolder(c, folder);
+  const both = (message, runs = [preview, () => backupRegistry(c, folder)]) => {
+    for (const run of runs)
+      assert.throws(run, (error) => {
+        assert.match(error.message, message);
+        assert.doesNotMatch(error.message, /is locked|not a database|ENOENT|書き込めません/);
+        return true;
+      });
+    assert.deepEqual(readdirSync(folder), []);
+  };
+  const writer = new DatabaseSync(c.sqlite);
+  try {
+    writer.exec('BEGIN EXCLUSIVE');
+    // 作成も最初に同じ確認を通る。3秒の待ちを重ねないよう、確認だけを試す。
+    both(/別の処理が記録を使用中/, [preview]);
+    // 大きな控えの作成中に重なった保存も、同じ理由を示す。
+    assert.throws(
+      () => updateProjects(c, () => {}),
+      (error) => /別の処理が記録を使用中/.test(error.message) && error.errcode === 5,
+    );
+    writer.exec('ROLLBACK');
+  } finally {
+    writer.close();
+  }
+  const kept = c.sqlite + '.safe';
+  renameSync(c.sqlite, kept);
+  both(/元の記録が見つかりません/);
+  writeFileSync(c.sqlite, '壊れた記録'.repeat(200));
+  both(/元の記録を正しく読めません/);
 });
 
 test('空き不足は書く前に止め、途中で足りなくなっても完成品を残さない', (t) => {
@@ -343,6 +420,22 @@ test('文書の手順どおりに戻すと案件と添付がそろい、戻す�
   });
   assert.deepEqual(readProjects(openRegistry(null, home)).projects[0].name, '戻した後も保存できる');
   assert.equal(backupRegistry(restored, folder, { now: () => at }).projects, 1);
+
+  // 起動が早すぎた場合と、フォルダごと入れた場合も、手順3からやり直せる。
+  const again = (n) => {
+    renameSync(data, data + '-失敗' + n);
+    mkdirSync(data);
+  };
+  again(1);
+  assert.equal(readProjects(openRegistry(null, home)).projects.length, 0);
+  copyFileSync(join(path, 'projects.sqlite'), join(data, 'projects.sqlite'));
+  assert.throws(() => openRegistry(null, home), /復旧手順/);
+  again(2);
+  cpSync(path, join(data, basename(path)), { recursive: true });
+  assert.equal(readProjects(openRegistry(null, home)).projects.length, 0);
+  again(3);
+  copyFileSync(join(path, 'projects.sqlite'), join(data, 'projects.sqlite'));
+  assert.deepEqual(readProjects(openRegistry(null, home)), saved);
 
   renameSync(data, data + '-やめた');
   renameSync(data + '-戻す前', data);

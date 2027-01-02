@@ -104,6 +104,18 @@ export function existingRegistry(home = homedir()) {
   return { dir, sqlite, storeId, root: null };
 }
 export function transaction(c, fn, write = false) {
+  try {
+    return transact(c, fn, write);
+  } catch (cause) {
+    if ((cause.errcode & 0xff) !== 5) throw cause;
+    // 大きな控えの作成中などに、別の処理が記録を使っている場合。
+    throw Object.assign(
+      new Error('別の処理が記録を使用中です。少し待ってからやり直してください。', { cause }),
+      { code: cause.code, errcode: 5 },
+    );
+  }
+}
+function transact(c, fn, write) {
   const current = setting(c.dir);
   if (current?.path !== c.sqlite || current.id !== c.storeId)
     throw new Error('保存先が変わりました。再起動してください。');

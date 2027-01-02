@@ -96,8 +96,16 @@
 #backup dd {
   margin: 0;
 }
+#backup-status {
+  scroll-margin-block: 6rem;
+}
 #backup-status[data-state='error'] {
   color: #ffb49f;
+}
+#backup-status[data-state='busy'] {
+  padding-left: 0.8rem;
+  border-left: 3px solid var(--accent);
+  font-weight: 700;
 }
 #backup-status[data-state='done'] {
   color: var(--accent);

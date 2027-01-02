@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { isAbsolute, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import {
   closeSync,
   fsyncSync,
@@ -26,9 +26,24 @@ const freeSpace = (folder) => {
   return bavail * bsize;
 };
 const stat = (path) => lstatSync(path, { throwIfNoEntry: false });
+function identity(path) {
+  try {
+    const { dev, ino } = statSync(path, { bigint: true });
+    return ino ? dev + ':' + ino : null;
+  } catch {
+    return null;
+  }
+}
+// 短い名前、\\?\、共有など、文字が違っても同じ場所になる書き方は、フォルダの識別番号で見分ける。
 function inside(parent, path) {
   const way = relative(realpathSync(parent), path);
-  return way === '' || (!isAbsolute(way) && way.split(/[\\/]/)[0] !== '..');
+  if (way === '' || (!isAbsolute(way) && way.split(/[\\/]/)[0] !== '..')) return true;
+  const id = identity(parent);
+  for (let at = path; id; at = dirname(at)) {
+    if (identity(at) === id) return true;
+    if (dirname(at) === at) break;
+  }
+  return false;
 }
 class BackupError extends Error {}
 
@@ -42,16 +57,40 @@ function reason(cause) {
     return '空き容量が足りません。空きを増やすか、別のフォルダを選んでください。';
   if (['EACCES', 'EPERM', 'EROFS'].includes(code) || [3, 8, 14].includes(kind))
     return 'フォルダに書き込めません。権限を確認するか、別のフォルダを選んでください。';
+  if (code === 'ENAMETOOLONG')
+    return '場所の名前が長すぎます。もっと短い場所のフォルダを選んでください。';
   if (code === 'ENOENT' || code === 'ENOTDIR')
     return 'フォルダが見つかりません。接続や場所を確認してください。';
   if (code === 'EIO' || kind === 10)
     return '読み書きに失敗しました。控え先の装置の接続を確認するか、別のフォルダを選んでください。';
   if (kind === 11 || kind === 26)
     return '元の記録を正しく読めません。アプリを起動し直し、docs/database/README.md の停止・復旧を確認してください。';
-  if (kind === 5) return '別の操作中です。少し待ってからやり直してください。';
+  if (kind === 5) return '別の処理が記録を使用中です。少し待ってからやり直してください。';
   return '控えの作成中に問題が起きました。別のフォルダで試してください。';
 }
 
+// 元の記録を読めない理由。控え先の問題と区別する。
+function sourceReason(cause) {
+  const { code, errcode, message } = cause;
+  const kind = errcode & 0xff;
+  if (code === 'ENOENT' || code === 'ENOTDIR' || kind === 14)
+    return '元の記録が見つかりません。保存先の接続と場所を確認してください。';
+  if (code === 'EACCES' || code === 'EPERM' || kind === 3)
+    return '元の記録を読めません。保存先の権限を確認してください。';
+  // アプリが付けた案内は、そのまま示す。
+  if (kind === 5 || (!code && /^保存先/.test(message))) return message;
+  return '元の記録を正しく読めません。アプリを起動し直し、docs/database/README.md の停止・復旧を確認してください。';
+}
+export function readSource(c, fn) {
+  try {
+    return transaction(c, fn);
+  } catch (cause) {
+    throw new BackupError(sourceReason(cause), { cause });
+  }
+}
+
+// SQLite が Windows で開けるパスの上限。
+const longest = 251;
 // 何も書かずに、控えを置けるフォルダかどうかを調べる。
 export function inspectFolder(c, folder, space = freeSpace) {
   if (typeof folder !== 'string' || /[\r\n\0]/.test(folder) || !isAbsolute(folder))
@@ -69,6 +108,14 @@ export function inspectFolder(c, folder, space = freeSpace) {
     throw new BackupError(
       '今の保存先の中には控えを置けません。一緒に失わないよう、別の場所を選んでください。',
     );
+  // 作業中の名前が最も長い。UUID は36文字。
+  if (
+    process.platform === 'win32' &&
+    join(path, unfinished + '0'.repeat(36), database).length > longest
+  )
+    throw new BackupError('場所の名前が長すぎます。もっと短い場所のフォルダを選んでください。');
+  // 保存先を変える前のサーバーが、古い記録を控えないようにする。読めない記録もここで止める。
+  const bytes = readSource(c, () => statSync(c.sqlite).size);
   let free = null;
   try {
     free = space(path);
@@ -83,7 +130,7 @@ export function inspectFolder(c, folder, space = freeSpace) {
   }
   return {
     folder: path,
-    bytes: statSync(c.sqlite).size,
+    bytes,
     free,
     unfinished: names.filter((name) => name.startsWith(unfinished)).length,
   };
@@ -140,8 +187,6 @@ export function createBackup(
       throw new BackupError(
         '空き容量が足りません。空きを増やすか、別のフォルダを選んでください。',
       );
-    // 保存先を変える前のサーバーが、古い記録を控えないようにする。
-    transaction(c, () => {});
     const created = now();
     const path = join(target.folder, label(created));
     if (stat(path))
@@ -171,8 +216,7 @@ export function createBackup(
       } catch {
         left = '「' + unfinished + '」で始まる途中のフォルダが残りました。使わずに消してください。';
       }
-    const stale = /^保存先が変わりました/.test(cause.message) ? cause.message : '';
-    throw new Error((stale || reason(cause)) + unchanged + left, { cause });
+    throw new Error(reason(cause) + unchanged + left, { cause });
   }
 }
 function check(c, file, validate, inspect) {

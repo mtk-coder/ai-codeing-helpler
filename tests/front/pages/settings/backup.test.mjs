@@ -13,9 +13,11 @@ test('確認してから作り、結果・失敗・取消をその場に示す',
   t.mock.method(globalThis, 'fetch', async (path, options) => {
     if (!options.body) return Response.json({ data: 'C:\\home', steps: ['終了する', '戻す'] });
     sent.push(JSON.parse(options.body));
+    during = [byId('backup-status').textContent, dom.window.document.activeElement.id];
     const { status = 200, ...data } = reply;
     return Response.json(data, { status });
   });
+  let during;
   const press = async (id) => {
     byId(id).click();
     for (let i = 0; i < 20 && byId('backup-choose').disabled; i++)
@@ -48,7 +50,7 @@ test('確認してから作り、結果・失敗・取消をその場に示す',
   await press('backup-choose');
   assert.equal(byId('backup-check').hidden, false);
   assert.match(byId('backup-plan').textContent, /D:\\控え.*2 案件、添付 3 件.*2\.0 KB/);
-  assert.match(byId('backup-notes').textContent, /Git の作業フォルダ.*未完成の控え.*「A」のタスク/);
+  assert.match(byId('backup-notes').textContent, /Git が管理するフォルダ.*未完成の控え.*「A」のタスク/);
   assert.equal(dom.window.document.activeElement, byId('backup-create'));
 
   reply = { status: 409, error: '空き容量が足りません。' };
@@ -69,6 +71,8 @@ test('確認してから作り、結果・失敗・取消をその場に示す',
     secrets,
   };
   await press('backup-create');
+  assert.match(during[0], /作成中.*閉じずに待ってください/);
+  assert.equal(during[1], 'backup-status');
   assert.match(byId('backup-status').textContent, /控えができました/);
   assert.match(byId('backup-made').textContent, /2027.*案件の控え-20270102-030405.*3\.0 MB/);
   assert.equal(dom.window.document.activeElement, byId('backup-status'));
@@ -89,6 +93,11 @@ test('確認してから作り、結果・失敗・取消をその場に示す',
   assert.equal(size(10), '10 バイト');
   assert.equal(size(500 * 1024 ** 3), '500 GB');
   assert.match(secretNotes(secrets).join(), /見つかりませんでした/);
+  const found = secretNotes({
+    ...secrets,
+    rows: [{ project: 'A', area: 'タスク', likely: 2, possible: 0 }],
+  }).join();
+  assert.match(found, /写しや以前の版.*元の記録を直しても.*残ります.*発行元で無効/);
   const partial = secretNotes({ rows: [], more: 0, unread: 2, complete: false }).join();
   assert.doesNotMatch(partial, /見つかりませんでした/);
   assert.match(partial, /途中まで.*Excel の添付 2 件/);
@@ -97,6 +106,10 @@ test('確認してから作り、結果・失敗・取消をその場に示す',
 test('控えに入るもの・入らないもの・暗号化しないことを操作の前に示す', () => {
   const html = readFileSync(new URL('pages/settings/settings.html', root), 'utf8');
   const at = (text) => html.indexOf(text);
-  for (const text of ['控えに入らないもの', 'CLI の計画・パッチ', 'API キー', '暗号化されません'])
+  for (const text of ['控えに入らないもの', 'CLI の計画・パッチ', 'API キー', '暗号化されません', '待たされます'])
     assert.ok(at(text) > 0 && at(text) < at('id="backup-choose"'), text);
+  assert.ok(at('作成中は、ほかの画面の操作も待たされます') < at('id="backup-choose"'));
+  const names = [...html.matchAll(/<button id="(?:choose-store|backup-choose)"[^>]*>([^<]+)/g)];
+  assert.equal(names.length, 2);
+  assert.notEqual(names[0][1], names[1][1]);
 });

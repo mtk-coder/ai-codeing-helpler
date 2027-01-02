@@ -111,7 +111,7 @@
         <p>現在の保存先　<strong id="current-store"></strong></p>
         <p>全案件と添付を空の専用フォルダにコピーします。元のデータは残ります。変更後は起動中のすべてのサーバーを再起動してください。</p>
         <label>変更先フォルダの絶対パス <input id="store-folder" placeholder="空欄ならフォルダを選択" /></label>
-        <button id="choose-store" disabled>フォルダを選択・確認</button>
+        <button id="choose-store" disabled>変更先を選択・確認</button>
         <div id="store-check" hidden>
           <p>変更先　<strong id="next-store"></strong></p>
           <button id="move-store">コピーして保存先を変更</button>
@@ -120,7 +120,7 @@
         <p role="status" id="store-status"></p>
         <div id="backup" role="region" aria-labelledby="backup-title">
           <h2 id="backup-title">案件の控え（バックアップ）</h2>
-          <p>全案件の記録と添付を、指定したフォルダへ控えます。アプリを使ったままで構いません。作るたびに新しいフォルダを追加し、以前の控えや既存のファイルは上書きしません。</p>
+          <p>全案件の記録と添付を、指定したフォルダへ控えます。アプリを終了する必要はありません。記録が多いと時間がかかり、作成中は、ほかの画面の操作も待たされます。作るたびに新しいフォルダを追加し、以前の控えや既存のファイルは上書きしません。</p>
           <details id="backup-scope" class="fold" open>
             <summary><h3 class="fold-title">控えに入るもの・入らないもの</h3></summary>
             <div class="backup-scope">
@@ -145,7 +145,7 @@
           <p class="backup-caution">控えには案件の内容がそのまま入り、暗号化されません。共有フォルダや Git の作業フォルダを避け、他の人が見られない場所に置いてください。故障に備えるなら、別のディスクが安心です。</p>
           <label for="backup-folder">控えを置くフォルダの絶対パス</label>
           <input id="backup-folder" placeholder="空欄ならフォルダを選択" autocomplete="off" disabled />
-          <button id="backup-choose" type="button" disabled>フォルダを選択・確認</button>
+          <button id="backup-choose" type="button" disabled>控えを置く場所を選択・確認</button>
           <div id="backup-check" role="group" aria-labelledby="backup-check-title" hidden>
             <h3 id="backup-check-title">この内容で控えを作りますか</h3>
             <dl id="backup-plan"></dl>

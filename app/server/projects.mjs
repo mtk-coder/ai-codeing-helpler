@@ -1,10 +1,10 @@
 import { pickFolder } from '../integrations/folder-picker.mjs';
 import { findSecrets, restoreGuide, restoreSteps } from '../services/projects/backup.mjs';
-import { inspectFolder } from '../storage/backup.mjs';
-import { gitRoot } from '../integrations/git.mjs';
+import { inspectFolder, readSource } from '../storage/backup.mjs';
+import { git, gitRoot } from '../integrations/git.mjs';
 import { candidate, selectGit, selection } from '../services/projects/git-selection.mjs';
 import { randomUUID } from 'node:crypto';
-import { destination, original, originals, transaction } from '../storage/sqlite.mjs';
+import { destination, original, originals } from '../storage/sqlite.mjs';
 import { backupRegistry, moveRegistry, readProjects, updateProjects } from '../storage/projects.mjs';
 import { digest } from '../core/patch.mjs';
 import { related } from '../core/trace.mjs';
@@ -80,20 +80,21 @@ const listAttachments = (sql, db) =>
 // 作成前の確認では控えを作らず、置き場所、大きさ、認証情報らしい値の有無を示す。
 function previewBackup(c, folder) {
   const target = inspectFolder(c, folder);
-  const { db, items } = transaction(c, (sql, data) => ({
+  const { db, items } = readSource(c, (sql, data) => ({
     db: data,
     items: listAttachments(sql, data),
   }));
   let inGit = true;
   try {
-    gitRoot(target.folder);
+    // .git の中は作業ツリーではないため、管理情報の場所を求めて判定する。
+    git(target.folder, ['rev-parse', '--git-dir']);
   } catch {
     inGit = false;
   }
   // 調べる間に他の保存を待たせないよう、添付は1件ずつ読む。
   const secrets = findSecrets(
     db,
-    items.map((row) => ({ ...row, read: () => transaction(c, (sql) => original(sql, row.item)) })),
+    items.map((row) => ({ ...row, read: () => readSource(c, (sql) => original(sql, row.item)) })),
   );
   const choice = { folder: target.folder, confirmation: randomUUID() };
   backups.set(c, choice);
@@ -118,7 +119,7 @@ async function backup(c, method, body, pick) {
       if (picking) throw new Error('別のフォルダ選択が進行中です。');
       picking = true;
       try {
-        folder = await pick();
+        folder = await pick('backup');
       } catch (cause) {
         throw new Error('フォルダを選択できません。絶対パスを手入力してください。', { cause });
       } finally {

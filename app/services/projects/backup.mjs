@@ -6,6 +6,7 @@ export const restoreSteps = [
   'ホームフォルダ（Windows では C:\\Users\\ユーザー名）にある「.coding-change-review」の名前を「.coding-change-review-戻す前」に変える。消さない。フォルダがなければ次へ進む。',
   'ホームフォルダに「.coding-change-review」という空のフォルダを作り、控えの中の projects.sqlite だけをコピーして入れる。控えは移動せずに残す。',
   'アプリを起動し、案件の一覧、資料、添付を確かめる。保存先は手順3のフォルダになる。別の場所へ変えていた場合は、確かめた後に変更し直す。',
+  '案件が0件のときや起動できないときは、アプリを終了し、手順3で作ったフォルダを別の名前に変えて、手順3からやり直す。控えのフォルダごとではなく、projects.sqlite だけを直接入れる。',
   '別の PC に戻したときや、作業フォルダの場所が変わったときは、「案件管理」で案件ごとにフォルダを指定し直す。',
   '戻すのをやめるときは、アプリを終了し、手順3で作ったフォルダを別の名前に変え、手順2で変えた名前を元に戻す。',
 ];
@@ -53,15 +54,31 @@ function* strings(value) {
     for (const item of Object.values(value)) yield* strings(item);
 }
 
+const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+const idForm = new RegExp('^[A-Z][A-Z0-9]*(?:-[A-Z]+)*-' + uuid + '$');
+const idInText = new RegExp('(?<![\\w-])[A-Z][A-Z0-9]*(?:-[A-Z]+)*-' + uuid + '(?![\\w-])', 'g');
+// アプリが発行した ID だけを集める。ID を入れる欄にあり、発行した形のものに限る。
+function issuedIds(value, field, ids = new Set()) {
+  if (typeof value === 'string') {
+    if (/ids?$/i.test(field) && idForm.test(value)) ids.add(value);
+  } else if (value && typeof value === 'object')
+    for (const [key, item] of Object.entries(value))
+      issuedIds(item, Array.isArray(value) ? field : key, ids);
+  return ids;
+}
+
 // 接続用のキーやログイン情報は登録簿に保存しない。利用者が本文や添付に書いた値だけを調べる。
 // 値は返さず、案件と記録の種類ごとの件数だけを返す。長い記録で画面を止めないよう時間で区切る。
 export function findSecrets(db, attachments, clock = () => performance.now()) {
   const until = clock() + limit;
   const rows = new Map();
+  const ids = issuedIds(db, '');
   let unread = 0;
   let complete = true;
-  function examine(project, area, text) {
+  function examine(project, area, raw) {
     if (clock() > until) return (complete = false);
+    // TASK-… は sk- で始まる鍵の候補と形が重なる。前後の値は残して ID だけを除く。
+    const text = raw.replace(idInText, (id) => (ids.has(id) ? ' ' : id));
     const found = keyShape.test(text) ? { stop: true } : inspectSecrets(text);
     if (!found.stop && !found.cautions.length) return true;
     const key = JSON.stringify([project, area]);

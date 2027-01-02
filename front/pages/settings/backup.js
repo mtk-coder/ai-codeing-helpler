@@ -57,7 +57,7 @@ export function secretNotes({ rows, more, unread, complete }) {
   if (list.length)
     list.unshift(
       rows.some((row) => row.likely)
-        ? '認証情報や鍵と思われる値が控えに含まれます。控えの扱いに注意し、不要な値は元の記録から消してください。'
+        ? '認証情報や鍵と思われる値が控えに含まれます。件数には、写しや以前の版に残る値も含みます。元の記録を直しても、写しや以前の版には残ります。漏れて困る値は、発行元で無効にするか変更してください。'
         : '認証情報について書かれた箇所があります。値が含まれていないか確かめてください。',
     );
   else if (complete) list.push('認証情報や鍵と思われる値は見つかりませんでした。');
@@ -86,7 +86,8 @@ async function send(body) {
 async function run(text, action) {
   busy(true);
   result.hidden = true;
-  say(text);
+  say(text, 'busy');
+  status.focus();
   let next = status;
   try {
     next = (await action()) ?? status;
@@ -96,6 +97,8 @@ async function run(text, action) {
   }
   busy(false);
   next.focus();
+  // すでに焦点がある案内では、focus だけでは画面が動かない。確認欄が消えて位置がずれても見せる。
+  next.scrollIntoView?.({ block: 'nearest' });
 }
 function cancelled() {
   check.hidden = true;
@@ -120,7 +123,7 @@ choose.onclick = () =>
     ]);
     notes(byId('backup-notes'), [
       ...(data.inGit
-        ? ['Git の作業フォルダの中です。案件の内容をコミットする恐れがあるため、別の場所を勧めます。']
+        ? ['Git が管理するフォルダの中です。案件の内容をコミットする恐れがあるため、別の場所を勧めます。']
         : []),
       ...(data.unfinished
         ? [
@@ -136,7 +139,7 @@ choose.onclick = () =>
     return byId('backup-create');
   });
 byId('backup-create').onclick = () =>
-  run('控えを作り、開いて確かめています…', async () => {
+  run('作成中です。記録が多いと時間がかかります。この画面とアプリを閉じずに待ってください。', async () => {
     const data = await send({ action: 'create', ...choice });
     check.hidden = true;
     describe(byId('backup-made'), [

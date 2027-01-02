@@ -88,7 +88,19 @@ for (const width of [1280, 360])
     assert.equal(await focused(), 'backup-choose');
     await page.keyboard.press('Enter');
     await page.locator('#backup-check').waitFor();
+    // 応答を止め、待つ間の表示が操作した場所の近くに見えることを確かめる。
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    await page.route('**/api/projects/backup', async (route) => {
+      await held;
+      await route.continue();
+    });
     await page.keyboard.press('Enter');
+    await page.getByText(/作成中です.*閉じずに待ってください/).waitFor();
+    assert.equal(await focused(), 'backup-status');
+    await visible('#backup-status');
+    await shot('working');
+    release();
     await page.locator('#backup-result').waitFor();
     assert.match(await status.textContent(), /控えができました/);
     await visible('#backup-status');

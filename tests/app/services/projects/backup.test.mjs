@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { findSecrets, restoreGuide, restoreSteps } from '../../../../app/services/projects/backup.mjs';
+import { createId } from '../../../../app/core/trace.mjs';
 import { checkText } from '../../../../app/integrations/claude.mjs';
 
 const project = (fields) => ({ id: 'P', name: '案件A', records: [], links: [], ...fields });
@@ -58,6 +59,52 @@ test('送信時の検査が止める鍵の形は、控えでも知らせる', ()
   }
 });
 
+test('アプリが発行した ID は数えず、本文に書かれた本物の鍵は見落とさない', () => {
+  const key = 'sk-' + 'abcd1234efgh';
+  for (let i = 0; i < 50; i++) {
+    const id = createId('TASK');
+    const removed = createId('TASK');
+    const used = (memo) => ({
+      projects: [
+        project({
+          records: [{ id, title: '一覧' }],
+          retiredIds: [removed],
+          links: [{ fromId: createId('PLAN'), toId: id }],
+          tasks: [{ id, dependsOn: [removed], memo }],
+        }),
+      ],
+    });
+    const count = (memo) => {
+      const { rows } = findSecrets(used(memo), []);
+      assert.ok(rows.every((row) => row.area === 'タスク'));
+      return rows.length;
+    };
+    assert.equal(count('関連は ' + id + ' と ' + removed + '。'), 0);
+    for (const memo of [
+      key,
+      id + ' ' + key,
+      id + '\npassword: hunter2X9z',
+      'password: ' + id + ' hunter2X9z',
+      // 発行していない ID の形や、ID に続けて書いた値は、鍵の候補のまま示す。
+      createId('TASK'),
+      id + 'hunter2X9z',
+      'my' + id,
+      id.toLowerCase(),
+    ])
+      assert.equal(count(memo), 1, memo.replace(/[\da-f-]{20,}/gi, '…'));
+  }
+  // ID の欄にあっても、発行した形でない値は外さない。
+  const odd = findSecrets({ projects: [project({ tasks: [{ id: key, memo: key }] })] }, []);
+  assert.equal(odd.rows[0].likely, 2);
+  const id = createId('TASK');
+  const attached = (text) =>
+    findSecrets({ projects: [project({ tasks: [{ id }] })] }, [
+      { project: '案件A', name: 'a.md', read: () => Buffer.from(text) },
+    ]).rows.length;
+  assert.equal(attached('対象 ' + id), 0);
+  assert.equal(attached('対象 ' + id + '\n' + key), 1);
+});
+
 test('ハッシュ値や普通の説明は知らせず、時間切れは一部だけと示す', () => {
   const db = {
     projects: [project({ documents: [{ content: '保存する。', digest: 'a1'.repeat(32) }] })],
@@ -79,4 +126,5 @@ test('画面・同梱の説明・文書の戻す手順が同じ', () => {
     assert.ok(restoreGuide.includes(i + 1 + '. ' + step), step);
   }
   assert.match(restoreGuide, /案件の内容/);
+  assert.match(restoreGuide, /案件が0件.*起動できない.*手順3からやり直す/);
 });
