@@ -229,7 +229,7 @@ export function mountChatApproval(
     };
     container.replaceChildren(el('p', message), button);
   }
-  async function load(message = '', rejected = false) {
+  async function load(message = '', rejected) {
     const current = ++version;
     const live = () => !signal.aborted && version === current;
     container.replaceChildren(el('p', '保存結果と対象 Git を確認中…'));
@@ -248,7 +248,7 @@ export function mountChatApproval(
         ),
       );
       container.replaceChildren(panel);
-      async function submit(action, fields) {
+      async function submit(action, fields, kept) {
         if (!live()) return;
         const request = ++version;
         const active = () => !signal.aborted && request === version;
@@ -272,7 +272,7 @@ export function mountChatApproval(
               (!change || updated.id === change.id),
           );
           // 却下の記録では変更案が変わらないため、会話全体は読み直さない。
-          if (action === 'reject') return load('', true);
+          if (action === 'reject') return load('', kept);
           onChange?.({ resultId, changeId: updated.id });
           if (active()) load();
         } catch (error) {
@@ -425,7 +425,12 @@ export function mountChatApproval(
       const count = el('p'),
         button = el('button', '選択分を承認して反映');
       count.setAttribute('aria-live', 'polite');
-      const selected = new Set();
+      // 却下の記録では変更案が変わらないため、選んだブロックも残す。
+      const selected = new Set(
+        allowed && rejected?.digest === change.digest
+          ? change.blocks.map((b) => b.id).filter((id) => rejected.selected.has(id))
+          : [],
+      );
       function update() {
         count.textContent =
           '保留 ' + change.blocks.length + ' ブロック中 ' + selected.size + ' 件を選択';
@@ -439,6 +444,7 @@ export function mountChatApproval(
             input = el('input');
           input.type = 'checkbox';
           input.disabled = !allowed;
+          input.checked = selected.has(block.id);
           input.autocomplete = 'off';
           input.onchange = () => {
             if (!live()) return;
@@ -494,11 +500,15 @@ export function mountChatApproval(
           '却下した日時と名前だけを記録します。変更案とファイルは変わらず、後から承認もできます。';
         const reject = el('button', '却下として記録');
         reject.onclick = () =>
-          submit('reject', {
-            changeId: change.id,
-            digest: change.digest,
-            selectionRevision: model.selectionRevision,
-          });
+          submit(
+            'reject',
+            {
+              changeId: change.id,
+              digest: change.digest,
+              selectionRevision: model.selectionRevision,
+            },
+            { digest: change.digest, selected },
+          );
         panel.append(reject);
       }
     } catch {

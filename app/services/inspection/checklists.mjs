@@ -1,4 +1,4 @@
-import { digest } from '../../core/patch.mjs';
+import { digest, withoutApprovalMarks } from '../../core/patch.mjs';
 
 const purposes = ['implementation', 'review', 'security', 'test'];
 const knowledgeRelation = 'contributesToChecklist';
@@ -22,6 +22,14 @@ function find(rows, id, label) {
   return row;
 }
 function fingerprint(project, record) {
+  return savedFingerprint(
+    project,
+    record.id.startsWith('CHANGE-') ? withoutApprovalMarks(record) : record,
+  );
+}
+
+// 以前の版は、承認の操作が書いた欄も照合値に含めて保存していた。
+function savedFingerprint(project, record) {
   // 共通レコードには設計資料の本文が含まれないため、保存された資料全体も照合する。
   const doc = project.documents?.find((entry) => entry.id === record.id);
   return digest(JSON.stringify(doc ? [record, doc] : record));
@@ -92,6 +100,13 @@ function reviewConditions(project, target, count) {
   });
 }
 
+// 実装チャットの変更案では、影響、処理の流れ、根拠、試験の案もブロックごとに確認する。
+function chatNotes(target, count) {
+  const blocks = target.approvals.slice(count).flatMap((part) => part.blocks);
+  if (target.status === 'proposed') blocks.push(...target.blocks);
+  return digest(JSON.stringify(blocks.map((b) => JSON.stringify(b.chat ?? null)).sort()));
+}
+
 function reviewBasis(project, target) {
   if (
     !target.id.startsWith('CHANGE-') ||
@@ -104,15 +119,13 @@ function reviewBasis(project, target) {
     return;
   const count = target.approvals.length;
   const conditions = reviewConditions(project, target, count);
-  if (conditions) return { count, conditions, hunks: hunkHashes(target) };
+  if (conditions)
+    return { count, conditions, hunks: hunkHashes(target), notes: chatNotes(target, count) };
 }
 
-// 変更案の内容を人が確認する用途。承認だけが進んだ場合は、確認した内容が同じなら結果を維持する。
-const judged = ['review', 'security'];
-
+// 承認だけが進んだ場合は、どの用途でも、確認した内容が同じなら人の確認を維持する。
 function approvalOnly(project, target, run) {
   if (
-    !judged.includes(run.purpose) ||
     !target.id.startsWith('CHANGE-') ||
     !['proposed', 'applied'].includes(target.status) ||
     !Array.isArray(target.approvals) ||
@@ -163,6 +176,8 @@ function approvalOnly(project, target, run) {
   return (
     current.length > 0 &&
     current.every((hash) => hunks.delete(hash)) &&
+    // この控えがない以前の記録は、今までの照合だけで判断する。
+    (!basis.notes || basis.notes === chatNotes(target, basis.count)) &&
     reviewConditions(project, target, basis.count) === basis.conditions
   );
 }
@@ -172,8 +187,23 @@ export function needsReview(project, run) {
   return (
     !target ||
     target.status === 'superseded' ||
-    (fingerprint(project, target) !== run.targetHash && !approvalOnly(project, target, run))
+    (![fingerprint, savedFingerprint].some((hash) => hash(project, target) === run.targetHash) &&
+      !approvalOnly(project, target, run))
   );
+}
+
+// 以前の照合値は、承認の操作が欄を書き換えると復元できない。照合用の情報がない記録も、部分承認の後は
+// 照合できない。今の変更案と一致する間に今の計算へ直す。すでに一致しない記録は古いまま残す。
+export function renewInspections(project, target) {
+  const saved = savedFingerprint(project, target);
+  const targetHash = fingerprint(project, target);
+  for (const run of project.inspections ?? []) {
+    if (run.targetId !== target.id || ![saved, targetHash].includes(run.targetHash)) continue;
+    if (run.targetHash === targetHash && run.reviewBasis) continue;
+    run.targetHash = targetHash;
+    const basis = reviewBasis(project, target);
+    if (basis) run.reviewBasis = basis;
+  }
 }
 
 // 確認を始めた後に観点表の項目が変わったか、表が削除されたかを返す。名前と並び順は問わない。
@@ -188,10 +218,6 @@ export function tableChange(project, run) {
     items.every((i) => table.items.some((t) => t.id === i.id && t.text === i.text));
   return same ? null : 'changed';
 }
-
-// 工程完了チェックが観点表も照合する用途では、履歴でも同じ理由で再確認を求める。
-const judgedTableChange = (project, run) =>
-  judged.includes(run.purpose) ? tableChange(project, run) : null;
 
 // 削除した観点表では再確認できない。以後に別の表で全項目が適合すれば、その記録を外して行き止まりを防ぐ。
 // rows は同じ対象の記録を古い順に並べたもの。表を変更しただけの記録は、同じ表で確認できるため残す。
@@ -212,6 +238,38 @@ export function retiredRuns(project, rows) {
     tables.add(run.checklistId);
   }
   return retired;
+}
+
+const outcome = ({ status, location, reason }) =>
+  digest(JSON.stringify([status, location, reason]));
+
+// 適合と判定した時点で付いていた、同じ対象・観点表のほかの記録の不適合を控える。
+// 以前の記録も後から判定し直せるため、確認を始めた順だけでは、どちらの判定が新しいか分からない。
+function noteOutcome(project, run, item) {
+  const others = project.inspections.filter(
+    (row) =>
+      row !== run &&
+      row.targetId === run.targetId &&
+      row.checklistId === run.checklistId &&
+      row.purpose === run.purpose,
+  );
+  // 同じ内容の不適合を付け直した場合も、解消していない判定に戻す。
+  for (const row of others) delete row.resolved?.[item.id]?.[run.id];
+  delete run.resolved?.[item.id];
+  if (item.status !== 'pass') return;
+  const failures = others.flatMap((row) => {
+    const old = row.items.find((entry) => entry.id === item.id);
+    return old?.status === 'fail' ? [[row.id, outcome(old)]] : [];
+  });
+  if (failures.length) (run.resolved ??= {})[item.id] = Object.fromEntries(failures);
+}
+
+// 以前の記録の不適合が、すべて後の記録の適合より前に付いたと分かるか。分からない場合は解消としない。
+export function resolves(run, earlier) {
+  return earlier.items.every(
+    (item) =>
+      item.status !== 'fail' || run.resolved?.[item.id]?.[earlier.id] === outcome(item),
+  );
 }
 
 function stepFor(project, task) {
@@ -320,7 +378,7 @@ export function overview(project) {
     }),
     inspections: (project.inspections ?? []).map((run) => {
       const targetChange = needsReview(project, run);
-      const change = judgedTableChange(project, run);
+      const change = tableChange(project, run);
       return { ...run, needsReview: targetChange || !!change, targetChange, tableChange: change };
     }),
   };
@@ -401,7 +459,7 @@ export function applyInspection(project, input, trace) {
     const run = find(project.inspections, input.inspectionId, '確認記録');
     if (needsReview(project, run))
       throw new Error('対象が変更または削除されました。再選択してください。');
-    if (judgedTableChange(project, run))
+    if (tableChange(project, run))
       throw new Error('観点表が変更または削除されました。再選択してください。');
     const item = find(run.items, input.itemId, '確認項目');
     if (!['pass', 'fail'].includes(input.status))
@@ -409,6 +467,7 @@ export function applyInspection(project, input, trace) {
     const location = required(input.location, '該当箇所');
     const reason = required(input.reason, '確認理由');
     Object.assign(item, { status: input.status, location, reason });
+    noteOutcome(project, run, item);
     return run;
   }
   const table = find(project.checklists, input.checklistId, '観点表');
@@ -462,10 +521,8 @@ export function applyInspection(project, input, trace) {
     purpose: table.purpose,
     items: table.items.map((item) => ({ ...item, status: 'pending' })),
   };
-  if (judged.includes(table.purpose)) {
-    const basis = reviewBasis(project, target);
-    if (basis) run.reviewBasis = basis;
-  }
+  const basis = reviewBasis(project, target);
+  if (basis) run.reviewBasis = basis;
   project.inspections.push(run);
   upsertRecord(project, { id: run.id, title: run.title, specIds: run.specIds });
   linkRecords(project, { fromId: run.id, toId: target.id, relation: 'inspects' });

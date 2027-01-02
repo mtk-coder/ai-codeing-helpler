@@ -196,8 +196,20 @@ for (const width of [1280, 360])
       assert.equal(readProjects(c).displayName, '田中 花子');
       await accessible('#profile-settings');
       await shot('settings');
+      // 入口は画面の一覧が届くまで隠れている。隠れた入口へのキー操作は何も起こさないため、表示を待つ。
+      const pages = Promise.withResolvers();
+      const hold = async (route) => {
+        await pages.promise;
+        await route.continue();
+      };
+      await page.route('**/api/pages', hold);
       await open('/settings?view=menu');
-      await page.locator('#app-settings a[data-view=profile]').press('Enter');
+      const entry = page.locator('#app-settings a[data-view=profile]');
+      assert.equal(await entry.isVisible(), false);
+      pages.resolve();
+      await entry.waitFor();
+      await page.unroute('**/api/pages', hold);
+      await entry.press('Enter');
       await $('current-name').filter({ hasText: '田中 花子' }).waitFor();
 
       await open('/inspection?purpose=review&view=history');
@@ -258,6 +270,11 @@ for (const width of [1280, 360])
       // 部分承認で内容が変わった後は、残りをもう一度却下できる。
       await reject.waitFor();
       await near($('impl-message'));
+      await accessible('#ai-review');
+      // ビルドした CSS がない従来の画面でも、影響分析の長い行を折り返す。
+      await page.evaluate(() =>
+        globalThis.document.querySelector('link[href="/dashboard.css"]').remove(),
+      );
       await accessible('#ai-review');
       await shot('review');
 
