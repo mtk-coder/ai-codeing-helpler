@@ -500,8 +500,10 @@ function holdFirst(window, match) {
 const previewing = (path, body) => body?.action === 'preview';
 const withdrawal = ($) => ($('withdrawn').hidden ? '' : $('withdrawal').textContent);
 
+const askAgain =
+  /^まだコピーしていません.*残っている内容を貼り付けず.*「全文をコピー」をもう一度押して.*指示と入力は残して/;
 for (const order of ['古い応答が先', '復帰の照合が先'])
-  test('コピーの確認中に画面へ戻っても、同じ指示なら1回だけコピーする　' + order, async (t) => {
+  test('コピーの確認中に画面へ戻ったら、自動でコピーせず、もう一度押すよう示す　' + order, async (t) => {
     const ui = await prepared(t);
     const { window, $, copies } = ui;
     const release = holdFirst(window, previewing);
@@ -510,16 +512,69 @@ for (const order of ['古い応答が先', '復帰の照合が先'])
     await setImmediate();
     away(ui);
     if (order === '古い応答が先') await release();
-    assert.deepEqual(copies, []);
+    // 離れている間に、別の画面で内容をコピーする。
+    copies.push('別の内容');
     await back(ui);
     await release();
-    assert.deepEqual(copies, ['確認本文']);
-    assert.equal($('notice').textContent, '全文をコピーしました。');
+    assert.deepEqual(copies, ['別の内容']);
+    assert.match(withdrawal($), askAgain);
+    assert.equal(window.document.activeElement.id, 'withdrawn');
+    assert.equal($('notice').textContent, '');
     assert.equal($('preview').value, '確認本文');
-    assert.equal(withdrawal($), '');
-    assert.equal($('copy').disabled, false);
     assert.equal($('request').value, '確認する');
+    assert.equal($('copy').disabled, false);
+    // 続けて離れて戻っても、コピーせず案内を残す。
+    away(ui);
+    await back(ui);
+    assert.match(withdrawal($), askAgain);
+    assert.deepEqual(copies, ['別の内容']);
+    $('copy').click();
+    await setImmediate();
+    assert.deepEqual(copies, ['別の内容', '確認本文']);
+    assert.equal($('notice').textContent, '全文をコピーしました。');
+    assert.equal(withdrawal($), '');
   });
+
+test('もう一度押す前に入力や規約が変わったら、古い案内を残さず作り直しを示す', async (t) => {
+  for (const mode of ['入力', '規約']) {
+    const ui = await prepared(t);
+    const { window, $, copies } = ui;
+    const release = holdFirst(window, previewing);
+    $('copy').click();
+    await setImmediate();
+    away(ui);
+    await back(ui);
+    await release();
+    if (mode === '入力') $('request').dispatchEvent(new window.Event('input', { bubbles: true }));
+    else {
+      const fetch = window.fetch;
+      window.fetch = (path, options) =>
+        options.body
+          ? Response.json({ previewId: 'changed', instruction: '新しい本文' })
+          : fetch(path, options);
+      away(ui);
+      await back(ui);
+    }
+    assert.match(withdrawal($), /コピーしていません.*「指示を確認」を押して、もう一度作成/);
+    assert.doesNotMatch(withdrawal($), /「全文をコピー」/);
+    assert.ok($('copy').disabled);
+    assert.deepEqual(copies, []);
+  }
+});
+
+test('案内を閉じると、次に押すボタンへ移る', async (t) => {
+  const ui = await prepared(t);
+  const { window, $ } = ui;
+  const release = holdFirst(window, previewing);
+  $('copy').click();
+  await setImmediate();
+  away(ui);
+  await back(ui);
+  await release();
+  $('dismiss').click();
+  assert.equal(window.document.activeElement.id, 'copy');
+  assert.equal(withdrawal($), '');
+});
 
 for (const order of ['古い応答が先', '復帰の照合が先'])
   test('コピーの確認中に指示の内容が変わったら、コピーしていないことを示す　' + order, async (t) => {
@@ -559,25 +614,24 @@ for (const order of ['古い応答が先', '復帰の照合が先'])
     assert.equal(withdrawal($), '');
   });
 
-test('画面を離れて書き込みを拒否されたコピーは、復帰後に1回だけやり直す', async (t) => {
-  const ui = await prepared(t);
-  const { window, $ } = ui;
-  const first = Promise.withResolvers();
-  const written = [];
-  let calls = 0;
-  window.navigator.clipboard.writeText = (text) => {
-    if (++calls === 1) return first.promise;
-    written.push(text);
-  };
-  $('copy').click();
-  await setImmediate();
-  away(ui);
-  first.reject(new Error('画面が前面にない'));
-  await back(ui);
-  assert.equal(calls, 2);
-  assert.deepEqual(written, ['確認本文']);
-  assert.equal($('notice').textContent, '全文をコピーしました。');
-});
+for (const rejected of [true, false])
+  test('書き込みの途中で離れたコピーは、復帰後に繰り返さず状態を示す ' + (rejected ? '拒否' : '応答なし'), async (t) => {
+    const ui = await prepared(t);
+    const { window, $ } = ui;
+    const first = Promise.withResolvers();
+    let calls = 0;
+    window.navigator.clipboard.writeText = () => (calls++, first.promise);
+    $('copy').click();
+    await setImmediate();
+    away(ui);
+    if (rejected) first.reject(new Error('画面が前面にない'));
+    await back(ui);
+    assert.equal(calls, 1);
+    assert.match(withdrawal($), rejected ? askAgain : /^コピーできたか確認できません.*もう一度押して/);
+    assert.doesNotMatch($('notice').textContent, /全文を選択しました/);
+    assert.equal($('preview').value, '確認本文');
+    assert.equal($('copy').disabled, false);
+  });
 
 test('書き込みを終えたコピーは復帰後に繰り返さず、内容が変わっていれば使わないよう示す', async (t) => {
   for (const changed of [false, true]) {

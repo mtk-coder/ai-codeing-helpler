@@ -166,6 +166,37 @@ export async function start(doc, request) {
     attempt = interrupted = undefined;
     clear(message);
   }
+  // 登録を送信した後に作業対象を確認できなくなった場合は、入力を残し、再読み込みせずに確かめられるようにする。
+  const sentEntry = () => registration ?? (interrupted?.reason && interrupted);
+  function keepEntry() {
+    if (retired) return;
+    const entry = sentEntry();
+    results.replaceChildren();
+    get('results-count').textContent = get('count').textContent = '';
+    get('warning').textContent = '';
+    get('retry').hidden = true;
+    acknowledge.hidden = true;
+    // 案件の切替中は、入力も案内も見せない。
+    const failed = nav.projectState === 'error';
+    workspace.hidden = recovery.hidden = recover.hidden = !failed;
+    status.textContent = failed ? '作業対象を確認できません。' : '作業対象が未確定です。';
+    lock();
+    if (!failed) return;
+    let text =
+      '事例は登録済みです。もう一度登録せず、「保存結果を再取得」を押して一覧で確認してください。';
+    if (!registration)
+      text =
+        entry.unsaved +
+        entry.reason +
+        '入力は残していますが、再読み込みすると消えます。「保存結果を再取得」を押すと、作業対象を確認し直します。';
+    else if (!registration.saved)
+      text =
+        '登録できたかどうか、まだ分かりません。もう一度登録せず、「保存結果を再取得」を押して一覧で確認してください。' +
+        '入力は残していますが、再読み込みすると消えます。再読み込みした場合も、登録し直す前に一覧で確認してください。';
+    if (entry.told) get('outcome').textContent = text;
+    else tell(get('outcome'), text);
+    entry.told = true;
+  }
   // 入力を残せない停止では、保存の状態だけを短く示す。案件が変わった場合には使わない。
   function outcomeNote() {
     if (adding?.result) return '観点は追加済みです。';
@@ -242,7 +273,7 @@ export async function start(doc, request) {
     for (const control of results.querySelectorAll('.proposal, .trace button')) {
       control.inert = !!registration;
     }
-    recovery.inert = disabled;
+    recovery.inert = disabled && !(!retired && nav.projectState === 'error' && sentEntry());
     dialog.inert = disabled;
   }
   async function verify() {
@@ -520,7 +551,7 @@ export async function start(doc, request) {
       report(
         registration.saved
           ? '事例は登録済みです。一覧を取得できません。再登録せず、保存結果を再取得してください。'
-          : '保存結果を取得できません。再登録せず、保存結果を再取得してください。',
+          : '登録できたかどうか分かりません。保存結果を取得できないため、再登録せず、保存結果を再取得してください。',
       );
       return;
     }
@@ -554,7 +585,10 @@ export async function start(doc, request) {
     );
   }
   recover.onclick = () => {
-    if (!recover.hidden) return reconcile();
+    if (recover.hidden || !sentEntry()) return;
+    sentEntry().told = false;
+    if (nav.projectState === 'ready') return reconcile();
+    doc.dispatchEvent(new doc.defaultView.Event('ach:project-resync'));
   };
   acknowledge.onclick = () => {
     if (!registration || acknowledge.hidden || recovery.hidden || !aligned()) return;
@@ -586,10 +620,12 @@ export async function start(doc, request) {
             if (e.status === 403) return stop(e.message);
             // 画面を離れた後に拒否された場合も、再照合を終えてから理由を示す。
             interrupted = { ...guide, message: error, reason: e.message };
-            return announce();
+            if (nav.projectState === 'error') return keepEntry();
+            return needsRefresh && aligned() ? synchronize() : announce();
           }
         }
         registration.sending = false;
+        if (nav.projectState === 'error') keepEntry();
         await reconcile();
       },
       error,
@@ -613,12 +649,14 @@ export async function start(doc, request) {
       return;
     }
     if (nav.projectState !== 'ready' || nav.activeProjectId === undefined) {
+      needsRefresh = true;
+      if (sentEntry()) return keepEntry();
       clear('作業対象が未確定です。再読み込みしてください。' + outcomeNote());
       interrupted = undefined;
-      needsRefresh = true;
       return;
     }
     get('retry').hidden = true;
+    if (!registration || registration.sending) recovery.hidden = true;
     projectId ??= nav.activeProjectId;
     if (!aligned()) return;
     if (registration) {

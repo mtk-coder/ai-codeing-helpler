@@ -717,3 +717,123 @@ test('検索欄に入力中の復帰は、入力と位置を変えない', async
   assert.equal(field.value, '入力中');
   assert.equal(ui.proposal.isConnected, true);
 });
+
+async function failNavigation(doc) {
+  navigation(doc, '', 'error');
+  await settled();
+}
+for (const order of ['保存の応答が先', '確認の失敗が先'])
+  test(
+    '登録を送信した後に案件を確認できなくなったら、状態と確かめ方を示し入力を残す　' + order,
+    async (t) => {
+      const ui = await interruptible(t);
+      const { doc, form, posts } = ui;
+      const get = (id) => doc.getElementById(id);
+      let synced = 0;
+      doc.addEventListener('ach:project-resync', () => synced++);
+      const release = ui.hold('post');
+      const sending = ui.register();
+      await settled();
+      assert.equal(posts.length, 1);
+      navigation(doc, '', 'loading');
+      if (order === '保存の応答が先') await release();
+      await failNavigation(doc);
+      if (order === '確認の失敗が先') {
+        assert.match(
+          get('outcome').textContent,
+          /登録できたかどうか、まだ分かりません.*もう一度登録せず.*一覧で確認/,
+        );
+        assert.match(get('outcome').textContent, /入力は残しています/);
+        assert.equal(form.elements.title.value, '入力 title');
+        assert.equal(get('workspace').hidden, false);
+        assert.equal(get('workspace').inert, true);
+        assert.equal(get('retry').hidden, true);
+        await ui.register();
+        await release();
+      }
+      await sending;
+      assert.match(get('outcome').textContent, /^事例は登録済みです.*もう一度登録せず/);
+      assert.equal(doc.activeElement, get('outcome'));
+      assert.equal(get('recovery').hidden, false);
+      assert.equal(get('recovery').inert, false);
+      assert.equal(get('results').textContent, '');
+      await get('recover').onclick();
+      assert.equal(synced, 1);
+      await ui.back();
+      assert.equal(get('status').textContent, '登録しました。');
+      assert.equal(get('recovery').hidden, true);
+      assert.equal(posts.length, 1);
+      assert.equal(doc.querySelectorAll('#results section').length, 1);
+    },
+  );
+
+test('登録の結果が不明なまま案件を確認できなくなっても、復旧後に一覧で確かめるまで再送しない', async (t) => {
+  const ui = await interruptible(t);
+  const { doc, form, posts } = ui;
+  const release = ui.hold('post');
+  const sending = ui.register();
+  await settled();
+  ui.answer.error = new TypeError('応答喪失');
+  await failNavigation(doc);
+  await release();
+  await sending;
+  assert.match(doc.getElementById('outcome').textContent, /まだ分かりません/);
+  await ui.back();
+  assert.match(doc.getElementById('outcome').textContent, /見つかりません/);
+  await ui.register();
+  assert.equal(posts.length, 1);
+  doc.getElementById('acknowledge').click();
+  assert.equal(form.elements.title.value, '入力 title');
+  assert.equal(form.querySelector('button').disabled, false);
+});
+
+for (const order of ['拒否が先', '復旧が先'])
+  test(
+    '案件を確認できない間をはさんで登録を拒否されたら、理由を示し入力と一覧を戻す　' + order,
+    async (t) => {
+      const ui = await interruptible(t);
+      const { doc, form } = ui;
+      const release = ui.hold('post');
+      const sending = ui.register();
+      await settled();
+      ui.answer.error = Object.assign(new Error('出典を選び直してください。'), { status: 409 });
+      await failNavigation(doc);
+      if (order === '拒否が先') {
+        await release();
+        assert.match(
+          doc.getElementById('outcome').textContent,
+          /^登録していません.*出典を選び直して/,
+        );
+      }
+      await ui.back();
+      await release();
+      await sending;
+      await settled();
+      assert.match(
+        form.querySelector('[role=alert]').textContent,
+        /^登録していません.*出典を選び直して/,
+      );
+      assert.equal(form.elements.title.value, '入力 title');
+      assert.equal(doc.getElementById('recovery').hidden, true);
+      assert.equal(doc.getElementById('workspace').inert, false);
+      assert.equal(doc.querySelectorAll('#results section').length, 1);
+    },
+  );
+
+test('登録の送信後に別の案件へ切り替わったら、入力も案内も残さない', async (t) => {
+  const ui = await interruptible(t);
+  const { doc, form } = ui;
+  const release = ui.hold('post');
+  const sending = ui.register();
+  await settled();
+  navigation(doc, '', 'switching');
+  assert.equal(doc.getElementById('workspace').hidden, true);
+  assert.equal(doc.getElementById('recovery').hidden, true);
+  ui.answer.project = 'Q';
+  await ui.back('Q');
+  await release();
+  await sending;
+  assert.equal(form.elements.title.value, '');
+  assert.equal(doc.getElementById('outcome').textContent, '');
+  assert.match(doc.getElementById('status').textContent, /切り替わりました/);
+});

@@ -22,6 +22,8 @@ let copied;
 let outgoing;
 // コピーの処理中だけ持つ。書き込みを始めたか、終えたかを、画面を離れた後も引き継ぐ。
 let copying;
+// 画面を離れて中断し、もう一度押すよう案内しているコピー。
+let uncopied;
 // 画面を離れたときの指示と操作。復帰後に作り直した内容と照合し、同じなら続ける。
 let held;
 // 操作を押した時点と、画面を離れた時点のフォーカス。
@@ -138,7 +140,7 @@ function chooseTargets(codexReady) {
 
 // 案内と選択は残し、指示と送信内容だけを使えなくする。
 function conceal() {
-  draft = copied = copying = outgoing = null;
+  draft = copied = copying = uncopied = outgoing = null;
   instruction = '';
   $('record').disabled = $('copy').disabled = $('deliver').disabled = true;
   $('preview').value = $('payload').value = '';
@@ -150,9 +152,26 @@ function invalidate() {
   $('feedback').textContent = $('notice').textContent = '';
 }
 
-function notify(text) {
+// 案内を閉じた後は、次に押すボタンへ移る。
+let following = 'generate';
+function notify(text, next = 'generate') {
+  following = next;
+  uncopied = null;
   $('withdrawn').hidden = !text;
   $('withdrawal').textContent = text;
+  reserve();
+}
+
+// 端に留まる案内が入力欄を隠さないよう、案内の高さだけ離してスクロールさせる。
+function reserve() {
+  $('workspace').style.setProperty('--notice', $('withdrawn').offsetHeight + 'px');
+}
+// 欄に案内が重なるときだけ、重ならない位置まで動かす。
+function uncover(element) {
+  if ($('withdrawn').hidden || $('withdrawn').contains(element)) return;
+  const notice = $('withdrawn').getBoundingClientRect();
+  const { top, bottom } = element.getBoundingClientRect();
+  if (top < notice.bottom && bottom > notice.top) element.scrollIntoView({ block: 'nearest' });
 }
 
 const basis = () => JSON.stringify([activeTask()?.ruleSource, activeTask()?.ruleIds]);
@@ -164,6 +183,7 @@ function snapshot() {
     instruction,
     copied: copied === input,
     copying,
+    uncopied,
     outgoing,
     basis: basis(),
     targets: Array.from($('targets').querySelectorAll(':checked'), (box) => box.value),
@@ -174,7 +194,8 @@ const waiting = (op) =>
   Boolean(op && (op.copying || !op.input.previewId || (op.outgoing && !op.outgoing.confirmation)));
 
 // 終わっていない操作を示し、以前のクリップボードの内容を指示と取り違えないようにする。
-function remark({ copying: copy, copied: done, outgoing: sending }) {
+function remark({ copying: active, uncopied: stopped, copied: done, outgoing: sending }) {
+  const copy = active ?? stopped;
   return (
     (copy?.written || done
       ? 'コピー済みの指示は貼り付けないでください。'
@@ -200,7 +221,7 @@ function withdraw(reason, op) {
 // 入力や選択を変えたら古い指示を捨てる。操作の途中なら、終わっていないことも示す。
 function supersede() {
   const op = snapshot();
-  if (waiting(op)) withdraw('入力や選択を変えたため、', op);
+  if (waiting(op) || op?.uncopied) withdraw('入力や選択を変えたため、', op);
   else invalidate();
 }
 
@@ -579,24 +600,20 @@ async function record() {
   if (data) await history();
 }
 
-// 画面を離れている間は書き込みが拒否されることがある。復帰後は、書き込めていないときだけやり直す。
 async function writeCopy(op) {
   const current = draft;
   const version = revision;
-  const write = async (text) => {
+  op.result = (async () => {
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(instruction);
       op.written = true;
     } catch {
       /* 下で手動のコピーを案内する */
     }
-  };
+  })();
   await op.result;
-  if (version === revision && draft === current && !op.written) {
-    op.result = write(instruction);
-    await op.result;
-  }
   op.result = null;
+  // 画面を離れた場合は、書き込めたかだけを控え、復帰後に示す。
   if (version !== revision || draft !== current) return;
   copying = null;
   if (op.written) {
@@ -622,7 +639,7 @@ $('copy').onclick = async () => {
   $('notice').textContent = '作業対象を確認中…';
   try {
     const result = await post(log, { ...current, action: 'preview' });
-    // 画面を離れた場合は、復帰後の照合から続ける。
+    // 画面を離れた場合はコピーせず、復帰後にもう一度押すよう示す。
     if (!result || version !== revision || current !== draft) return;
     if (result.previewId !== current.previewId || result.instruction !== instruction) {
       withdraw('指示の内容が変わりました。', snapshot()).focus();
@@ -768,9 +785,17 @@ $('compose').oninput = supersede;
 $('compose').onsubmit = preview;
 $('record').onclick = record;
 $('dismiss').onclick = () => {
+  const next = $(following);
   notify('');
-  $('generate').focus();
+  (next.querySelector('summary') ?? next).focus();
 };
+globalThis.addEventListener('resize', reserve);
+// 文字の入力欄はカーソルの行だけが見えるように動くため、Tab で移ったときに欄の全体を案内から離す。
+// マウスで押したときは、押している途中で位置がずれないよう動かさない。
+let tabbing = false;
+document.addEventListener('keydown', (event) => (tabbing = event.key === 'Tab'), true);
+document.addEventListener('pointerdown', () => (tabbing = false), true);
+$('workspace').addEventListener('focusin', ({ target }) => tabbing && uncover(target));
 $('reload').onclick = () => location.reload();
 $('projects').href = '/projects' + location.hash;
 
@@ -834,26 +859,39 @@ async function restore(version) {
     box.checked = op.targets.includes(box.value);
   view.countTargets();
   const confirmed = sending?.confirmation;
+  let text = '';
+  let next;
   if (missing || (confirmed && provider.confirmation !== confirmed)) {
-    notify(
+    text =
       (missing ? '送信するファイルの候補が変わりました。' : '送信する内容が変わりました。') +
-        (sending ? '送信していません。' : '') +
-        'ファイルを選び直し、「送信内容を確認」を押してください。',
-    );
-    landing = $('withdrawn');
+      (sending ? '送信していません。' : '') +
+      'ファイルを選び直し、「送信内容を確認」を押してください。';
+    next = missing ? 'targets-fold' : 'prepare';
   } else if (sending) {
     showOutgoing(sending, provider);
     $('delivery').textContent = '';
     if (!confirmed) landing = $('payload');
   }
-  if (op.copying) {
-    copying = op.copying;
-    $('copy').disabled = true;
-    await writeCopy(copying);
-  } else if (op.copied) {
+  // 離れている間に別の内容をコピーした場合があるため、自動では書き込まない。
+  const copy = op.copying ?? (text ? op.uncopied : null);
+  if (copy?.written || op.copied) {
     copied = input;
-    $('notice').textContent = 'コピーした指示と同じ内容であることを再確認しました。';
+    $('notice').textContent = copy
+      ? '全文をコピーしました。'
+      : 'コピーした指示と同じ内容であることを再確認しました。';
+  } else if (copy) {
+    $('notice').textContent = '';
+    text =
+      (copy.result ? 'コピーできたか確認できません。' : 'まだコピーしていません。') +
+      'クリップボードに残っている内容を貼り付けず、「全文をコピー」をもう一度押してください。指示と入力は残しています。' +
+      text;
+    next = 'copy';
   }
+  if (text) {
+    notify(text, next);
+    landing = $('withdrawn');
+  }
+  uncopied = copy && !copy.written ? copy : op.uncopied;
   return landing;
 }
 
@@ -893,6 +931,7 @@ async function resume() {
   // 押した操作の結果だけにフォーカスを移す。自動の再確認では、離れる前の入力位置に戻す。
   if (landing && pressed && (!typing(leave) || leave === origin)) landing.focus();
   else if (document.activeElement === document.body) leave?.focus({ preventScroll: true });
+  if (typing(document.activeElement)) uncover(document.activeElement);
 }
 
 async function start() {

@@ -83,6 +83,13 @@
   border-radius: 8px;
   background: var(--panel);
 }
+/* 案内は、上の欄を見ている間は下端に、下の欄では上端に留まる。動かした欄をその分だけ離して止める。 */
+#instructions section:has(~ #withdrawn:not([hidden])) :is(a, button, input, select, summary, textarea) {
+  scroll-margin-bottom: calc(var(--notice, 0px) + 2rem);
+}
+#instructions #withdrawn:not([hidden]) ~ section :is(a, button, input, select, summary, textarea) {
+  scroll-margin-top: calc(var(--notice, 0px) + 2rem);
+}
 #instructions #withdrawal {
   margin: 0 0 0.6rem;
   color: var(--text);

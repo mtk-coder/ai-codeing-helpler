@@ -119,36 +119,46 @@ async function instruct(t, width) {
 const revise = (project) => (project.aiRules.rules[0].text = '変更した規約');
 
 for (const width of [1280, 360]) {
-  browserTest('コピー中に画面を離れて戻ると続け、内容が変われば理由を示す ' + width, async (t) => {
-    const ui = await instruct(t, width);
-    const { page, $ } = ui;
-    let held = await ui.hold(posting('preview'));
-    await $('copy').click();
-    await held.reached;
-    await ui.leave();
-    await ui.back();
-    await $('notice').getByText('全文をコピーしました。').waitFor();
-    held.release();
-    assert.deepEqual(await ui.copies(), [await $('preview').inputValue()]);
+  browserTest(
+    'コピー中に画面を離れて戻ると、自動でコピーせず理由と次の操作を示す ' + width,
+    async (t) => {
+      const ui = await instruct(t, width);
+      const { page, $ } = ui;
+      let held = await ui.hold(posting('preview'));
+      await $('copy').click();
+      await held.reached;
+      await ui.leave();
+      await ui.back();
+      await $('withdrawal')
+        .getByText(/まだコピーしていません.*もう一度押して/)
+        .waitFor();
+      held.release();
+      assert.deepEqual(await ui.copies(), []);
+      assert.equal(await focused(page), 'withdrawn');
+      await ui.visible('#withdrawn', 'copy-again');
+      await $('copy').click();
+      await $('notice').getByText('全文をコピーしました。').waitFor();
+      assert.deepEqual(await ui.copies(), [await $('preview').inputValue()]);
 
-    held = await ui.hold(posting('preview'));
-    await $('copy').click();
-    await held.reached;
-    await ui.leave();
-    ui.change(revise);
-    await ui.back();
-    await $('withdrawal')
-      .getByText(/内容が変わりました.*コピーしていません/)
-      .waitFor();
-    held.release();
-    assert.equal(await focused(page), 'withdrawn');
-    await ui.visible('#withdrawn', 'copy-withdrawn');
-    assert.equal((await ui.copies()).length, 1);
-    assert.equal(await $('preview').inputValue(), '');
-    assert.equal(await $('request').inputValue(), '合成の依頼文');
-    await $('dismiss').click();
-    assert.equal(await focused(page), 'generate');
-  });
+      held = await ui.hold(posting('preview'));
+      await $('copy').click();
+      await held.reached;
+      await ui.leave();
+      ui.change(revise);
+      await ui.back();
+      await $('withdrawal')
+        .getByText(/内容が変わりました.*コピーしていません/)
+        .waitFor();
+      held.release();
+      assert.equal(await focused(page), 'withdrawn');
+      await ui.visible('#withdrawn', 'copy-withdrawn');
+      assert.equal((await ui.copies()).length, 1);
+      assert.equal(await $('preview').inputValue(), '');
+      assert.equal(await $('request').inputValue(), '合成の依頼文');
+      await $('dismiss').click();
+      assert.equal(await focused(page), 'generate');
+    },
+  );
 
   browserTest(
     '自動の再確認では入力位置と画面の位置を保ち、取り下げの案内を見せる ' + width,
@@ -180,6 +190,35 @@ for (const width of [1280, 360]) {
       assert.deepEqual(await place(), before);
       await ui.visible('#withdrawn', 'idle-withdrawn');
       assert.deepEqual(await ui.copies(), []);
+      // 案内を閉じずに Tab で両方向へ移動し、移った先が案内に隠れないことを確かめる。
+      for (const key of ['Tab', 'Shift+Tab']) {
+        const seen = new Set();
+        for (let i = 0; i < 40; i++) {
+          await page.keyboard.press(key);
+          const at = await page.evaluate(() => {
+            const { document, innerHeight } = globalThis;
+            const { activeElement: element } = document;
+            const notice = document.getElementById('withdrawn');
+            if (!document.getElementById('workspace').contains(element)) return null;
+            if (notice.contains(element)) return { id: 'notice' };
+            const box = element.getBoundingClientRect();
+            const cover = notice.getBoundingClientRect();
+            return {
+              id: element.id || element.closest('[id]').id + ' ' + element.tagName,
+              covered: Math.min(box.bottom, cover.bottom) - Math.max(box.top, cover.top),
+              inside: box.top > -1 && box.bottom < innerHeight + 1,
+            };
+          });
+          if (!at) break;
+          seen.add(at.id);
+          if (at.id !== 'notice') assert.ok(at.covered <= 0 && at.inside, key + JSON.stringify(at));
+          if (key === 'Tab' && at.id === 'allowed') await ui.visible('#allowed', 'tab-allowed');
+        }
+        for (const id of key === 'Tab'
+          ? ['allowed', 'denied', 'files', 'lines', 'generate', 'preview', 'notice', 'review']
+          : ['preview', 'lines', 'allowed', 'request', 'template'])
+          assert.ok(seen.has(id), key + id);
+      }
     },
   );
 
@@ -234,3 +273,39 @@ for (const width of [1280, 360]) {
     },
   );
 }
+
+for (const width of [1280, 360])
+  browserTest(
+    '登録の送信後に案件を確認できなくなっても、入力を残して一覧で確かめられる ' + width,
+    async (t) => {
+      const ui = await open(t, width, '/knowledge');
+      const { page, $ } = ui;
+      await $('create').locator('summary').click();
+      await page.locator('#record [name=category]').selectOption('bug');
+      for (const name of ['title', 'cause', 'solution'])
+        await page.locator('#record [name=' + name + ']').fill('合成の' + name);
+      const held = await ui.hold(
+        (request) => request.method() === 'POST' && request.url().endsWith('/api/knowledge'),
+      );
+      await page.getByRole('button', { name: '登録する', exact: true }).click();
+      await held.reached;
+      const offline = (route) => route.abort();
+      await page.route('**/api/projects', offline);
+      await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('focus')));
+      await $('outcome')
+        .getByText(/登録できたかどうか、まだ分かりません/)
+        .waitFor();
+      assert.equal(await focused(page), 'outcome');
+      await ui.visible('#recovery', 'knowledge-unknown');
+      assert.equal(await page.locator('#record [name=title]').inputValue(), '合成のtitle');
+      held.release();
+      await $('outcome')
+        .getByText(/事例は登録済みです/)
+        .waitFor();
+      await page.unroute('**/api/projects', offline);
+      await $('recover').click();
+      await $('status').getByText('登録しました。').waitFor();
+      await page.locator('#results section').waitFor();
+      assert.equal(ui.project().records.filter((row) => row.type === 'knowledge').length, 1);
+    },
+  );
