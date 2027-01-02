@@ -366,7 +366,7 @@ browserTest('一部だけの検査と再提案では指摘を消さず、工程�
   const earlier = '以前の検査に未確認の指摘か要再確認あり 1件';
   assert.equal(await note(), earlier);
   assert.match(await at('outcome').innerText(), /今回のほか（全変更案の合計）：指摘あり 1件/);
-  assert.match(await (await gate()).innerText(), /失敗 1件、確認済み 1件/);
+  assert.match(await (await gate()).innerText(), /失敗 1件、未確認 1件、確認済み 1件/);
 
   // 再提案した後に別のファイルだけを検査しても、以前の指摘は残る。
   await propose('second\n', 'second.diff');
@@ -391,7 +391,7 @@ browserTest('一部だけの検査と再提案では指摘を消さず、工程�
   await at('target').selectOption('');
   assert.equal(await outcome.textContent(), '');
   const phase = await gate();
-  assert.match(await phase.innerText(), /失敗 1件、確認済み 1件/);
+  assert.match(await phase.innerText(), /失敗 1件、未確認 1件、確認済み 1件/);
   await phase.getByRole('link', { name: '検査履歴で確認' }).click();
   await at('results').waitFor();
   assert.equal(new URL(page.url()).searchParams.get('view'), 'history');
@@ -411,7 +411,7 @@ browserTest('一部だけの検査と再提案では指摘を消さず、工程�
   await at('accept-confirm').click();
   await page.getByText('記録を確認済みにしました。').waitFor();
   assert.equal(await note(), '');
-  assert.match(await (await gate()).innerText(), /セキュリティ\s確認済み 2件/);
+  assert.match(await (await gate()).innerText(), /セキュリティ\s未確認 1件、確認済み 2件/);
 });
 
 browserTest('検査の直後に、今回のほかに残る記録とその開き方がスクロールせずに分かる', async (t) => {

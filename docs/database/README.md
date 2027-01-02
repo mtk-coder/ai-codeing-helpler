@@ -61,6 +61,8 @@
 
 ## 保存形式と制約
 
+設計書を確認した仕様書の版は案件の JSON に `designChecks`（設計書の ID ごとに案件 ID と、仕様書の ID ごとの本文の SHA-256・確認日時）として加える。欄がない既存の設計書は「版の記録なし」と扱い、表や user_version の変更と移行は不要。
+
 UML の図は案件の JSON に `umlDiagrams` 配列（id、kind、title、content、revision）として加える。欄がない既存の案件は「未登録」と扱い、表や user_version の変更と移行は不要。
 
 非機能要件は案件の JSON に `nonfunctional`（revision と、分類ごとの decision、target、reason）として加える。資料や変更案の記録とは分ける。欄がない既存の案件は「未入力」と扱い、表の変更と移行は不要。

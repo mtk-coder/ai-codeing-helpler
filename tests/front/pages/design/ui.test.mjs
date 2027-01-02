@@ -15,9 +15,11 @@ const spec = {
   specIds: ['SPEC-1'],
 };
 
-async function page(t, { documents = [], active = 'a', post, navState = 'ready', catalog } = {}) {
+async function page(t, options = {}) {
+  const { documents = [], active = 'a', post, navState = 'ready', catalog } = options;
+  const { designChecks, search = '' } = options;
   const dom = new JSDOM(readFileSync(new URL('pages/design/design.html', root), 'utf8'), {
-    url: 'http://localhost/design#sample',
+    url: 'http://localhost/design' + search + '#sample',
   });
   globalThis.document = dom.window.document;
   globalThis.location = dom.window.location;
@@ -61,7 +63,7 @@ async function page(t, { documents = [], active = 'a', post, navState = 'ready',
       });
     }
     if (url === '/api/design?projectId=a')
-      return catalog ?? Response.json({ documents, plans: [] });
+      return catalog ?? Response.json({ documents, plans: [], designChecks });
     assert.equal(url, '/api/design?expectedProjectId=a');
     const data = JSON.parse(options.body);
     state.posts.push(data);
@@ -274,4 +276,107 @@ test('並べ替えで依存先を維持し、先行工程番号で送信して�
     { title: '保存', dependsOn: [2] },
   ]);
   assert.match(get('detail').textContent, /STEP-3依存先\s工程 2\s検証/);
+});
+
+const design = {
+  id: 'DESIGN-1',
+  type: 'DESIGN',
+  title: '画面',
+  content: '欄',
+  sourceIds: [spec.id],
+  specIds: [spec.id],
+};
+const checks = (state, row = {}) => ({
+  specs: { [spec.id]: 'v2' },
+  designs: {
+    [design.id]: {
+      version: 'd1',
+      state,
+      specs: [{ id: spec.id, title: spec.title, state, version: 'v2', changed: true, ...row }],
+    },
+  },
+});
+
+test('要再確認の設計書を一覧と編集欄に示し、表示した版で確認済みにする', async (t) => {
+  const { get, state } = await page(t, {
+    documents: [spec, design],
+    designChecks: checks('stale'),
+    search: '?view=documents&document=DESIGN-1',
+    post: () =>
+      Response.json({ designChecks: checks('ok', { checkedAt: '2026-01-02T03:04:05.000Z' }) }),
+  });
+  assert.equal(get('identity').textContent, design.id);
+  assert.match(get('list').textContent, /要再確認/);
+  const panel = get('design-check');
+  assert.match(panel.textContent, /要再確認/);
+  assert.equal(panel.querySelector('img'), null);
+  const confirm = () =>
+    [...panel.querySelectorAll('button')].find((b) => /確認済み/.test(b.textContent));
+  // 保存していない変更を、確認した内容として記録しない。
+  get('content').value = '直し';
+  confirm().click();
+  await settle();
+  assert.equal(state.posts.length, 0);
+  assert.match(panel.querySelector('[role=status]').textContent, /先に「変更を保存」/);
+  get('content').value = '欄';
+  confirm().click();
+  await settle();
+  assert.deepEqual(state.posts, [
+    {
+      projectId: 'a',
+      action: 'confirmSpecs',
+      id: design.id,
+      version: 'd1',
+      specs: { [spec.id]: 'v2' },
+    },
+  ]);
+  assert.match(panel.textContent, /確認済み/);
+  assert.match(panel.querySelector('[role=status]').textContent, /記録しました/);
+  assert.equal(confirm(), undefined);
+  assert.doesNotMatch(get('list').textContent, /要再確認/);
+});
+
+test('版の記録がない設計書は要再確認と区別し、失敗した理由を操作の近くに示す', async (t) => {
+  const { get, state } = await page(t, {
+    documents: [design, spec],
+    designChecks: checks('unrecorded', { changed: false }),
+    post: () => Response.json({ error: '仕様書または設計書が変わりました。' }, { status: 409 }),
+  });
+  const panel = get('design-check');
+  assert.match(panel.textContent, /どの版の仕様書で確認したか記録がありません/);
+  assert.doesNotMatch(get('list').textContent, /要再確認/);
+  [...panel.querySelectorAll('button')].at(-1).click();
+  await settle();
+  assert.equal(state.posts.length, 1);
+  assert.match(panel.querySelector('[role=status]').textContent, /変わりました/);
+  assert.equal(get('workspace').hidden, false);
+  // 仕様書には、設計書用の確認欄を出さない。
+  get('list').querySelectorAll('button')[1].click();
+  assert.equal(panel.childElementCount, 0);
+});
+
+test('指定された資料がないときは、別の資料を開かずに理由を示す', async (t) => {
+  const { get } = await page(t, {
+    documents: [spec],
+    search: '?view=documents&document=DESIGN-gone',
+  });
+  assert.equal(get('identity').textContent, '');
+  assert.match(get('status').textContent, /指定された資料が見つかりません/);
+});
+
+test('一覧から選んだ資料をURLに残し、再読み込みで同じ資料を開けるようにする', async (t) => {
+  const { get, window } = await page(t, {
+    documents: [spec, design],
+    designChecks: checks('stale'),
+    search: '?view=documents',
+  });
+  const wanted = () => new URL(window.location.href).searchParams.get('document');
+  // 開いただけでは指定を加えない。
+  assert.equal(wanted(), null);
+  get('list').querySelectorAll('button')[1].click();
+  assert.equal(get('identity').textContent, design.id);
+  assert.equal(wanted(), design.id);
+  assert.equal(window.location.hash, '#sample');
+  get('add').click();
+  assert.equal(wanted(), null);
 });

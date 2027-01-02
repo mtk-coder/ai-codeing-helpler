@@ -30,6 +30,7 @@ const areas = {
   records: '検索用の一覧（資料の写し）',
   documents: '仕様書・設計書など',
   nonfunctional: '非機能要件',
+  designChecks: '仕様書との確認',
   specRevisions: '仕様書・設計書など',
   draftUndos: '仕様書・設計書など',
   umlDiagrams: 'UML の図',

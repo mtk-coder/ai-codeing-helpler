@@ -66,7 +66,8 @@ td button.gap {
   color: #ffda92;
 }
 td button[data-state='失敗'],
-td button[data-state='古い結果'] {
+td button[data-state='古い結果'],
+td button[data-state='要再確認'] {
   color: #ffb7ab;
 }
 th button {
@@ -74,6 +75,12 @@ th button {
   border: none;
   background: none;
   padding: 0.25rem;
+}
+td button[data-state='版の記録なし'] {
+  color: #ffda92;
+}
+#proof a {
+  color: var(--accent);
 }
 button:hover,
 summary:hover {

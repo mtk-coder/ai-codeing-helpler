@@ -41,6 +41,35 @@ main input {
   overflow-wrap: anywhere;
   text-align: left;
 }
+#list .attention,
+.check-state[data-state='stale'] {
+  color: #ffb3ab;
+}
+#design-check:not(:empty) {
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+#design-check ul {
+  padding-left: 1.2em;
+}
+#design-check li {
+  margin: 10px 0;
+}
+#design-check small {
+  display: block;
+  color: var(--muted);
+}
+#design-check button {
+  margin: 6px 0;
+}
+.check-state {
+  color: var(--accent);
+}
+.check-state[data-state='unrecorded'] {
+  color: #ffda92;
+}
 #list small {
   display: block;
   font-weight: 400;

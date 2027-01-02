@@ -233,7 +233,7 @@ function judged(items = ['secretLog'], base = setup()) {
     });
   }
   async function counts() {
-    const gate = phaseGate(project).find((p) => p.phase === 'セキュリティ').evidence;
+    const gate = scanned(project);
     const { results } = await get();
     const open = results.filter((r) => ['stale', 'found', 'carried'].includes(r.standing));
     // 工程完了チェックが挙げる記録と、画面が数える記録は常に同じになる。
@@ -245,15 +245,22 @@ function judged(items = ['secretLog'], base = setup()) {
   }
   return { ...base, row, revise, scan, confirm, counts, table: () => tableId };
 }
+// 自動検査の根拠だけを返す。人の確認は別の行に1件だけあり、検査では変わらない。
+function scanned(project) {
+  const { evidence } = phaseGate(project).find((p) => p.phase === 'セキュリティ');
+  const human = evidence.filter((e) => e.reason.startsWith('人の確認'));
+  assert.deepEqual(
+    human.map((e) => e.state),
+    ['未確認'],
+  );
+  return evidence.filter((e) => !human.includes(e));
+}
 const leak = 'console.log({token:"synthetic"});';
 const safe = 'const a = 1;';
 
 test('別のファイルだけを検査しても、以前の指摘は工程完了チェックに残る', async () => {
   const { scan, project } = judged();
-  const states = () =>
-    phaseGate(project)
-      .find((p) => p.phase === 'セキュリティ')
-      .evidence.map((e) => e.state);
+  const states = () => scanned(project).map((e) => e.state);
   await scan({ 'auth.js': leak });
   assert.deepEqual(states(), ['失敗']);
   await scan({ 'other.js': safe });
@@ -305,10 +312,7 @@ test('名前変更や削除で検査できないファイルは、今の版を�
   assert.deepEqual(await counts(), ['古い結果', '確認済み']);
   const version = (await get()).changeVersions[change.id];
   for (const bad of ['x', version.toUpperCase()])
-    await assert.rejects(
-      confirm(old.id, { expectedChangeVersion: bad }),
-      /版が一致しません/,
-    );
+    await assert.rejects(confirm(old.id, { expectedChangeVersion: bad }), /版が一致しません/);
   // 対象のファイルを検査していないことを、利用者が了承していなければ受け付けない。
   assert.deepEqual((await get()).results[0].unchecked, ['auth.js']);
   for (const acceptedUnchecked of [undefined, [], ['login.js']])
@@ -440,10 +444,7 @@ for (const partial of [false, true])
       const { id: tableId } = await post(create);
       const scan = (changeId, blocks) => post({ ...inspect, tableId, changeId, blocks });
       const old = await scan(first.id, [block('note.txt', leak), block('b.js', safe)]);
-      const states = () =>
-        phaseGate(project)
-          .find((p) => p.phase === 'セキュリティ')
-          .evidence.map((e) => e.state);
+      const states = () => scanned(project).map((e) => e.state);
       assert.deepEqual(states(), ['失敗']);
 
       let again = propose;

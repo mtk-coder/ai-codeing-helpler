@@ -243,7 +243,7 @@ test('別のファイルだけを検査しても、以前の指摘と要再確�
     await row.waitFor();
     return row.locator(':scope > summary').innerText();
   };
-  assert.match(await gate(), /失敗 1件、古い結果 1件、確認済み 2件/);
+  assert.match(await gate(), /失敗 1件、古い結果 1件、未確認 2件、確認済み 2件/);
 
   // 以前のファイルを検査し直すと、その結果だけが外れる。
   await scan('CHANGE-0', { 'app.js': 'const a = 1;', 'log.js': 'const b = 1;' });

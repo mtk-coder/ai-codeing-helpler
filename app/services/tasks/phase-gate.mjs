@@ -1,11 +1,12 @@
-import { needsReview } from '../inspection/checklists.mjs';
+import { needsReview, tableChange } from '../inspection/checklists.mjs';
 import { owned, standings } from '../security/standing.mjs';
 import { current, replacementKey, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
 import { nonfunctionalEvidence } from '../design/nonfunctional.mjs';
+import { designChecks } from '../design/spec-checks.mjs';
 
-const labels = ['失敗', '古い結果', '不足', '未確認', '確認済み'];
-const [failed, stale, missing, unknown, ok] = labels;
+const labels = ['失敗', '古い結果', '要再確認', '不足', '未確認', '確認済み'];
+const [failed, stale, recheck, missing, unknown, ok] = labels;
 const routes = {
   仕様: ['/design?view=documents', '仕様を確認'],
   設計: ['/design?view=documents', '設計を確認'],
@@ -64,6 +65,52 @@ function activeCases(project, tests) {
   return active.reverse();
 }
 
+// 対象と観点表が今も確認した時点と同じかを照合し、項目の判定を状態と理由にする。
+function judge(project, run) {
+  const items = run.items ?? [];
+  if (!run.targetHash || !items.length) return [unknown, '照合根拠なし'];
+  if (needsReview(project, run) || tableChange(project, run))
+    return [stale, '対象・観点表を再確認'];
+  if (items.some((i) => i.status === 'fail')) return [failed, '不合格項目あり'];
+  if (items.every((i) => i.status === 'pass')) return [ok, '全項目合格'];
+  return [unknown, '未判定項目あり'];
+}
+
+const rejected = (run) => !!run.items?.some((i) => i.status === 'fail');
+const decided = (run) =>
+  rejected(run) || (!!run.items?.length && run.items.every((i) => i.status === 'pass'));
+
+// 記録が多くても探さずに済むよう、確認履歴で該当する1件を開く。
+const historyOf = (run) =>
+  '/inspection?view=history&purpose=' + run.purpose + '&inspectionId=' + encodeURIComponent(run.id);
+
+// 観点表ごとに、いま有効な人の確認を返す。不適合は、対象を直しただけや確認を始めただけでは消さない。
+// rows には、再提案前の変更案の記録も古い順に含める。
+function humanChecks(project, rows, purpose, targetId) {
+  const groups = Map.groupBy(rows, (run) => run.checklistId);
+  const results = [...groups.values()].flatMap((runs) => {
+    const run = runs.at(-1);
+    if (run.targetId !== targetId) {
+      const last = runs.findLast(decided);
+      const reason = '再提案前の変更案に不適合の記録。現在の変更案で確認';
+      return last && rejected(last) ? { run: last, state: failed, reason } : [];
+    }
+    const [state, reason] = judge(project, run);
+    if (state === stale && rejected(run))
+      return { run, state, reason: '不適合の記録後に対象・観点表が変更。再確認' };
+    const before = runs.slice(0, -1).findLast(decided);
+    if (state === unknown && before && rejected(before))
+      return { run, state: failed, reason: '不適合の再確認が途中' };
+    return { run, state, reason };
+  });
+  // 削除した観点表では再確認できない。以後に別の表で全項目が適合すれば外し、行き止まりにしない。
+  return results.filter(
+    ({ run }) =>
+      project.checklists.some((t) => t.id === run.checklistId && t.purpose === purpose) ||
+      !results.some((r) => r.state === ok && rows.indexOf(r.run) > rows.indexOf(run)),
+  );
+}
+
 // 非機能要件は画面だけに示す。AI へ渡す集計（shared）には加えない。
 export function phaseGate(project, { shared = false } = {}) {
   const local = (rows) => owned(project, rows);
@@ -92,6 +139,8 @@ export function phaseGate(project, { shared = false } = {}) {
   }
   const specs = documents.filter((d) => d.type === 'SPEC');
   const designs = documents.filter((d) => d.type === 'DESIGN');
+  const reviews = local(project.inspections).filter((r) => r.purpose === 'review');
+  const { check } = designChecks(project);
   for (const doc of [...specs, ...designs]) {
     const name = doc.type === 'SPEC' ? '仕様' : '設計';
     if (!indexed.has(doc.id)) add(name, unknown, '索引を確認', doc.id);
@@ -102,8 +151,33 @@ export function phaseGate(project, { shared = false } = {}) {
       (!doc.specIds?.length || doc.specIds.some((id) => !specs.some((s) => s.id === id)))
     )
       add(name, missing, '関連仕様なし', doc.id);
-    else add(name, ok, '本文あり', doc.id);
+    else if (name === '仕様' || ['ok', 'none'].includes(check(doc).state))
+      add(name, ok, '本文あり', doc.id);
   }
+  // 出典がなく手動対応だけの設計書など、ほかの不足があっても仕様の変更を隠さない。
+  for (const doc of designs) {
+    const { specs: rows } = check(doc);
+    for (const [state, kind, reason, action] of [
+      [recheck, 'stale', '確認後に仕様の本文が変更', '変更内容を見て見直す'],
+      [unknown, 'unrecorded', '確認した仕様の版の記録なし', '確認した版を記録'],
+    ]) {
+      const ids = rows.filter((s) => s.state === kind).map((s) => s.id);
+      const href = '/design?view=documents&document=' + encodeURIComponent(doc.id);
+      if (ids.length) Object.assign(add('設計', state, reason, doc.id, ...ids), { href, action });
+    }
+  }
+  // 設計レビューは任意。記録があるときだけ、仕様の版の確認とは別の根拠として示す。
+  for (const doc of designs)
+    for (const { run, state, reason } of humanChecks(
+      basis,
+      reviews.filter((r) => r.targetId === doc.id),
+      'review',
+      doc.id,
+    ))
+      Object.assign(add('設計', state, '設計レビュー：' + reason, doc.id, run.id), {
+        href: historyOf(run),
+        action: '確認履歴で再確認',
+      });
   for (const spec of specs) {
     if (!designs.some((d) => d.specIds?.includes(spec.id)))
       add('設計', missing, '仕様に対応する設計なし', spec.id);
@@ -139,7 +213,13 @@ export function phaseGate(project, { shared = false } = {}) {
     if (!changes.some((c) => c.taskId === task.id))
       add('実装', unknown, '対応する変更案を確認', task.id);
   }
-  const reviews = local(project.inspections).filter((r) => r.purpose === 'review');
+  const manual = local(project.inspections).filter((r) => r.purpose === 'security');
+  // 同じタスクの再提案前の変更案を、次に有効な変更案へ結び付ける。
+  const replaced = records.filter((r) => r.id.startsWith('CHANGE-') && r.status === 'superseded');
+  const successor = (old) =>
+    changes.find(
+      (c) => old.taskId && c.taskId === old.taskId && records.indexOf(c) > records.indexOf(old),
+    )?.id;
   const scans = standings(project);
   const cases = local(project.testCases);
   for (const change of changes) {
@@ -163,25 +243,10 @@ export function phaseGate(project, { shared = false } = {}) {
       (r) => r.checklistId,
     );
     if (!runs.length) add('レビュー', missing, '変更案の確認履歴なし', id);
-    for (const run of runs) {
-      const table = basis.checklists.find(
-        (t) => t.id === run.checklistId && t.purpose === 'review',
-      );
-      const items = run.items ?? [];
-      const record = (state, reason) => add('レビュー', state, reason, id, run.id);
-      if (!run.targetHash || !items.length) record(unknown, '照合根拠なし');
-      else if (
-        needsReview(basis, run) ||
-        table?.items?.length !== items.length ||
-        items.some((i) => !table.items.some((t) => t.id === i.id && t.text === i.text))
-      )
-        record(stale, '対象・観点表を再確認');
-      else if (items.some((i) => i.status === 'fail')) record(failed, '不合格項目あり');
-      else if (items.every((i) => i.status === 'pass')) record(ok, '全項目合格');
-      else record(unknown, '未判定項目あり');
-    }
+    for (const run of runs) add('レビュー', ...judge(basis, run), id, run.id);
     const results = scans.filter((r) => r.change?.id === id);
-    if (!results.some((r) => r.result.changeId === id)) add('セキュリティ', missing, '検査履歴なし', id);
+    if (!results.some((r) => r.result.changeId === id))
+      add('セキュリティ', missing, '自動検査の履歴なし', id);
     for (const { result, standing, latest: newest } of results) {
       const record = (state, reason) =>
         add('セキュリティ', state, (newest ? '' : '以前の検査：') + reason, id, result.id);
@@ -202,6 +267,25 @@ export function phaseGate(project, { shared = false } = {}) {
       // 指摘のない結果は、観点表ごとの最新だけを根拠に示す。
       else if (standing === 'ok' && newest) record(ok, '指摘候補なし');
     }
+    // 人の確認は自動検査と別の根拠。どちらか一方の結果で、もう一方の不足や指摘を隠さない。
+    const human = (state, reason, run) =>
+      Object.assign(add('セキュリティ', state, '人の確認：' + reason, id, run?.id), {
+        ...(run?.targetId === id
+          ? { href: historyOf(run), action: '確認履歴で確認' }
+          : {
+              href: '/inspection?view=check&purpose=security&targetId=' + encodeURIComponent(id),
+              action: '観点表で確認',
+            }),
+      });
+    if (!manual.some((r) => r.targetId === id)) human(unknown, '変更案の記録なし');
+    const earlier = new Set(replaced.filter((r) => successor(r) === id).map((r) => r.id));
+    for (const { run, state, reason } of humanChecks(
+      basis,
+      manual.filter((r) => r.targetId === id || earlier.has(r.targetId)),
+      'security',
+      id,
+    ))
+      human(state, reason, run);
     const tests = cases.filter((t) => t.changeId === id);
     if (!tests.length) add('テスト', missing, 'ケースなし', id);
     for (const { test, state } of activeCases(basis, tests)) {

@@ -425,3 +425,58 @@ test('タスク設定は、それぞれのタスクが所属する計画を返�
     ],
   );
 });
+
+test('レビューとセキュリティは観点表の変更と削除を履歴に示し、古い判定を保存しない', () => {
+  for (const purpose of ['review', 'security', 'implementation', 'test']) {
+    const judged = ['review', 'security'].includes(purpose);
+    const project = { id: 'P', records: [{ id: 'DESIGN-a', title: '設計' }], links: [] };
+    const call = (body) => applyInspection(project, body, trace);
+    const table = call({
+      action: 'create',
+      title: '表',
+      purpose,
+      items: [{ text: '観点1' }, { text: '観点2' }],
+    });
+    const run = call({
+      action: 'select',
+      purpose,
+      checklistId: table.id,
+      targetId: 'DESIGN-a',
+      targetHash: overview(project).targets[0].hash,
+    });
+    const record = () =>
+      call({
+        action: 'record',
+        inspectionId: run.id,
+        itemId: run.items[0].id,
+        status: 'pass',
+        location: '1行目',
+        reason: '理由',
+      });
+    const state = () => {
+      const { needsReview, tableChange } = overview(project).inspections[0];
+      return [needsReview, tableChange];
+    };
+    const update = (title, items) =>
+      call({ action: 'update', checklistId: table.id, title, purpose, items });
+    const items = table.items.map(({ id, text }) => ({ id, text }));
+    assert.deepEqual(state(), [false, null]);
+    // 表の名前と並び順だけの変更では、判定を古くしない。
+    update('改名', items.toReversed());
+    assert.deepEqual(state(), [false, null]);
+    record();
+    for (const next of [
+      [{ ...items[0], text: '変更' }, items[1]],
+      [items[0]],
+      [...items, { text: '追加' }],
+    ]) {
+      const saved = structuredClone(project);
+      update('改名', next);
+      assert.deepEqual(state(), judged ? [true, 'changed'] : [false, null]);
+      if (judged) assert.throws(record, /観点表が変更/);
+      Object.assign(project, saved);
+    }
+    call({ action: 'delete', checklistId: table.id });
+    assert.deepEqual(state(), judged ? [true, 'deleted'] : [false, null]);
+  }
+});

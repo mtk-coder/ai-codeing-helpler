@@ -22,6 +22,7 @@ const workQuery=/^\/\?(?:workProjectId=[^&]*&)?(?:workPlanId=[^&]*&)?workTaskId=
 const front = new URL('../../front/', import.meta.url);
 // 公開するファイルだけを登録し、画面の URL と保存場所を分ける。
 const pages = new Map([
+  ['/static/pages/design/design-check.js', ['pages/design/design-check.js','text/javascript']],
   ['/static/pages/design/spec-change.js', ['pages/design/spec-change.js','text/javascript']],
   ['/static/pages/design/nonfunctional.js', ['pages/design/nonfunctional.js','text/javascript']],
   ['/static/pages/testing/proposals.js', ['pages/testing/proposals.js','text/javascript']],

@@ -4,6 +4,7 @@ import { matrix, traceSummary } from '../../../../app/services/review/traceabili
 import { digest } from '../../../../app/core/patch.mjs';
 import { handle } from '../../../../app/server/testing.mjs';
 import { applyInspection } from '../../../../app/services/inspection/checklists.mjs';
+import { specVersion } from '../../../../app/services/design/spec-checks.mjs';
 import * as trace from '../../../../app/core/trace.mjs';
 import { setup } from '../../../helpers/review.mjs';
 import { seed, caseHistory } from '../../../helpers/traceability.mjs';
@@ -115,6 +116,11 @@ test('変更単位で判定し、承認・検証範囲・履歴を混同しな�
   assert.equal(cells().review.state, '失敗');
   record('ITEM-3', 'pass');
   assert.equal(cells().review.state, '合格');
+  // 設計書の版の記録がない間は、不足がなくても合格とは示さない。
+  assert.equal(traceSummary(p, task.id).status, 'skipped');
+  p.designChecks = {
+    [design.id]: { projectId, specs: { [spec.id]: { version: specVersion(spec) } } },
+  };
   assert.equal(traceSummary(p, task.id).status, 'passed');
   // 変更案以下がすべて合格していても、上位の不適合を Tool から隠さない。
   for (const targetId of [plan.id, plan.steps[0].id, task.id]) {
@@ -328,4 +334,35 @@ test('観点の追加・変更・削除と再確認を区別し、旧合格を�
   edit({ action: 'delete', checklistId: table.id });
   assert.equal(cell().state, '古い結果');
   assert.equal(cell().items.length, 3);
+});
+
+test('仕様ごとに設計書の要再確認を示し、版の記録がないだけでは不足にしない', (t) => {
+  const { repo, aux } = setup(t);
+  const { project: p, spec, other, design } = seed(repo, aux);
+  const cell = (id, column = 'basic') => matrix(p).rows.find((r) => r.id === id).cells[column];
+  // 版の記録がない古い設計書。不足や失敗には数えない。
+  assert.equal(cell(spec.id).state, '版の記録なし');
+  assert.equal(cell(spec.id).missing, false);
+  assert.match(traceSummary(p, p.tasks[0].id).details.join(' '), /基本設計\s版の記録なし1件/);
+  const record = trace.upsertRecord(p, { id: design.id, title: design.title });
+  record.specIds = design.specIds = design.sourceIds = [spec.id, other.id];
+  p.designChecks = {
+    [design.id]: {
+      projectId: p.id,
+      specs: Object.fromEntries([spec, other].map((s) => [s.id, { version: specVersion(s) }])),
+    },
+  };
+  assert.equal(cell(spec.id).state, '資料あり');
+  spec.title = '改題';
+  assert.equal(cell(spec.id).state, '資料あり');
+  spec.content += '改訂';
+  assert.equal(cell(spec.id).state, '要再確認');
+  assert.equal(cell(spec.id).missing, true);
+  assert.equal(cell(other.id).state, '資料あり');
+  // 手動で詳細設計に対応付けた設計書も同じ判定にする。図と混在しても状態を隠さない。
+  p.traceLinks = [{ specId: spec.id, column: 'detail', targetId: design.id, planId: '' }];
+  assert.equal(cell(spec.id, 'detail').state, '要再確認');
+  delete p.designChecks;
+  assert.equal(cell(spec.id, 'detail').state, '版の記録なし');
+  assert.equal(cell(spec.id, 'detail').missing, false);
 });

@@ -1,6 +1,7 @@
 import { readProjects, updateProjects } from '../storage/projects.mjs';
 import { digest } from '../core/patch.mjs';
 import { matrix, columns } from '../services/review/traceability.mjs';
+import { designChecks, recordNew } from '../services/design/spec-checks.mjs';
 
 function check(ok) {
   if (!ok) throw Error('案件・計画・対応が変更されたか、対象が不正です。再読込してください。');
@@ -66,7 +67,12 @@ export function handle({ c, method, url, body }) {
     const item = row.cells[column].items.find((i) => i.id === targetId);
     if (action === 'add') {
       check(!item);
+      // 表の版を照合済みのため、対応付けた仕様の本文は利用者に見えていた版と同じ。
+      const { documents, versions, tracked } = designChecks(project);
+      const design = documents.find((d) => d.id === targetId && d.type === 'DESIGN');
+      const before = design ? tracked(design) : [];
       (project.traceLinks ??= []).push({ specId, column, targetId, planId: target.planId });
+      if (design) recordNew(project, design, before, Object.fromEntries(versions));
     } else {
       check(item?.manual);
       project.traceLinks = project.traceLinks.filter(

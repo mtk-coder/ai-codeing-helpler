@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { frontPage, root } from '../../../helpers/front.mjs';
+
+const spec = { id: 'SPEC-1', title: '<img>', version: 'v2', checkedAt: null };
+const row = (state, extra = {}) => ({ ...spec, state, changed: true, missed: false, ...extra });
+
+test('状態ごとの案内と操作を示し、差分に出ない変更を知らせる', async (t) => {
+  const dom = frontPage(t, '<div></div>');
+  const { mountDesignCheck, tell } = await import(new URL('pages/design/design-check.js', root));
+  const box = dom.window.document.querySelector('div');
+  const calls = [];
+  const show = (check) =>
+    mountDesignCheck(box, check, {
+      openSpec: (s) => calls.push(s.id),
+      confirm: (c) => calls.push(c.state),
+    });
+  const buttons = () => [...box.querySelectorAll('button')].map((b) => b.textContent);
+
+  show({ state: 'stale', specs: [row('stale', { missed: true }), row('ok', { id: 'SPEC-2' })] });
+  assert.deepEqual(buttons(), ['変更内容を見る', '見直して確認済みにする']);
+  assert.match(box.textContent, /2回以上変わっています/);
+  assert.equal(box.querySelector('img'), null);
+  for (const button of box.querySelectorAll('button')) button.click();
+  assert.deepEqual(calls, ['SPEC-1', 'stale']);
+  tell(box, '変わりました');
+  assert.equal(dom.window.document.activeElement.textContent, '変わりました');
+
+  show({ state: 'unrecorded', specs: [row('unrecorded', { changed: false })] });
+  assert.deepEqual(buttons(), ['仕様書を開く', '現在の版で確認済みにする']);
+  assert.doesNotMatch(box.textContent, /2回以上|要再確認/);
+
+  show({ state: 'ok', specs: [row('ok', { checkedAt: '2026-01-02T03:04:05.000Z' })] });
+  assert.deepEqual(buttons(), []);
+  assert.match(box.textContent, /前回の確認 2026/);
+
+  // 対応する仕様書がない設計書と、状態を持たない資料には欄を出さない。
+  for (const check of [{ state: 'none', specs: [] }, undefined]) {
+    show(check);
+    assert.equal(box.childElementCount, 0);
+  }
+  tell(box, '欄がなくても失敗しない');
+});

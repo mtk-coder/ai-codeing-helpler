@@ -107,9 +107,12 @@ function reviewBasis(project, target) {
   if (conditions) return { count, conditions, hunks: hunkHashes(target) };
 }
 
+// 変更案の内容を人が確認する用途。承認だけが進んだ場合は、確認した内容が同じなら結果を維持する。
+const judged = ['review', 'security'];
+
 function approvalOnly(project, target, run) {
   if (
-    run.purpose !== 'review' ||
+    !judged.includes(run.purpose) ||
     !target.id.startsWith('CHANGE-') ||
     !['proposed', 'applied'].includes(target.status) ||
     !Array.isArray(target.approvals) ||
@@ -172,6 +175,23 @@ export function needsReview(project, run) {
     (fingerprint(project, target) !== run.targetHash && !approvalOnly(project, target, run))
   );
 }
+
+// 確認を始めた後に観点表の項目が変わったか、表が削除されたかを返す。名前と並び順は問わない。
+export function tableChange(project, run) {
+  const table = (project.checklists ?? []).find(
+    (t) => t.id === run.checklistId && t.purpose === run.purpose && available(project, t),
+  );
+  if (!table) return 'deleted';
+  const items = run.items ?? [];
+  const same =
+    table.items?.length === items.length &&
+    items.every((i) => table.items.some((t) => t.id === i.id && t.text === i.text));
+  return same ? null : 'changed';
+}
+
+// 工程完了チェックが観点表も照合する用途では、履歴でも同じ理由で再確認を求める。
+const judgedTableChange = (project, run) =>
+  judged.includes(run.purpose) ? tableChange(project, run) : null;
 
 function stepFor(project, task) {
   if (!task.stepId) return;
@@ -277,10 +297,11 @@ export function overview(project) {
       const step = stepFor(project, task);
       return purposes.map((purpose) => resolveChecklist(project, task, step, purpose, tables));
     }),
-    inspections: (project.inspections ?? []).map((run) => ({
-      ...run,
-      needsReview: needsReview(project, run),
-    })),
+    inspections: (project.inspections ?? []).map((run) => {
+      const targetChange = needsReview(project, run);
+      const change = judgedTableChange(project, run);
+      return { ...run, needsReview: targetChange || !!change, targetChange, tableChange: change };
+    }),
   };
 }
 
@@ -359,6 +380,8 @@ export function applyInspection(project, input, trace) {
     const run = find(project.inspections, input.inspectionId, '確認記録');
     if (needsReview(project, run))
       throw new Error('対象が変更または削除されました。再選択してください。');
+    if (judgedTableChange(project, run))
+      throw new Error('観点表が変更または削除されました。再選択してください。');
     const item = find(run.items, input.itemId, '確認項目');
     if (!['pass', 'fail'].includes(input.status))
       throw new Error('適合または不適合を選択してください。');
@@ -418,7 +441,7 @@ export function applyInspection(project, input, trace) {
     purpose: table.purpose,
     items: table.items.map((item) => ({ ...item, status: 'pending' })),
   };
-  if (table.purpose === 'review') {
+  if (judged.includes(table.purpose)) {
     const basis = reviewBasis(project, target);
     if (basis) run.reviewBasis = basis;
   }

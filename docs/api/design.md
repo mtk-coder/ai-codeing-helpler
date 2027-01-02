@@ -15,7 +15,7 @@
 
 ## GET /api/design
 
-- `?projectId=p` でプロジェクトの `{documents, plans}` を返す。
+- `?projectId=p` でプロジェクトの `{documents, plans, designChecks}` を返す。`designChecks.specs` は仕様書の ID ごとの本文の版、`designChecks.designs` は設計書の ID ごとの `{version, state, specs}`。state は ok、stale（要再確認）、unrecorded（版の記録なし）、none（対応する仕様書なし）。specs の各行は `{id, title, state, version, checkedAt, changed, missed}` で、changed は差分で示せる直前の版があること、missed は差分に出ない変更があることを示す。
 - `?projectId=p&id=対象ID` で資料または計画を1件返す。別プロジェクトの資料は指定できない。
 
 ## POST /api/design
@@ -29,7 +29,10 @@ JSON に projectId と action を指定する。登録と更新は保存後の�
 | create | type, title, content, sourceIds | 資料のIDを発行する。本文は図のソースなどの文字列をそのまま保存する |
 | update | id と変更する項目 | ID・種別を維持し、変更した出典との関連を更新する |
 | delete | id | 資料と関連を削除し、IDを廃止する |
+| confirmSpecs | id, version, specs | 設計書を、表示中の仕様書の版で確認済みにする。version は設計書の版、specs は対応する全仕様書の ID と版。保存済みの内容と違えば HTTP 409 で何も保存しない。応答は更新後の `{designChecks}` |
 | plan | title, sourceIds, steps | 1件以上の資料から工程順に計画を登録する |
+
+設計書の create と、出典を変える update では、`designChecks.specs` の値を specVersions に指定できる。新しく出典にした仕様書の版が一致するときだけ、その版で確認したものとして記録する。省略した場合は記録しない（[仕様書との確認](../features/design-check.md)）。
 
 仕様書 SPEC に出典はなく、設計書 DESIGN は任意で仕様書を指定できる。フロー図 FLOW、シーケンス図 SEQ、クラス図 CLASS は仕様書か設計書を1件以上指定する。sourceIds は出典のID配列で、specIds は出典をたどって自動で付ける。仕様書自身には自己のIDが入る。参照中の資料は削除と出典変更を拒否する。計画の編集・削除は対象外のため、計画の出典は登録後も保持される。
 

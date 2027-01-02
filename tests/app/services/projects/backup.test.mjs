@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { findSecrets, restoreGuide, restoreSteps } from '../../../../app/services/projects/backup.mjs';
 import { createId } from '../../../../app/core/trace.mjs';
+import { digest } from '../../../../app/core/patch.mjs';
 import { checkText } from '../../../../app/integrations/claude.mjs';
 
 const project = (fields) => ({ id: 'P', name: '案件A', records: [], links: [], ...fields });
@@ -112,6 +113,19 @@ test('非機能要件に書いた値も、種類の名前を付けて知らせ�
   };
   assert.deepEqual(findSecrets({ projects: [project({ nonfunctional })] }, []).rows, [
     { project: '案件A', area: '非機能要件', likely: 1, possible: 0 },
+  ]);
+});
+
+test('仕様書との確認の記録は、照合値を鍵と数えず、値が混じれば種類の名前を付けて知らせる', () => {
+  const design = createId('DESIGN');
+  const rows = (version) => {
+    const specs = { [createId('SPEC')]: { version, confirmedAt: '2027-01-02T03:04:05.000Z' } };
+    const designChecks = { [design]: { projectId: 'P', specs } };
+    return findSecrets({ projects: [project({ designChecks })] }, []).rows;
+  };
+  for (let i = 0; i < 50; i++) assert.deepEqual(rows(digest('本文' + i)), []);
+  assert.deepEqual(rows('password: hunter2X9z'), [
+    { project: '案件A', area: '仕様書との確認', likely: 1, possible: 0 },
   ]);
 });
 
