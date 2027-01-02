@@ -1,5 +1,5 @@
 import { api } from '/static/api/client.js';
-import { bindFold, entryFolds } from '/static/shared/fold.js';
+import { bindFold, entryFolds, reveal } from '/static/shared/fold.js';
 import { el } from '/static/utils/dom.js';
 
 const byId = (id) => document.getElementById(id);
@@ -22,6 +22,10 @@ let resyncRequested = false;
 let suspended = false;
 let draft;
 let confirming;
+// この画面で直前に検査した記録の ID。件数は保持せず、読み込むたびに数え直す。
+let inspected;
+// 送信した検査。応答待ち中に画面を離れても、戻った後の読み込みで結果を受け取る。
+let submitted;
 
 function option(id, title) {
   const node = el('option', title);
@@ -145,9 +149,87 @@ function askConfirm(result) {
   confirmDialog.showModal();
 }
 
+function clearOutcome() {
+  byId('outcome').classList.remove('remaining');
+  byId('outcome').replaceChildren();
+  byId('outcome-actions').replaceChildren();
+}
+
+const isUnresolved = (row) => ['stale', 'found', 'carried'].includes(row.standing);
+
+// 対象の変更や送信前の入力エラーでは、前回の結果を今回のものとして残さない。
+function forgetOutcome() {
+  if (inspected) message.textContent = '';
+  inspected = undefined;
+  clearOutcome();
+}
+
+// 検査した場所に、今回の結果と、ほかに残る記録（全変更案の合計）を分けて示す。判定はサーバーの値を使う。
+// 履歴の見出しの「以前の検査」とは分け方が違うため、同じ言葉を使わない。
+function showOutcome(results) {
+  clearOutcome();
+  const result = results.find((row) => row.id === inspected);
+  if (!result) {
+    inspected = undefined;
+    return 0;
+  }
+  const rest = results.filter((row) => row !== result && isUnresolved(row));
+  const stale = rest.filter((row) => row.standing === 'stale').length;
+  const found = rest.length - stale;
+  const { findings, standing } = result;
+  const lines = [
+    el(
+      'p',
+      '今回の検査：指摘の候補' +
+        (findings.length ? ' ' + findings.length + '件' : 'なし') +
+        (standingText[standing] ? '（' + standingText[standing] + '）' : ''),
+    ),
+  ];
+  const link = (text, id) => {
+    const button = el('button', text);
+    button.type = 'button';
+    button.onclick = () => openEntry(id);
+    byId('outcome-actions').append(button);
+  };
+  if (isUnresolved(result)) link('今回の記録を開く', result.id);
+  if (rest.length) {
+    byId('outcome').classList.add('remaining');
+    lines.unshift(el('strong', '今回のほかに、確認が必要な記録が残っています'));
+    lines.push(
+      el(
+        'p',
+        '今回のほか（全変更案の合計）：' +
+          [found && '指摘あり ' + found + '件', stale && '要再確認 ' + stale + '件']
+            .filter(Boolean)
+            .join('・'),
+      ),
+      el(
+        'p',
+        '次にすること：記録を開き、問題があれば直して検査し直します。なければ「確認済みにする」を押します。',
+      ),
+    );
+    link(
+      rest.length > 1
+        ? '残っている' + rest.length + '件のうち、一番新しい記録を開く'
+        : '残っている記録を開く',
+      rest.at(-1).id,
+    );
+  }
+  byId('outcome').append(...lines);
+  return rest.length;
+}
+
+function openEntry(id) {
+  document.dispatchEvent(new window.CustomEvent('ach:workflow', { detail: 'history' }));
+  const entry = Array.from(byId('results').children).find((node) => node.dataset.resultId === id);
+  reveal(entry);
+  entry.querySelector('summary').focus();
+}
+
 function historyEntry(result, open) {
   const entry = el('details');
-  const unresolved = ['stale', 'found', 'carried'].includes(result.standing);
+  entry.dataset.resultId = result.id;
+  const unresolved = isUnresolved(result);
   const status = standingText[result.standing] ?? '現在の変更案の検査結果';
   const summary = el(
     'summary',
@@ -230,7 +312,8 @@ function clear(keepDraft = false) {
   if (deleteDialog.open) deleteDialog.close();
   if (confirmDialog.open) confirmDialog.close();
   confirming = undefined;
-  if (!keepDraft) draft = undefined;
+  if (!keepDraft) draft = inspected = submitted = undefined;
+  clearOutcome();
   ++revision;
   busy = false;
   workspace.hidden = workspace.disabled = true;
@@ -319,6 +402,8 @@ async function refresh(body) {
   busy = workspace.disabled = true;
   byId('retry').hidden = byId('choose').hidden = true;
   message.textContent = body ? '処理中…' : '読み込み中…';
+  clearOutcome();
+  if (body?.action === 'inspect') inspected = submitted = undefined;
   let changeId = target.value;
   try {
     let tableId = table.value;
@@ -341,13 +426,30 @@ async function refresh(body) {
       }
     }
     if (body) {
-      const result = await api(endpoint, {
+      const response = api(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...body, projectId: id }),
       });
+      if (body.action === 'inspect')
+        submitted = {
+          tableId,
+          changeId,
+          done: response.then(
+            (row) => row.id,
+            () => undefined,
+          ),
+        };
+      const result = await response;
       if (!current(version, id)) return;
       if (body.action === 'create') tableId = result.id;
+    }
+    const inspection = submitted;
+    if (inspection) {
+      const resultId = await inspection.done;
+      if (!current(version, id)) return;
+      inspected = resultId;
+      ({ tableId, changeId } = inspection);
     }
     let data = await api(endpoint, { cache: 'no-store' });
     if (!current(version, id)) return;
@@ -382,10 +484,9 @@ async function refresh(body) {
         target.append(option(row.id, row.title + ' ／ ' + row.id));
     }
     target.value = changeId;
-    if (!target.value) {
-      target.value = '';
-      resetBlocks();
-    }
+    if (!target.value) target.value = '';
+    // 応答待ち中に離れた場合は、変更案を選び直しても入力欄が残っていない。
+    if (!target.value || !blocks.children.length) resetBlocks();
     showTarget();
     const results = byId('results');
     results.replaceChildren();
@@ -403,22 +504,30 @@ async function refresh(body) {
     ]
       .filter(Boolean)
       .join('・');
-    if (body?.action === 'inspect') byId('results-fold').open = true;
+    if (inspection) byId('results-fold').open = true;
     for (const [i, result] of data.results.slice().reverse().entries())
       results.append(historyEntry(result, i === 0));
     if (!data.results.length) results.append(el('p', '検査履歴はありません。'));
     resyncRequested = false;
     workspace.hidden = workspace.disabled = false;
-    message.textContent = !body
-      ? ''
-      : body.action === 'inspect'
-        ? '検査しました。'
+    const remaining = showOutcome(data.results);
+    submitted = undefined;
+    message.textContent = inspection
+      ? inspected
+        ? '検査しました。' + (remaining ? '今回のほかに、確認が必要な記録が残っています。' : '')
+        : '検査の結果を確認できません。検査履歴に記録がなければ、もう一度検査してください。'
+      : !body
+        ? ''
         : body.action === 'delete'
           ? '観点表を削除しました。'
           : body.action === 'confirm'
             ? '記録を確認済みにしました。'
             : '観点表を保存しました。';
-    if (body) byId(body.action === 'inspect' ? 'history' : 'message').focus();
+    if (inspected && inspection) {
+      byId('outcome').focus();
+      // 案内の下のボタンまで、スクロールせずに見えるようにする。
+      byId('outcome-actions').scrollIntoView?.({ block: 'nearest' });
+    } else if (body || inspection) message.focus();
   } catch (error) {
     if (!current(version, id)) return;
     clear();
@@ -437,6 +546,7 @@ async function refresh(body) {
 
 table.onchange = edit;
 target.onchange = () => {
+  forgetOutcome();
   resetBlocks();
   showTarget();
 };
@@ -478,7 +588,9 @@ byId('accept-confirm').onclick = () => {
 };
 byId('inspection').onsubmit = (event) => event.preventDefault();
 byId('inspect').onclick = () => {
-  if (byId('inspect').disabled || busy || !byId('inspection').reportValidity()) return;
+  if (byId('inspect').disabled || busy) return;
+  forgetOutcome();
+  if (!byId('inspection').reportValidity()) return;
   const input = Array.from(blocks.children, (block) => ({
     path: block.querySelector('.path').value,
     startLine: block.querySelector('.line').valueAsNumber,
