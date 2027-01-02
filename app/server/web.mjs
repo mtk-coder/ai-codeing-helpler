@@ -13,7 +13,7 @@ import {streamLimit,jsonLimit} from './request-size.mjs';
 
 // ルート名は固定し、未導入の機能だけをスキップする。
 const handlers=new Map([['projects',projects],['related',projects]]);
-for(const name of ['security','inspection','tasks','design','uml','spec-change','implementation','knowledge','ai-rules','ai-settings','draft-check','consistency','testing','traceability','github','conflicts']){
+for(const name of ['security','inspection','tasks','design','uml','spec-change','implementation','knowledge','ai-rules','ai-settings','draft-check','consistency','testing','traceability','github','conflicts','nonfunctional']){
  const file=new URL('./'+name+'.mjs',import.meta.url);
  if(existsSync(file))handlers.set(name,async args=>(await import(file.href)).handle(args));
 }
@@ -23,6 +23,7 @@ const front = new URL('../../front/', import.meta.url);
 // 公開するファイルだけを登録し、画面の URL と保存場所を分ける。
 const pages = new Map([
   ['/static/pages/design/spec-change.js', ['pages/design/spec-change.js','text/javascript']],
+  ['/static/pages/design/nonfunctional.js', ['pages/design/nonfunctional.js','text/javascript']],
   ['/static/pages/testing/proposals.js', ['pages/testing/proposals.js','text/javascript']],
   ['/static/shared/conflicts.js', ['shared/conflicts.js','text/javascript']],
   ['/shared/conflicts.css', ['styles/conflicts.css','text/css']],
