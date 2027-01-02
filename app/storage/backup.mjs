@@ -91,13 +91,21 @@ export function readSource(c, fn) {
 
 // SQLite が Windows で開けるパスの上限。
 const longest = 251;
+// Node 22 の realpathSync は \\?\ で始まる場所を扱えないため、OS の解決に任せる。
+function resolved(folder) {
+  try {
+    return realpathSync(folder);
+  } catch {
+    return realpathSync.native(folder);
+  }
+}
 // 何も書かずに、控えを置けるフォルダかどうかを調べる。
 export function inspectFolder(c, folder, space = freeSpace) {
   if (typeof folder !== 'string' || /[\r\n\0]/.test(folder) || !isAbsolute(folder))
     throw new BackupError('控えを置くフォルダを絶対パスで指定してください。');
   let path;
   try {
-    path = realpathSync(folder);
+    path = resolved(folder);
     if (!statSync(path).isDirectory()) path = undefined;
   } catch {
     /* 下でまとめて案内する */

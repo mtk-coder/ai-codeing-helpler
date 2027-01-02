@@ -4,11 +4,16 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { pickFolder } from '../../../app/integrations/folder-picker.mjs';
 
-test('Windows の固定ダイアログだけを実行し、取消と不正出力を区別する', async (t) => {
+// Windows 以外でも、固定のダイアログの内容を確かめられるようにする。
+function windowsRoot(t) {
   if (!process.env.SystemRoot) {
     process.env.SystemRoot = 'C:\\Windows';
     t.after(() => delete process.env.SystemRoot);
   }
+}
+
+test('Windows の固定ダイアログだけを実行し、取消と不正出力を区別する', async (t) => {
+  windowsRoot(t);
   const run = async (shell, args, options) => {
     assert.match(shell, /powershell\.exe$/);
     assert.ok(args.includes('-NoProfile') && args.includes('-STA'));
@@ -26,7 +31,8 @@ test('Windows の固定ダイアログだけを実行し、取消と不正出力
     );
 });
 
-test('控えの窓だけ、説明を変えて新しいフォルダを作れるようにする', async () => {
+test('控えの窓だけ、説明を変えて新しいフォルダを作れるようにする', async (t) => {
+  windowsRoot(t);
   const script = async (purpose) => {
     let text;
     await pickFolder(purpose, async (shell, args) => {
