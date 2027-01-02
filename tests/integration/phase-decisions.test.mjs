@@ -20,7 +20,7 @@ const keys = ['requirements', 'design', 'build', 'test'];
 
 // 変更案を作り、レビュー・人のセキュリティ確認・自動検査・テストをすべて済ませた案件。
 // manual は、AI を使わずに用意した差分を登録する。
-async function checked(t, { manual = false } = {}) {
+async function checked(t, { manual = false, points = ['範囲を見る'] } = {}) {
   const app = await start(t, (root) => {
     writeFileSync(join(root, path), lines.join(''));
     git(root, 'add', '--', path);
@@ -80,7 +80,7 @@ async function checked(t, { manual = false } = {}) {
       action: 'create',
       title: purpose,
       purpose,
-      items: [{ text: '範囲を見る' }],
+      items: points.map((text) => ({ text })),
     });
   const inspect = async (purpose, changeId) => {
     const { targets } = await app.ok('/api/inspection');
@@ -91,26 +91,29 @@ async function checked(t, { manual = false } = {}) {
       targetId: changeId,
       targetHash: targets.find((row) => row.id === changeId).hash,
     });
-    await post('/api/inspection', {
-      action: 'record',
-      inspectionId: run.id,
-      itemId: run.items[0].id,
-      status: 'pass',
-      location: path,
-      reason: '問題なし',
-    });
+    const record = (i, status) =>
+      post('/api/inspection', {
+        action: 'record',
+        inspectionId: run.id,
+        itemId: run.items[i].id,
+        status,
+        location: path,
+        reason: '見た結果',
+      });
+    for (const i of points.keys()) await record(i, 'pass');
+    return record;
   };
   const table = await post('/api/security', {
     action: 'create',
     name: '検査',
     items: ['permission'],
   });
-  const scan = (changeId) =>
+  const scan = (changeId, code = 'new') =>
     post('/api/security', {
       action: 'inspect',
       tableId: table.id,
       changeId,
-      blocks: [{ path, startLine: 1, code: 'new' }],
+      blocks: [{ path, startLine: 1, code }],
     });
   const change = await make('最初の依頼');
   await inspect('review', change.id);
@@ -200,6 +203,35 @@ for (const manual of [true, false])
       assert.deepEqual(changed(), []);
     },
   );
+
+test('不適合や指摘が残ったまま承認しても変更ありにせず、中身が増えれば示す', async (t) => {
+  const { app, change, inspect, scan, judge, changed } = await checked(t, {
+    manual: true,
+    points: ['範囲を見る', '権限を見る'],
+  });
+  const review = await inspect('review', change.id);
+  const security = await inspect('security', change.id);
+  await review(0, 'fail');
+  await security(0, 'fail');
+  await scan(change.id, 'deleteUser(a)\nx\n');
+  judge();
+  const partial = await app.approve(change, [change.blocks[0].id]);
+  assert.equal(partial.body.status, 'proposed', JSON.stringify(partial.body));
+  const applied = await app.approve(partial.body, [partial.body.blocks[0].id]);
+  assert.equal(applied.body.status, 'applied', JSON.stringify(applied.body));
+  await scan(change.id, 'x\ndeleteUser(a)\n');
+  await review(0, 'fail');
+  assert.deepEqual(changed(), [], '承認と、同じ結果のやり直し');
+  await review(1, 'fail');
+  assert.match(changed().join(), /レビュー：不適合の項目が変わりました（1件 → 2件）$/);
+  await security(0, 'pass');
+  await security(1, 'fail');
+  await scan(change.id, 'deleteUser(a)\nx\ndeleteUser(b)\ndeleteUser(c)\n');
+  assert.match(
+    changed().join(),
+    /^build 変更案「.*」レビュー：不適合.*、セキュリティ：指摘候補が変わりました（1件 → 3件）、不適合の項目が変わりました$/,
+  );
+});
 
 test('未承認の変更案を作り直すと、製造とテストに対象の入れ替わりを示す', async (t) => {
   const { change, make, judge, changed } = await checked(t);

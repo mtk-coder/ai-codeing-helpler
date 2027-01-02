@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { digest } from '../../core/patch.mjs';
-import { materialsDigest, soundMaterials, textVersion } from '../../core/version.mjs';
+import { materialsDigest, textVersion, unsoundDecisions } from '../../core/version.mjs';
 import { readNonfunctional } from '../design/nonfunctional.mjs';
 import { changeBasis, needsReview } from '../inspection/checklists.mjs';
 import { readName } from '../projects/signoffs.mjs';
 import { enabled } from '../review/tools.mjs';
 import { owned } from '../security/standing.mjs';
 import { conditions } from '../testing/current.mjs';
-import { evidenceMethod, phaseGate } from './phase-gate.mjs';
+import { evidenceKinds, phaseGate } from './phase-gate.mjs';
 
 export const reasonLimit = 1000;
 
@@ -44,6 +44,15 @@ const phases = [
     contents: ['changes', 'cases'],
   },
 ];
+// 中身の照合値の種類。計算を変えるときは、根拠の行（evidenceKinds）と同じ決まりで番号を増やす。
+// 資料の本文は、版の保護にも使う textVersion で比べる。計算を変えないため、番号を持たない。
+const contentKinds = {
+  nonfunctional: { method: 1, name: '非機能要件の内容' },
+  plans: { method: 1, name: '実装計画の内容' },
+  tasks: { method: 1, name: 'タスクの作業内容' },
+  changes: { method: 1, name: '変更案の内容' },
+  cases: { method: 1, name: 'テストケースの条件' },
+};
 const results = { done: '完了', conditional: '条件付き完了', rejected: '差し戻し' };
 const kinds = {
   SPEC: '仕様書',
@@ -60,6 +69,7 @@ const kinds = {
 const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const list = (value) => (Array.isArray(value) ? value : []);
 const mark = (value) => digest(JSON.stringify(value)).slice(0, 32);
+const isText = (value) => typeof value === 'string';
 const byId = (rows, value) => Object.fromEntries(rows.map((row) => [row.id, value(row)]));
 
 // 資料名・計画名・タスク名・ケース名と日時は、中身に含めない。
@@ -77,15 +87,20 @@ function gather(project) {
   const cases = owned(project, project.testCases);
   // 同じ観点表での再確認・再検査と、テストの再実行は、記録の ID が変わっても同じ根拠とみなす。
   const runs = {};
-  for (const run of owned(project, project.inspections)) runs[run.id] = run.checklistId ?? '';
-  for (const row of owned(project, project.security?.results)) runs[row.id] = row.table?.id ?? '';
+  for (const run of owned(project, project.inspections))
+    runs[run.id] = String(run.checklistId ?? '');
+  for (const row of owned(project, project.security?.results))
+    runs[row.id] = String(row.table?.id ?? '');
   for (const test of cases) for (const run of list(test.runs)) runs[run.id] = null;
   const { items } = readNonfunctional(project);
   return {
     gate: phaseGate(project),
     documents,
     runs,
-    titles: byId([...documents, ...plans, ...tasks, ...changes, ...cases], (row) => row.title),
+    titles: byId(
+      [...documents, ...plans, ...tasks, ...changes, ...cases].filter((row) => isText(row.title)),
+      (row) => row.title,
+    ),
     contents: {
       nonfunctional: Object.fromEntries(
         items.map(({ key, decision, target, reason }) => [key, mark([decision, target, reason])]),
@@ -102,12 +117,13 @@ function evidenceOf(all, phase) {
   const rows = all.gate
     .filter((row) => phase.rows.includes(row.phase))
     .flatMap((row) =>
-      row.evidence.map(({ state, reason, ids, kind }) => ({
+      row.evidence.map(({ kind, state, reason, ids, basis }) => ({
         phase: row.phase,
+        kind,
         state,
         reason,
-        ids,
-        ...(kind ? { kind } : {}),
+        ids: ids.map(String),
+        basis,
       })),
     );
   const used = new Set(rows.flatMap((row) => row.ids));
@@ -131,7 +147,17 @@ function evidenceOf(all, phase) {
     ...documents.map((doc) => doc.id),
     ...Object.values(contents).flatMap((group) => Object.keys(group)),
   ];
+  const methods = (kinds) =>
+    Object.fromEntries(Object.entries(kinds).map(([key, { method }]) => [key, method]));
   return {
+    methods: {
+      rows: methods(
+        Object.fromEntries(
+          Object.entries(evidenceKinds).filter(([, kind]) => phase.rows.includes(kind.phase)),
+        ),
+      ),
+      contents: methods(Object.fromEntries(phase.contents.map((key) => [key, contentKinds[key]]))),
+    },
     rows,
     contents,
     materials,
@@ -144,7 +170,7 @@ function evidenceOf(all, phase) {
 function states({ rows, runs }) {
   const targets = new Map();
   const failedTrials = new Set();
-  for (const { phase, state, ids, kind } of rows) {
+  for (const { phase, state, ids, kind, basis } of rows) {
     const id = phase === 'テスト' ? (ids[1] ?? ids[0]) : ids[0];
     // 対象のない行は、対象ができれば別の行になる。非機能要件は中身で比べる。
     if (!id) continue;
@@ -162,19 +188,49 @@ function states({ rows, runs }) {
     if (!targets.has(id)) targets.set(id, new Map());
     const group = targets.get(id);
     if (!group.has(phase)) group.set(phase, []);
-    group.get(phase).push({ state: same ? '承認の対象' : state, related });
+    const key = JSON.stringify([kind, same ? 'approval' : state, related]);
+    group.get(phase).push({ key, kind, state, related, basis });
   }
   return { targets, failedTrials };
 }
-const entriesKey = (entries) =>
-  JSON.stringify(entries.map(({ state, related }) => JSON.stringify([state, related])).sort());
+const sorted = (entries, value) => JSON.stringify(entries.map(value).sort());
+
+// 状態が同じ根拠の、不適合・指摘と、観点表・検査表の項目の違い。
+function basisChanges(a, b) {
+  const texts = new Set();
+  const both = (value) => {
+    const [old, next] = [a, b].map((rows) =>
+      Map.groupBy(
+        rows.filter((row) => row.basis),
+        value,
+      ),
+    );
+    return [...old].flatMap(([key, rows]) => (next.has(key) ? [[rows, next.get(key)]] : []));
+  };
+  for (const [old, next] of both((row) => row.key)) {
+    if (sorted(old, (row) => row.basis.found) === sorted(next, (row) => row.basis.found)) continue;
+    const [from, to] = [old, next].map((rows) => rows.reduce((sum, r) => sum + r.basis.count, 0));
+    texts.add(
+      (next[0].kind === 'scan' ? '指摘候補' : '不適合の項目') +
+        'が変わりました' +
+        (from === to ? '' : '（' + from + '件 → ' + to + '件）'),
+    );
+  }
+  // 確認し直すと状態も変わることがあるため、項目は同じ表どうしで比べる。
+  for (const [old, next] of both((row) => JSON.stringify([row.kind, row.related]))) {
+    const known = new Set(old.map((row) => row.basis.items));
+    if (next.some((row) => !known.has(row.basis.items)))
+      texts.add((next[0].kind === 'scan' ? '検査表' : '観点表') + 'の項目が変わりました');
+  }
+  return [...texts];
+}
 function count(entries) {
   const totals = new Map();
   for (const { state } of entries) totals.set(state, (totals.get(state) ?? 0) + 1);
   return [...totals].map(([state, n]) => state + ' ' + n + '件').join('、') || '記録なし';
 }
 
-// 判定した時の根拠 before と、今の根拠 now を比べる。before.rows がなければ状態は比べない。
+// 判定した時の根拠 before と、今の根拠 now を比べる。before にない欄は比べない。
 function differences(project, before, now, categories) {
   const found = new Map();
   const note = (id, text) => found.set(id, [...(found.get(id) ?? []), text]);
@@ -209,9 +265,12 @@ function differences(project, before, now, categories) {
       const groups = [old, next].map(({ targets }) => targets.get(id) ?? new Map());
       for (const phase of new Set(groups.flatMap((group) => [...group.keys()]))) {
         const [a, b] = groups.map((group) => group.get(phase) ?? []);
-        if (entriesKey(a) === entriesKey(b)) continue;
-        const [from, to] = [count(a), count(b)];
-        note(id, phase + '：' + (from === to ? '関係する対象が変わりました' : from + ' → ' + to));
+        const texts = basisChanges(a, b);
+        if (sorted(a, (row) => row.key) !== sorted(b, (row) => row.key)) {
+          const [from, to] = [count(a), count(b)];
+          texts.unshift(from === to ? '関係する対象が変わりました' : from + ' → ' + to);
+        }
+        if (texts.length) note(id, phase + '：' + texts.join('、'));
       }
     }
     // 反映前の試験は承認の操作が記録し、承認が進むと消える。新しく失敗したときだけ示す。
@@ -230,7 +289,8 @@ function differences(project, before, now, categories) {
         href: '/design?view=nonfunctional',
         action: '非機能要件を見る',
       };
-    row.label = (kinds[id.split('-')[0]] ?? '') + '「' + (titles[id] ?? id) + '」';
+    row.label =
+      (kinds[id.split('-')[0]] ?? '') + '「' + (isText(titles[id]) ? titles[id] : id) + '」';
     return Object.hasOwn(now.materials, id) && !id.startsWith('UML-')
       ? {
           ...row,
@@ -250,11 +310,35 @@ const readable = (row) =>
   phases.some((phase) => phase.key === row.phase) &&
   Object.hasOwn(results, row.result);
 
+// 後のアプリが形を変えた根拠で、表示と判定を止めない。使う欄の形がすべて合うときだけ比べる。
+const isTexts = (value) => Array.isArray(value) && value.every(isText);
+const isBasis = (value) =>
+  isRecord(value) && isText(value.items) && isText(value.found) && Number.isInteger(value.count);
+const isRow = (row) =>
+  isRecord(row) &&
+  [row.phase, row.state, row.reason].every(isText) &&
+  isTexts(row.ids) &&
+  (row.kind === undefined || isText(row.kind)) &&
+  (row.basis === undefined || isBasis(row.basis));
+const isChange = (value) =>
+  isRecord(value) &&
+  isText(value.targetHash) &&
+  (value.reviewBasis === undefined ||
+    (isRecord(value.reviewBasis) &&
+      Number.isInteger(value.reviewBasis.count) &&
+      isTexts(value.reviewBasis.hunks)));
+
 // 保存済みの根拠の全文。読めなければ null。
 function savedEvidence(read, id) {
   try {
     const body = JSON.parse(read(id));
-    return Array.isArray(body.rows) && [body.contents, body.runs, body.titles].every(isRecord)
+    const { methods, rows, contents, runs, titles } = body;
+    return [methods, methods.rows, methods.contents, contents, runs, titles].every(isRecord) &&
+      Array.isArray(rows) &&
+      rows.every(isRow) &&
+      Object.values(runs).every((value) => value === null || isText(value)) &&
+      Object.values(contents).every(isRecord) &&
+      Object.values(contents.changes ?? {}).every(isChange)
       ? body
       : null;
   } catch {
@@ -262,23 +346,54 @@ function savedEvidence(read, id) {
   }
 }
 
+// 番号が違う種類を両方の根拠から除き、除いた種類の名前を返す。
+function alike(saved, now) {
+  const skipped = new Set();
+  const pick = (part, kinds, used) => {
+    const [old, next] = [saved.methods[part], now.methods[part]];
+    const keys = new Set([...Object.keys(old), ...Object.keys(next)]);
+    const same = new Set([...keys].filter((key) => old[key] === next[key]));
+    for (const key of keys)
+      if (!same.has(key) && used(key)) skipped.add(kinds[key]?.name ?? '今はない種類の根拠');
+    return same;
+  };
+  const both = [saved, now];
+  const rows = pick('rows', evidenceKinds, (key) =>
+    both.some((side) => side.rows.some((row) => row.kind === key)),
+  );
+  const contents = pick('contents', contentKinds, (key) =>
+    both.some((side) => Object.keys(side.contents[key] ?? {}).length),
+  );
+  const [before, after] = both.map((side) => ({
+    ...side,
+    rows: side.rows.filter((row) => rows.has(row.kind)),
+    contents: Object.fromEntries(
+      Object.entries(side.contents).filter(([key]) => contents.has(key)),
+    ),
+  }));
+  return { before, after, skipped: [...skipped] };
+}
+
 function compare(project, row, now, read) {
   const saved = savedEvidence(read, row.id);
-  const materials = soundMaterials(row) ? row.materials : null;
-  const sameMethod = row.method === evidenceMethod;
+  const materials = unsoundDecisions([row]) ? null : row.materials;
   const notes = [];
   if (!saved && !materials)
     notes.push('判定した時の根拠を読めないため、変更の有無を確認できません。');
   else if (!saved || !materials)
     notes.push('判定した時の根拠の一部を読めないため、読める分だけを比べています。');
-  else if (!sameMethod)
+  const { before, after, skipped } = saved
+    ? alike(saved, now)
+    : { before: {}, after: now, skipped: [] };
+  if (skipped.length)
     notes.push(
-      '判定の方法が変わったため、資料や変更案などの中身の変更だけを比べています。確認状態の違いは比べていません。',
+      'アプリの更新で調べ方が変わったため、次の根拠は比べていません：' +
+        skipped.join('、') +
+        '。判定し直すと、次から比べられます。',
     );
-  const before = { ...saved, materials, rows: sameMethod ? saved?.rows : undefined };
   const { items } = readNonfunctional(project);
   const categories = new Map(items.map((item) => [item.key, item.name]));
-  return { changes: differences(project, before, now, categories), notes };
+  return { changes: differences(project, { ...before, materials }, after, categories), notes };
 }
 
 const view = (row) => ({
@@ -291,8 +406,8 @@ const view = (row) => ({
   counts: list(row.counts).filter((text) => typeof text === 'string'),
 });
 // 画面に示した根拠と、その時の最新の判定。保存の直前に同じ値になるかを確かめる。
-const shownOf = ({ rows, contents, materials }, latest) =>
-  mark([evidenceMethod, rows, contents, materials, latest?.id ?? null]);
+const shownOf = ({ methods, rows, contents, materials }, latest) =>
+  mark([methods, rows, contents, materials, latest?.id ?? null]);
 const complete = (evidence) => evidence.rows.every((row) => row.state === '確認済み');
 
 // read は、判定の ID から根拠の全文を返す。AI へ渡す処理からは呼ばない。
@@ -307,6 +422,8 @@ export function overview(db, project, read) {
     reasonLimit,
     results: Object.entries(results).map(([value, label]) => ({ value, label })),
     unreadable: saved.length - decisions.length,
+    // 1件でもあれば、その案件の古い版は自動で消えない（storage/versions.mjs）。
+    unsound: project.phaseDecisions === undefined ? 0 : unsoundDecisions(project.phaseDecisions),
     phases: phases.map((phase) => {
       const rows = decisions.filter((row) => row.phase === phase.key).reverse();
       const [latest] = rows;
@@ -356,7 +473,6 @@ export function decide(db, project, input, keep) {
     reason: reason.trim(),
     at: new Date().toISOString(),
     name: readName(db),
-    method: evidenceMethod,
     counts: phase.rows.map(
       (name) => name + '　' + count(evidence.rows.filter((item) => item.phase === name)),
     ),
@@ -381,7 +497,7 @@ export function pastEvidence(project, id, read) {
       phase,
       state,
       reason,
-      targets: ids.flatMap((item) => saved.titles[item] ?? []),
+      targets: ids.map((item) => saved.titles[item]).filter(isText),
     })),
   };
 }

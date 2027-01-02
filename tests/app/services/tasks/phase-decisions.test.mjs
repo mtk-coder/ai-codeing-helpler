@@ -17,6 +17,7 @@ import {
   reasonLimit,
 } from '../../../../app/services/tasks/phase-decisions.mjs';
 import * as trace from '../../../../app/core/trace.mjs';
+import { evidenceRecord } from '../../../helpers/phase-evidence.mjs';
 
 // 4つの工程の根拠がそろった合成の案件。
 function sample() {
@@ -117,7 +118,9 @@ function inspect(project, purpose, status = 'pass') {
     checklistId,
     purpose,
     targetHash: digest(JSON.stringify(project.records[0])),
-    items: [{ id: 'ITEM-a', text: '入力', status }],
+    items: project.checklists
+      .find((table) => table.id === checklistId)
+      .items.map((item, i) => ({ ...item, status: Array.isArray(status) ? status[i] : status })),
   };
   project.inspections.push(run);
   return run;
@@ -128,7 +131,7 @@ function scan(project, findings = []) {
     changeId: 'CHANGE-a',
     changeDigest: project.records[0].digest,
     specIds: ['SPEC-a'],
-    table: { id: 'TABLE-a', items: ['secretLog'] },
+    table: structuredClone(project.security.tables[0]),
     findings,
     scanned: [{ path: 'a.js', startLine: 1, endLine: 2 }],
   });
@@ -386,28 +389,15 @@ test('中身・対象・状態のどれか1つが変われば、その工程だ�
   assert.deepEqual(changed(), {});
 });
 
-test('根拠の文言と種類が変わっても誤って変更ありとせず、中身の変更は示す', () => {
-  const { project, bodies, all, phase, changed } = desk();
-  const rows = all();
+test('根拠の文言が変わっても、変更ありにしない', () => {
+  const { bodies, all, changed } = desk();
+  all();
   for (const [id, body] of bodies) {
     const saved = JSON.parse(body);
     for (const row of saved.rows) row.reason = '以前の文言';
     bodies.set(id, JSON.stringify(saved));
   }
   assert.deepEqual(changed(), {}, '文言だけ');
-  // 以前の番号の判定は、根拠の行が今より少なくても状態を比べない。
-  for (const row of rows) row.method = 0;
-  for (const [id, body] of bodies)
-    bodies.set(id, JSON.stringify({ ...JSON.parse(body), rows: [] }));
-  assert.deepEqual(changed(), {}, '種類が増えた');
-  assert.match(phase('build').notes[0], /判定の方法が変わった/);
-  project.documents[0].content = '返す';
-  project.tasks[0].description = '別の作業';
-  assert.deepEqual(changed(), {
-    requirements: ['仕様書「貸出の仕様」内容が変わりました'],
-    design: ['仕様書「貸出の仕様」内容が変わりました'],
-    build: ['タスク「貸出を作る」内容が変わりました'],
-  });
 });
 
 test('壊れた判定があっても表示と記録を続け、読めないことを示して消さない', () => {
@@ -463,4 +453,423 @@ test('判定を残しても、工程確認の集計と Tool の結果、ほか�
     trace,
   );
   assert.equal(run.items[0].status, 'pass');
+});
+
+// 工程確認の根拠の決め方を、ひととおり通す変化。名前は下の控えの見出しにも使う。
+const only = (p, id) => p.documents.splice(0, Infinity, ...p.documents.filter((d) => d.id === id));
+const index = (p, id) =>
+  p.records.splice(
+    p.records.findIndex((row) => row.id === id),
+    1,
+  );
+const trial = (p, patchDigest = 'd') => {
+  const [row] = p.records;
+  const receipt = { status: 'failed', basis: 'b', patchDigest, targets: ['t'] };
+  row.lastTest = { ...receipt, conditions: selectionConditions(p, row, receipt) };
+};
+const supersede = (p) => {
+  const [old] = p.records;
+  inspect(p, 'security', 'fail');
+  scan(p, [finding(1)]);
+  p.records.unshift({ ...structuredClone(old), status: 'superseded' });
+  p.records[1].id = 'CHANGE-b';
+  p.records[1].approvals[0].changeId = 'CHANGE-b';
+};
+const variants = {
+  そのまま: () => {},
+  資料の索引なし: (p) => ['SPEC-a', 'DESIGN-a'].forEach((id) => index(p, id)),
+  資料の本文が空: (p) => p.documents.forEach((doc) => (doc.content = ' ')),
+  資料の本文が文字でない: (p) => p.documents.forEach((doc) => (doc.content = null)),
+  仕様書だけ: (p) => only(p, 'SPEC-a') && (p.plans = []),
+  設計書だけ: (p) => only(p, 'DESIGN-a'),
+  仕様の変更: (p) => (p.documents[0].content = '返す'),
+  仕様の版の記録なし: (p) => (p.designChecks = {}),
+  設計レビューの不適合: (p) => {
+    const run = inspect(p, 'review', 'fail');
+    const design = p.records.find((row) => row.id === 'DESIGN-a');
+    run.targetId = design.id;
+    run.targetHash = digest(JSON.stringify([design, p.documents[1]]));
+  },
+  計画の索引なし: (p) => index(p, 'PLAN-a'),
+  計画の工程なし: (p) => (p.plans[0].steps = []),
+  計画の出典の変更: (p) => (p.plans[0].material = { review: true }),
+  計画の出典なし: (p) => (p.plans[0].sourceIds = []),
+  タスクなし: (p) => (p.tasks = []),
+  先行タスクが未完了: (p) => (p.tasks[0].dependsOn = ['TASK-b']),
+  タスクの計画なし: (p) => (p.tasks[0].planId = 'PLAN-x'),
+  タスクが途中: (p) => (p.tasks[0].status = 'pending'),
+  タスクの状態が不明: (p) => (p.tasks[0].status = 'x'),
+  変更案なし: (p) => index(p, 'CHANGE-a'),
+  未承認: (p) => Object.assign(p.records[0], { status: 'proposed', approvals: [] }),
+  承認の記録が合わない: (p) => (p.records[0].approvals[0].digest = 'x'),
+  試験の失敗: (p) => trial(p),
+  試験の条件の変更: (p) => trial(p) ?? (p.records[0].lastTest.conditions = 'x'),
+  差分の変更: (p) => Object.assign(p.records[0], { patch: 'other', digest: digest('other') }),
+  確認の記録なし: (p) =>
+    Object.assign(p, { inspections: [], security: { tables: [], results: [] } }),
+  レビューの不適合: (p) => inspect(p, 'review', 'fail'),
+  レビューの途中: (p) => inspect(p, 'review', 'pending'),
+  観点表の変更: (p) => p.checklists.forEach((table) => (table.items[0].text = '別')),
+  人の確認の不適合: (p) => inspect(p, 'security', 'fail'),
+  人の確認のやり直しが途中: (p) =>
+    inspect(p, 'security', 'fail') && inspect(p, 'security', 'pending'),
+  検査の指摘: (p) => scan(p, [finding(1)]),
+  検査の根拠なし: (p) => delete p.security.results[0].changeDigest,
+  検査表の変更: (p) => (p.security.tables[0].items = ['permission']),
+  再提案: supersede,
+  ケースなし: (p) => (p.testCases = []),
+  ケースの根拠なし: (p) => delete p.testCases[0].sourceHash,
+  ケースの条件の変更: (p) => (p.testCases[0].expected = '別'),
+  ケースが未実行: (p) => (p.testCases[0].runs = []),
+  テストの失敗: (p) => {
+    p.testCases[0].runs.push({ id: 'RUN-b', caseId: 'TEST-a', status: 'failed' });
+    p.testCases[0].status = 'failed';
+  },
+};
+// 不適合・指摘・不足が混ざった案件。
+function mixed() {
+  const project = sample();
+  for (const name of ['設計レビューの不適合', '試験の失敗', 'レビューの不適合', '検査の指摘'])
+    variants[name](project);
+  return project;
+}
+
+const twoItems = (p) => {
+  for (const table of p.checklists) table.items.push({ id: 'ITEM-b', text: '出力' });
+};
+const finding = (line, path = 'a.js', item = 'secretLog') => ({ path, line, item });
+const label = '変更案「貸出の変更」';
+
+test('失敗や確認済みのまま中身が変われば、件数が同じでも示す', () => {
+  const security = (text) => ({ build: [label + 'セキュリティ：' + text] });
+  const review = (text) => ({ build: [label + 'レビュー：' + text] });
+  const last = (p) => p.inspections.at(-1).items;
+  const cases = [
+    [
+      '同じ記録の2項目目も不適合',
+      (p) => inspect(p, 'review', ['fail', 'pass']),
+      (p) => (last(p)[1].status = 'fail'),
+      review('不適合の項目が変わりました（1件 → 2件）'),
+    ],
+    [
+      '確認し直して不適合が減った',
+      (p) => inspect(p, 'review', 'fail'),
+      (p) => inspect(p, 'review', ['pass', 'fail']),
+      review('不適合の項目が変わりました（2件 → 1件）'),
+    ],
+    [
+      '別の項目の不適合に入れ替わった',
+      (p) => inspect(p, 'review', ['fail', 'pass']),
+      (p) => inspect(p, 'review', ['pass', 'fail']),
+      review('不適合の項目が変わりました'),
+    ],
+    [
+      '人のセキュリティ確認の不適合が増えた',
+      (p) => inspect(p, 'security', ['fail', 'pass']),
+      (p) => inspect(p, 'security', 'fail'),
+      security('不適合の項目が変わりました（1件 → 2件）'),
+    ],
+    [
+      '設計レビューの不適合が増えた',
+      (p) => {
+        const run = inspect(p, 'review', ['fail', 'pass']);
+        const design = p.records.find((row) => row.id === 'DESIGN-a');
+        run.targetId = design.id;
+        run.targetHash = digest(JSON.stringify([design, p.documents[1]]));
+      },
+      (p) => (last(p)[1].status = 'fail'),
+      { design: ['設計書「貸出の設計」設計：不適合の項目が変わりました（1件 → 2件）'] },
+    ],
+    [
+      '指摘が増えた',
+      (p) => scan(p, [finding(1)]),
+      (p) => scan(p, [finding(1), finding(1), finding(2)]),
+      security('指摘候補が変わりました（1件 → 3件）'),
+    ],
+    [
+      '指摘が減った',
+      (p) => scan(p, [finding(1), finding(2)]),
+      (p) => scan(p, [finding(2)]),
+      security('指摘候補が変わりました（2件 → 1件）'),
+    ],
+    [
+      '別の種類の指摘に入れ替わった',
+      (p) => scan(p, [finding(1)]),
+      (p) => scan(p, [finding(1, 'a.js', 'permission')]),
+      security('指摘候補が変わりました'),
+    ],
+    [
+      '別のファイルの指摘に入れ替わった',
+      (p) => scan(p, [finding(1)]),
+      (p) => (p.security.results.at(-1).findings = [finding(1, 'b.js')]),
+      security('指摘候補が変わりました'),
+    ],
+    [
+      '観点の文を変えて確認し直し、適合した',
+      () => {},
+      (p) => {
+        p.checklists[0].items[0] = { id: 'ITEM-a', text: '別の観点' };
+        inspect(p, 'review');
+      },
+      review('観点表の項目が変わりました'),
+    ],
+    [
+      '観点を減らして確認し直し、適合した',
+      () => {},
+      (p) => {
+        p.checklists[1].items.pop();
+        inspect(p, 'security');
+      },
+      security('観点表の項目が変わりました'),
+    ],
+    [
+      '検査の項目を変えて検査し直し、指摘がなかった',
+      () => {},
+      (p) => {
+        p.security.tables[0].items = ['permission'];
+        scan(p);
+      },
+      security('検査表の項目が変わりました'),
+    ],
+  ];
+  for (const [name, prepare, edit, expected] of cases) {
+    const project = sample();
+    twoItems(project);
+    inspect(project, 'review');
+    inspect(project, 'security');
+    prepare(project);
+    const { all, changed } = failing(project);
+    all();
+    assert.deepEqual(changed(), {}, name);
+    edit(project);
+    assert.deepEqual(changed(), expected, name);
+  }
+});
+
+// 確認済みでない根拠があっても、理由を付けて4工程とも判定する。
+function failing(project) {
+  const made = desk(project);
+  const all = () =>
+    ['requirements', 'design', 'build', 'test'].map((key) => made.judge(key, { reason: '了承' }));
+  return { ...made, all };
+}
+
+test('失敗のままでも、やり直して同じ結果なら変更ありにしない', () => {
+  const same = {
+    '行番号・理由・並び順だけが変わった': (p) => {
+      scan(p, [finding(2), { ...finding(2), reason: '別' }, finding(1, 'a.js', 'permission')]);
+      const run = inspect(p, 'review', ['fail', 'pass']);
+      run.items[0].reason = '別の理由';
+      run.items.reverse();
+    },
+    人のセキュリティ確認を始め直しただけ: (p) => inspect(p, 'security', 'pending'),
+    表の名前と並び順だけが変わった: (p) => {
+      for (const table of p.checklists) {
+        table.title += '（改）';
+        table.items.reverse();
+      }
+      p.security.tables[0].name = '別名';
+    },
+  };
+  for (const [name, edit] of Object.entries(same)) {
+    const project = sample();
+    twoItems(project);
+    inspect(project, 'review', ['fail', 'pass']);
+    inspect(project, 'security', ['fail', 'pass']);
+    project.security.tables[0].items.push('permission');
+    scan(project, [finding(1, 'a.js', 'permission'), finding(1), finding(2)]);
+    const { all, changed } = failing(project);
+    all();
+    edit(project);
+    assert.deepEqual(changed(), {}, name);
+  }
+});
+
+test('承認の記録が合わなくなった変化も、工程確認と同じ言葉で示す', () => {
+  const { project, all, changed } = desk();
+  all();
+  project.records[0].approvals[0].digest = 'x';
+  assert.match(changed().build.join(), /、実装：確認済み 1件 → 未確認 1件、/);
+  // 比べるためだけの名前を、どの変化でも画面に出さない。
+  const words = ['失敗', '古い結果', '要再確認', '不足', '未確認', '確認済み'];
+  const projects = Object.values(variants).map((edit) => {
+    const made = failing(sample());
+    edit(made.project);
+    return made;
+  });
+  for (const { all: judgeAll, project: judged, bodies } of projects) {
+    judgeAll();
+    for (const { project: after, db } of projects) {
+      const next = { ...after, phaseDecisions: judged.phaseDecisions };
+      const { phases } = overview(db, next, (id) => bodies.get(id));
+      for (const text of phases.flatMap((row) => row.changes.map((c) => c.label + c.text))) {
+        for (const [, word] of text.matchAll(/(?:：|→ |、)([^：→、（]+) \d+件/g))
+          assert.ok(words.includes(word), text);
+        assert.doesNotMatch(text, /undefined|null|object|[A-Z]{3,}-/, text);
+      }
+    }
+  }
+});
+
+test('根拠の種類ごとの番号が違えば、その種類だけを比べず、ほかの変更は示す', () => {
+  const edits = (p) => {
+    scan(p, [finding(1)]);
+    inspect(p, 'review', 'fail');
+    p.tasks[0].status = 'pending';
+    p.tasks[0].description = '別の作業';
+    p.plans[0].steps[0].title = '作り直す';
+  };
+  const expected = [
+    '実装計画「計画」内容が変わりました',
+    'タスク「貸出を作る」内容が変わりました、タスク：確認済み 1件 → 不足 1件',
+    label +
+      'レビュー：確認済み 1件 → 失敗 1件、セキュリティ：確認済み 2件 → 失敗 1件、確認済み 1件',
+  ];
+  const look = (change) => {
+    const { project, bodies, all, phase } = desk();
+    const row = all()[2];
+    const body = JSON.parse(bodies.get(row.id));
+    change(body);
+    bodies.set(row.id, JSON.stringify(body));
+    assert.deepEqual(phase('build').changes, [], '更新しただけ');
+    edits(project);
+    const { changes, notes } = phase('build');
+    return [changes.map((item) => item.label + item.text), notes];
+  };
+  assert.deepEqual(
+    look(() => {}),
+    [expected, []],
+  );
+  const scanOnly = [...expected.slice(0, 2), label + 'レビュー：確認済み 1件 → 失敗 1件'];
+  const unscanned = (body) => (body.rows = body.rows.filter((row) => row.kind !== 'scan'));
+  for (const change of [
+    // 決め方が変わった種類、後から足した種類、後からなくした種類。
+    (body) => (body.methods.rows.scan = 0),
+    (body) => unscanned(body) && delete body.methods.rows.scan,
+    (body) => unscanned(body) && (body.methods.rows.scan = 0),
+  ]) {
+    const [changes, notes] = look(change);
+    assert.deepEqual(changes, scanOnly);
+    assert.equal(notes.length, 1);
+    assert.match(notes[0], /比べていません：自動検査。判定し直すと/);
+  }
+  const [changes, notes] = look((body) => {
+    body.methods.rows.gone = 1;
+    body.rows.push({
+      phase: 'レビュー',
+      kind: 'gone',
+      state: '失敗',
+      reason: '',
+      ids: ['CHANGE-a'],
+    });
+    body.methods.contents.tasks = 0;
+  });
+  assert.deepEqual(changes, [
+    expected[0],
+    expected[1].replace('内容が変わりました、', ''),
+    expected[2],
+  ]);
+  assert.match(notes[0], /タスクの作業内容/);
+});
+
+test('根拠の全文が想定外の形でも、4工程とも表示と判定を続ける', () => {
+  const made = failing(mixed());
+  const { project, bodies, all, look, judge, read } = made;
+  const rows = all();
+  let tried = 0;
+  for (const { id, phase } of rows) {
+    const body = bodies.get(id);
+    const paths = [];
+    const walk = (value, path) => {
+      if (path.length) paths.push(path);
+      if (value && typeof value === 'object')
+        for (const key of Object.keys(value)) walk(value[key], [...path, key]);
+    };
+    walk(JSON.parse(body), []);
+    for (const path of paths)
+      for (const value of [null, 1, 'x', {}, [], [null], undefined]) {
+        const broken = JSON.parse(body);
+        path.slice(0, -1).reduce((at, key) => at[key], broken)[path.at(-1)] = value;
+        bodies.set(id, JSON.stringify(broken));
+        const name = phase + ' ' + path.join('.') + ' ' + JSON.stringify(value);
+        assert.doesNotThrow(look, name);
+        try {
+          pastEvidence(project, id, read);
+        } catch (error) {
+          assert.match(error.message, /根拠を読めません/, name);
+        }
+        tried++;
+      }
+    bodies.set(id, JSON.stringify({ ...JSON.parse(body), rows: [null] }));
+  }
+  assert.ok(tried > 500, String(tried));
+  for (const row of look()) assert.match(row.notes[0], /一部を読めない/);
+  assert.equal(rows.length, 4);
+  judge('test', { reason: '続ける' });
+});
+
+test('資料の版の一覧を読めない判定を、最新でなくても数えて知らせる', () => {
+  const { project, db, read, all, judge } = desk();
+  const count = () => overview(db, project, read).unsound;
+  assert.equal(count(), 0);
+  const [, design] = all();
+  judge('design');
+  assert.equal(count(), 0);
+  design.materials = {};
+  assert.equal(count(), 1);
+  assert.deepEqual(
+    overview(db, project, read).phases.flatMap((row) => row.notes),
+    [],
+  );
+  project.toolSettings = { disabled: ['check_phase_gate'] };
+  assert.equal(count(), 1, 'オフでも知らせる');
+  project.phaseDecisions = design;
+  assert.equal(count(), 1);
+});
+
+test('根拠の決め方を変えたら、番号を上げ忘れていないかを確かめる', () => {
+  const now = {};
+  const base = {};
+  for (const [name, edit] of Object.entries(variants)) {
+    const project = sample();
+    edit(project);
+    const { phases } = overview({}, project, () => null);
+    const lines = {};
+    const methods = {};
+    const bodies = [];
+    for (const { key, shown } of phases)
+      decide({}, project, { phase: key, result: 'done', reason: 'x', shown }, ({ body }) =>
+        bodies.push(JSON.parse(body)),
+      );
+    for (const body of bodies) {
+      Object.assign(methods, body.methods.rows);
+      for (const key of Object.keys(body.methods.rows)) lines[key] ??= [];
+      for (const { kind, state, ids, basis } of body.rows) {
+        if (!kind) assert.deepEqual(ids, [], '対象のある根拠には種類が要る');
+        else
+          lines[kind].push(
+            [
+              state,
+              ...ids,
+              ...(basis ? [basis.count, basis.items.slice(0, 4), basis.found.slice(0, 4)] : []),
+            ].join(' '),
+          );
+      }
+      for (const [key, group] of Object.entries(body.contents)) {
+        methods['内容 ' + key] = body.methods.contents[key];
+        lines['内容 ' + key] = [digest(JSON.stringify(group)).slice(0, 8)];
+      }
+    }
+    for (const [key, rows] of Object.entries(lines)) {
+      const text = rows.join('、') || 'なし';
+      now[key] ??= { 番号: methods[key] };
+      base[key] ??= text;
+      if (name === 'そのまま' || text !== base[key]) now[key][name] = text;
+    }
+  }
+  const help =
+    'の決め方が控えと違います。番号（evidenceKinds・contentKinds の method）を1つ増やしてから控えを直してください。' +
+    '状態の判定の誤りを直して、隠れていた問題が見えるようになる場合だけは、番号を増やさずに控えを直します。今の値：';
+  for (const key of new Set([...Object.keys(evidenceRecord), ...Object.keys(now)]))
+    assert.deepEqual(now[key], evidenceRecord[key], key + help + JSON.stringify(now[key]));
 });

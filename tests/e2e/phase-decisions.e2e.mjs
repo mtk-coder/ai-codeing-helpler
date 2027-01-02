@@ -56,11 +56,13 @@ async function prepare(t) {
     await page.screenshot({ path: join(shots, name + '.png'), fullPage: true });
   };
   const rows = () => readProjects(registry).projects[0].phaseDecisions ?? [];
-  return { page, url, request, open, save, spec, visible, fits, shot, rows, errors };
+  const edit = (change) => updateProjects(registry, (db) => void change(db.projects[0]));
+  return { page, url, request, edit, open, save, spec, visible, fits, shot, rows, errors };
 }
 
 test('キーボードだけで工程を判定し、後の変更と以前の判定を見て、やり直せる', async (t) => {
-  const { page, request, open, save, spec, visible, fits, shot, rows, errors } = await prepare(t);
+  const { page, request, edit, open, save, spec, visible, fits, shot, rows, errors } =
+    await prepare(t);
   await request('/api/display-name', { displayName: '田中' });
   await open();
   await page.locator('#check-phase').press('Enter');
@@ -114,6 +116,24 @@ test('キーボードだけで工程を判定し、後の変更と以前の判�
   await page.setViewportSize({ width: 1280, height: 800 });
   await shot('history-1280');
   assert.equal(rows().length, 2);
+  // 最新でない判定の版の一覧が壊れても、古い版を消していないことを、オフのときも知らせる。
+  edit((project) => (project.phaseDecisions[0].materials = {}));
+  for (const disabled of [[], ['check_phase_gate']])
+    for (const width of [1280, 360]) {
+      edit((project) => (project.toolSettings = { disabled }));
+      await page.setViewportSize({ width, height: 800 });
+      await open();
+      await page.locator('#check-phase').press('Enter');
+      const notice = page.locator('#phase-results').getByText(/判定の記録のうち1件は/);
+      await notice.waitFor();
+      assert.ok(await visible(notice));
+      const off = page.getByText('オンにすると判定できます。');
+      assert.equal(await off.count(), disabled.length);
+      assert.ok(await fits());
+      await shot((disabled.length ? 'off-' : 'unsound-') + width);
+    }
+  edit((project) => (project.toolSettings = { disabled: [] }));
+  await open();
   // タスクの操作は、未完了や差し戻しの工程があっても続けられる。
   await page.locator('#add').click();
   await page.locator('#title').fill('手で作る作業');

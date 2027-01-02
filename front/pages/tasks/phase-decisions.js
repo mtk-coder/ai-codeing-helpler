@@ -262,7 +262,7 @@ export function phaseDecisions(root, api, run) {
     root.replaceChildren();
     if (data.phases.every((phase) => !phase.gate))
       root.append(
-        el('span', '工程確認はオフです。'),
+        el('span', '工程確認はオフです。オンにすると判定できます。'),
         link('Tool設定', '/settings?view=tools'),
         ...(data.phases.some((phase) => phase.decisions.length)
           ? [el('p', '今の根拠を調べないため、判定後の変更は分かりません。', 'hint')]
@@ -275,6 +275,16 @@ export function phaseDecisions(root, api, run) {
           '読めない判定の記録が' +
             data.unreadable +
             '件あります。消さずに残し、下の表示には含めていません。',
+          'attention',
+        ),
+      );
+    if (data.unsound)
+      root.append(
+        el(
+          'p',
+          '判定の記録のうち' +
+            data.unsound +
+            '件は、どの資料の版を使ったかを読めません。必要な版を失わないよう、この案件の古い版を自動で消していません。',
           'attention',
         ),
       );

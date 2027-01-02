@@ -34,6 +34,7 @@ const reply = (rows = {}, more) => ({
     { value: 'rejected', label: '差し戻し' },
   ],
   unreadable: 0,
+  unsound: 0,
   phases: Object.keys(names).map((key) => phase(key, rows[key])),
   ...more,
 });
@@ -114,13 +115,14 @@ test('4つの工程に根拠と判定を示し、値をHTMLとして扱わない
         notes: ['比べ方の説明'],
       },
     },
-    { unreadable: 2 },
+    { unreadable: 2, unsound: 3 },
   );
   await phases.check();
   const text = get('phase-design').textContent;
   assert.match(text, /差し戻し.*名前 田中.*理由：<i>不足.*判定後に変更あり 12件.*比べ方の説明/s);
   assert.match(text, /ほかの変更 2件.*これまでの判定 2件/s);
   assert.match(results.textContent, /読めない判定の記録が2件/);
+  assert.match(results.textContent, /3件は、.*古い版を自動で消していません/);
   assert.equal(
     get('phase-design').querySelector('.phase-changes a').getAttribute('href'),
     '/design?view=documents&document=0#sample',
@@ -219,7 +221,7 @@ test('作業対象が変わった後の応答は表示せず、オフのとき�
   const off = { gate: null, shown: null };
   state.next = reply({ requirements: off, design: off, build: off, test: off });
   await phases.check();
-  assert.equal(results.textContent, '工程確認はオフです。Tool設定');
+  assert.equal(results.textContent, '工程確認はオフです。オンにすると判定できます。Tool設定');
   state.next = reply({
     requirements: off,
     design: { ...off, decisions: [decision('GATE-1', '完了')] },
@@ -227,7 +229,7 @@ test('作業対象が変わった後の応答は表示せず、オフのとき�
     test: off,
   });
   await phases.check();
-  assert.match(results.textContent, /オフです.*変更は分かりません.*設計完了/s);
+  assert.match(results.textContent, /オフです.*判定できます.*変更は分かりません.*設計完了/s);
   assert.equal(get('phase-decide-design'), null);
   assert.equal(get('phase-build'), null);
 });

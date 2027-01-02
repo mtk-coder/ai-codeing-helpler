@@ -1,4 +1,4 @@
-import { soundMaterials, textVersion } from '../core/version.mjs';
+import { textVersion, unsoundDecisions } from '../core/version.mjs';
 
 // 資料の過去の本文。案件の記録（登録簿の JSON）とは別の表に置き、普段の読み書きを重くしない。
 // 以前のアプリは、この表を無視して同じデータベースを使える。
@@ -77,7 +77,7 @@ function readRecords(value, found) {
 // 工程の判定。1件でも資料の版の一覧を読めなければ、どの版が失われたか分からないため、
 // その案件の版をすべて使用中とする。
 function readDecisions(value, found) {
-  if (!Array.isArray(value) || !value.every(soundMaterials)) return (found.all = true);
+  if (unsoundDecisions(value)) return (found.all = true);
   for (const { materials } of value)
     for (const version of Object.values(materials)) found.digests.add(version);
 }
