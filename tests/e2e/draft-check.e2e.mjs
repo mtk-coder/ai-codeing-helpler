@@ -443,6 +443,70 @@ test('取消記録の取得保留・失敗中に改題し、遅い旧応答を�
   assert.equal(calls.length, 0);
 });
 
+test('反映直前の確認に再確認が重なっても反映し、設定が変わったときは理由と文案を残す', async (t) => {
+  const { c, page, go, calls } = await fixture(t);
+  updateProjects(c, (db) => {
+    db.projects[0].defaults.draftCheck = true;
+  });
+  await go('/design');
+  await page.selectOption('#type', 'DESIGN');
+  await page.fill('#title', '重複');
+  const body = page.locator('#content');
+  const box = page.locator('.draft-check');
+  const notice = page.locator('.draft-notice');
+  const choose = async (text) => {
+    await body.fill('項目1/乙節');
+    await box.getByText('送信内容を確認').click();
+    await box.getByText('承認して送信').click();
+    await box.getByRole('checkbox').first().check();
+    await box.locator('textarea').first().fill(text);
+  };
+  await box.locator('select').selectOption('Claude');
+  // 反映直前の確認を止め、3秒ごとの再確認か案件の再確認が始まってから応答を返す。
+  const overlap = async (trigger) => {
+    const held = [];
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const hold = async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      held.push(route);
+      (held.length === 1 ? first : second).resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    };
+    await page.route('**/api/draft-check', hold);
+    await box.getByText('選択した提案を反映').click();
+    await first.promise;
+    await trigger?.();
+    await second.promise;
+    release.resolve();
+    await box.getByText(/下書きに反映しました/).waitFor();
+    await page.unroute('**/api/draft-check', hold);
+  };
+  await choose('定期の再確認と重なる文案');
+  await overlap();
+  assert.equal(await body.inputValue(), '定期の再確認と重なる文案/乙節');
+  await choose('案件の再確認と重なる文案');
+  await overlap(() => page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('focus'))));
+  assert.equal(await body.inputValue(), '案件の再確認と重なる文案/乙節');
+  await choose('残したい文案');
+  updateProjects(c, (db) => {
+    db.projects[0].defaults.draftCheck = false;
+    db.projects[0].draftCheckRevision = (db.projects[0].draftCheckRevision ?? 0) + 1;
+  });
+  const apply = box.getByText('選択した提案を反映');
+  if (await apply.count()) await apply.click({ timeout: 1000 }).catch(() => {});
+  await notice.getByText(/反映していません/).waitFor();
+  assert.equal(await notice.locator('pre').textContent(), '残したい文案');
+  assert.equal(await body.inputValue(), '項目1/乙節');
+  assert.equal(await box.isVisible(), false);
+  await notice.getByText('控えを閉じる').click();
+  assert.equal(await notice.isVisible(), false);
+  assert.equal(calls.length, 3);
+});
+
 test('長文の提案を保存・再読込して取消でき、記録込み上限超過時は下書きと取消を保つ', async (t) => {
   const { c, page, go, calls } = await fixture(t);
   page.setDefaultTimeout(60000);
