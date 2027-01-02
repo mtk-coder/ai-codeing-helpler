@@ -9,7 +9,7 @@ function shorten(text, length) {
 }
 
 // Excel 取込の TSV は引用されたセル内にも改行を含む。
-function* sourceRows(content) {
+function* sourceRows(content, maxLine) {
   let start = 1,
     line = 0,
     joined = '',
@@ -17,7 +17,7 @@ function* sourceRows(content) {
   for (const [raw] of content.matchAll(/[^\r\n]*(?:\r\n?|\n|$)/g)) {
     if (!raw) break;
     line++;
-    if (line > 10000) {
+    if (line > maxLine) {
       yield { line, raw: '' };
       return;
     }
@@ -38,21 +38,14 @@ function* sourceRows(content) {
   if (joined) yield { line: start, raw: joined };
 }
 
-function units(content) {
-  const rows = new Map();
+// 仕様書の1行を要件の文として読む。見出し、コード、空行などは undefined。
+// 表の見出しは heading を true にして返す。
+function unitReader() {
   let fence = false;
-  for (const { raw, line } of sourceRows(content)) {
-    if (line > 10000 || rows.size >= limit) {
-      rows.set('overflow', {
-        line,
-        title: '要確認：残りの要件を分割する',
-        description: '元資料の残りを確認してください。',
-      });
-      break;
-    }
+  return (raw) => {
     const value = raw.trim();
     if (/^(`{3}|~~~)/.test(value)) fence = !fence;
-    if (!value || fence || /^(?:#|~~~|`{3}|<!--|[-| :]+$)/.test(value)) continue;
+    if (!value || fence || /^(?:#|~~~|`{3}|<!--|[-| :]+$)/.test(value)) return;
     const text = value
       .replace(/^(?:[-*+・]|\d+[.)])\s*(?:\[[ xX]\]\s*)?/, '')
       .replace(/^\||\|$/g, '')
@@ -65,8 +58,39 @@ function units(content) {
           .replaceAll('""', '"'),
       )
       .join(' / ');
-    if (!text || /^(?:ID|番号|No\.?|要件ID|項番|要件|項目) \/ /i.test(text)) continue;
+    if (!text) return;
+    const heading = /^(?:ID|番号|No\.?|要件ID|項番|要件|項目) \/ /i.test(text);
     const code = /^(?:[A-Z]+[-_]\d+|要件[-ー]?\d+)(?=\s|[:：])/i.exec(text)?.[0];
+    return { value, text, code, heading };
+  };
+}
+const undecided = (text) => /未定|未確定|要確認|不明|TBD|[?？]|\[数式\]/i.test(text);
+
+// 要件の一覧で使う全行の読み取り。タスクと違い、行数と件数で打ち切らず、重複もそのまま返す。
+export function* specRows(content) {
+  const read = unitReader();
+  for (const { raw, line } of sourceRows(content, Infinity)) {
+    const row = read(raw);
+    yield row ? { ...row, line, raw, unclear: undecided(row.text) } : { line, raw };
+  }
+}
+
+const lineLimit = 10000;
+function units(content) {
+  const rows = new Map();
+  const read = unitReader();
+  for (const { raw, line } of sourceRows(content, lineLimit)) {
+    if (line > lineLimit || rows.size >= limit) {
+      rows.set('overflow', {
+        line,
+        title: '要確認：残りの要件を分割する',
+        description: '元資料の残りを確認してください。',
+      });
+      break;
+    }
+    const row = read(raw);
+    if (!row || row.heading) continue;
+    const { value, text, code } = row;
     const key = code ?? digest(text);
     if (rows.has(key)) {
       const prior = rows.get(key);
@@ -74,7 +98,7 @@ function units(content) {
         prior.title = '要確認：要件IDの重複 ・ ' + prior.title;
       continue;
     }
-    const unclear = text.length > 1200 || /未定|未確定|要確認|不明|TBD|[?？]|\[数式\]/i.test(text);
+    const unclear = text.length > 1200 || undecided(text);
     rows.set(key, {
       line,
       anonymous: !code,

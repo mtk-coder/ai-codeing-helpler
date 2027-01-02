@@ -50,6 +50,8 @@ const lists = {
     '対応の根拠',
     '対応を追加',
   ],
+  '/traceability?view=matrix': ['対応表 2 / 2件'],
+  '/traceability?view=requirements': ['候補 4件', '確定した要件 0件'],
   '/projects?view=manage': ['登録一覧 2件'],
   '/projects?view=materials': [
     '仕様書 作成済み 2 件',

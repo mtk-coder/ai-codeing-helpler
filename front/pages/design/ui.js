@@ -614,7 +614,7 @@ $('editor').onsubmit = (event) => {
   save();
 };
 $('remove').onclick = () => {
-  if (editing && confirm('「' + editing.title + '」を削除しますか？過去の版もすべて消え、元に戻せません。'))
+  if (editing && confirm('「' + editing.title + '」を削除しますか？過去の版もすべて消え、元に戻せません。' + (editing.type === 'SPEC' ? '要件の一覧で確定した要件の記録は残ります。' : '')))
     save(true);
 };
 
