@@ -47,7 +47,7 @@ test('観点表の判定、変更後の再確認、別プロジェクトへの�
   await el('#start:enabled').waitFor();
   await el('#start').press('Enter');
   await el('summary:focus').waitFor();
-  const first = el('#history details').first();
+  const first = el('#history section > details').first();
   assert.match(await first.innerText(), /未確認 1/);
   const status = first.locator('select');
   assert.ok(await status.evaluate((s) => !s.validity.valid));
@@ -71,7 +71,7 @@ test('観点表の判定、変更後の再確認、別プロジェクトへの�
   await first.getByRole('button', { name: /再確認用/ }).press('Enter');
   await el('#table:focus').waitFor();
   await el('#start').press('Enter');
-  await el('#history details').nth(1).locator('summary').waitFor();
+  await el('#history section > details').nth(1).locator(':scope > summary').waitFor();
   assert.equal(await status.inputValue(), '');
   assert.equal(await first.locator('textarea').inputValue(), '');
   await el('#app-nav a[aria-current="page"]').waitFor({state:'attached'});
@@ -86,12 +86,12 @@ test('観点表の判定、変更後の再確認、別プロジェクトへの�
   updateProjects(c, (db) => change(db, { action: 'create', name: '別の作業', directory: aux }));
   await el('#start').click();
   await page.locator('#project').filter({ hasText: '別の作業' }).waitFor();
-  assert.equal(await el('#history details').count(), 0);
+  assert.equal(await el('#history section > details').count(), 0);
   assert.equal(readProjects(c).projects[1].inspections, undefined);
   const id = readProjects(c).projects[0].id;
   await el('#app-project').selectOption(id);
   await el('#project').filter({ hasText: '検証' }).waitFor();
-  await el('#history details').nth(1).locator('summary').waitFor();
+  await el('#history section > details').nth(1).locator(':scope > summary').waitFor();
   await page.locator('.menu-toggle').click();
   await page.getByRole('link', { name: 'プロジェクト管理' }).press('Enter');
   assert.ok(
@@ -198,7 +198,7 @@ test(
     assert.doesNotMatch(await page.locator('#message').textContent(), /保存しました/);
     await (await refresh.promise).continue();
     await page.locator('#project').filter({ hasText: '切替先' }).waitFor();
-    assert.equal(await page.locator('#history details').count(), 0);
+    assert.equal(await page.locator('#history section > details').count(), 0);
     assert.equal(await page.locator('#title').inputValue(), '');
     const db = readProjects(c);
     assert.equal(db.projects[1].inspections[0].items[0].status, 'pass');
@@ -303,7 +303,7 @@ test('無効なタスク指定では別対象の選択・履歴保存を拒否�
   await open('?taskId=TASK-B&purpose=implementation');
   assert.equal(await el('target').inputValue(), 'TASK-B');
   await el('start').click();
-  await page.locator('#history summary').waitFor();
+  await page.locator('#history section > details > summary').waitFor();
   const before = history();
   assert.deepEqual(
     before.map((run) => run.targetId),
@@ -333,7 +333,7 @@ test('無効なタスク指定では別対象の選択・履歴保存を拒否�
   assert.equal(await el('target').inputValue(), 'TASK-B');
   assert.ok(await el('start').isEnabled());
   await el('start').click();
-  await page.locator('#history summary').nth(1).waitFor();
+  await page.locator('#history section > details > summary').nth(1).waitFor();
   assert.deepEqual(
     posts.map((body) => body.targetId),
     ['TASK-B'],

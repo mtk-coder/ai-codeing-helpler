@@ -12,7 +12,7 @@
 
 ## 設定
 
-設定画面（/settings）の「Tool設定」で案件別の利用許可を管理できます。設定一覧の「外部サービス連携」で GitHub・OpenAI / Codex・Claude の状態を確認し、各サービスの接続や解除に進めます。画面例は [PC](connections/settings-1280.png)・[狭幅](connections/settings-360.png)・[Claude 詳細](connections/claude-360.png) です。「プロジェクト」には案件と資料の初期設定（/projects）、ナレッジ（/knowledge）があります。対象の案件はヘッダーで確認してください。接続操作はサーバー全体に影響します。設定画面を開くだけではログインや外部送信は行いません。
+設定画面（/settings）の「表示名」で確認・承認の記録に残す[名前](../features/signoffs.md)を設定し、「Tool設定」で案件別の利用許可を管理できます。設定一覧の「外部サービス連携」で GitHub・OpenAI / Codex・Claude の状態を確認し、各サービスの接続や解除に進めます。画面例は [PC](connections/settings-1280.png)・[狭幅](connections/settings-360.png)・[Claude 詳細](connections/claude-360.png) です。「プロジェクト」には案件と資料の初期設定（/projects）、ナレッジ（/knowledge）があります。対象の案件はヘッダーで確認してください。接続操作はサーバー全体に影響します。設定画面を開くだけではログインや外部送信は行いません。
 
 資料登録、観点表、規約・指示の作成、文書整合性の確認、セキュリティ検査は作業しながら開けるように左メニューの「設計」「テスト」にまとめています。
 

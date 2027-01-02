@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { apply } from '../../../../app/services/review/apply.mjs';
 import { propose } from '../../../../app/services/review/propose.mjs';
+import { saveName } from '../../../../app/services/projects/signoffs.mjs';
+import { repositorySummary, reviewState } from '../../../../app/services/review/summary.mjs';
+import { updateProjects } from '../../../../app/storage/projects.mjs';
 import { start } from '../../../../app/services/review/start.mjs';
 import { context } from '../../../../app/integrations/git.mjs';
 import { state, save } from '../../../../app/storage/state.mjs';
@@ -36,4 +39,16 @@ test('apply refuses a different step or modified patch even when the stored dige
   assert.throws(() => apply(c,'prepare',hash,{activeProjectId:null,gitRoot:c.root,selectionRevision:0}), /変更済み/);
   assert.equal(git(repo,'status','--porcelain'),'');
   assert.equal(state(c).steps[0].status,'proposed');
+});
+
+test('工程の承認に日時と名前を分けて残し、工程の内容とサマリーには名前を入れない', t => {
+  const {c,hash}=pending(t);
+  const target={activeProjectId:null,gitRoot:c.root,selectionRevision:0};
+  updateProjects(c,db=>void saveName(db,'記録者'));
+  apply(c,'prepare',hash,target);
+  const plan=state(c);
+  assert.deepEqual(plan.signoffs,{prepare:{at:plan.steps[0].appliedAt,name:'記録者'}});
+  assert.ok(!JSON.stringify(plan.steps).includes('記録者'));
+  assert.ok(!repositorySummary(c).includes('記録者'));
+  assert.equal(reviewState(c).signer,'記録者');
 });

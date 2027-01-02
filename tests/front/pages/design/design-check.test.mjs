@@ -34,6 +34,15 @@ test('状態ごとの案内と操作を示し、差分に出ない変更を知�
   assert.deepEqual(buttons(), []);
   assert.match(box.textContent, /前回の確認 2026/);
 
+  // 名前と、仕様書ごとのこれまでの確認を示す。以前の記録の名前は推測しない。
+  const at = '2026-01-02T03:04:05.000Z';
+  const history = [{ at, name: '田中', specs: ['<img>'] }, { at, specs: [] }];
+  show({ state: 'stale', specs: [row('stale', { checkedAt: at, checkedBy: '田中' })], history });
+  assert.match(box.textContent, /前回の確認 2026.*名前 田中/);
+  assert.match(box.textContent, /これまでの確認 2件.*名前 田中：<img>.*名前の記録なし：仕様書の記録なし/);
+  assert.match(box.textContent, /名前なしで記録します/);
+  assert.equal(box.querySelector('img'), null);
+
   // 対応する仕様書がない設計書と、状態を持たない資料には欄を出さない。
   for (const check of [{ state: 'none', specs: [] }, undefined]) {
     show(check);

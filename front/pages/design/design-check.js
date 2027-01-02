@@ -1,4 +1,5 @@
 import { el } from '/static/utils/dom.js';
+import { signedList, signedText, signerNote } from '/static/shared/signoff.js';
 
 export const badges = { stale: '要再確認', unrecorded: '版の記録なし' };
 const states = { ...badges, ok: '確認済み' };
@@ -18,7 +19,7 @@ function button(text, click, className) {
 }
 
 // 設計書が、どの版の仕様書で確認されたかを示す。判断と記録は利用者が行い、保存だけでは戻さない。
-export function mountDesignCheck(root, check, { openSpec, confirm }) {
+export function mountDesignCheck(root, check, { openSpec, confirm, signer }) {
   root.replaceChildren();
   if (!check || check.state === 'none') return;
   const status = el('p');
@@ -31,12 +32,13 @@ export function mountDesignCheck(root, check, { openSpec, confirm }) {
   const list = el('ul');
   for (const spec of check.specs) {
     const row = el('li');
-    const time = spec.checkedAt && new Date(spec.checkedAt).toLocaleString('ja-JP');
+    const known = spec.checkedAt || ['stale', 'ok'].includes(spec.state);
+    const signed = known && signedText({ at: spec.checkedAt, name: spec.checkedBy });
     row.append(
       el('strong', spec.title),
       el(
         'small',
-        [states[spec.state], time && '前回の確認 ' + time, spec.id].filter(Boolean).join(' ・ '),
+        [states[spec.state], signed && '前回の確認 ' + signed, spec.id].filter(Boolean).join(' ・ '),
       ),
     );
     if (spec.missed)
@@ -51,8 +53,17 @@ export function mountDesignCheck(root, check, { openSpec, confirm }) {
     list.append(row);
   }
   root.append(heading, el('p', guides[check.state]), list);
+  if (check.history?.length)
+    root.append(
+      signedList(
+        document,
+        'これまでの確認',
+        check.history.map((row) => signedText(row) + '：' + (row.specs.join('、') || '仕様書の記録なし')),
+      ),
+    );
   if (check.state !== 'ok')
     root.append(
+      signerNote(document, signer),
       button(
         check.state === 'stale' ? '見直して確認済みにする' : '現在の版で確認済みにする',
         () => confirm(check),

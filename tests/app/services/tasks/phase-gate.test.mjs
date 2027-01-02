@@ -693,3 +693,34 @@ test('再提案しても人が記録した不適合を残し、現在の変更�
   judge(start(second.id, next.id), 'pass', 'pass');
   assert.deepEqual(human(next.id), ['確認済み']);
 });
+
+test('変更案のレビューで削除した観点表の記録は、以後の別の表の全項目適合で外す', () => {
+  const project = sample();
+  const { table, start, judge, remove } = inspector(project, 'review');
+  project.inspections = [];
+  const states = () => phase(project, 'レビュー').evidence.map((e) => e.state);
+  const first = table('表A');
+  const second = table('表B');
+  // 表Bの適合より後に記録した不適合は、表Aを削除しても残す。
+  judge(start(second.id, 'CHANGE-a'), 'pass', 'pass');
+  judge(start(first.id, 'CHANGE-a'), 'fail', 'pass');
+  remove(first.id);
+  assert.deepEqual(states(), ['確認済み', '古い結果']);
+  // 確認の途中と不適合では外さない。
+  const run = start(second.id, 'CHANGE-a');
+  judge(run, 'pass');
+  assert.deepEqual(states(), ['未確認', '古い結果']);
+  judge(run, 'pass', 'fail');
+  assert.deepEqual(states(), ['失敗', '古い結果']);
+  judge(run, 'pass', 'pass');
+  assert.deepEqual(states(), ['確認済み']);
+  // 表を変更しただけの記録は、別の表が適合しても外さない。
+  const third = table('表C');
+  judge(start(third.id, 'CHANGE-a'), 'pass', 'pass');
+  third.items[0].text = '変更した観点';
+  judge(start(second.id, 'CHANGE-a'), 'pass', 'pass');
+  assert.deepEqual(states(), ['確認済み', '古い結果']);
+  // 適合した記録そのものが古くなれば、外した記録も戻す。
+  project.checklists.find((t) => t.id === second.id).items[0].text = '変更';
+  assert.deepEqual(states(), ['古い結果', '古い結果', '古い結果']);
+});

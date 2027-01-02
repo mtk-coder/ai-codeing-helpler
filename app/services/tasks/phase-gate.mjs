@@ -1,4 +1,4 @@
-import { needsReview, tableChange } from '../inspection/checklists.mjs';
+import { needsReview, retiredRuns, tableChange } from '../inspection/checklists.mjs';
 import { owned, standings } from '../security/standing.mjs';
 import { current, replacementKey, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
@@ -86,7 +86,7 @@ const historyOf = (run) =>
 
 // 観点表ごとに、いま有効な人の確認を返す。不適合は、対象を直しただけや確認を始めただけでは消さない。
 // rows には、再提案前の変更案の記録も古い順に含める。
-function humanChecks(project, rows, purpose, targetId) {
+function humanChecks(project, rows, targetId) {
   const groups = Map.groupBy(rows, (run) => run.checklistId);
   const results = [...groups.values()].flatMap((runs) => {
     const run = runs.at(-1);
@@ -103,12 +103,8 @@ function humanChecks(project, rows, purpose, targetId) {
       return { run, state: failed, reason: '不適合の再確認が途中' };
     return { run, state, reason };
   });
-  // 削除した観点表では再確認できない。以後に別の表で全項目が適合すれば外し、行き止まりにしない。
-  return results.filter(
-    ({ run }) =>
-      project.checklists.some((t) => t.id === run.checklistId && t.purpose === purpose) ||
-      !results.some((r) => r.state === ok && rows.indexOf(r.run) > rows.indexOf(run)),
-  );
+  const retired = retiredRuns(project, rows);
+  return results.filter(({ run }) => !retired.has(run));
 }
 
 // 非機能要件は画面だけに示す。AI へ渡す集計（shared）には加えない。
@@ -171,7 +167,6 @@ export function phaseGate(project, { shared = false } = {}) {
     for (const { run, state, reason } of humanChecks(
       basis,
       reviews.filter((r) => r.targetId === doc.id),
-      'review',
       doc.id,
     ))
       Object.assign(add('設計', state, '設計レビュー：' + reason, doc.id, run.id), {
@@ -238,12 +233,12 @@ export function phaseGate(project, { shared = false } = {}) {
     else add('実装', unknown, '承認記録を確認', id);
     if (change.lastTest && local([change.lastTest]).length)
       add('実装', selectionState(project, change), '直近の選択範囲の試験', id);
-    const runs = latest(
-      reviews.filter((r) => r.targetId === id),
-      (r) => r.checklistId,
-    );
+    const reviewed = reviews.filter((r) => r.targetId === id);
+    const retired = retiredRuns(basis, reviewed);
+    const runs = latest(reviewed, (r) => r.checklistId);
     if (!runs.length) add('レビュー', missing, '変更案の確認履歴なし', id);
-    for (const run of runs) add('レビュー', ...judge(basis, run), id, run.id);
+    for (const run of runs)
+      if (!retired.has(run)) add('レビュー', ...judge(basis, run), id, run.id);
     const results = scans.filter((r) => r.change?.id === id);
     if (!results.some((r) => r.result.changeId === id))
       add('セキュリティ', missing, '自動検査の履歴なし', id);
@@ -282,7 +277,6 @@ export function phaseGate(project, { shared = false } = {}) {
     for (const { run, state, reason } of humanChecks(
       basis,
       manual.filter((r) => r.targetId === id || earlier.has(r.targetId)),
-      'security',
       id,
     ))
       human(state, reason, run);
