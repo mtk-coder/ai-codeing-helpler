@@ -963,7 +963,7 @@ if (root) {
     // 別案件の同名タスクに引き継がない。認証用フラグメントと工程は維持する。
     const url = new URL(location.href);
     url.pathname = path;
-    for (const key of [...idKeys, 'caseId', 'document', ...idKeys.map(workKey)]) url.searchParams.delete(key);
+    for (const key of [...idKeys, 'caseId', 'document', 'inspectionId', ...idKeys.map(workKey)]) url.searchParams.delete(key);
     if (url.href !== location.href) view.history.replaceState(null, '', url);
     location.reload();
   }

@@ -47,6 +47,9 @@
   display: block;
   font-size: 0.9rem;
 }
+#history section[aria-current] {
+  border-color: var(--accent);
+}
 #history form {
   border-top: 1px solid var(--border);
   margin-top: 1em;

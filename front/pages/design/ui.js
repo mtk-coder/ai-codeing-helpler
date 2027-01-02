@@ -316,10 +316,10 @@ async function confirmDesign({ version, specs }) {
   tell(panel, message);
 }
 
-// 一覧から別の資料へ移ったら、再読み込みで以前の指定を開かないようにする。
+// 一覧から選んだ資料を URL に残し、再読み込みで同じ資料を開く。画面を開いただけでは加えない。
 function keepAddress(item) {
   const url = new URL(location.href);
-  if (!url.searchParams.has('document')) return;
+  if (!loaded && !url.searchParams.has('document')) return;
   if (planning || !item) url.searchParams.delete('document');
   else url.searchParams.set('document', item.id);
   const { history } = document.defaultView;

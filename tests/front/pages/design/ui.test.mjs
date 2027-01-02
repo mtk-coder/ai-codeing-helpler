@@ -363,3 +363,20 @@ test('指定された資料がないときは、別の資料を開かずに理�
   assert.equal(get('identity').textContent, '');
   assert.match(get('status').textContent, /指定された資料が見つかりません/);
 });
+
+test('一覧から選んだ資料をURLに残し、再読み込みで同じ資料を開けるようにする', async (t) => {
+  const { get, window } = await page(t, {
+    documents: [spec, design],
+    designChecks: checks('stale'),
+    search: '?view=documents',
+  });
+  const wanted = () => new URL(window.location.href).searchParams.get('document');
+  // 開いただけでは指定を加えない。
+  assert.equal(wanted(), null);
+  get('list').querySelectorAll('button')[1].click();
+  assert.equal(get('identity').textContent, design.id);
+  assert.equal(wanted(), design.id);
+  assert.equal(window.location.hash, '#sample');
+  get('add').click();
+  assert.equal(wanted(), null);
+});

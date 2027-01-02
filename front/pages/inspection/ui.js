@@ -163,12 +163,24 @@ function summarizeItems() {
   byId('items-count').textContent = items.length + '件';
   byId('items-note').textContent = blank ? '未入力 ' + blank + '件' : '';
 }
+// 削除した観点表では確認し直せない。以後に別の表で全項目が適合した対象は、対応済みとして数えない。
+function replaced(run, later) {
+  return (
+    run.tableChange === 'deleted' &&
+    later.some(
+      (next) =>
+        next.targetId === run.targetId &&
+        !next.needsReview &&
+        next.items.every((item) => item.status === 'pass'),
+    )
+  );
+}
 function summarizeHistory() {
   const runs = data.inspections.filter((run) => run.purpose === purpose.value);
   // 確認し直した対象は、同じ観点表での最新の記録だけを数える。記録は古い順に並ぶ。
   const latest = [
     ...new Map(runs.map((run) => [JSON.stringify([run.targetId, run.checklistId]), run])).values(),
-  ];
+  ].filter((run, i, all) => !replaced(run, all.slice(i + 1)));
   const stale = latest.filter((run) => run.needsReview).length;
   const open = latest.filter(
     (run) => !run.needsReview && run.items.some((item) => item.status === 'pending'),
@@ -340,7 +352,42 @@ function resultForm(run, item, progress) {
   return form;
 }
 
-function render(id) {
+const tableReasons = {
+  changed: '観点表の項目が変わったため、この記録は読み取り専用です。',
+  deleted: '観点表が削除されたため、この記録は読み取り専用です。',
+};
+// 履歴だけの表示には開始ボタンも表の編集欄もないため、操作できる画面へ移る。
+function moveTo(view) {
+  if (document.body.dataset.view === 'history')
+    document.dispatchEvent(
+      new document.defaultView.CustomEvent('ach:workflow', { detail: view }),
+    );
+}
+function retryButton(run, tables) {
+  const sameTable = tables.some((x) => x.id === run.checklistId);
+  const retry = element('button', sameTable ? '再確認用に表と対象を選択' : '別の観点表で確認する');
+  retry.onclick = () => {
+    if (!discard(true, false)) return;
+    table.value = sameTable ? run.checklistId : (tables[0]?.id ?? '');
+    target.value = run.targetId;
+    edit();
+    byId('hint').textContent = sameTable
+      ? '現在の表と対象を選択しました。内容を確かめてから再確認を開始してください。'
+      : '対象を選択しました。使う観点表を選んでから確認を開始してください。';
+    if (tables.length) {
+      moveTo('check');
+      table.focus();
+      return;
+    }
+    moveTo('tables');
+    message.textContent =
+      'この用途の観点表がありません。表を保存してから「確認開始」へ進んでください。対象は選択済みです。';
+    message.focus();
+  };
+  return retry;
+}
+
+function render(id, wanted) {
   selectedPurpose = purpose.value;
   pending.clear();
   const tables = data.checklists.filter((x) => x.purpose === purpose.value);
@@ -370,34 +417,25 @@ function render(id) {
     summary.append(progress);
     details.append(summary, element('small', '対象 ' + run.targetId + ' / 記録 ' + run.id));
     if (run.needsReview) {
-      details.append(element('strong', '対象の変更・削除により、この記録は読み取り専用です。'));
-      if (
-        tables.some((x) => x.id === run.checklistId) &&
-        data.targets.some((x) => x.id === run.targetId)
-      ) {
-        const retry = element('button', '再確認用に表と対象を選択');
-        retry.onclick = () => {
-          if (!discard(true, false)) return;
-          table.value = run.checklistId;
-          target.value = run.targetId;
-          edit();
-          byId('hint').textContent =
-            '現在の表と対象を選択しました。内容を確かめてから再確認を開始してください。';
-          // 履歴だけの表示には開始ボタンがないため、確認開始の画面へ移る。
-          if (document.body.dataset.view === 'history')
-            document.dispatchEvent(
-              new document.defaultView.CustomEvent('ach:workflow', { detail: 'check' }),
-            );
-          table.focus();
-        };
-        details.append(element('p', '判定は引き継がれません。'), retry);
-      } else
+      if (run.tableChange) details.append(element('strong', tableReasons[run.tableChange]));
+      if (run.targetChange ?? !run.tableChange)
+        details.append(element('strong', '対象の変更・削除により、この記録は読み取り専用です。'));
+      if (!data.targets.some((x) => x.id === run.targetId))
+        details.append(element('p', '同じ対象を選択できません。別の対象を選んでください。'));
+      else if (tables.some((x) => x.id === run.checklistId))
+        details.append(element('p', '判定は引き継がれません。'), retryButton(run, tables));
+      else
         details.append(
-          element('p', '同じ表または対象を選択できません。新しい組み合わせを選んでください。'),
+          element(
+            'p',
+            '同じ観点表では確認し直せません。別の観点表で確認してください。判定は引き継がれません。',
+          ),
+          retryButton(run, tables),
         );
     }
     for (const item of run.items) details.append(resultForm(run, item, progress));
-    section.append(runFold(details, run.id, run === runs[0]));
+    section.append(runFold(details, run.id, wanted ? run.id === wanted : run === runs[0]));
+    if (run.id === wanted) section.setAttribute('aria-current', 'true');
     history.append(section);
   }
   summarizeHistory();
@@ -444,10 +482,21 @@ async function load(id) {
   if (!data.targets.length) target.append(option('', '対象が登録されていません'));
   const lost = requested !== null && !targetIds.has(requested);
   if (invalidTask || lost) target.selectedIndex = -1;
-  render(id);
+  // 工程完了チェックのリンクは、確認する記録も指定する。
+  const linked = initial ? query.get('inspectionId') : null;
+  const gone =
+    linked !== null &&
+    !data.inspections.some((run) => run.id === linked && run.purpose === purpose.value);
+  render(id, linked);
   workspace.hidden = false;
+  if (linked && !gone) {
+    byId('history-fold').open = true;
+    byId('history').querySelector('[aria-current] summary').focus();
+  }
   message.textContent = invalidTask
     ? invalidMessage
+    : gone
+      ? '指定された確認記録が見つかりません。確認履歴から選び直してください。'
     : lost
       ? '指定された確認対象が見つかりません。変更または削除された可能性があります。対象を選び直してください。'
       : '';
@@ -654,7 +703,7 @@ async function submit(input, afterSave, growingItems) {
     if (stopped) return;
     if (error.status === 403 || /プロジェクト|作業対象が変わり/.test(error.message))
       return stop(error);
-    if (saved || (sent && !error.status) || /対象が変更/.test(error.message)) {
+    if (saved || (sent && !error.status) || /(対象|観点表)が変更/.test(error.message)) {
       byId('reload').hidden = false;
       byId('message').textContent =
         error.message +

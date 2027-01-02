@@ -388,7 +388,7 @@ test('生成候補の仕様変更を検出し、再登録後は同じ試験条�
   register();
   checked(project);
   assert.equal(gateTool(project).status, 'passed');
-  project.documents[0].content += ' ';
+  project.documents[0].content = ' ' + project.documents[0].content;
   assert.match(gateSummary(project), /テスト\s古い結果 3件/);
   assert.match(gateSummary(project), /設計\s要再確認 1件/);
   checked(project);
@@ -476,6 +476,35 @@ test('仕様が変わった設計書を要再確認、版の記録がない設�
   assert.doesNotMatch(gateSummary(project), /秘密|DESIGN-|SPEC-/);
 });
 
+test('手動対応だけの設計書と本文や索引が足りない設計書でも、仕様の変更を示す', () => {
+  const project = sample();
+  const design = project.documents[1];
+  design.specIds = [];
+  const rows = () =>
+    phase(project, '設計')
+      .evidence.filter((e) => e.ids[0] === design.id)
+      .map((e) => [e.state, e.reason]);
+  const missing = ['不足', '関連仕様なし'];
+  const changed = ['要再確認', '確認後に仕様の本文が変更'];
+  assert.deepEqual(rows(), [missing]);
+  project.traceLinks = [{ specId: 'SPEC-a', column: 'basic', targetId: design.id, planId: '' }];
+  assert.deepEqual(rows(), [missing]);
+  project.documents[0].content += '\n追加';
+  assert.deepEqual(rows(), [missing, changed]);
+  const row = phase(project, '設計').evidence.find((e) => e.state === '要再確認');
+  assert.deepEqual(row.ids, [design.id, 'SPEC-a']);
+  assert.equal(row.href, '/design?view=documents&document=' + design.id);
+  const { designChecks } = project;
+  delete project.designChecks;
+  assert.deepEqual(rows(), [missing, ['未確認', '確認した仕様の版の記録なし']]);
+  project.designChecks = designChecks;
+  design.content = ' ';
+  assert.deepEqual(rows(), [['不足', '本文なし'], changed]);
+  design.content = '本文';
+  project.records = project.records.filter((r) => r.id !== design.id);
+  assert.deepEqual(rows(), [['未確認', '索引を確認'], changed]);
+});
+
 // 画面と同じ操作で、観点表の作成・確認の開始・判定を記録する。
 function inspector(project, purpose) {
   const call = (body) => applyInspection(project, body, trace);
@@ -516,7 +545,10 @@ test('設計レビューの不適合を設計に示し、直して再確認す�
   const list = table();
   const first = judge(start(list.id, 'DESIGN-a'), 'fail', 'pass');
   assert.deepEqual(states(), ['失敗']);
-  assert.equal(rows()[0].href, '/inspection?view=history&purpose=review');
+  assert.equal(
+    rows()[0].href,
+    '/inspection?view=history&purpose=review&inspectionId=' + first.id,
+  );
   assert.equal(gateTool(project).status, 'failed');
   judge(first, 'pass');
   assert.deepEqual(states(), ['確認済み']);

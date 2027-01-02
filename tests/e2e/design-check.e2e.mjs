@@ -1,9 +1,11 @@
 import { browserTest as test } from '../helpers/browser-test.mjs';
 import assert from 'node:assert/strict';
 import { reviewWorkspace, reviewPage } from '../helpers/review-browser.mjs';
+import { updateProjects } from '../../app/storage/projects.mjs';
+import { digest } from '../../app/core/patch.mjs';
 
 async function open(t) {
-  const { repo, launch } = reviewWorkspace(t);
+  const { repo, registry, launch } = reviewWorkspace(t);
   const { url, request } = await launch();
   const post = async (path, data) => {
     const response = await request('/api/' + path, data);
@@ -25,7 +27,8 @@ async function open(t) {
         () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
       ),
     );
-  return { page, save, post, projectId, go, fits };
+  const get = async (path) => (await request('/api/' + path)).json();
+  return { page, save, post, get, projectId, go, fits, registry };
 }
 
 const spec = { action: 'create', type: 'SPEC', title: '受付', content: '氏名は任意' };
@@ -161,4 +164,160 @@ test('設計レビューの不適合を工程確認から開き、直した設�
   await page.locator('#start').press('Enter');
   await record('pass');
   await gate(/設計\s未確認 1件、確認済み 1件/);
+});
+
+test('手動対応だけの設計書も工程確認から見直し、断られて再読み込みしても同じ設計書を開く', async (t) => {
+  const { page, save, post, get, projectId, go } = await open(t);
+  const { id } = await save(spec);
+  const design = await save({ ...spec, type: 'DESIGN', title: '受付画面' });
+  const { selectionRevision, version } = await get('traceability?projectId=' + projectId);
+  await post('traceability', {
+    projectId,
+    planId: '',
+    selectionRevision,
+    version,
+    action: 'add',
+    specId: id,
+    column: 'basic',
+    targetId: design.id,
+  });
+  await save({ action: 'update', id, content: '氏名は必須' });
+  await go('/tasks?view=list');
+  await page.locator('#check-phase').click();
+  await page.locator('#phase-results summary', { hasText: /設計\s/ }).first().click();
+  const link = page.getByRole('link', { name: /変更内容を見て見直す|確認した版を記録/ });
+  await link.click();
+  const panel = page.locator('#design-check');
+  await panel.getByRole('button', { name: '変更内容を見る' }).waitFor();
+  assert.equal(await page.locator('#identity').textContent(), design.id);
+
+  // 一覧から開いたときも、確認を断られた後の再読み込みで同じ設計書に戻る。
+  await go('/design?view=documents');
+  await page.getByRole('button', { name: '受付画面', exact: true }).click();
+  await save({ action: 'update', id, content: '電話も必須' });
+  const confirm = panel.getByRole('button', { name: /確認済みにする/ });
+  await confirm.click();
+  await panel.getByText(/再読み込みして内容を見直してください/).waitFor();
+  await page.reload();
+  await confirm.click();
+  await panel.getByText('現在の仕様書で確認済みとして記録しました。').waitFor();
+  assert.equal(await page.locator('#identity').textContent(), design.id);
+});
+
+for (const [purpose, width, label, phase, action, spare] of [
+  ['review', 1280, '設計レビュー', '設計', '確認履歴で再確認', false],
+  ['security', 360, '人の確認', 'セキュリティ', '確認履歴で確認', true],
+])
+  test('観点表の変更と削除の理由を履歴に示し、画面だけで解消する：' + label, async (t) => {
+    const { page, save, post, get, projectId, go, fits, registry } = await open(t);
+    await page.setViewportSize({ width, height: 800 });
+    const { id } = await save(spec);
+    const design = await save({ ...spec, type: 'DESIGN', title: '受付画面', sourceIds: [id] });
+    const change = (key) => ({
+      id: key,
+      title: key,
+      specIds: [],
+      status: 'proposed',
+      patch: key,
+      digest: digest(key),
+      approvals: [],
+    });
+    updateProjects(registry, (db) =>
+      db.projects[0].records.push(change('CHANGE-a'), change('CHANGE-b')),
+    );
+    const [target, other] = purpose === 'review' ? [design.id, id] : ['CHANGE-a', 'CHANGE-b'];
+    const inspect = (body) => post('inspection', { projectId, purpose, ...body });
+    const create = (title) => inspect({ action: 'create', title, items: [{ text: '必須項目' }] });
+    const table = await create('最初の表');
+    if (spare) await create('別の表');
+    const start = async (targetId) => {
+      const { targets } = await get('inspection?projectId=' + projectId);
+      const { hash } = targets.find((row) => row.id === targetId);
+      const body = { action: 'select', checklistId: table.id, targetId, targetHash: hash };
+      return inspect(body);
+    };
+    const first = await start(target);
+    await inspect({
+      action: 'record',
+      inspectionId: first.id,
+      itemId: first.items[0].id,
+      status: 'fail',
+      location: '1行目',
+      reason: '不足',
+    });
+    // 後から別の対象を確認していても、工程確認で示した記録を開く。
+    await start(other);
+
+    const opened = page.locator('#history details[open]');
+    const gate = async (state) => {
+      await go('/tasks?view=list');
+      await page.locator('#check-phase').click();
+      await page.locator('#phase-results summary', { hasText: phase + '　' }).press('Enter');
+      const row = page
+        .locator('#phase-results li', { hasText: label + '：' })
+        .filter({ hasText: target });
+      assert.match(await row.innerText(), new RegExp('^' + state));
+      return row;
+    };
+    const follow = async (row) => {
+      await row.getByRole('link', { name: action }).press('Enter');
+      await page.locator('#history summary:focus').waitFor();
+      assert.equal(await opened.count(), 1);
+      assert.match(await opened.innerText(), new RegExp('対象 ' + target));
+      await fits();
+    };
+    const pass = async () => {
+      const form = page.locator('#history form').first();
+      await form.locator('select').selectOption('pass');
+      await form.locator('input').fill('1行目');
+      await form.locator('textarea').fill('確認した');
+      await form.getByRole('button', { name: '結果を保存' }).press('Enter');
+      await form.getByText('保存しました。').waitFor();
+    };
+    await follow(await gate('失敗'));
+
+    await inspect({
+      action: 'update',
+      checklistId: table.id,
+      title: '最初の表',
+      items: [{ id: table.items[0].id, text: '必須と任意の項目' }],
+    });
+    await follow(await gate('古い結果'));
+    await opened.getByText(/観点表の項目が変わったため/).waitFor();
+    assert.ok(await opened.locator('select').isDisabled());
+    await opened.getByRole('button', { name: '再確認用に表と対象を選択' }).press('Enter');
+    await page.locator('#start:enabled').waitFor();
+    assert.equal(await page.locator('#table').inputValue(), table.id);
+    assert.equal(await page.locator('#target').inputValue(), target);
+    await page.locator('#start').press('Enter');
+    await pass();
+    await gate('確認済み');
+
+    await inspect({ action: 'delete', checklistId: table.id });
+    await follow(await gate('古い結果'));
+    await opened.getByText(/観点表が削除されたため/).waitFor();
+    await opened.getByRole('button', { name: '別の観点表で確認する' }).press('Enter');
+    if (!spare) {
+      // 使える表がなければ、作成する画面へ進む。選んだ対象は保存した後も残る。
+      await page.locator('#message:focus', { hasText: 'この用途の観点表がありません' }).waitFor();
+      await page.locator('#title').fill('作り直した表');
+      await page.locator('#items textarea').fill('必須と任意の項目');
+      await page.getByRole('button', { name: '表を保存' }).press('Enter');
+      await page.getByText('保存しました。').waitFor();
+      await page.getByRole('link', { name: '確認開始' }).first().click();
+    }
+    await page.locator('#start:enabled').waitFor();
+    assert.equal(await page.locator('#target').inputValue(), target);
+    await fits();
+    await page.locator('#start').press('Enter');
+    await pass();
+    // 別の表で確認し終えた対象は数えず、残る1件（別の対象）だけを示す。
+    assert.match(await page.locator('#history-note').innerText(), /^要再確認 1件$/);
+    await gate('確認済み');
+  });
+
+test('指定された確認記録がないときは、別の記録を開かずに理由を示す', async (t) => {
+  const { page, go } = await open(t);
+  await go('/inspection?view=history&purpose=review&inspectionId=INSPECTION-gone');
+  await page.locator('#message', { hasText: '指定された確認記録が見つかりません' }).waitFor();
 });

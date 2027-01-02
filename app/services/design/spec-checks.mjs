@@ -9,9 +9,18 @@ const live = (project, row) =>
   !row.deletedAt &&
   (!Object.hasOwn(row, 'projectId') || row.projectId === project.id);
 
-// 名前や改行コードだけの違いは、仕様の変更として扱わない。
+// 名前、改行コード、行末の空白、末尾の空行だけの違いは、仕様の変更として扱わない。
+// 行頭の空白は Markdown の入れ子やコードを表すため、違いとして扱う。
 export const specVersion = (doc) =>
-  typeof doc.content === 'string' ? digest(normalizeSpec(doc.content)) : null;
+  typeof doc.content === 'string'
+    ? digest(
+        normalizeSpec(doc.content)
+          .split('\n')
+          .map((line) => line.trimEnd())
+          .join('\n')
+          .replace(/\n+$/, ''),
+      )
+    : null;
 
 // stale: 確認後に仕様が変わった、unrecorded: どの版で確認したか記録がない、
 // ok: 現在の版で確認済み、none: 対応する仕様書がない

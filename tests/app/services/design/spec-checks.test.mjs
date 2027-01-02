@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as trace from '../../../../app/core/trace.mjs';
 import { handle } from '../../../../app/server/design.mjs';
+import { digest } from '../../../../app/core/patch.mjs';
 
 function workspace() {
   const project = { id: 'P', name: '合成', records: [], links: [], documents: [], plans: [] };
@@ -152,4 +153,59 @@ test('出典の追加では表示していた版だけを記録し、付け直�
   for (const sourceIds of [[b.id], [a.id, b.id]])
     post({ action: 'update', id: doc.id, sourceIds, specVersions: get().designChecks.specs });
   assert.equal(state(doc.id).specs.find((s) => s.id === a.id).state, 'stale');
+});
+
+test('行末の空白と末尾の空行だけの違いは無視し、行頭の空白と文中の変更は見落とさない', () => {
+  const { post, state, create, design, confirm } = workspace();
+  const spec = create('SPEC', '受付');
+  const body = '- 氏名\n  - 必須\n\n返却日';
+  post({ action: 'update', id: spec.id, content: body });
+  const doc = design('受付画面', [spec.id]);
+  const after = (content) => {
+    post({ action: 'update', id: spec.id, content });
+    return state(doc.id).state;
+  };
+  for (const same of [
+    body + '\n',
+    body + ' ',
+    body + '\n\n \t\n',
+    '- 氏名  \n  - 必須\t\n　\n返却日',
+    '- 氏名 \r\n  - 必須\r\n\r\n返却日\r\n',
+  ])
+    assert.equal(after(same), 'ok', JSON.stringify(same));
+  for (const changed of [
+    '- 氏名\n- 必須\n\n返却日',
+    '- 氏名\n    - 必須\n\n返却日',
+    '- 氏 名\n  - 必須\n\n返却日',
+    '- 氏名\n  - 必須\n返却日',
+    '- 氏名\n  - 必須\n\n\n返却日',
+    '\n' + body,
+    ' ' + body,
+    '- 氏名\n  - 任意\n\n返却日',
+  ]) {
+    assert.equal(after(changed), 'stale', JSON.stringify(changed));
+    assert.equal(after(body), 'ok');
+  }
+  // 空白だけの保存をはさんでも、差分に出ない変更があるとは示さない。
+  after(body + '\n');
+  after('- 氏名\n  - 任意');
+  assert.equal(state(doc.id).specs[0].missed, false);
+  confirm(doc.id);
+  assert.equal(state(doc.id).state, 'ok');
+});
+
+test('以前の照合値は行末に空白がなければそのまま使え、違っても1回の確認で直る', () => {
+  const { project, post, state, create, design, confirm } = workspace();
+  const spec = create('SPEC', '受付');
+  const doc = design('受付画面', [spec.id]);
+  // 改行コードだけをそろえた、以前の照合値。
+  const saved = (content) => {
+    post({ action: 'update', id: spec.id, content });
+    project.designChecks[doc.id].specs[spec.id].version = digest(content);
+    return state(doc.id).state;
+  };
+  assert.equal(saved('氏名\n  返却日'), 'ok');
+  assert.equal(saved('氏名\n返却日\n'), 'stale');
+  confirm(doc.id);
+  assert.equal(state(doc.id).state, 'ok');
 });
