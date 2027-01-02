@@ -1,5 +1,27 @@
 ﻿import { api } from '/static/api/client.js';
 
+// 案件の再確認中と保存中は、画面が入力欄を隠すか操作を止める。
+export function waiting(nav, area) {
+  return nav.dataset.projectState === 'loading' || Boolean(area.closest('[inert], [hidden]'));
+}
+// 終わるまで結論を出さずに待つ。panel が外れたら待つのをやめる。
+export async function settled(nav, area, panel) {
+  const held = () => panel.isConnected && waiting(nav, area);
+  if (!held()) return;
+  await new Promise((resolve) => {
+    const observer = new document.defaultView.MutationObserver(() => {
+      if (held()) return;
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ['hidden', 'inert', 'data-project-state'],
+    });
+  });
+}
+
 // 同じ文字が数百万回続いても、重なる一致を含めて線形時間で一意性を確認する。
 function uniquePosition(value, pattern) {
   if (!pattern || pattern.length > value.length) return -1;
@@ -166,11 +188,20 @@ export function mountUndo(anchor, editor, projectId, ready) {
     if (!record || button.disabled || !ready() || record.projectId !== projectId()) return;
     track();
     const id = ++generation;
+    const own = record;
+    const nav = document.getElementById('app-nav');
     button.disabled = true;
     try {
-      const saved = await read();
-      if (id !== generation || !panel.isConnected || !ready() || editor.closest('[hidden],[inert]'))
-        return;
+      // 案件の再確認が重なったら、終わるのを待って最新の版と照合し直す。
+      let saved;
+      do {
+        await settled(nav, editor, panel);
+        if (id === generation && panel.isConnected) saved = await read();
+      } while (id === generation && panel.isConnected && waiting(nav, editor));
+      if (id !== generation && record === own && !button.disabled)
+        message.textContent =
+          '確認中に下書きが変わったため、元に戻していません。もう一度「直前のAI反映を元に戻す」を押してください。';
+      if (id !== generation || !panel.isConnected || !ready()) return;
       const same = target
         ? JSON.stringify(saved.document) === JSON.stringify(target) &&
           (saved.record?.revision ?? null) === savedRevision &&
@@ -209,7 +240,9 @@ export function mountUndo(anchor, editor, projectId, ready) {
     clear,
     remember(original, selected, version, content) {
       if (target && savedRevision === undefined)
-        throw new Error('反映記録の取得完了を待ってください。取得に失敗した場合は下の再取得ボタンを押してください。');
+        throw new Error(
+          '反映記録の取得完了を待ってください。取得に失敗した場合は下の再取得ボタンを押してください。',
+        );
       track();
       // 保持するのは保存済み記録と未保存の直前1回のみ。
       const prior = record?.revision ? { record, value: original } : (record?.prior ?? { cleared });

@@ -174,7 +174,7 @@ export function mountSetup(root, project, run) {
   const checks = new Set();
   enabled.onchange = () => {
     pending.draftCheck = enabled.checked;
-    for (const check of checks) check.reset();
+    for (const check of checks) check.interrupt();
     message.textContent = '初期設定を保存すると切り替わります。';
   };
   root.append(forms, message, retry, save);
@@ -463,7 +463,7 @@ export function mountSetup(root, project, run) {
           message.textContent = '初期設定を保存しました。';
           defaults = structuredClone(out);
           for (const check of checks) {
-            check.reset();
+            check.interrupt();
             check.refresh();
           }
           return defaults;
