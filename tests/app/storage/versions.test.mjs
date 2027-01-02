@@ -10,6 +10,7 @@ import { setup } from '../../helpers/review.mjs';
 import * as trace from '../../../app/core/trace.mjs';
 import { textVersion } from '../../../app/core/version.mjs';
 import { saveDocument } from '../../../app/server/design.mjs';
+import { findSecrets } from '../../../app/services/projects/backup.mjs';
 import { change } from '../../../app/services/projects/registry.mjs';
 import { editDiagram } from '../../../app/services/design/uml.mjs';
 import { confirmSpecs, checkOverview } from '../../../app/services/design/spec-checks.mjs';
@@ -21,9 +22,11 @@ import {
   projectFields,
   readVersion,
   verifyVersions,
+  versionBatch,
   versionLimits,
 } from '../../../app/storage/versions.mjs';
 import {
+  backupRegistry,
   moveRegistry,
   openRegistry,
   readProjects,
@@ -607,8 +610,6 @@ test('壊れた版は読み取りと照合で見つけ、ほかの操作と起�
   assert.equal(body(spec.id, 1), null);
   assert.deepEqual(kept(list(spec.id)), [2, 3]);
   assert.equal(transaction(c, verifyVersions), 3);
-  raw(c, 'UPDATE versions SET no=0 WHERE no=1');
-  assert.throws(() => openRegistry(null, home), /復旧手順/);
 });
 
 test('保存先を変えても版がそろい、変えた先で続きの番号を付ける', (t) => {
@@ -627,4 +628,183 @@ test('保存先を変えても版がそろい、変えた先で続きの番号�
     saveDocument(db.projects[0], { action: 'update', id: spec.id, content: 'C' }, trace),
   );
   assert.deepEqual(numbers(next.list(spec.id)), [1, 2, 3]);
+});
+
+test('確認や固定に使った版の参照が読めなければ、その資料の版を消さない', (t) => {
+  const { c, create, update, list } = prepare(t);
+  const a = create('SPEC', '甲', 'a0');
+  const b = create('SPEC', '乙', 'b0');
+  for (const n of [1, 2]) {
+    update(a.id, { content: 'a' + n });
+    update(b.id, { content: 'b' + n });
+  }
+  const [{ digest }] = list(a.id);
+  const choose = (key, value) => {
+    const db = readProjects(c);
+    db.projects[0][key] = value;
+    const { rows } = transaction(c, (sql) =>
+      expendable(sql, db, db.projects[0], { versions: 0, bytes: 0 }),
+    );
+    return rows.map((r) => (r.item === a.id ? 'a' : 'b') + r.no).sort();
+  };
+  const checks = (row) => ({ 'DESIGN-1': { projectId: 'P', specs: { [a.id]: row } } });
+  const at = '2027-01-01T00:00:00.000Z';
+  const free = ['b1', 'b2'];
+  assert.deepEqual(choose('designChecks', checks({ version: digest })), ['a2', ...free]);
+  for (const version of [null, undefined, 12, {}, [], [digest.slice(1)], true, 'zz'])
+    assert.deepEqual(choose('designChecks', checks({ version, confirmedAt: at })), free);
+  for (const row of [null, digest, 3, []])
+    assert.deepEqual(choose('designChecks', checks(row)), free);
+  // どの仕様書の確認か分からなければ、その案件の版を消さない。
+  for (const design of [null, 'x', [], {}, { specs: null }, { specs: 'x' }, { specs: [] }])
+    assert.deepEqual(choose('designChecks', { 'DESIGN-1': design }), []);
+  for (const key of ['baselines', 'phaseDecisions', 'changeRequests']) {
+    for (const record of [
+      { items: [{ id: a.id, version: digest }] },
+      { version: 1, materials: { [a.id]: digest } },
+      { materials: { [a.id]: { digest, title: '甲' } } },
+      { specId: a.id, before: digest, after: null },
+    ])
+      assert.deepEqual(choose(key, [record]), ['a2', ...free], JSON.stringify(record));
+    for (const record of [
+      { items: [{ id: a.id, version: null }] },
+      { items: [{ id: a.id }] },
+      { items: [a.id] },
+      { materials: { [a.id]: 'zz' } },
+      { materials: { [a.id]: null } },
+      { materials: { [a.id]: { digest: null } } },
+      { specId: a.id, before: digest.slice(1), after: list(b.id)[2].digest },
+      { specId: a.id, beforeVersion: null, afterVersion: list(b.id)[2].digest },
+    ])
+      assert.deepEqual(choose(key, [record]), free, JSON.stringify(record));
+    assert.deepEqual(choose(key, [null]), []);
+    assert.deepEqual(choose(key, ['zz']), []);
+  }
+});
+
+test('図の欄が壊れていても保存と起動を止めず、残っている版を消さない', (t) => {
+  const { c, home, create, update, old, edit, list } = prepare(t);
+  const doc = create('DESIGN', '画面', '0');
+  const diagram = edit((p) => editDiagram(p, { action: 'create', kind: 'class', content: 'A' }));
+  const row = { kind: 'class', title: '', content: 'X' };
+  const broken = [
+    {},
+    'x',
+    3,
+    null,
+    [null],
+    ['x'],
+    [row],
+    [{ ...row, id: ['a'] }],
+    [{ ...row, id: 5 }],
+  ];
+  for (const [i, value] of broken.entries()) {
+    old((p) => {
+      p.umlDiagrams = value;
+    });
+    update(doc.id, { content: 'n' + i });
+    openRegistry(null, home);
+    assert.equal(list(doc.id).length, i + 2, JSON.stringify(value));
+    assert.equal(list(diagram.id).length, 1, JSON.stringify(value));
+  }
+  old((p) => {
+    p.umlDiagrams = [{ ...row, id: diagram.id, title: { toString: 1 } }];
+  });
+  openRegistry(null, home);
+  assert.equal(list(diagram.id).length, 2);
+  // 控えの検査も、壊れた欄で止めない。
+  old((p) => {
+    p.umlDiagrams = [null];
+  });
+  const db = readProjects(c);
+  const versions = transaction(c, (sql) => versionBatch(sql, 0));
+  assert.equal(findSecrets(db, [], { versions }).complete, true);
+  // 正しく読める一覧からなくなった図だけを、削除とみなす。
+  old((p) => {
+    p.umlDiagrams = [];
+  });
+  openRegistry(null, home);
+  assert.equal(list(diagram.id).length, 0);
+});
+
+test('古い版を消す処理だけが失敗しても、資料の保存と起動を続け、後で消し直す', (t) => {
+  const { c, home, create, update, project, list } = prepare(t);
+  const doc = create('DESIGN', '甲', '最初');
+  raw(c, 'DELETE FROM versions');
+  fill(c, doc.id, 200, 20);
+  // 2件目で失敗させ、途中まで消した分も戻ることを確かめる。
+  raw(
+    c,
+    "CREATE TRIGGER stop BEFORE UPDATE ON versions WHEN OLD.no=2 BEGIN SELECT RAISE(ABORT,'消せない'); END",
+  );
+  update(doc.id, { content: '次' });
+  assert.equal(project().documents[0].content, '次');
+  assert.equal(kept(list(doc.id)).length, 202);
+  openRegistry(null, home);
+  assert.equal(kept(list(doc.id)).length, 202);
+  raw(c, 'DROP TRIGGER stop');
+  openRegistry(null, home);
+  assert.equal(kept(list(doc.id)).length, 200);
+  // 版を足せないときは、これまでどおり保存ごと戻す。
+  raw(c, "CREATE TRIGGER stop BEFORE INSERT ON versions BEGIN SELECT RAISE(ABORT,'足せない'); END");
+  assert.throws(() => update(doc.id, { content: 'その次' }), /足せない/);
+  assert.equal(project().documents[0].content, '次');
+});
+
+test('起動時に空き容量が足りなければ、案内して起動を続け、空きが戻れば追いつく', (t) => {
+  const { c, home, create, project, list, update } = prepare(t);
+  const docs = Array.from({ length: 5 }, (_, i) =>
+    create('DESIGN', '資料' + i, 'あ'.repeat(40000)),
+  );
+  raw(c, 'DROP TABLE versions');
+  raw(c, 'VACUUM');
+  const notes = [];
+  t.mock.method(console, 'error', (text) => notes.push(text));
+  // ページ数の上限で、容量不足を再現する。
+  const { exec } = DatabaseSync.prototype;
+  const limit = (pages) =>
+    t.mock.method(DatabaseSync.prototype, 'exec', function (text) {
+      exec.call(this, text);
+      if (text.startsWith('BEGIN')) this.prepare('PRAGMA max_page_count=' + pages(this)).get();
+    });
+  const used = (sql) => sql.prepare('PRAGMA page_count').get().page_count;
+  const before = project();
+  const first = limit((sql) => used(sql) + 3);
+  openRegistry(null, home);
+  first.mock.restore();
+  assert.match(notes.join(), /空き容量が足りない.*過去の版/);
+  assert.deepEqual(project(), before);
+  // 新しい保存先を作るときの容量不足は、理由を示して止める。
+  const other = join(home, '別のホーム');
+  mkdirSync(other);
+  const second = limit(() => 2);
+  assert.throws(() => openRegistry(null, other), /空き容量が足りません/);
+  second.mock.restore();
+  openRegistry(null, home);
+  for (const doc of docs) assert.equal(list(doc.id).length, 1);
+  update(docs[0].id, { content: '次' });
+  assert.equal(list(docs[0].id).length, 2);
+  assert.equal(notes.length, 1);
+});
+
+test('版の番号がおかしくても起動と保存は続け、控えで資料を示し、資料の削除で消す', (t) => {
+  for (const bad of ['0', '-1', '9007199254740993', '9223372036854775807']) {
+    const { c, home, create, update, list, save } = prepare(t);
+    const doc = create('DESIGN', '画面', 'A');
+    update(doc.id, { content: 'B' });
+    raw(c, 'UPDATE versions SET no=' + bad + ' WHERE no=1');
+    openRegistry(null, home);
+    update(doc.id, { content: 'C' });
+    assert.deepEqual(numbers(list(doc.id)), [2, 3], bad);
+    const folder = join(home, '控え');
+    mkdirSync(folder);
+    assert.throws(
+      () => backupRegistry(c, folder),
+      /資料「画面」の過去の版の番号を正しく読めません.*停止・復旧.*控えは作っていません/,
+    );
+    assert.deepEqual(readdirSync(folder), []);
+    save({ action: 'delete', id: doc.id });
+    assert.equal(raw(c, 'SELECT COUNT(*) AS n FROM versions')[0].n, 0);
+    backupRegistry(c, folder);
+  }
 });

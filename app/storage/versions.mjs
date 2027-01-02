@@ -15,19 +15,71 @@ const schema = `CREATE TABLE IF NOT EXISTS versions(
 const materialId = /^(?:SPEC|DESIGN|FLOW|SEQ|CLASS|UML)-/;
 // この数を超えたら、どこからも使われていない古い版の本文を消す。docs/features/versions.md にも書く。
 export const versionLimits = { versions: 200, bytes: 50 * 1024 * 1024 };
+// 番号は1から1ずつ増やす。この範囲にない番号は壊れた行とみなし、保存や一覧では使わない。
+const validNo = 'no BETWEEN 1 AND 1000000000';
 const batchBytes = 8 * 1024 * 1024;
 
 const prepared = (sql) =>
   !!sql.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='versions'").get();
 
-// 案件の欄ごとに、資料の過去の版を使うか（true）、使わないか（false）を決める。
-// 欄を足すときは、ここへも足す。版を使う欄では、照合値を version か digest という名前で持つ。
+const digestForm = /^[0-9a-f]{64}$/;
+const digestInText = /(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/g;
+const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+const isDigest = (value) => typeof value === 'string' && digestForm.test(value);
+const isMaterial = (value) => typeof value === 'string' && materialId.test(value);
+
+// 照合値を読めればその版だけを、読めなければその資料の版をすべて使用中とする。
+function keep(found, item, version) {
+  if (isDigest(version)) found.digests.add(version);
+  else found.items.add(item);
+}
+function readChecks(value, found) {
+  if (!isRecord(value)) return (found.all = true);
+  for (const design of Object.values(value)) {
+    if (!isRecord(design?.specs)) return (found.all = true);
+    for (const [item, row] of Object.entries(design.specs)) keep(found, item, row?.version);
+  }
+}
+// version・digest で終わる名前の欄か、途中で切れた照合値らしい文字に、正しい照合値がない。
+const damaged = (key, value) =>
+  !isDigest(value) &&
+  (/(?:version|digest)$/i.test(key) ||
+    (typeof value === 'string' && /^[0-9a-f]{16,}$/i.test(value)));
+const readable = (value) => {
+  const entries = Object.entries(value);
+  return (
+    entries.some(([, item]) => isDigest(item)) && !entries.some(([key, item]) => damaged(key, item))
+  );
+};
+// 資料の ID と照合値は、同じ記録に並べるか、ID を名前にして照合値を入れる。
+// ID があるのに正しい照合値を読めない記録は、その資料の版をすべて使用中とする。
+function readRecords(value, found) {
+  if (!value || typeof value !== 'object') return (found.all = true);
+  const walk = (row) => {
+    const sound = readable(row);
+    for (const [key, item] of Object.entries(row)) {
+      const nested = item && typeof item === 'object';
+      if (isMaterial(key) && !isDigest(item) && !(nested && readable(item))) found.items.add(key);
+      if (!sound)
+        for (const id of Array.isArray(item) ? item : [item])
+          if (isMaterial(id)) found.items.add(id);
+      if (nested) walk(item);
+    }
+  };
+  for (const row of Object.values(value)) {
+    if (!row || typeof row !== 'object') return (found.all = true);
+    walk(row);
+  }
+}
+
+// 案件の欄ごとに、資料の過去の版を使うなら参照の読み方を、使わないなら null を決める。
+// 欄を足すときは、ここへも足す。版を決めずに資料だけを書く記録には、専用の読み方を作る。
 // ここにない欄は、後のアプリが足した記録かもしれないため、使っているとみなして調べる。
 export const projectFields = {
-  baselines: true,
-  phaseDecisions: true,
-  changeRequests: true,
-  designChecks: true,
+  baselines: readRecords,
+  phaseDecisions: readRecords,
+  changeRequests: readRecords,
+  designChecks: readChecks,
   ...Object.fromEntries(
     (
       'id name directory language framework defaults records links documents umlDiagrams plans tasks ' +
@@ -37,69 +89,82 @@ export const projectFields = {
       'requirements requirementLinks decisions outline'
     )
       .split(' ')
-      .map((name) => [name, false]),
+      .map((name) => [name, null]),
   ),
 };
 const registryFields = new Set(
   'version root activeProjectId selectionRevision projects displayName'.split(' '),
 );
-const digestForm = /^[0-9a-f]{64}$/;
-const digestInText = /(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/g;
-
-// version か digest の欄に、照合値ではない文字が入っている。
-const broken = (value) =>
-  !!value &&
-  typeof value === 'object' &&
-  Object.entries(value).some(([key, item]) =>
-    typeof item === 'string'
-      ? (key === 'version' || key === 'digest') && !digestForm.test(item)
-      : broken(item),
-  );
 
 // 版が使われているかを答える関数を返す。分からないときは「使われている」とする。
-// 知らない欄と壊れた記録は、そこに ID がある資料の版をすべて使用中とみなす。
+// 知らない欄は、そこに ID がある資料の版をすべて使用中とみなす。
 function usage(db, project, ignored = []) {
-  const digests = new Set();
-  const unclear = [];
-  let all = false;
-  function read(value, known) {
+  const found = { all: false, digests: new Set(), items: new Set(), texts: [] };
+  function collect(value, unknown) {
     const text = JSON.stringify(value) ?? '';
-    for (const [digest] of text.matchAll(digestInText)) digests.add(digest);
-    if (known && (value === null || typeof value !== 'object')) all = true;
-    else if (!known || broken(value)) unclear.push(text);
+    for (const [digest] of text.matchAll(digestInText)) found.digests.add(digest);
+    if (unknown) found.texts.push(text);
   }
   for (const [key, value] of Object.entries(project)) {
-    const used = Object.hasOwn(projectFields, key) ? projectFields[key] : undefined;
-    if (used !== false && value !== undefined && !ignored.includes(key)) read(value, used);
+    const read = Object.hasOwn(projectFields, key) ? projectFields[key] : undefined;
+    if (read === null || value === undefined || ignored.includes(key)) continue;
+    collect(value, !read);
+    read?.(value, found);
   }
-  for (const [key, value] of Object.entries(db)) if (!registryFields.has(key)) read(value, false);
+  for (const [key, value] of Object.entries(db)) if (!registryFields.has(key)) collect(value, true);
   return ({ item, digest }) =>
-    all || digests.has(digest) || unclear.some((text) => text.includes(item));
+    found.all ||
+    found.digests.has(digest) ||
+    found.items.has(item) ||
+    found.texts.some((text) => text.includes(item));
 }
 
 // 保存の前後で比べる本文。revised は、以前のアプリも残していた直前の仕様。
+// 図の欄は登録簿の検査の対象外で、壊れた値もここへ届く。読めない行は版の対象から外す。
 function materials(project) {
   const rows = new Map();
-  for (const { id, title, content } of [
-    ...(project.documents ?? []),
-    ...(project.umlDiagrams ?? []),
-  ]) {
-    const old = project.specRevisions?.[id];
-    const revised =
-      old?.projectId === project.id && old.id === id && typeof old.content === 'string'
-        ? old.content
-        : null;
-    // 本文が読めない資料も、削除した資料と区別するために残す。
-    const text = typeof content === 'string' ? content : null;
-    rows.set(id, { title: String(title ?? ''), content: text, revised });
+  const whole = {};
+  for (const field of ['documents', 'umlDiagrams']) {
+    const list = Array.isArray(project[field]) ? project[field] : [];
+    const readable = list.filter((row) => typeof row?.id === 'string');
+    whole[field] = Array.isArray(project[field]) && readable.length === list.length;
+    for (const { id, title, content } of readable) {
+      const old = project.specRevisions?.[id];
+      const revised =
+        old?.projectId === project.id && old.id === id && typeof old.content === 'string'
+          ? old.content
+          : null;
+      // 本文が読めない資料も、削除した資料と区別するために残す。
+      const text = typeof content === 'string' ? content : null;
+      rows.set(id, { title: typeof title === 'string' ? title : '', content: text, revised });
+    }
   }
-  return rows;
+  // 欄を最後まで読めたときだけ、一覧にない資料を削除されたとみなす。
+  const removed = (id) =>
+    materialId.test(id) &&
+    !rows.has(id) &&
+    whole[id.startsWith('UML-') ? 'umlDiagrams' : 'documents'];
+  return { rows, removed };
 }
 export const snapshot = (db) => new Map(db.projects.map((p) => [p.id, materials(p)]));
 
+// 過去の版の片付けと追いつきは、失敗しても後でやり直せる。その分だけを戻して続ける。
+// SQLite が全体を取り消していれば ROLLBACK TO も失敗し、呼び出し元の保存ごと戻る。
+function attempt(sql, fn) {
+  sql.exec('SAVEPOINT attempt');
+  try {
+    fn();
+  } catch {
+    sql.exec('ROLLBACK TO attempt');
+  }
+  sql.exec('RELEASE attempt');
+}
+
 function writer(sql) {
   const last = sql.prepare(
-    'SELECT no,digest FROM versions WHERE project=? AND item=? ORDER BY no DESC LIMIT 1',
+    'SELECT no,digest FROM versions WHERE project=? AND item=? AND ' +
+      validNo +
+      ' ORDER BY no DESC LIMIT 1',
   );
   const insert = sql.prepare(
     'INSERT INTO versions(project,item,no,title,digest,saved,name,body) VALUES (?,?,?,?,?,?,?,?)',
@@ -126,9 +191,12 @@ function writer(sql) {
 // 削除した資料の版を消す。削除した資料との確認の記録は画面に出ないため、使用中に数えない。
 function removeUnused(sql, db, project, item) {
   const used = usage(db, project, ['designChecks']);
-  const remove = sql.prepare('DELETE FROM versions WHERE project=? AND item=? AND no=?');
-  for (const { no, digest } of listVersions(sql, project.id, item))
-    if (!used({ item, digest })) remove.run(project.id, item, no);
+  // 番号が壊れた行も残さないよう、行の位置で指定する。
+  const remove = sql.prepare('DELETE FROM versions WHERE rowid=?');
+  const rows = sql
+    .prepare('SELECT rowid AS position,digest FROM versions WHERE project=? AND item=?')
+    .all(project.id, item);
+  for (const { position, digest } of rows) if (!used({ item, digest })) remove.run(position);
 }
 
 // 上限を超えた分の本文を消す。番号、保存した日時、照合値は残し、消した日時と理由を加える。
@@ -150,10 +218,10 @@ export function record(sql, before, db) {
   for (const id of before.keys())
     if (!after.has(id)) sql.prepare('DELETE FROM versions WHERE project=?').run(id);
   for (const project of db.projects) {
-    const old = before.get(project.id) ?? new Map();
-    const now = after.get(project.id);
+    const old = before.get(project.id)?.rows ?? new Map();
+    const { rows: now, removed } = after.get(project.id);
     let changed = false;
-    for (const item of old.keys()) if (!now.has(item)) removeUnused(sql, db, project, item);
+    for (const item of old.keys()) if (removed(item)) removeUnused(sql, db, project, item);
     for (const [item, row] of now) {
       const previous = old.get(item);
       if (row.content === null || previous?.content === row.content) continue;
@@ -161,7 +229,7 @@ export function record(sql, before, db) {
       add(project.id, item, row.title, row.content, saved, name);
       changed = true;
     }
-    if (changed) trim(sql, db, project, saved);
+    if (changed) attempt(sql, () => trim(sql, db, project, saved));
   }
 }
 
@@ -171,26 +239,19 @@ export function catchUp(sql, db) {
   const { follow } = writer(sql);
   const projects = new Map(db.projects.map((p) => [p.id, p]));
   const current = snapshot(db);
-  for (const { project, item } of sql.prepare('SELECT DISTINCT project,item FROM versions').all()) {
-    if (!projects.has(project)) sql.prepare('DELETE FROM versions WHERE project=?').run(project);
-    else if (materialId.test(item) && !current.get(project).has(item))
-      removeUnused(sql, db, projects.get(project), item);
-  }
-  for (const [project, rows] of current) for (const [item, row] of rows) follow(project, item, row);
+  attempt(sql, () => {
+    for (const { project, item } of sql
+      .prepare('SELECT DISTINCT project,item FROM versions')
+      .all()) {
+      if (!projects.has(project)) sql.prepare('DELETE FROM versions WHERE project=?').run(project);
+      else if (current.get(project).removed(item))
+        removeUnused(sql, db, projects.get(project), item);
+    }
+  });
+  for (const [project, { rows }] of current)
+    for (const [item, row] of rows) follow(project, item, row);
   const now = new Date().toISOString();
-  for (const project of db.projects) trim(sql, db, project, now);
-}
-
-// 起動のたびに全文は読まない。番号だけを確かめ、件数を返す。
-export function checkVersions(sql) {
-  if (!prepared(sql)) return 0;
-  const { n, valid } = sql
-    .prepare(
-      'SELECT COUNT(*) AS n,COUNT(CASE WHEN project IS NOT NULL AND item IS NOT NULL AND no>0 THEN 1 END) AS valid FROM versions',
-    )
-    .get();
-  if (n !== valid) throw new Error('資料の過去の版の番号を確認してください。');
-  return n;
+  for (const project of db.projects) attempt(sql, () => trim(sql, db, project, now));
 }
 
 // Node 22 の SQLite は、文字列を NUL 文字で打ち切って読む。本文はバイト列で読み、元の文字へ戻す。
@@ -205,9 +266,19 @@ function checked({ title, no, digest, body }) {
   if (body !== null && textVersion(body) !== digest)
     throw new VersionError('資料「' + title + '」の第' + no + '版の本文を正しく読めません。');
 }
-// 控えを作ったときに、全版の本文を照合する。本文を消した版は番号だけを数える。
+// 控えを作ったときに、全版の番号と本文を照合し、件数を返す。本文を消した版は番号だけを調べる。
+// 起動と保存は止めない。過去の版が壊れていても、今の資料は使えるため。
 export function verifyVersions(sql) {
-  const n = checkVersions(sql);
+  if (!prepared(sql)) return 0;
+  const odd = sql
+    .prepare(
+      'SELECT title FROM versions WHERE project IS NULL OR item IS NULL OR (' +
+        validNo +
+        ') IS NOT TRUE LIMIT 1',
+    )
+    .get();
+  if (odd) throw new VersionError('資料「' + odd.title + '」の過去の版の番号を正しく読めません。');
+  const { n } = sql.prepare('SELECT COUNT(*) AS n FROM versions').get();
   if (n)
     for (const row of sql
       .prepare('SELECT title,no,digest,' + bodyBytes + ' FROM versions')
@@ -219,7 +290,9 @@ export function verifyVersions(sql) {
 export function listVersions(sql, project, item) {
   return sql
     .prepare(
-      'SELECT no,title,digest,saved,name,erased,reason,COALESCE(octet_length(body),0) AS bytes FROM versions WHERE project=? AND item=? ORDER BY no',
+      'SELECT no,title,digest,saved,name,erased,reason,COALESCE(octet_length(body),0) AS bytes FROM versions WHERE project=? AND item=? AND ' +
+        validNo +
+        ' ORDER BY no',
     )
     .all(project, item);
 }
@@ -261,7 +334,9 @@ export function versionBatch(sql, after, limit = batchBytes) {
 export function expendable(sql, db, project, { versions, bytes: limit } = versionLimits) {
   const all = sql
     .prepare(
-      'SELECT item,no,digest,octet_length(body) AS bytes FROM versions WHERE project=? AND body IS NOT NULL ORDER BY rowid',
+      'SELECT item,no,digest,octet_length(body) AS bytes FROM versions WHERE project=? AND body IS NOT NULL AND ' +
+        validNo +
+        ' ORDER BY rowid',
     )
     .all(project.id)
     .filter((row) => materialId.test(row.item));

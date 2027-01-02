@@ -130,7 +130,10 @@ export function findSecrets(
   }
   // 今の本文と同じ版と、同じ名前の繰り返しは、ほかの種類で数えているため除く。
   function current(project) {
-    const rows = [...(project.documents ?? []), ...(project.umlDiagrams ?? [])];
+    // 壊れた欄でも検査を止めない。
+    const rows = [project.documents, project.umlDiagrams]
+      .flatMap((list) => (Array.isArray(list) ? list : []))
+      .filter((row) => row && typeof row === 'object');
     return {
       name: project.name,
       texts: new Set([null, '', ...rows.map((row) => row.title)]),

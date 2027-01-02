@@ -20,7 +20,7 @@ import {
 import { locked, save } from './state.mjs';
 import { regular, validName, max, ownerKeys } from './attachments.mjs';
 import { parseJSON } from '../core/json.mjs';
-import { catchUp, checkVersions } from './versions.mjs';
+import { catchUp } from './versions.mjs';
 
 const requireNode = createRequire(import.meta.url);
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -181,7 +181,6 @@ export function verify(sql, id, validate) {
       count++;
     }
   check(sql.prepare('SELECT COUNT(*) AS n FROM originals').get().n === count);
-  checkVersions(sql);
   return db;
 }
 function entries(dir) {
@@ -275,6 +274,21 @@ function migrate(c, sql, source, db, validate) {
   check(legacy(source)?.digest === old.digest);
 }
 
+// 過去の版を足せなくても、今の記録は使える。起動を続け、次の起動か保存で追いつく。
+function addVersions(sql, db) {
+  try {
+    sql.exec('BEGIN IMMEDIATE');
+    catchUp(sql, db);
+    sql.exec('COMMIT');
+  } catch (cause) {
+    console.error(
+      (cause.errcode & 0xff) === 13
+        ? '空き容量が足りないため、資料の過去の版を追加できませんでした。今の記録は使えます。空きを増やして起動し直してください。'
+        : '資料の過去の版を追加できませんでした。今の記録は使えます。次の起動でやり直します。',
+    );
+  }
+}
+
 export function registry(repo, validate, home = homedir()) {
   const dir = join(realpathSync(home), '.coding-change-review');
   if (stat(dir)) check(stat(dir).isDirectory());
@@ -310,8 +324,8 @@ export function registry(repo, validate, home = homedir()) {
         const db = verify(sql, c.storeId, validate);
         migrate(c, sql, { dir, root: null }, db, validate);
         if (repo) migrate(c, sql, repo, db, validate);
-        catchUp(sql, db);
         sql.exec('COMMIT');
+        addVersions(sql, db);
       } finally {
         sql.close();
       }
@@ -327,7 +341,11 @@ export function registry(repo, validate, home = homedir()) {
       if (cause.code === 'ERR_UNKNOWN_BUILTIN_MODULE')
         throw new Error('Node.js 22.13 以上の22系または24系を使用してください。', { cause });
       throw new Error(
-        (/^(案件ID|移行済み|認証情報)/.test(cause.message) ? cause.message : '') + recovery,
+        (/^(案件ID|移行済み|認証情報)/.test(cause.message)
+          ? cause.message
+          : (cause.errcode & 0xff) === 13
+            ? '空き容量が足りません。空きを増やしてからやり直してください。'
+            : '') + recovery,
         { cause },
       );
     }
