@@ -193,6 +193,13 @@ export function checkVersions(sql) {
   return n;
 }
 
+// Node 22 の SQLite は、文字列を NUL 文字で打ち切って読む。本文はバイト列で読み、元の文字へ戻す。
+const bodyBytes = 'CAST(body AS BLOB) AS body';
+const text = (row) => ({
+  ...row,
+  body: row.body && Buffer.from(row.body.buffer, row.body.byteOffset, row.body.length).toString(),
+});
+
 export class VersionError extends Error {}
 function checked({ title, no, digest, body }) {
   if (body !== null && textVersion(body) !== digest)
@@ -202,8 +209,10 @@ function checked({ title, no, digest, body }) {
 export function verifyVersions(sql) {
   const n = checkVersions(sql);
   if (n)
-    for (const row of sql.prepare('SELECT title,no,digest,body FROM versions').iterate())
-      checked(row);
+    for (const row of sql
+      .prepare('SELECT title,no,digest,' + bodyBytes + ' FROM versions')
+      .iterate())
+      checked(text(row));
   return n;
 }
 
@@ -218,11 +227,15 @@ export function listVersions(sql, project, item) {
 export function readVersion(sql, project, item, no) {
   const row = sql
     .prepare(
-      'SELECT no,title,digest,saved,name,erased,reason,body FROM versions WHERE project=? AND item=? AND no=?',
+      'SELECT no,title,digest,saved,name,erased,reason,' +
+        bodyBytes +
+        ' FROM versions WHERE project=? AND item=? AND no=?',
     )
     .get(project, item, no);
-  if (row) checked(row);
-  return row;
+  if (!row) return;
+  const version = text(row);
+  checked(version);
+  return version;
 }
 
 // 認証情報の検査で少しずつ読む。1回の読み取りを短くし、ほかの保存を長く待たせない。
@@ -230,11 +243,13 @@ export function versionBatch(sql, after, limit = batchBytes) {
   const rows = [];
   if (!prepared(sql)) return rows;
   const query = sql.prepare(
-    'SELECT rowid AS position,project,item,title,name,digest,body FROM versions WHERE rowid>? ORDER BY rowid',
+    'SELECT rowid AS position,project,item,title,name,digest,' +
+      bodyBytes +
+      ' FROM versions WHERE rowid>? ORDER BY rowid',
   );
   let size = 0;
   for (const row of query.iterate(after)) {
-    rows.push(row);
+    rows.push(text(row));
     size += row.body?.length ?? 0;
     if (size >= limit) break;
   }

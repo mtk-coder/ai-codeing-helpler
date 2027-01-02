@@ -125,8 +125,8 @@ test('5種類の資料と UML の図を残し、改行・記号・特別な文�
   const spec = create('SPEC', '仕様', '本文');
   for (const type of ['DESIGN', 'FLOW', 'SEQ', 'CLASS'])
     assert.equal(list(create(type, type, type + '本文', [spec.id]).id).length, 1);
-  const odd = create('DESIGN', '文字', 'a\0b\r\n😀\t"\'\\', [spec.id]);
-  assert.equal(body(odd.id, 1), 'a\0b\r\n😀\t"\'\\');
+  const odd = create('DESIGN', '文字', '\ufeffa\0b\r\n😀\t"\'\\', [spec.id]);
+  assert.equal(body(odd.id, 1), '\ufeffa\0b\r\n😀\t"\'\\');
   // 対になっていない文字は SQLite に保存できない。置き換えても照合は合う。
   const half = create('DESIGN', '文字', 'x\ud800y', [spec.id]);
   assert.equal(body(half.id, 1), 'x\ufffdy');
