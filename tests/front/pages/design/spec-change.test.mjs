@@ -104,6 +104,13 @@ test('分析を待つ間に閉じても結果と失敗を開いて示し、省�
     fold.querySelector('summary .fold-note').textContent,
     '未確認 1件・差分は一部省略',
   );
+  assert.doesNotMatch(root.textContent, /だけを調べ/);
+  const limits = ['先頭200行', '先頭40語'];
+  await analyze(() =>
+    pending.resolve({ changes: [], missing: [], targets: [], plans: [], partial: false, limits }),
+  );
+  assert.equal(fold.querySelector('summary .fold-note').textContent, '対象は一部の行から検索');
+  assert.match(root.textContent, /先頭200行・先頭40語だけを調べ.*漏れ/);
   await analyze(() => pending.reject(new Error('作業対象を再確認してください。')));
   assert.ok(root.textContent.includes('作業対象を再確認してください。'));
 });

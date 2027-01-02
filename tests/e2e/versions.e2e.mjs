@@ -92,6 +92,8 @@ for (const width of [1280, 360]) {
       await impact.locator('select').first().locator('option:checked').textContent(),
       /第1版.*設計書を確認した版/,
     );
+    // 行はすべて見えても、対象を探したのは先頭の行だけだと分かる。
+    await impact.getByText(/先頭200行.*だけを調べたため、漏れ/).waitFor();
     await shot('impact');
     await audit('#spec-change');
 
@@ -109,6 +111,7 @@ for (const width of [1280, 360]) {
     await latest.press('Enter');
     await past.getByRole('button', { name: '第1版の本文を消す' }).press('Enter');
     await past.getByText('設計書の確認に使った版です。消すと').waitFor();
+    await past.getByText(/矛盾の修正、AI との照合の記録/).waitFor();
     await visible();
     await shot('question');
     await audit('#versions');
