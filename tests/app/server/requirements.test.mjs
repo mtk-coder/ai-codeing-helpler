@@ -140,6 +140,10 @@ test('要件の文に書いた認証情報らしい値は、控えの検査で�
   save({ action: 'update', id: spec.id, content: '- 合言葉は別に渡す\n' });
   const { shown, confirmed, candidates } = get();
   post({ action: 'carry', shown, id: confirmed[0].id, key: candidates[0].key });
+  // 引き継ぐ前の文も残るため、消すまでは見つける。
+  assert.ok(areas().includes('要件'));
+  for (const action of ['withdraw', 'erase'])
+    post({ action, shown: get().shown, id: confirmed[0].id });
   assert.ok(!JSON.stringify(project().requirements).includes(value));
   assert.ok(!areas().includes('要件'));
 });
