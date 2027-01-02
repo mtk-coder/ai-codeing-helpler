@@ -19,6 +19,7 @@ const exemptions = {
   '.screen-links': '画面内の短いメニュー',
   '#profile-settings ul': '表示名の扱いを先に読んでもらう短い説明',
   '.task-tabs': '完了と未完了を切り替えるタブ',
+  '#phase-results': '4つの工程の判定。中の根拠と履歴は1つずつ閉じられる',
   '.metrics': '件数だけを常に示す集計',
   '.stage-counts': '件数だけを常に示す集計',
   '.destinations': '固定の移動先を並べたメニュー',

@@ -186,6 +186,6 @@ test('UMLの図でも過去の版を開いて見られ、削除の前に版も�
     return dialog.dismiss();
   });
   await form.getByRole('button', { name: '図を削除' }).click();
-  assert.match(asked, /過去の版も消え、元に戻せません。基準の版などの記録に使った版は残ります。記録を読めず、どの版を使ったか分からないときは、過去の版をすべて残します/);
+  assert.match(asked, /過去の版も消え、元に戻せません。基準の版に使った版は残ります。基準の版の記録を読めないときは、過去の版をすべて残します/);
   clean();
 });
