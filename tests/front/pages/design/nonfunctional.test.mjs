@@ -55,7 +55,7 @@ async function page(t, { api, verify = async () => true }) {
 test('未入力と説明・記入例を示し、例を入力欄に入れず、判断に合う欄だけを出す', async (t) => {
   const ui = await page(t, { api: async () => response() });
   assert.equal(ui.root.querySelectorAll('fieldset').length, 6);
-  assert.match(ui.root.textContent, /まだ入力していません。/);
+  assert.match(ui.root.textContent, /まだ入力していません/);
   assert.match(ui.root.textContent, /ほかの作業は進められます/);
   for (const input of ui.root.querySelectorAll('textarea, select')) {
     assert.equal(input.value, '');
@@ -103,7 +103,7 @@ test('保存した版を引き継ぎ、残りの分類と、保存中に書い�
   assert.match(ui.status(), /^保存しました。まだ決まっていない分類\s分類 performance、/);
   assert.match(ui.status(), /migration/);
   assert.doesNotMatch(ui.status(), /availability/);
-  assert.match(ui.root.textContent, /入力済み 1件、未定 1件、未入力 4件/);
+  assert.match(ui.root.textContent, /入力済み 1 \/ 6件未定 1件、未入力 4件/);
   assert.deepEqual([ui.badge('availability'), ui.badge('migration')], ['入力済み', '未定']);
   assert.equal(saved.mock.callCount(), 1);
   assert.equal(posts[0].revision, null);
@@ -123,6 +123,7 @@ test('保存した版を引き継ぎ、残りの分類と、保存中に書い�
   assert.equal(posts.length, 2, '保存中は二重に送らない');
   assert.equal(posts[1].revision, 'r1');
   assert.equal(ui.badge('migration'), '未保存');
+  assert.match(ui.root.querySelector('summary').textContent, /未保存 1件/);
 });
 
 test('保存できないときは理由をボタンの近くに示し、入力を残す', async (t) => {

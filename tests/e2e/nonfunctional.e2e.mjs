@@ -40,7 +40,7 @@ test('工程確認から非機能要件へ移り、キーボードで入力・�
   await check();
   await spec.getByText('非機能要件は未入力').waitFor();
   await spec.getByRole('link', { name: '非機能要件を入力' }).click();
-  await page.getByText('まだ入力していません。').waitFor();
+  await page.getByText('まだ入力していません').waitFor();
   assert.ok(page.url().includes('view=nonfunctional'));
   assert.equal(await page.locator('#editor').isVisible(), false);
   const area = page.locator('#nonfunctional');

@@ -1,3 +1,4 @@
+import { createFold } from '/static/shared/fold.js';
 import { el } from '/static/utils/dom.js';
 
 const choices = [
@@ -16,12 +17,11 @@ export async function mountNonfunctional(root, projectId, api, verify) {
     'p',
     '速さ、止まりにくさ、安全など、機能以外の条件を6つの分類で決めます。分かるところからで構いません。未入力や未定が残っていても、ほかの作業は進められます。',
   );
-  const counts = el('p', undefined, 'nonfunctional-counts');
   const status = el('p', '読み込み中…');
   status.setAttribute('role', 'status');
   const problem = el('p', undefined, 'nonfunctional-error');
   problem.setAttribute('role', 'alert');
-  root.replaceChildren(title, lead, counts, status, problem);
+  root.replaceChildren(title, lead, status, problem);
 
   let data;
   try {
@@ -38,7 +38,9 @@ export async function mountNonfunctional(root, projectId, api, verify) {
   const form = el('form');
   form.autocomplete = 'off';
   form.setAttribute('aria-labelledby', title.id);
+  const fold = createFold('design-nonfunctional', '分類ごとの条件');
   const fields = el('div', undefined, 'nonfunctional-items');
+  fold.element.append(fields);
   const values = ({ decision, target, reason }) =>
     JSON.stringify([decision.value, target.value, reason.value]);
 
@@ -103,6 +105,7 @@ export async function mountNonfunctional(root, projectId, api, verify) {
     group.oninput = () => {
       status.textContent = problem.textContent = '';
       entry.show();
+      summarize();
     };
     entry.show();
     fields.append(group);
@@ -110,15 +113,17 @@ export async function mountNonfunctional(root, projectId, api, verify) {
   });
 
   function summarize() {
-    const states = ['入力済み', ...attention, '未入力'];
-    counts.textContent = rows.every((row) => row.state === '未入力')
-      ? 'まだ入力していません。'
-      : '保存済みの内容　' +
-        states
-          .map((state) => [state, rows.filter((row) => row.state === state).length])
-          .filter(([, count]) => count)
-          .map(([state, count]) => state + ' ' + count + '件')
-          .join('、');
+    const count = (state) => rows.filter((row) => row.state === state).length;
+    fold.count.textContent = '入力済み ' + count('入力済み') + ' / ' + rows.length + '件';
+    const unsaved = rows.filter((row) => values(row) !== row.saved).length;
+    const rest = [...attention, '未入力']
+      .filter(count)
+      .map((state) => state + ' ' + count(state) + '件');
+    // 閉じていても、保存していない入力に気付けるようにする。
+    fold.note.textContent = [
+      ...(unsaved ? ['未保存 ' + unsaved + '件'] : []),
+      ...(count('未入力') === rows.length ? ['まだ入力していません'] : rest),
+    ].join('、');
   }
   summarize();
 
@@ -126,7 +131,7 @@ export async function mountNonfunctional(root, projectId, api, verify) {
   const actions = el('div', undefined, 'actions');
   actions.append(save);
   // 結果は、押したボタンのすぐ下に出す。
-  form.append(fields, actions, status, problem);
+  form.append(fold.element, actions, status, problem);
   root.append(form);
 
   let busy = false;
