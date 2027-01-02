@@ -94,6 +94,21 @@ main .actions,
 #inspect {
   margin-top: 16px;
 }
+#outcome:not(:empty) {
+  margin-top: 16px;
+  padding: 12px;
+  background: var(--surface);
+  border-left: 3px solid var(--accent);
+}
+#outcome.remaining {
+  border-left-color: #ffcb91;
+}
+#outcome strong {
+  color: #ffcb91;
+}
+#outcome-actions:empty {
+  display: none;
+}
 #confirm-unchecked {
   color: #ffcb91;
 }

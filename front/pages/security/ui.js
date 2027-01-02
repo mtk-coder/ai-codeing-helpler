@@ -1,5 +1,5 @@
 import { api } from '/static/api/client.js';
-import { bindFold, entryFolds } from '/static/shared/fold.js';
+import { bindFold, entryFolds, reveal } from '/static/shared/fold.js';
 import { el } from '/static/utils/dom.js';
 
 const byId = (id) => document.getElementById(id);
@@ -22,6 +22,8 @@ let resyncRequested = false;
 let suspended = false;
 let draft;
 let confirming;
+// この画面で直前に検査した記録の ID。件数は保持せず、読み込むたびに数え直す。
+let inspected;
 
 function option(id, title) {
   const node = el('option', title);
@@ -145,9 +147,74 @@ function askConfirm(result) {
   confirmDialog.showModal();
 }
 
+function clearOutcome() {
+  byId('outcome').classList.remove('remaining');
+  byId('outcome').replaceChildren();
+  byId('outcome-actions').replaceChildren();
+}
+
+const isUnresolved = (row) => ['stale', 'found', 'carried'].includes(row.standing);
+
+// 検査した場所に、今回の結果と、以前の検査から残る記録を分けて示す。判定はサーバーの値を使う。
+function showOutcome(results) {
+  clearOutcome();
+  const result = results.find((row) => row.id === inspected);
+  if (!result) {
+    inspected = undefined;
+    return 0;
+  }
+  const rest = results.filter((row) => row !== result && isUnresolved(row));
+  const stale = rest.filter((row) => row.standing === 'stale').length;
+  const found = rest.length - stale;
+  const { findings, standing } = result;
+  const lines = [
+    el(
+      'p',
+      '今回の検査：指摘の候補' +
+        (findings.length ? ' ' + findings.length + '件' : 'なし') +
+        (standingText[standing] ? '（' + standingText[standing] + '）' : ''),
+    ),
+  ];
+  const link = (text, id) => {
+    const button = el('button', text);
+    button.type = 'button';
+    button.onclick = () => openEntry(id);
+    byId('outcome-actions').append(button);
+  };
+  if (isUnresolved(result)) link('今回の記録を検査履歴で見る', result.id);
+  if (rest.length) {
+    byId('outcome').classList.add('remaining');
+    lines.unshift(el('strong', '以前の検査の指摘・要再確認が残っています'));
+    lines.push(
+      el(
+        'p',
+        '以前の検査：' +
+          [found && '指摘が残る記録 ' + found + '件', stale && '要再確認の記録 ' + stale + '件']
+            .filter(Boolean)
+            .join('・'),
+      ),
+      el(
+        'p',
+        '次にすること：検査履歴で記録の場所を確かめます。問題が残っていれば、コードを直して検査し直します。直し終わっているか、問題がなければ「確認済みにする」を押します。ボタンがない記録は、先に現在の変更案を検査し直してください。',
+      ),
+    );
+    link('残っている記録を検査履歴で見る', rest.at(-1).id);
+  }
+  byId('outcome').append(...lines);
+  return rest.length;
+}
+
+function openEntry(id) {
+  document.dispatchEvent(new window.CustomEvent('ach:workflow', { detail: 'history' }));
+  const entry = Array.from(byId('results').children).find((node) => node.dataset.resultId === id);
+  reveal(entry);
+  entry.querySelector('summary').focus();
+}
+
 function historyEntry(result, open) {
   const entry = el('details');
-  const unresolved = ['stale', 'found', 'carried'].includes(result.standing);
+  entry.dataset.resultId = result.id;
+  const unresolved = isUnresolved(result);
   const status = standingText[result.standing] ?? '現在の変更案の検査結果';
   const summary = el(
     'summary',
@@ -230,7 +297,8 @@ function clear(keepDraft = false) {
   if (deleteDialog.open) deleteDialog.close();
   if (confirmDialog.open) confirmDialog.close();
   confirming = undefined;
-  if (!keepDraft) draft = undefined;
+  if (!keepDraft) draft = inspected = undefined;
+  clearOutcome();
   ++revision;
   busy = false;
   workspace.hidden = workspace.disabled = true;
@@ -319,6 +387,8 @@ async function refresh(body) {
   busy = workspace.disabled = true;
   byId('retry').hidden = byId('choose').hidden = true;
   message.textContent = body ? '処理中…' : '読み込み中…';
+  clearOutcome();
+  if (body?.action === 'inspect') inspected = undefined;
   let changeId = target.value;
   try {
     let tableId = table.value;
@@ -348,6 +418,7 @@ async function refresh(body) {
       });
       if (!current(version, id)) return;
       if (body.action === 'create') tableId = result.id;
+      if (body.action === 'inspect') inspected = result.id;
     }
     let data = await api(endpoint, { cache: 'no-store' });
     if (!current(version, id)) return;
@@ -409,16 +480,17 @@ async function refresh(body) {
     if (!data.results.length) results.append(el('p', '検査履歴はありません。'));
     resyncRequested = false;
     workspace.hidden = workspace.disabled = false;
+    const remaining = showOutcome(data.results);
     message.textContent = !body
       ? ''
       : body.action === 'inspect'
-        ? '検査しました。'
+        ? '検査しました。' + (remaining ? '以前の検査の指摘・要再確認が残っています。' : '')
         : body.action === 'delete'
           ? '観点表を削除しました。'
           : body.action === 'confirm'
             ? '記録を確認済みにしました。'
             : '観点表を保存しました。';
-    if (body) byId(body.action === 'inspect' ? 'history' : 'message').focus();
+    if (body) byId(body.action === 'inspect' ? 'outcome' : 'message').focus();
   } catch (error) {
     if (!current(version, id)) return;
     clear();
@@ -437,6 +509,9 @@ async function refresh(body) {
 
 table.onchange = edit;
 target.onchange = () => {
+  if (inspected) message.textContent = '';
+  inspected = undefined;
+  clearOutcome();
   resetBlocks();
   showTarget();
 };

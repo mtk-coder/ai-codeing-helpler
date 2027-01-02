@@ -365,12 +365,44 @@ browserTest('一部だけの検査と再提案では指摘を消さず、工程�
   await scan('note.txt', '2', '  token\n);');
   const earlier = '以前の検査に未確認の指摘か要再確認あり 1件';
   assert.equal(await note(), earlier);
+  assert.match(await at('outcome').innerText(), /以前の検査：指摘が残る記録 1件/);
   assert.match(await (await gate()).innerText(), /失敗 1件、確認済み 1件/);
 
   // 再提案した後に別のファイルだけを検査しても、以前の指摘は残る。
   await propose('second\n', 'second.diff');
   await scan('other.js', '1', 'const a = 1;');
   assert.equal(await note(), earlier);
+  // 検査した場所で残りが分かり、キーボードだけで該当の記録へ移れる。
+  const outcome = page.getByRole('status').and(at('outcome'));
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const text = await outcome.innerText();
+    assert.match(text, /^以前の検査の指摘・要再確認が残っています/);
+    assert.match(text, /今回の検査：指摘の候補なし/);
+    assert.match(text, /以前の検査：指摘が残る記録 1件/);
+    await at('outcome-actions').scrollIntoViewIfNeeded();
+    for (const id of ['outcome', 'outcome-actions']) {
+      const box = await at(id).boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 800);
+    }
+    assert.ok(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
+      ),
+    );
+  }
+  assert.ok(await outcome.evaluate((node) => node === node.ownerDocument.activeElement));
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  const reached = page.locator('#results > details[open] > summary:focus');
+  assert.match(await reached.innerText(), /再提案前の変更案に残る指摘/);
+  assert.equal(new URL(page.url()).searchParams.get('view'), 'history');
+  await reached.locator('..').getByRole('button', { name: '確認済みにする' }).click();
+  await at('cancel-confirm').click();
+  await page.goBack();
+  await outcome.getByText('今回の検査').waitFor();
+  await at('target').selectOption('');
+  assert.equal(await outcome.textContent(), '');
   const phase = await gate();
   assert.match(await phase.innerText(), /失敗 1件、確認済み 1件/);
   await phase.getByRole('link', { name: '検査履歴で確認' }).click();
