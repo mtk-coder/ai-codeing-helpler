@@ -406,7 +406,7 @@ test('非機能要件の抜けを仕様の段に示し、他の工程と AI へ�
   const before = [shared(), others()];
   const link = { href: '/design?view=nonfunctional', action: '非機能要件を入力' };
   assert.deepEqual(spec().evidence.slice(1), [
-    { state: '未確認', reason: '非機能要件は未入力', ids: [], ...link },
+    { kind: 'nonfunctional', state: '未確認', reason: '非機能要件は未入力', ids: [], ...link },
   ]);
   assert.deepEqual(spec().counts, ['未確認 1件', '確認済み 1件']);
   editNonfunctional(project, {
@@ -418,7 +418,11 @@ test('非機能要件の抜けを仕様の段に示し、他の工程と AI へ�
     },
   });
   assert.deepEqual(spec().counts, ['不足 2件', '未確認 3件', '確認済み 2件']);
-  assert.ok(spec().evidence.slice(1).every((row) => row.href === link.href));
+  assert.ok(
+    spec()
+      .evidence.slice(1)
+      .every((row) => row.href === link.href),
+  );
   assert.doesNotMatch(JSON.stringify(spec()), /秘密の目標/);
   // 保存しても、テスト・レビュー・検査の結果は古くならず、AI へ渡す集計にも加えない。
   assert.deepEqual([shared(), others()], before);
@@ -436,7 +440,8 @@ test('非機能要件の抜けを仕様の段に示し、他の工程と AI へ�
     });
     assert.deepEqual([shared(), others()], before);
   }
-  const notice = /対象外\s非機能要件はこの結果に含みません。タスク画面の工程確認で確認してください$/;
+  const notice =
+    /対象外\s非機能要件はこの結果に含みません。タスク画面の工程確認で確認してください$/;
   assert.equal(gateTool(project).status, 'passed');
   assert.match(gateTool(project).details.at(-1), notice);
   assert.match(gateSummary(project), notice);
@@ -448,6 +453,7 @@ test('仕様書がない案件では、非機能要件の行があっても仕�
   project.documents = [];
   const [spec, design] = phaseGate(project);
   assert.deepEqual(spec.evidence[0], {
+    kind: 'spec',
     state: '不足',
     reason: '仕様書が未登録',
     ids: [],
@@ -545,10 +551,7 @@ test('設計レビューの不適合を設計に示し、直して再確認す�
   const list = table();
   const first = judge(start(list.id, 'DESIGN-a'), 'fail', 'pass');
   assert.deepEqual(states(), ['失敗']);
-  assert.equal(
-    rows()[0].href,
-    '/inspection?view=history&purpose=review&inspectionId=' + first.id,
-  );
+  assert.equal(rows()[0].href, '/inspection?view=history&purpose=review&inspectionId=' + first.id);
   assert.equal(gateTool(project).status, 'failed');
   judge(first, 'pass');
   assert.deepEqual(states(), ['確認済み']);

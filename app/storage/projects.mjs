@@ -110,6 +110,7 @@ export function updateProjects(c, fn, { initializingGit = false } = {}) {
     const before = violations(db);
     const owners = new Map(db.projects.map((p) => [p.id, ownerKeys(p)]));
     const contents = sql && snapshot(db);
+    // sql は、登録簿と同じトランザクションで別の表へも書く処理だけが使う。
     const result = fn(db, sql);
     if (typeof result?.then === 'function')
       throw new Error('更新処理は同期関数で指定してください。');
