@@ -138,7 +138,7 @@ export const projectFields = {
       'aiRules aiResults registrations conflictFixes checklists inspections testCases security ' +
       'toolSettings nonfunctional specRevisions draftUndos impacts localBranchLinks branchPlans ' +
       'githubIssueProgress retiredIds retiredChecklistIds traceLinks ' +
-      'requirements requirementLinks decisions outline'
+      'requirements requirementLinks requiredMaterials decisions outline'
     )
       .split(' ')
       .map((name) => [name, null]),

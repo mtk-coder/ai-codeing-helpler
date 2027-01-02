@@ -32,6 +32,10 @@ const view = (baselines = [], extra = {}) => ({
     ],
   },
   baselines,
+  required: {
+    ...{ titleLimit: 100, countLimit: 100, unreadable: 0, rows: [] },
+    phases: [{ key: 'design', name: '設計' }],
+  },
   ...extra,
 });
 const failure = (status, message) => Object.assign(new Error(message), { status });

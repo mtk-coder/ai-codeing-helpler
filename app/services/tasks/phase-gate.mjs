@@ -3,6 +3,7 @@ import { owned, standings } from '../security/standing.mjs';
 import { current, replacementKey, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
 import { nonfunctionalEvidence } from '../design/nonfunctional.mjs';
+import { requiredEvidence } from '../design/required-materials.mjs';
 import { designChecks } from '../design/spec-checks.mjs';
 
 const labels = ['失敗', '古い結果', '要再確認', '不足', '未確認', '確認済み'];
@@ -131,6 +132,11 @@ export const evidenceKinds = {
   scan: { phase: 'セキュリティ', method: 1, name: '自動検査' },
   securityReview: { phase: 'セキュリティ', method: 1, name: '人のセキュリティ確認' },
   test: { phase: 'テスト', method: 1, name: 'テストの結果' },
+  // 1つの種類は1つの行に示すため、判定する工程ごとに分ける。
+  requiredSpec: { phase: '仕様', method: 1, name: '必要な資料' },
+  requiredDesign: { phase: '設計', method: 1, name: '必要な資料' },
+  requiredPlan: { phase: '実装計画', method: 1, name: '必要な資料' },
+  requiredTest: { phase: 'テスト', method: 1, name: '必要な資料' },
 };
 
 // 状態だけでは分からない中身。items は観点表・検査表の項目、found は不適合の項目か指摘の照合値。
@@ -151,7 +157,7 @@ const scanBasisOf = ({ table, findings }) =>
     (findings ?? []).map(({ item, path }) => [item, path]),
   );
 
-// 非機能要件は画面だけに示す。AI へ渡す集計（shared）には加えない。
+// 非機能要件と必要な資料は画面だけに示す。AI へ渡す集計（shared）には加えない。
 export function phaseGate(project, { shared = false } = {}) {
   const local = (rows) => owned(project, rows);
   const records = local(project.records);
@@ -358,6 +364,7 @@ export function phaseGate(project, { shared = false } = {}) {
       href: spec.href,
       action: spec.action,
     });
+  const required = shared ? [] : requiredEvidence(project);
   for (const p of phases) {
     if (!p.evidence.length)
       p.evidence.push({
@@ -371,6 +378,13 @@ export function phaseGate(project, { shared = false } = {}) {
           href: '/design?view=nonfunctional',
           action: '非機能要件を入力',
         });
+    // 「対象なし」を消さないよう、ほかの根拠の後に足す。
+    for (const { kind, state, reason, ids } of required)
+      if (evidenceKinds[kind].phase === p.phase)
+        Object.assign(add(kind, state, reason, ...ids), {
+          href: '/design?view=baselines',
+          action: '必要な資料を見る',
+        });
     p.counts = labels.flatMap((state) => {
       const count = p.evidence.filter((e) => e.state === state).length;
       return count ? [state + ' ' + count + '件'] : [];
@@ -380,7 +394,9 @@ export function phaseGate(project, { shared = false } = {}) {
 }
 
 // 入力の状況が AI へ伝わらないよう、案件によらず同じ文にする。
-const excluded = '対象外　非機能要件はこの結果に含みません。タスク画面の工程確認で確認してください';
+const excluded =
+  '対象外　非機能要件、必要な資料、要件1件ごとの対応、工程の判定はこの結果に含みません。' +
+  '非機能要件、必要な資料、工程の判定は、タスク画面の工程確認で確認してください';
 
 // 相談では自由入力・識別子を一切含めない。
 export function gateSummary(project) {

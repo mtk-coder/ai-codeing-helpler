@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { updateProjects } from '../../app/storage/projects.mjs';
+import { saveRequired } from '../../app/services/design/required-materials.mjs';
 import { decide, overview } from '../../app/services/tasks/phase-decisions.mjs';
 import { gateSummary, gateTool } from '../../app/services/tasks/phase-gate.mjs';
 import { catalog } from '../../app/services/review/tools.mjs';
@@ -247,7 +248,7 @@ test('未承認の変更案を作り直すと、製造とテストに対象の�
   assert.doesNotMatch(text, /requirements|design/);
 });
 
-test('判定の記録は、相談・依頼・Tool の結果・要約のどれにも入れない', async (t) => {
+test('判定・基準の版・必要な資料の記録は、相談・依頼・Tool の結果・要約のどれにも入れない', async (t) => {
   const { app, judge } = await checked(t);
   const project = () => app.project();
   const outputs = async () => {
@@ -273,12 +274,39 @@ test('判定の記録は、相談・依頼・Tool の結果・要約のどれに
     ];
   };
   const [before] = await outputs();
+  updateProjects(app.c, (db) => {
+    const [p] = db.projects;
+    saveRequired(p, { phase: 'design', title: '目印の資料', documentId: null });
+    saveRequired(p, { phase: 'test', title: '目印の資料', documentId: 'SPEC-a' });
+  });
   judge();
+  updateProjects(app.c, (db) => {
+    const [p] = db.projects;
+    const { phases, baseline } = overview(db, p, () => null);
+    const { shown } = phases.find((row) => row.key === 'design');
+    const input = { phase: 'design', result: 'done', reason, shown };
+    Object.assign(input, { baseline: { title: '目印の合意', revision: baseline.revision } });
+    decide(
+      db,
+      p,
+      input,
+      () => {},
+      () => {},
+    );
+  });
+  assert.equal(project().baselines.length, 1);
+  assert.equal(project().requiredMaterials.length, 2);
   const [after, sent] = await outputs();
-  assert.equal(after, before, '判定の前後で Tool と要約の結果が同じ');
+  assert.equal(after, before, '記録の前後で Tool と要約の結果が同じ');
   const rows = project().phaseDecisions;
-  assert.equal(rows.length, 4);
+  assert.equal(rows.length, 5);
   for (const text of [after, sent])
-    for (const value of [reason, '目印', ...rows.flatMap((row) => [row.id, row.at])])
+    for (const value of [
+      reason,
+      '目印',
+      'NEED-',
+      'BASE-',
+      ...rows.flatMap((row) => [row.id, row.at]),
+    ])
       assert.ok(!text.includes(value));
 });

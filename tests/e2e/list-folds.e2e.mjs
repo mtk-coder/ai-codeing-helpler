@@ -70,6 +70,7 @@ const lists = {
   '/design?view=nonfunctional': ['分類ごとの条件 入力済み 0 / 6件'],
   '/design?view=baselines': [
     click('#baselines .primary'),
+    '必要な資料 0件',
     '固定する資料 4 / 4件を選択',
   ],
   '/design?view=plans': ['実装計画 2件', '工程と依存関係 2工程'],

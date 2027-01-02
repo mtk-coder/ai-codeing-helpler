@@ -19,6 +19,7 @@ const phase = (key, more) => ({
   shown: 'shown-' + key,
   reasonRequired: true,
   undecided: [],
+  baselineTitle: names[key] + ' 2027-01-02',
   decisions: [],
   changes: [],
   notes: [],
@@ -28,6 +29,8 @@ const reply = (rows = {}, more) => ({
   projectId: 'P',
   signer: '田中',
   reasonLimit: 1000,
+  titleLimit: 100,
+  baseline: { revision: 'r1', count: 3, unreadable: 0 },
   results: [
     { value: 'done', label: '完了' },
     { value: 'conditional', label: '条件付き完了' },
@@ -46,6 +49,7 @@ const decision = (id, label, more) => ({
   at,
   name: '田中',
   counts: ['設計　不足 1件'],
+  baseline: null,
   ...more,
 });
 
@@ -198,6 +202,74 @@ test('根拠が変わって断られても入力を残し、確認し直して�
   assert.equal(get('phase-form-build'), null);
   assert.equal(state.confirms, 2);
   assert.equal(phases.dirty(), false);
+});
+
+test('選んだときだけ、判定と同時に基準の版を残し、断られても選び方と名前を残す', async (t) => {
+  const { state, phases, get, submit, write, settle } = await setup(t);
+  const field = (name) => get('phase-form-design-baseline' + name);
+  const check = () => field('');
+  const name = () => field('-title');
+  const problem = () => get('phase-form-design').querySelector('[role=alert]').textContent;
+  get('phase-decide-design').click();
+  assert.deepEqual([check().checked, name().hidden, phases.dirty()], [false, true, false]);
+  assert.match(field('-note').textContent, /今の資料 3件と非機能要件を/);
+  check().click();
+  assert.deepEqual([name().hidden, name().value], [false, '設計 2027-01-02']);
+  write('design', '了承');
+  const rename = (value) => {
+    name().value = value;
+    name().dispatchEvent(new (name().ownerDocument.defaultView.Event)('input'));
+  };
+  rename(' ');
+  await submit('design');
+  assert.match(problem(), /基準の版の名前を入力してください/);
+  assert.equal(globalThis.document.activeElement, name());
+  assert.deepEqual(state.posts, []);
+  rename('基本設計');
+  state.error = Object.assign(new Error('表示した後に資料が変わりました。'), { status: 409 });
+  await submit('design');
+  assert.match(problem(), /^判定も基準の版も残していません。表示した後に資料/);
+  state.error = new TypeError('fetch failed');
+  await submit('design');
+  assert.match(problem(), /確認できません.*判定が残っていれば、基準の版も残っています/);
+  state.error = null;
+  state.next = reply({}, { baseline: { revision: 'r2', count: 4, unreadable: 1 } });
+  get('phase-retry-design').click();
+  await settle();
+  assert.deepEqual([check().checked, name().value], [true, '基本設計']);
+  assert.match(field('-note').textContent, /4件.*本文を読めない資料 1件は入りません/);
+  const baseline = { title: '<b>基本設計', released: false };
+  const released = { title: '古い版', released: true };
+  state.next = reply({
+    design: {
+      decisions: [
+        decision('GATE-2', '完了', { baseline }),
+        decision('GATE-1', '完了', { baseline: released }),
+      ],
+    },
+  });
+  await submit('design');
+  assert.deepEqual(state.posts.at(-1).baseline, { title: '基本設計', revision: 'r2' });
+  const box = get('phase-design');
+  assert.match(
+    box.querySelector('.phase-status').textContent,
+    /^判定を記録し、基準の版「基本設計」を残しました。$/,
+  );
+  assert.match(box.textContent, /基準の版「<b>基本設計」も残しました。基準の版を見る/);
+  assert.match(box.textContent, /基準の版「古い版」も残しました（解除済み）。/);
+  assert.equal(box.querySelector('b'), null);
+});
+
+test('固定できる資料がなければ、理由を示して判定だけを残せる', async (t) => {
+  const { state, get, submit, write, phases } = await setup(t);
+  state.next = reply({}, { baseline: { revision: 'r1', count: 0, unreadable: 0 } });
+  await phases.check();
+  get('phase-decide-test').click();
+  assert.equal(get('phase-form-test-baseline').disabled, true);
+  assert.match(get('phase-form-test').textContent, /固定できる資料がないため/);
+  write('test', '理由');
+  await submit('test');
+  assert.equal(Object.hasOwn(state.posts[0], 'baseline'), false);
 });
 
 test('確認し直す間は以前の根拠を消し、失敗したら理由を示す', async (t) => {

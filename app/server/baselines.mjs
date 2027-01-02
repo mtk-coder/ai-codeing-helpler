@@ -5,6 +5,11 @@ import {
   overview,
   releaseBaseline,
 } from '../services/design/baselines.mjs';
+import {
+  readRequired,
+  removeRequired,
+  saveRequired,
+} from '../services/design/required-materials.mjs';
 import { readWithVersions, updateProjects } from '../storage/projects.mjs';
 import {
   eraseVersion,
@@ -45,13 +50,18 @@ const actions = {
     createBaseline(db, project, body, (...args) => keepVersions(sql, project, ...args)).id,
   release: (db, sql, project, body) => releaseBaseline(db, project, body).id,
   erase,
+  require: (db, sql, project, body) => saveRequired(project, body).id,
+  unrequire: (db, sql, project, body) => removeRequired(project, body).id,
 };
 
-// 固定、解除、本文を消す操作は、人が画面で行う。MCP と AI の結果の反映には足さない。
+// 固定、解除、本文を消す操作と、必要な資料の一覧の変更は、人が画面で行う。MCP と AI の結果の反映には足さない。
 export function handle({ c, method, url, body }) {
   if (url.pathname !== '/api/baselines' || !['GET', 'POST'].includes(method)) return;
   if (!c.sqlite) throw new Error('基準の版は、通常起動でのみ使えます。');
-  const view = (db, sql, project) => overview(db, project, versionIndex(sql, project.id));
+  const view = (db, sql, project) => ({
+    ...overview(db, project, versionIndex(sql, project.id)),
+    required: readRequired(project),
+  });
   if (method === 'GET')
     return readWithVersions(c, (db, sql) => {
       const project = active(db, url.searchParams.get('projectId'));

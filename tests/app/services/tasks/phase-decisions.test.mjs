@@ -141,6 +141,7 @@ function scan(project, findings = []) {
 
 function desk(project = sample(), db = { displayName: '田中' }) {
   const bodies = new Map();
+  const kept = [];
   const read = (id) => bodies.get(id);
   const look = () => overview(db, project, read).phases;
   const phase = (key) => look().find((row) => row.key === key);
@@ -150,6 +151,7 @@ function desk(project = sample(), db = { displayName: '田中' }) {
       project,
       { phase: key, result: 'done', reason: '', shown: phase(key).shown, ...input },
       ({ id, body }) => bodies.set(id, body),
+      (...args) => kept.push(args),
     );
   const all = () => ['requirements', 'design', 'build', 'test'].map((key) => judge(key));
   // 工程ごとに、変わったと示す対象だけを返す。
@@ -159,7 +161,7 @@ function desk(project = sample(), db = { displayName: '田中' }) {
         .filter((row) => row.changes.length)
         .map((row) => [row.key, row.changes.map((item) => item.label + item.text)]),
     );
-  return { project, db, bodies, read, look, phase, judge, all, changed };
+  return { project, db, bodies, kept, read, look, phase, judge, all, changed };
 }
 
 test('4つの工程の判定を、理由・日時・名前・根拠・資料の版とともに残す', () => {
@@ -477,8 +479,16 @@ const supersede = (p) => {
   p.records[1].id = 'CHANGE-b';
   p.records[1].approvals[0].changeId = 'CHANGE-b';
 };
+const need = (id, phase, documentId) => ({ id, phase, title: '資料' + id.slice(5), documentId });
 const variants = {
   そのまま: () => {},
+  '必要な資料の不足・割り当て済み': (p) =>
+    (p.requiredMaterials = ['requirements', 'design', 'build', 'test'].flatMap((key, i) => [
+      need('NEED-' + i, key, null),
+      need('NEED-x' + i, key, 'SPEC-a'),
+    ])),
+  割り当てた資料の削除: (p) => (p.requiredMaterials = [need('NEED-1', 'design', 'DESIGN-gone')]),
+  必要な資料の記録を読めない: (p) => (p.requiredMaterials = [null]),
   資料の索引なし: (p) => ['SPEC-a', 'DESIGN-a'].forEach((id) => index(p, id)),
   資料の本文が空: (p) => p.documents.forEach((doc) => (doc.content = ' ')),
   資料の本文が文字でない: (p) => p.documents.forEach((doc) => (doc.content = null)),
@@ -843,6 +853,124 @@ test('資料の版の一覧を読めない判定を、最新でなくても数�
   assert.equal(count(), 1, 'オフでも知らせる');
   project.phaseDecisions = design;
   assert.equal(count(), 1);
+});
+
+test('必要な資料の一覧を使い始めても以前の判定を変更ありにせず、使った後の変化は示す', () => {
+  const { project, bodies, all, look, judge, changed, phase, read } = desk();
+  // 必要な資料を調べる前のアプリが残した判定。
+  for (const { id } of all()) {
+    const body = JSON.parse(bodies.get(id));
+    for (const key of Object.keys(body.methods.rows))
+      if (key.startsWith('required')) delete body.methods.rows[key];
+    delete body.methods.contents.required;
+    delete body.contents.required;
+    bodies.set(id, JSON.stringify(body));
+  }
+  assert.deepEqual(
+    look().flatMap((row) => [...row.changes, ...row.notes]),
+    [],
+    '一覧が空なら何も出さない',
+  );
+  project.requiredMaterials = [
+    need('NEED-1', 'design', null),
+    need('NEED-2', 'test', 'DESIGN-a'),
+    need('NEED-3', 'test', 'SPEC-a'),
+  ];
+  project.tasks[0].status = 'pending';
+  assert.deepEqual(Object.keys(changed()), ['build'], 'ほかの種類の変更は隠さない');
+  for (const key of ['design', 'test'])
+    assert.match(phase(key).notes.join(), /比べていません：必要な資料。判定し直すと/);
+  project.tasks[0].status = 'done';
+  for (const key of ['requirements', 'design', 'build', 'test']) judge(key, { reason: '了承' });
+  assert.deepEqual(changed(), {});
+  assert.deepEqual(pastEvidence(project, project.phaseDecisions.at(-1).id, read).rows.at(-1), {
+    phase: 'テスト',
+    state: '確認済み',
+    reason: '必要な資料「資料3」：登録済み',
+    targets: ['貸出の仕様'],
+  });
+  const rows = project.requiredMaterials;
+  const edit = (i, more) =>
+    (project.requiredMaterials = rows.map((row, n) => (n === i ? { ...row, ...more } : row)));
+  const cases = [
+    [() => edit(0, { documentId: 'FLOW-a' }), { design: ['設計：不足 1件 → 確認済み 1件'] }],
+    [() => edit(0, { title: '別の資料' }), { design: ['内容が変わりました'] }, '別の資料'],
+    [
+      () => edit(0, { phase: 'build' }),
+      { design: ['対象から外れました'], build: ['対象に加わりました'] },
+    ],
+    [
+      () => (project.requiredMaterials = [rows[0], rows[2]]),
+      { test: ['対象から外れました'] },
+      '資料2',
+    ],
+    [
+      () => edit(1, { documentId: 'SPEC-a' }),
+      { test: ['テスト：関係する対象が変わりました'] },
+      '資料2',
+    ],
+    [
+      () => edit(1, { documentId: 'DESIGN-gone' }),
+      { test: ['テスト：確認済み 1件 → 不足 1件'] },
+      '資料2',
+    ],
+  ];
+  for (const [change, expected, title = '資料1'] of cases) {
+    change();
+    assert.deepEqual(
+      changed(),
+      Object.fromEntries(
+        Object.entries(expected).map(([key, [text]]) => [
+          key,
+          ['必要な資料「' + title + '」' + text],
+        ]),
+      ),
+    );
+    project.requiredMaterials = rows;
+    assert.deepEqual(changed(), {});
+  }
+  edit(0, { documentId: 'FLOW-a' });
+  assert.equal(phase('design').changes[0].href, '/design?view=baselines');
+});
+
+test('判定と同時に今の資料を基準の版として残し、どちらかが残せなければ判定もしない', () => {
+  const { project, db, kept, read, phase, judge } = desk();
+  const shown = () => overview(db, project, read).baseline;
+  assert.deepEqual(
+    { ...shown(), revision: undefined },
+    { revision: undefined, count: 4, unreadable: 0 },
+  );
+  const title = phase('design').baselineTitle;
+  assert.match(title, /^設計 \d{4}-\d\d-\d\d$/);
+  const baseline = () => ({ title, revision: shown().revision });
+  // 設計以外の工程でも、資料が変わっていれば固定しない。
+  const old = baseline();
+  project.documents[2].content = '別の流れ';
+  assert.throws(() => judge('test', { baseline: old }), /基準の版に残す資料か非機能要件が変わり/);
+  project.documents[2].content = '流れ';
+  for (const bad of [{ ...old, title: ' ' }, { ...old, title: 'a\nb' }, { title }, 'x', true])
+    assert.throws(() => judge('design', { baseline: bad }));
+  assert.deepEqual([project.phaseDecisions, project.baselines, kept], [undefined, undefined, []]);
+
+  const row = judge('design', { baseline: old });
+  const [made] = project.baselines;
+  assert.deepEqual([row.baselineId, made.title, made.name], [made.id, title, '田中']);
+  assert.deepEqual(
+    made.items.map(({ id, version }) => [id, version]),
+    Object.entries(row.materials),
+    '判定と基準の版が、同じ版を指す',
+  );
+  assert.equal(kept.length, 1);
+  assert.deepEqual(phase('design').changes, []);
+  assert.deepEqual(phase('design').decisions[0].baseline, { title, released: false });
+  assert.equal(phase('design').baselineTitle, title + '（2）');
+  made.released = { reason: '作り直す' };
+  assert.equal(phase('design').decisions[0].baseline.released, true);
+  project.baselines = [null];
+  assert.equal(phase('design').decisions[0].baseline, null);
+  // 選ばなければ、判定だけを残す。
+  assert.equal(Object.hasOwn(judge('design'), 'baselineId'), false);
+  assert.deepEqual(project.baselines, [null]);
 });
 
 test('根拠の決め方を変えたら、番号を上げ忘れていないかを確かめる', () => {

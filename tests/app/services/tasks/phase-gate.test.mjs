@@ -441,11 +441,58 @@ test('非機能要件の抜けを仕様の段に示し、他の工程と AI へ�
     assert.deepEqual([shared(), others()], before);
   }
   const notice =
-    /対象外\s非機能要件はこの結果に含みません。タスク画面の工程確認で確認してください$/;
+    /対象外\s非機能要件、必要な資料、要件1件ごとの対応、工程の判定はこの結果に含みません。非機能要件、必要な資料、工程の判定は、タスク画面の工程確認で確認してください$/;
   assert.equal(gateTool(project).status, 'passed');
   assert.match(gateTool(project).details.at(-1), notice);
   assert.match(gateSummary(project), notice);
-  assert.equal(JSON.stringify(shared()).match(/非機能/g).length, 2);
+  assert.equal(JSON.stringify(shared()).match(/非機能/g).length, 4);
+});
+
+test('必要な資料は工程ごとに示し、一覧が空なら何も変えず、AI へ渡す結果には含めない', () => {
+  const project = sample();
+  const shared = () => [gateTool(project), gateSummary(project)];
+  const before = [phaseGate(project), shared()];
+  project.requiredMaterials = [];
+  assert.deepEqual([phaseGate(project), shared()], before);
+  const need = (id, phase, documentId) => ({ id, phase, title: '秘密の' + id, documentId });
+  project.requiredMaterials = [
+    need('NEED-1', 'requirements', 'SPEC-a'),
+    need('NEED-2', 'design', 'DESIGN-gone'),
+    need('NEED-3', 'build', null),
+    need('NEED-4', 'test', null),
+  ];
+  const after = phaseGate(project);
+  const link = { href: '/design?view=baselines', action: '必要な資料を見る' };
+  const added = {
+    仕様: ['requiredSpec', '確認済み', '「秘密のNEED-1」：登録済み', ['NEED-1', 'SPEC-a']],
+    設計: [
+      'requiredDesign',
+      '不足',
+      '「秘密のNEED-2」：割り当てた資料が削除済み',
+      ['NEED-2', 'DESIGN-gone'],
+    ],
+    実装計画: ['requiredPlan', '不足', '「秘密のNEED-3」：割り当てなし', ['NEED-3']],
+    テスト: ['requiredTest', '不足', '「秘密のNEED-4」：割り当てなし', ['NEED-4']],
+  };
+  for (const [i, row] of after.entries()) {
+    const extra = added[row.phase];
+    const rows = [...before[0][i].evidence];
+    if (extra) {
+      const [kind, state, text, ids] = extra;
+      rows.push({ kind, state, reason: '必要な資料' + text, ids, ...link });
+    }
+    assert.deepEqual(row.evidence, rows, row.phase);
+  }
+  assert.deepEqual(shared(), before[1]);
+  // 何も登録していない案件でも、「対象なし」や未登録の案内を置き換えない。
+  const empty = { id: 'P', documents: [], records: [], links: [], tasks: [], plans: [] };
+  const reasons = (p) =>
+    phase({ ...empty, requiredMaterials: p }, 'テスト').evidence.map((e) => e.reason);
+  assert.deepEqual(reasons(undefined), ['対象なし']);
+  assert.deepEqual(reasons([need('NEED-4', 'test', null)]), [
+    '対象なし',
+    '必要な資料「秘密のNEED-4」：割り当てなし',
+  ]);
 });
 
 test('仕様書がない案件では、非機能要件の行があっても仕様書の未登録と確認先を示す', () => {

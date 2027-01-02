@@ -190,4 +190,31 @@ export const evidenceRecord = {
     ケースなし: '44136fa3',
     ケースの条件の変更: '4200fab3',
   },
+  requiredSpec: {
+    番号: 1,
+    そのまま: 'なし',
+    '必要な資料の不足・割り当て済み': '不足 NEED-0、確認済み NEED-x0 SPEC-a',
+    必要な資料の記録を読めない: '未確認',
+  },
+  '内容 required': {
+    番号: 1,
+    そのまま: '44136fa3',
+    '必要な資料の不足・割り当て済み': '76fbbf1c',
+  },
+  requiredDesign: {
+    番号: 1,
+    そのまま: 'なし',
+    '必要な資料の不足・割り当て済み': '不足 NEED-1、確認済み NEED-x1 SPEC-a',
+    割り当てた資料の削除: '不足 NEED-1 DESIGN-gone',
+  },
+  requiredPlan: {
+    番号: 1,
+    そのまま: 'なし',
+    '必要な資料の不足・割り当て済み': '不足 NEED-2、確認済み NEED-x2 SPEC-a',
+  },
+  requiredTest: {
+    番号: 1,
+    そのまま: 'なし',
+    '必要な資料の不足・割り当て済み': '不足 NEED-3、確認済み NEED-x3 SPEC-a',
+  },
 };

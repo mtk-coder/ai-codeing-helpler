@@ -215,7 +215,7 @@ body:not([data-view='baselines']) #baselines {
   vertical-align: middle;
   accent-color: var(--accent);
 }
-.baseline-form :is(textarea, input:not([type='checkbox'])) {
+.baseline-form :is(textarea, select, input:not([type='checkbox'])) {
   display: block;
   width: 100%;
   margin-top: 5px;
@@ -230,17 +230,23 @@ body:not([data-view='baselines']) #baselines {
 .baseline {
   margin: 14px 0;
 }
-.baseline ul {
+#required-materials {
+  margin-bottom: 18px;
+}
+#required-materials .version-state {
+  overflow-wrap: anywhere;
+}
+:is(.baseline, #required-materials) ul {
   padding: 0;
   list-style: none;
 }
-.baseline li {
+:is(.baseline, #required-materials) li {
   margin: 10px 0;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
 }
-.baseline small {
+:is(.baseline, #required-materials) small {
   display: block;
   margin: 4px 0;
   color: var(--muted);

@@ -1,3 +1,4 @@
+import { requiredMaterials } from '/static/pages/design/required-materials.js';
 import { createFold, entryFolds, reveal } from '/static/shared/fold.js';
 import { signedText, signerNote } from '/static/shared/signoff.js';
 import { el } from '/static/utils/dom.js';
@@ -67,7 +68,9 @@ export async function mountBaselines(root, projectId, api, verify) {
   title.id = 'baselines-title';
   const message = status();
   const body = el('div');
+  const required = requiredMaterials({ post, load, label, isBusy: () => busy });
   root.replaceChildren(
+    required.element,
     title,
     el(
       'p',
@@ -76,6 +79,7 @@ export async function mountBaselines(root, projectId, api, verify) {
     message,
     body,
   );
+  required.element.hidden = true;
   const folds = entryFolds();
   // 書きかけの入力。一覧を作り直しても残し、保存したか「やめる」を押したときだけ捨てる。
   const empty = () => ({ open: false, title: undefined, off: new Set() });
@@ -86,7 +90,7 @@ export async function mountBaselines(root, projectId, api, verify) {
 
   async function request(path, options, text, place) {
     busy = true;
-    body.inert = true;
+    body.inert = required.element.inert = true;
     place.textContent = text;
     try {
       if (options.method && !(await verify())) {
@@ -105,11 +109,11 @@ export async function mountBaselines(root, projectId, api, verify) {
           : '結果を確認できません。一覧を読み込み直して、保存されたかを確かめてください。';
     } finally {
       busy = false;
-      body.inert = false;
+      body.inert = required.element.inert = false;
     }
   }
-  const post = (fields, place) =>
-    request(
+  function post(fields, place) {
+    return request(
       '/api/baselines',
       {
         method: 'POST',
@@ -119,16 +123,20 @@ export async function mountBaselines(root, projectId, api, verify) {
       '処理しています。',
       place,
     );
+  }
 
-  async function load() {
+  // place は、読み込みの経過と失敗を示す場所。
+  async function load(place = message) {
     const path = '/api/baselines?' + new URLSearchParams({ projectId });
-    const found = await request(path, {}, '基準の版を読み込んでいます。', message);
+    const found = await request(path, {}, '基準の版を読み込んでいます。', place);
     if (!found) {
       if (!data) body.replaceChildren(button('一覧を読み込み直す', reload));
       return false;
     }
     data = found;
     render();
+    required.show(found);
+    required.element.hidden = false;
     return true;
   }
   async function reload() {
