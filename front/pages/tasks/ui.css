@@ -468,7 +468,7 @@ main :focus-visible {
   padding: 0;
   border: 0;
 }
-.phase-form input[type='radio'] {
+.phase-form :is(input[type='radio'], input[type='checkbox']) {
   display: inline-block;
   width: 18px;
   height: 18px;
@@ -476,6 +476,12 @@ main :focus-visible {
   padding: 0;
   vertical-align: middle;
   accent-color: var(--accent);
+}
+.phase-baseline {
+  margin-top: 10px;
+}
+.phase-baseline [hidden] {
+  display: none;
 }
 .phase-form .actions {
   margin-top: 10px;

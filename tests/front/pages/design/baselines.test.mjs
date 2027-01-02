@@ -32,13 +32,17 @@ const view = (baselines = [], extra = {}) => ({
     ],
   },
   baselines,
+  required: {
+    ...{ titleLimit: 100, countLimit: 100, unreadable: 0, rows: [] },
+    phases: [{ key: 'design', name: '設計' }],
+  },
   ...extra,
 });
 const failure = (status, message) => Object.assign(new Error(message), { status });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 async function open(t, data, options = {}) {
-  const dom = frontPage(t, '<main><section id="baselines"></section></main>');
+  const dom = frontPage(t, '<main><section id="baselines"></section></main>', options.url);
   const { mountBaselines } = await import(new URL('pages/design/baselines.js', root));
   const { document } = dom.window;
   const box = document.getElementById('baselines');
@@ -410,4 +414,29 @@ test('一部を読めない記録は、開かなくても件数と、版を自�
   assert.match(summary, /固定したか分からない 1件/);
   assert.doesNotMatch(box.textContent, /基準の後に追加/);
   assert.equal(box.querySelector('li[data-item="SEQ-1"] button'), null);
+});
+
+test('工程確認から移ると、閉じた記録があっても必要な資料を開き、対象の行へ移る', async (t) => {
+  const row = (id) => ({
+    ...{ id, phase: 'design', title: id + 'の名前', documentId: null, revision: 'r' },
+    ...{ state: '確認済み', reason: '登録済み' },
+  });
+  const data = view();
+  data.required.rows = [row('NEED-1'), row('NEED-2')];
+  for (const [id, label] of [
+    ['NEED-2', '「NEED-2の名前」を直す'],
+    ['NEED-gone', null],
+    ['', null],
+  ]) {
+    const url = 'http://localhost/design?view=baselines&required=' + id;
+    const { saveFold } = await import(new URL('shared/fold.js', root));
+    saveFold('design-required-materials', false);
+    const { document, box } = await open(t, data, { url });
+    assert.ok(box.querySelector('#required-materials').open, id);
+    const active = document.activeElement;
+    if (label) assert.equal(active.getAttribute('aria-label'), label);
+    else assert.equal(active.localName, 'summary');
+  }
+  const { box } = await open(t, data);
+  assert.equal(box.querySelector('#required-materials').open, false);
 });

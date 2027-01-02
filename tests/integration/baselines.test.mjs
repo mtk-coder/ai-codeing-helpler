@@ -83,6 +83,32 @@ test('2つの実サーバーから同時に固定・解除しても記録を失�
   const row = project().baselines.find(({ id }) => id === ids[0]);
   assert.equal(row.released.reason, '目印の理由' + winners[0]);
 
+  // 同じ工程を2つのサーバーから同時に、基準の版も残して判定しても、判定と基準の版を1組だけ足す。
+  const look = await call(a, 'phase-decisions' + query);
+  const judged = await Promise.all(
+    servers.map(async (server) => {
+      for (;;) {
+        const response = await server.request('/api/phase-decisions', {
+          ...{ projectId, phase: 'design', result: 'done', reason: '目印の判定' },
+          shown: look.phases.find((phase) => phase.key === 'design').shown,
+          baseline: { title: '目印の同時の版', revision: look.baseline.revision },
+        });
+        const data = await response.json();
+        if (response.status === 200) return data.recorded;
+        if (/根拠または判定が変わりました/.test(data.error)) return null;
+        assert.match(data.error, /操作中|使用中|EPERM|EBUSY/);
+      }
+    }),
+  );
+  const [recorded, ...more] = judged.filter(Boolean);
+  assert.deepEqual(more, []);
+  const paired = project().baselines.filter((item) => item.title === '目印の同時の版');
+  assert.deepEqual(
+    project().phaseDecisions.map((item) => [item.id, item.baselineId]),
+    [[recorded, paired[0].id]],
+  );
+  assert.equal(paired.length, 1);
+
   // 固定と解除では、タスク・対応表・観点表・検査・設計の確認と、相談の材料が1文字も変わらない。
   assert.deepEqual(await results(), before);
 

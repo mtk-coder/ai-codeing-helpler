@@ -208,3 +208,52 @@ test('固定した図の本文を空にしても、消えた行を差に示す',
   assert.equal(shown.state, 'changed');
   assert.ok(shown.changes?.some((line) => line.side === '旧' && line.text === 'classDiagram'));
 });
+
+test('必要な資料の一覧を別のサーバーと直しても失わず、資料の版と確認の結果を変えない', (t) => {
+  const { c, home, projectId, get, post, create, save, list } = prepare(t);
+  const a = create('DESIGN', '画面', '本文');
+  const project = () => readProjects(c).projects[0];
+  const before = project();
+  const revision = get().materials.revision;
+  const need = (title, more) =>
+    post({ action: 'require', phase: 'design', title, documentId: null, ...more });
+  const { done, required } = need('画面設計書', { documentId: a.id });
+  assert.deepEqual(
+    required.rows.map((row) => [row.id, row.title, row.state]),
+    [[done, '画面設計書', '確認済み']],
+  );
+  const second = openRegistry(null, home);
+  const other = (body) =>
+    handle({
+      c: second,
+      method: 'POST',
+      url: new URL('http://x/api/baselines'),
+      body: { projectId, phase: 'design', documentId: null, ...body },
+    });
+  other({ action: 'require', title: '帳票設計書' });
+  const [shown] = get().required.rows;
+  other({ action: 'require', id: done, revision: shown.revision, title: '画面の設計書' });
+  assert.throws(
+    () => post({ action: 'unrequire', id: done, revision: shown.revision }),
+    /別の画面でこの資料が変わりました/,
+  );
+  assert.deepEqual(
+    get().required.rows.map((row) => row.title),
+    ['画面の設計書', '帳票設計書'],
+  );
+  const { requiredMaterials, ...rest } = project();
+  assert.equal(requiredMaterials.length, 2);
+  assert.deepEqual(rest, before, 'ほかの記録には触れない');
+  assert.equal(get().materials.revision, revision, '固定しようとしている画面を断らない');
+  // 割り当てただけの資料は、版を残す理由にしない。
+  const [now] = get().required.rows;
+  post({ action: 'require', ...now, documentId: a.id });
+  save({ action: 'delete', id: a.id });
+  assert.deepEqual(list(a.id), []);
+  assert.equal(get().required.rows[0].reason, '割り当てた資料が削除済み');
+  const body = { action: 'require', phase: 'test', title: 'x', documentId: null };
+  assert.throws(
+    () => handle({ c, method: 'POST', url: new URL('http://x/api/baselines'), body }),
+    /変わりました/,
+  );
+});

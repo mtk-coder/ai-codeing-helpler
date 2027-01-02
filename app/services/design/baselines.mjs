@@ -17,7 +17,7 @@ const text = (value) => (typeof value === 'string' ? value : null);
 const typeOf = (id) => id.split('-')[0];
 
 // readable が false の一覧にない資料は、削除したかどうかが分からない。
-function gather(project) {
+export function gather(project) {
   const rows = new Map();
   const whole = {};
   for (const field of ['documents', 'umlDiagrams']) {
@@ -30,10 +30,14 @@ function gather(project) {
       const body = text(content);
       // 本文のない図は、画面では未登録として扱う。
       const empty = field === 'umlDiagrams' && body !== null && !body.trim();
+      let version;
       rows.set(id, {
         ...{ id, type: typeOf(id), title: text(title) ?? '', body, empty },
         ...(field === 'umlDiagrams' ? { kind } : {}),
-        version: body === null ? null : textVersion(body),
+        // 使うときだけ、1回だけ計算する。
+        get version() {
+          return (version ??= body === null ? null : textVersion(body));
+        },
       });
     }
   }
@@ -170,15 +174,38 @@ export function overview(db, project, find) {
   };
 }
 
+export const isTitle = (value) =>
+  typeof value === 'string' &&
+  !!value.trim() &&
+  value.trim().length <= titleLimit &&
+  value.isWellFormed() &&
+  !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value.trim());
+
+// 今の資料を全部固定するときの対象と、表示した内容の照合値。工程の判定と同時に作るときに使う。
+export function fixable(project, all = gather(project)) {
+  const ids = all.shown.filter((row) => row.version !== null).map((row) => row.id);
+  return { revision: revisionOf(project, all), ids, unreadable: all.shown.length - ids.length };
+}
+// 先頭の語に今日の日付を付けた、まだ使っていない名前。
+export function freeTitle(project, head) {
+  const date = new Date();
+  const two = (n) => String(n).padStart(2, '0');
+  const day = [date.getFullYear(), two(date.getMonth() + 1), two(date.getDate())].join('-');
+  const used = new Set(saved(project).map((row) => row?.title));
+  const base = head + ' ' + day;
+  let title = base;
+  for (let n = 2; used.has(title); n++) title = base + '（' + n + '）';
+  return title;
+}
+// 名前と、解除したかどうか。見つからなければ null。
+export function baselineOf(project, id) {
+  const row = saved(project).find((item) => usable(item) && item.id === id);
+  return row ? { title: text(row.title) ?? '', released: released(row) } : null;
+}
+
 // keep(資料の ID, 文章) は、今の本文を版として残す。失敗したら案件の記録も保存しない。
 export function createBaseline(db, project, { title, revision, ids }, keep) {
-  if (
-    typeof title !== 'string' ||
-    !title.trim() ||
-    title.trim().length > titleLimit ||
-    !title.isWellFormed() ||
-    /[\p{Cc}\p{Zl}\p{Zp}]/u.test(title.trim())
-  )
+  if (!isTitle(title))
     throw new Error('基準の版の名前は' + titleLimit + '文字以内の1行で入力してください。');
   const all = gather(project);
   if (revision !== revisionOf(project, all))

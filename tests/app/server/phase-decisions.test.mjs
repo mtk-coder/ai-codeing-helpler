@@ -7,6 +7,7 @@ import { setup } from '../../helpers/review.mjs';
 import { stopServer } from '../../helpers/stop-server.mjs';
 import * as trace from '../../../app/core/trace.mjs';
 import { saveDocument } from '../../../app/server/design.mjs';
+import { handle as baselines } from '../../../app/server/baselines.mjs';
 import { handle } from '../../../app/server/phase-decisions.mjs';
 import { server } from '../../../app/server/web.mjs';
 import { findSecrets } from '../../../app/services/projects/backup.mjs';
@@ -187,6 +188,76 @@ test('登録簿の保存に失敗したら、根拠だけを残さない', (t) =
   judge('design');
   assert.equal(count(), before + 1);
   assert.equal(project().id, projectId);
+});
+
+test('判定と基準の版は、どの保存が失敗しても片方だけを残さず、両方残せば同じ版を読める', (t) => {
+  const { c, home, get, judge, phase, project, save } = prepare(t);
+  const doc = save({ action: 'create', type: 'DESIGN', title: '受付', content: '受け付ける' });
+  const sql = (text) => transaction(c, (db) => db.exec(text), true);
+  const count = () => transaction(c, (db) => versionBatch(db, 0).length);
+  const before = count();
+  const baseline = () => ({ title: '設計の合意', revision: get().baseline.revision });
+  for (const [table, when] of [
+    ['versions', "WHEN NEW.item='NONFUNCTIONAL'"],
+    ['versions', "WHEN NEW.item LIKE 'GATE-%'"],
+    ['registry', ''],
+  ]) {
+    sql(
+      `CREATE TRIGGER stop BEFORE INSERT ON ${table} ${when} BEGIN SELECT RAISE(ABORT,'停止'); END`,
+    );
+    assert.throws(() => judge('design', { baseline: baseline() }), /停止/);
+    sql('DROP TRIGGER stop');
+    const { phaseDecisions, baselines } = project();
+    assert.deepEqual([count(), phaseDecisions, baselines], [before, undefined, undefined], when);
+  }
+  assert.throws(() => judge('design', { baseline: { ...baseline(), title: '' } }), /名前/);
+  assert.equal(project().phaseDecisions, undefined, '名前が使えなければ判定もしない');
+  judge('design', { baseline: baseline() });
+  openRegistry(null, home);
+  const [row] = project().phaseDecisions;
+  const [fixed] = project().baselines;
+  assert.equal(row.baselineId, fixed.id);
+  assert.equal(fixed.items[0].version, row.materials[doc.id]);
+  assert.deepEqual(phase('design').decisions[0].baseline, {
+    title: '設計の合意',
+    released: false,
+  });
+  // 控えでも判定と基準の版がそろい、資料を削除しても固定した本文は残る。
+  save({ action: 'delete', id: doc.id });
+  const url = new URL('http://localhost/api/baselines');
+  url.search = new URLSearchParams({ projectId: project().id, id: fixed.id, item: doc.id });
+  assert.equal(baselines({ c, method: 'GET', url }).body, '受け付ける');
+});
+
+test('別のサーバーが先に資料を変えたり同じ工程を判定したりすれば、判定も基準の版も足さない', (t) => {
+  const { home, projectId, get, phase, project, save } = prepare(t);
+  const spec = save({ action: 'create', type: 'SPEC', title: '受付', content: '受け付ける' });
+  const servers = [openRegistry(null, home), openRegistry(null, home)];
+  const send = (server, body) =>
+    handle({
+      c: server,
+      method: 'POST',
+      url: new URL('http://localhost' + path),
+      body: { projectId, result: 'done', reason: '理由', ...body },
+    });
+  const shown = () => ({
+    shown: phase('test').shown,
+    baseline: { title: '合意', revision: get().baseline.revision },
+  });
+  const counts = () => [project().phaseDecisions?.length ?? 0, project().baselines?.length ?? 0];
+  const old = shown();
+  save({ action: 'update', id: spec.id, content: '断る' });
+  // テストの根拠には出ない仕様書の変更でも、見ていない内容を固定しない。
+  assert.equal(phase('test').shown, old.shown);
+  assert.throws(() => send(servers[0], { phase: 'test', ...old }), /基準の版に残す資料か/);
+  assert.deepEqual(counts(), [0, 0]);
+  const same = shown();
+  send(servers[0], { phase: 'test', ...same });
+  assert.throws(() => send(servers[1], { phase: 'test', ...same }), /根拠または判定が変わりました/);
+  assert.deepEqual(counts(), [1, 1]);
+  // 別の工程は妨げず、どちらの記録も残す。
+  send(servers[1], { phase: 'design', ...same, shown: phase('design').shown });
+  assert.deepEqual(counts(), [2, 2]);
 });
 
 test('控えの認証情報の検査で、判定の理由を調べ、根拠の照合値と ID を誤って数えない', (t) => {

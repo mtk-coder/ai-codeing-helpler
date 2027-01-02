@@ -442,11 +442,59 @@ test('非機能要件の抜けを仕様の段に示し、他の工程と AI へ�
     assert.deepEqual([shared(), others()], before);
   }
   const notice =
-    /対象外\s非機能要件はこの結果に含みません。タスク画面の工程確認で確認してください$/;
+    /対象外\s非機能要件、必要な資料、要件1件ごとの対応、工程の判定はこの結果に含みません。非機能要件、必要な資料、工程の判定は、タスク画面の工程確認で確認してください$/;
   assert.equal(gateTool(project).status, 'passed');
   assert.match(gateTool(project).details.at(-1), notice);
   assert.match(gateSummary(project), notice);
-  assert.equal(JSON.stringify(shared()).match(/非機能/g).length, 2);
+  assert.equal(JSON.stringify(shared()).match(/非機能/g).length, 4);
+});
+
+test('必要な資料は工程ごとに示し、一覧が空なら何も変えず、AI へ渡す結果には含めない', () => {
+  const project = sample();
+  const shared = () => [gateTool(project), gateSummary(project)];
+  const before = [phaseGate(project), shared()];
+  project.requiredMaterials = [];
+  assert.deepEqual([phaseGate(project), shared()], before);
+  const need = (id, phase, documentId) => ({ id, phase, title: '秘密の' + id, documentId });
+  project.requiredMaterials = [
+    need('NEED-1', 'requirements', 'SPEC-a'),
+    need('NEED-2', 'design', 'DESIGN-gone'),
+    need('NEED-3', 'build', null),
+    need('NEED-4', 'test', null),
+  ];
+  const after = phaseGate(project);
+  const added = {
+    仕様: ['requiredSpec', '確認済み', '「秘密のNEED-1」：登録済み', ['NEED-1', 'SPEC-a']],
+    設計: [
+      'requiredDesign',
+      '不足',
+      '「秘密のNEED-2」：割り当てた資料が削除済み',
+      ['NEED-2', 'DESIGN-gone'],
+    ],
+    実装計画: ['requiredPlan', '不足', '「秘密のNEED-3」：割り当てなし', ['NEED-3']],
+    テスト: ['requiredTest', '不足', '「秘密のNEED-4」：割り当てなし', ['NEED-4']],
+  };
+  for (const [i, row] of after.entries()) {
+    const extra = added[row.phase];
+    const rows = [...before[0][i].evidence];
+    if (extra) {
+      const [kind, state, text, ids] = extra;
+      const href = '/design?view=baselines&required=' + ids[0];
+      const link = { href, action: '必要な資料を見る' };
+      rows.push({ kind, state, reason: '必要な資料' + text, ids, ...link });
+    }
+    assert.deepEqual(row.evidence, rows, row.phase);
+  }
+  assert.deepEqual(shared(), before[1]);
+  // 何も登録していない案件でも、「対象なし」や未登録の案内を置き換えない。
+  const empty = { id: 'P', documents: [], records: [], links: [], tasks: [], plans: [] };
+  const reasons = (p) =>
+    phase({ ...empty, requiredMaterials: p }, 'テスト').evidence.map((e) => e.reason);
+  assert.deepEqual(reasons(undefined), ['対象なし']);
+  assert.deepEqual(reasons([need('NEED-4', 'test', null)]), [
+    '対象なし',
+    '必要な資料「秘密のNEED-4」：割り当てなし',
+  ]);
 });
 
 test('仕様書がない案件では、非機能要件の行があっても仕様書の未登録と確認先を示す', () => {
@@ -873,7 +921,9 @@ test('確認後に関係する資料の本文が変わると要再確認とし�
     assert.match(row.href, /view=history/);
   }
   // 相談・Tool の結果には、変わった事実だけを含める。
-  const sent = JSON.stringify(gateTool(project).details.filter((d) => /^(レビュー|セキュリティ)/.test(d)));
+  const sent = JSON.stringify(
+    gateTool(project).details.filter((d) => /^(レビュー|セキュリティ)/.test(d)),
+  );
   assert.match(sent, /要再確認 確認後に関係する資料が変更/);
   assert.doesNotMatch(sent + gateSummary(project), /DESIGN-a|秘密/);
   for (const version of Object.values(runs[0].materials))
@@ -882,7 +932,8 @@ test('確認後に関係する資料の本文が変わると要再確認とし�
   const [item] = runs[0].items;
   const record = { action: 'record', inspectionId: runs[0].id, itemId: item.id };
   assert.throws(
-    () => applyInspection(project, { ...record, status: 'pass', location: 'a', reason: 'b' }, trace),
+    () =>
+      applyInspection(project, { ...record, status: 'pass', location: 'a', reason: 'b' }, trace),
     /設計資料が変更されました.*始め直して/,
   );
   review.judge(review.start(runs[0].checklistId, 'CHANGE-a'), 'pass', 'pass');
@@ -913,7 +964,8 @@ test('後から付けた不適合は、以前の記録だけが控えた資料�
     const first = start(list.id, 'CHANGE-a');
     plan.sourceIds = ['DESIGN-a'];
     const second = judge(start(list.id, 'CHANGE-a'), 'pass', 'pass');
-    const row = () => phase(project, name).evidence.find((e) => e.ids[1]?.startsWith('INSPECTION-'));
+    const row = () =>
+      phase(project, name).evidence.find((e) => e.ids[1]?.startsWith('INSPECTION-'));
     judge(first, 'fail');
     assert.equal(row().state, '失敗');
     project.documents.at(-1).content = '直した設計';

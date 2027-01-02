@@ -27,6 +27,7 @@ const pages = new Map([
   ['/static/pages/design/nonfunctional.js', ['pages/design/nonfunctional.js','text/javascript']],
   ['/static/pages/design/versions.js', ['pages/design/versions.js','text/javascript']],
   ['/static/pages/design/baselines.js', ['pages/design/baselines.js','text/javascript']],
+  ['/static/pages/design/required-materials.js', ['pages/design/required-materials.js','text/javascript']],
   ['/static/pages/design/requirement-links.js', ['pages/design/requirement-links.js','text/javascript']],
   ['/static/pages/tasks/phase-decisions.js', ['pages/tasks/phase-decisions.js','text/javascript']],
   ['/static/pages/traceability/requirements.js', ['pages/traceability/requirements.js','text/javascript']],
