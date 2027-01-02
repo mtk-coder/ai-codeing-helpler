@@ -13,7 +13,7 @@ import {streamLimit,jsonLimit} from './request-size.mjs';
 
 // ルート名は固定し、未導入の機能だけをスキップする。
 const handlers=new Map([['projects',projects],['related',projects]]);
-for(const name of ['security','inspection','tasks','design','uml','spec-change','implementation','knowledge','ai-rules','ai-settings','draft-check','consistency','testing','traceability','github','conflicts','nonfunctional']){
+for(const name of ['security','inspection','tasks','design','uml','spec-change','implementation','knowledge','ai-rules','ai-settings','draft-check','consistency','testing','traceability','github','conflicts','nonfunctional','baselines','phase-decisions','requirements','ledger']){
  const file=new URL('./'+name+'.mjs',import.meta.url);
  if(existsSync(file))handlers.set(name,async args=>(await import(file.href)).handle(args));
 }
@@ -25,6 +25,11 @@ const pages = new Map([
   ['/static/pages/design/design-check.js', ['pages/design/design-check.js','text/javascript']],
   ['/static/pages/design/spec-change.js', ['pages/design/spec-change.js','text/javascript']],
   ['/static/pages/design/nonfunctional.js', ['pages/design/nonfunctional.js','text/javascript']],
+  ['/static/pages/design/versions.js', ['pages/design/versions.js','text/javascript']],
+  ['/static/pages/design/baselines.js', ['pages/design/baselines.js','text/javascript']],
+  ['/static/pages/design/requirement-links.js', ['pages/design/requirement-links.js','text/javascript']],
+  ['/static/pages/tasks/phase-decisions.js', ['pages/tasks/phase-decisions.js','text/javascript']],
+  ['/static/pages/traceability/requirements.js', ['pages/traceability/requirements.js','text/javascript']],
   ['/static/pages/testing/proposals.js', ['pages/testing/proposals.js','text/javascript']],
   ['/static/shared/conflicts.js', ['shared/conflicts.js','text/javascript']],
   ['/shared/conflicts.css', ['styles/conflicts.css','text/css']],
@@ -65,7 +70,7 @@ const pages = new Map([
   ['/static/components/markdown.js', ['components/markdown.js', 'text/javascript']],
   ['/static/utils/dom.js', ['utils/dom.js', 'text/javascript']]
 ]);
-for (const name of ['projects', 'inspection', 'knowledge', 'design', 'uml', 'tasks', 'security', 'testing', 'traceability', 'consistency', 'ai-settings', 'implementation-chat', 'github']) {
+for (const name of ['projects', 'inspection', 'knowledge', 'design', 'uml', 'tasks', 'security', 'testing', 'traceability', 'consistency', 'ai-settings', 'implementation-chat', 'github', 'ledger']) {
   const dir = 'pages/' + name;
   pages.set('/' + name, [dir + '/' + name + '.html', 'text/html']);
   pages.set('/static/' + dir + '/ui.js', [dir + '/ui.js', 'text/javascript']);

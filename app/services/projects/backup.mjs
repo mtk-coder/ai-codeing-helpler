@@ -46,6 +46,13 @@ const areas = {
   security: 'セキュリティ検査',
   defaults: '初期設定',
   toolSettings: 'Tool設定',
+  requirements: '要件',
+  requirementLinks: '要件の対応',
+  baselines: '基準の版',
+  phaseDecisions: '工程の判定',
+  changeRequests: '変更要求',
+  decisions: '決定事項',
+  outline: '目的・範囲',
 };
 const limit = 3000;
 const shown = 20;

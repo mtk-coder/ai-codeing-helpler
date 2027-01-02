@@ -152,3 +152,19 @@ test('画面・同梱の説明・文書の戻す手順が同じ', () => {
   assert.match(restoreGuide, /案件の内容/);
   assert.match(restoreGuide, /案件が0件.*起動できない.*手順3からやり直す/);
 });
+
+test('2段目の記録も、種類の名前を付けて知らせる', () => {
+  for (const [key, area] of [
+    ['requirements', '要件'],
+    ['requirementLinks', '要件の対応'],
+    ['baselines', '基準の版'],
+    ['phaseDecisions', '工程の判定'],
+    ['changeRequests', '変更要求'],
+    ['decisions', '決定事項'],
+    ['outline', '目的・範囲'],
+  ])
+    assert.deepEqual(
+      findSecrets({ projects: [project({ [key]: [{ text: 'password: hunter2X9z' }] })] }, []).rows,
+      [{ project: '案件A', area, likely: 1, possible: 0 }],
+    );
+});
