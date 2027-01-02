@@ -1,7 +1,7 @@
 main{overflow-wrap:anywhere}
 main a{color:var(--accent)}
 main :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-main [tabindex="-1"]{scroll-margin-top:6rem}
+main :is([tabindex="-1"],#reselect){scroll-margin-top:6rem}
 main button:enabled:hover{border-color:var(--accent)}
 main .actions{align-items:center;gap:12px}
 #flow li{min-width:0}
@@ -41,6 +41,7 @@ pre{font:13px/1.5 ui-monospace,Consolas,monospace;background:#0b121b;padding:12p
 #description li::marker,#description strong{color:var(--accent)}
 #description code{background:#09181c;border-radius:4px;padding:2px 5px}
 
+#reselect{padding:10px 14px;border-inline-start:3px solid #ffb3c1;background:var(--surface)}
 #implementation :is(#git-target,#policy,#checklist-note){padding:10px 14px;border-inline-start:3px solid var(--accent);background:var(--surface)}
 #implementation :is(#manual-note,#result-note,#analysis-note,#missing,#task-note){color:var(--muted);font-size:.94rem}
 #implementation p:empty{display:none}

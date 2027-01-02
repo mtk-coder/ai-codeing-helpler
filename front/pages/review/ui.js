@@ -570,6 +570,27 @@ function selectChecklist(restore){
   showChecklist();
   if(restore&&draft.checklist===$('checklist').value)$('item').value=draft.item;
 }
+// 再読込では AI 結果の選択を外す。選び直すまで、外れたことと選び直す場所を示す。
+let dropped=null;
+function reselectText(){
+  if(dropped&&($('ai-result').value||dropped.projectId!==project.projectId||dropped.gitRoot!==project.gitRoot||
+    dropped.taskId!==taskId()||project.changes.some(c=>c.resultId===dropped.resultId)))dropped=null;
+  if(!dropped)return '';
+  const row=project.aiResults?.find(r=>r.resultId===dropped.resultId&&r.taskId===dropped.taskId);
+  const instruction=project.instructions.find(i=>i.id===row?.instructionId&&i.taskId===row.taskId);
+  const lead='画面を読み直したため、AI 結果の選択が外れました。';
+  if(!instruction||row.analysisId!==project.impacts[dropped.taskId]?.id)
+    return lead+'選んでいた結果は、今の影響分析では取り込めません。「変更案の登録」の手順4で、使える結果を確認してください。';
+  return lead+'取り込むには、「変更案の登録」の'+
+    (instruction.id===$('instruction').value?'':'手順3で AI 指示「'+instruction.ai+' '+instruction.id+'」を選び、')+
+    '手順4「この指示の AI 成功結果」で「'+row.ai+' '+row.resultId+'」を選び直してください。';
+}
+function showReselect(){
+  const text=reselectText();
+  // 同じ文を書き直すと、入力のたびに読み上げられる。
+  if($('reselect').textContent!==text)$('reselect').textContent=text;
+  return text;
+}
 function proposalRequirements(){
   if(!project||!taskId())return;
   const missing=[];
@@ -589,8 +610,9 @@ function proposalRequirements(){
   if(!file?.size||file.size>512*1024)manual.push('空でない512 KiB 以下の差分を選択してください。');
   if(!$('reasons').value.trim())manual.push('ブロックごとに変更内容と理由を入力してください。');
   $('manual-note').textContent=manual.join(' ');
+  const reselect=showReselect();
   $('result-note').textContent=$('ai-result').value?'':$('ai-result').querySelector('option[value]:not([value=""]):enabled')?
-    '使用する成功結果を選択してください。':'取込可能な結果がありません。最新の分析で AI 指示の成功結果を記録するか、手動登録してください。';
+    reselect||'使用する成功結果を選択してください。':'取込可能な結果がありません。最新の分析で AI 指示の成功結果を記録するか、手動登録してください。';
   $('propose-ai').disabled=missing.length>0||manual.length>0;
   $('import-result').disabled=missing.length>0||!$('ai-result').value;
 }
@@ -632,6 +654,9 @@ async function showConflicts(){
 }
 function clearProject(keepDraft=false){
   reviewState();
+  if(project&&$('ai-result').value)
+    dropped={projectId:project.projectId,gitRoot:project.gitRoot,taskId:taskId(),resultId:$('ai-result').value};
+  $('reselect').textContent='';
   project=null;
   approvalLocked=true;
   $('impl-work').hidden=true;
@@ -696,6 +721,7 @@ function readSelection(){
   pendingSelection=false;
   return runImplementation(async()=>{
     await loadProject();
+    if($('reselect').textContent)$('reselect').scrollIntoView?.({block:'nearest'});
     return keptNotice('impl-message')??
       (project.tasks.length?'タスクと承認先を確認してください。':'タスクがありません。タスク管理で登録してください。');
   });
@@ -720,6 +746,8 @@ $('analyze').onclick=()=>runImplementation(async()=>{
   project.impacts[taskId()]={...report,root:project.gitRoot};
   showImpact(project.impacts[taskId()]);
   $('impact-fold').open=true;
+  // 分析し直した後は、以前の結果を選び直す必要がない。
+  dropped=null;
   showResults();
   showChange(project.changes.findLast(r=>r.taskId===taskId()));
   const text='影響候補を確認してください。';
@@ -746,6 +774,9 @@ $('propose-ai').onclick=()=>runImplementation(async()=>{
   $('reasons').defaultValue=$('reasons').value;
   $('patch-file').value='';
   project.changes.push(change);showChange(change);
+  // 手動で登録したら、以前の AI 結果を選び直す必要がない。
+  dropped=null;
+  proposalRequirements();
   return '提案を保存しました。変更前（−）と変更後（＋）を確認してください。';
 },'blocks-title');
 document.addEventListener('ach:project-state',syncSelection);
