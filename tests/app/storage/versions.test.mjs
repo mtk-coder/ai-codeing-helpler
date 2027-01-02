@@ -1191,3 +1191,84 @@ test('番号が上限ちょうどに壊れても、何度でも保存でき、�
     assert.equal(body(doc.id, rows.length), 'E');
   }
 });
+
+test('番号が2つ以上壊れても、どの順で直しても元の番号に戻し、中身を入れ替えない', (t) => {
+  for (const pick of [(rows) => rows[0], (rows) => rows.at(-1)])
+    for (const [second, third] of [
+      [0, -1],
+      [-1, 0],
+      [-1, 1000000000],
+    ]) {
+      const { c, create, update, broken, mend, list, body, backup } = screen(t);
+      const doc = create('DESIGN', '画面', '本文1');
+      for (const n of [2, 3, 4]) update(doc.id, { content: '本文' + n });
+      raw(c, 'UPDATE versions SET no=' + second + ' WHERE no=2');
+      raw(c, 'UPDATE versions SET no=' + third + ' WHERE no=3');
+      // 上限ちょうどの番号は、次の保存で直る。
+      if (third > 0) update(doc.id, { content: '本文5' });
+      else
+        assert.deepEqual(
+          broken().map((row) => [row.plan, row.to]),
+          [
+            ['renumber', 2],
+            ['renumber', 3],
+          ],
+        );
+      for (let rows = broken(); rows.length; rows = broken()) mend(pick(rows));
+      for (const { no } of list(doc.id)) assert.equal(body(doc.id, no), '本文' + Math.min(no, 5));
+      assert.deepEqual(numbers(list(doc.id)).slice(0, 4), [1, 2, 3, 4]);
+      backup();
+    }
+});
+
+test('番号を1つに決められない版は、元の番号に直すと言わない', (t) => {
+  const { c, create, update, broken, mend, list, body, backup } = screen(t);
+  const doc = create('DESIGN', '画面', '本文1');
+  for (const n of [2, 3, 4]) update(doc.id, { content: '本文' + n });
+  // 空いている番号は2と3だが、残っているのは1つだけ。
+  raw(c, 'DELETE FROM versions WHERE no=2');
+  raw(c, 'UPDATE versions SET no=0 WHERE no=3');
+  const [row] = broken();
+  assert.deepEqual([row.plan, row.to], ['remove', undefined]);
+  mend(row);
+  assert.deepEqual(numbers(list(doc.id)), [1, 4]);
+  assert.equal(body(doc.id, 4), '本文4');
+  backup();
+});
+
+test('壊れた直前の版を消すと、案件の記録に残る写しも消す', (t) => {
+  for (const column of ['body', 'digest', 'no'])
+    for (const place of ['資料', '控え']) {
+      const { c, create, update, view, erase, broken, mend, project, backup } = screen(t);
+      const spec = create('SPEC', '受付', '最初');
+      for (const content of ['秘密の値', '今']) update(spec.id, { content });
+      const { revision } = project().specRevisions[spec.id];
+      raw(c, 'UPDATE versions SET ' + column + "='" + (column === 'no' ? 0 : 'x') + "' WHERE no=2");
+      if (column === 'no') {
+        // 番号も本文も読めなければ、番号を直してから本文を消す。
+        raw(c, "UPDATE versions SET body='x' WHERE no=0");
+        assert.equal(broken()[0].plan, 'renumber');
+        mend(broken()[0]);
+      }
+      assert.equal(view(spec.id).rows[1].previous, true, '消す前に知らせる');
+      assert.equal(broken()[0].previous, true, '消す前に知らせる');
+      if (place === '資料') erase(spec.id, 2);
+      else mend(broken()[0]);
+      assert.deepEqual(
+        project().specRevisions[spec.id],
+        { projectId: project().id, id: spec.id, revision },
+        column + place,
+      );
+      backup();
+    }
+});
+
+test('直前でない壊れた版を消しても、直前の仕様の写しは残す', (t) => {
+  const { c, create, update, view, erase, project } = screen(t);
+  const spec = create('SPEC', '受付', '一');
+  for (const content of ['二', '三']) update(spec.id, { content });
+  raw(c, "UPDATE versions SET body='x' WHERE no=1");
+  assert.equal(view(spec.id).rows[0].previous, undefined);
+  erase(spec.id, 1);
+  assert.equal(project().specRevisions[spec.id].content, '二');
+});

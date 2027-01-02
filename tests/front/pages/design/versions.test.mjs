@@ -131,6 +131,8 @@ test('本文を消す前に使い道と残り得るものを示し、確かめ�
   assert.match(question.textContent, /設計書の確認に使った版です。/);
   assert.match(question.textContent, /直前の版と比べられなくなります/);
   assert.match(question.textContent, /空き領域、以前の控え.*残ることがあります.*発行元で無効/);
+  assert.match(question.textContent, /反映の取り消し、矛盾の修正、AI との照合の記録/);
+  assert.match(question.textContent, /取り消し.*元に戻.*消した値が本文に戻る/);
   assert.match(question.textContent, /元に戻せません/);
   assert.equal(document.activeElement.textContent, '第1版の本文を消しますか？');
   await press('やめる');

@@ -534,7 +534,7 @@ export async function mountBaselines(root, projectId, api, verify) {
         open.setAttribute('aria-expanded', 'false');
         mark(item.state, false);
         result.textContent =
-          '固定した本文を消しました。控えや空き領域には残ることがあります。漏れて困る値は、発行元で無効にするか変更してください。';
+          '固定した本文を消しました。控え、空き領域、取り消しや照合の記録などには残ることがあります。漏れて困る値は、発行元で無効にするか変更してください。';
         show(result);
       });
       erase.className = 'danger';

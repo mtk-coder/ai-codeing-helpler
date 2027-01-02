@@ -110,7 +110,16 @@ export function mountImpact(root, doc, projectId, api, current, from) {
     }
   }
   function render(result, compared) {
-    const { changes, targets, missing, plans, partial, version, selectionRevision } = result;
+    const {
+      changes,
+      targets,
+      missing,
+      plans,
+      partial,
+      limits = [],
+      version,
+      selectionRevision,
+    } = result;
     const changed = createFold('design-impact-lines', '変更した行', { heading: 'strong' });
     changed.count.textContent = changes.length + '行';
     showLines(changed.element, changes);
@@ -119,10 +128,20 @@ export function mountImpact(root, doc, projectId, api, current, from) {
     fold.note.textContent = [
       missing.length && '未確認 ' + missing.length + '件',
       partial && '差分は一部省略',
+      limits.length && '対象は一部の行から検索',
     ]
       .filter(Boolean)
       .join('・');
     if (partial) output.append(node('p', '長い差分は変更区間で表示、または一部省略しています。'));
+    if (limits.length)
+      output.append(
+        node(
+          'p',
+          '見直す対象の一部は、変わった行にある語句で探します。今回は' +
+            limits.join('・') +
+            'だけを調べたため、漏れがあるかもしれません。出典や手動で対応付けた対象は、すべて調べています。',
+        ),
+      );
     output.append(
       node(
         'p',

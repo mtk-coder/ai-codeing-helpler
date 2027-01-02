@@ -115,7 +115,7 @@ broken.hidden = true;
 status.after(broken);
 const repairs = {
   restore: ['今の本文で直す', '今の資料と同じ内容の版です。今の本文を入れ直します。'],
-  renumber: ['番号を直す', '本文は読めます。空いている元の番号に直します。'],
+  renumber: ['番号を直す', (row) => '前後の版の並びから、元の番号は第' + row.to + '版です。その番号に直します。'],
   erase: ['本文を消す', '本文を読めません。番号と日時を残して本文を消します。元に戻せません。'],
   remove: ['この版を消す', '番号を読めず、元の番号も分かりません。この版を一覧からも消します。元に戻せません。'],
 };
@@ -142,7 +142,10 @@ function showBroken(rows) {
   for (const row of rows) {
     const item = document.createElement('li');
     const name = row.odd ? '番号を読めない版' : '第' + row.no + '版';
-    const [action, guide] = repairs[row.plan];
+    const [action, text] = repairs[row.plan];
+    const guide =
+      (row.previous ? '「仕様変更の影響」と、相談の「仕様変更」で、直前の版と比べられなくなります。' : '') +
+      (typeof text === 'function' ? text(row) : text);
     const used = usedText(row.uses);
     const fix = line('button', action);
     fix.type = 'button';
@@ -151,8 +154,9 @@ function showBroken(rows) {
       const question = '「' + row.title + '」の' + name + '：' + action + '\n' + used + guide;
       if (['erase', 'remove'].includes(row.plan) && !confirm(question)) return;
       run('処理しています…', async () => {
-        const { position, no, digest, plan, uses } = row;
-        const data = await send({ action: 'mend', approved: true, position, no, digest, plan, uses });
+        const { position, no, digest, plan, uses, to, previous } = row;
+        const shown = { position, no, digest, plan, uses, to, previous };
+        const data = await send({ action: 'mend', approved: true, ...shown });
         showBroken(data.rows);
         say(
           repaired[data.plan] +
