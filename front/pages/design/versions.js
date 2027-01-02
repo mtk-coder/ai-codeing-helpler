@@ -8,18 +8,18 @@ const reasons = {
   user: '利用者が本文を消しました。',
   broken: '本文を読めなくなったため、利用者が消しました。',
 };
-const residue =
+export const residue =
   '消した後も、データベースのファイルの空き領域、以前の控え、今の資料、ほかの版、この本文から作ったタスク、反映の取り消し、矛盾の修正、AI との照合の記録などに、同じ値が残ることがあります。下書きの反映を取り消したり、矛盾の修正を元に戻したりすると、消した値が本文に戻ることもあります。漏れて困る値は、発行元で無効にするか変更してください。';
 // 長い一覧と差は、少しずつ表示する。残りの件数を示し、省いたことが分かるようにする。
 const steps = { rows: 20, lines: 300 };
 
-function button(text, click, className) {
+export function button(text, click, className) {
   const node = el('button', text, className);
   node.type = 'button';
   node.onclick = click;
   return node;
 }
-function paged(items, step, show, unit) {
+export function paged(items, step, show, unit) {
   let shown = 0;
   const more = button('');
   function next() {
@@ -56,6 +56,12 @@ export function showLines(box, changes) {
   add();
   box.append(lines, more);
 }
+
+// 本文を消した日時と理由。記録がなければ空にする。
+export const erasedText = ({ erased, reason }) =>
+  [erased && new Date(erased).toLocaleString('ja-JP'), reasons[reason]]
+    .filter(Boolean)
+    .join(' ・ ');
 
 export const versionTitle = (row) =>
   '第' + row.no + '版 ・ ' + signedText(row.saved ? { at: row.saved, name: row.name } : {});
@@ -214,8 +220,7 @@ export function mountVersions(
     const used = usedText(row.uses);
     if (used) node.append(el('p', used));
     if (row.state === 'erased') {
-      const at = row.erased && new Date(row.erased).toLocaleString('ja-JP') + ' ・ ';
-      node.append(el('p', (at || '') + (reasons[row.reason] ?? '本文は残っていません。')));
+      node.append(el('p', erasedText(row) || '本文は残っていません。'));
     }
     const actions = el('div', undefined, 'actions');
     const area = el('div');
