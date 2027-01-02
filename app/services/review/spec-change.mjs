@@ -1,4 +1,5 @@
 import { digest } from '../../core/patch.mjs';
+import { comparable, textVersion } from '../../core/version.mjs';
 import { requireTool, specTool, specSources, settingsRevision } from './tools.mjs';
 
 export const normalizeSpec = (text) => text.replace(/\r\n?/g, '\n');
@@ -14,11 +15,12 @@ export function hasRevision(project, doc) {
   );
 }
 const hash = (value) => digest(JSON.stringify(value));
-const excerpt = (text) => (text.length <= 240 ? text : text.slice(0, 240).toWellFormed() + '…');
+const excerpt = (text, width) =>
+  text.length <= width ? text : text.slice(0, width).toWellFormed() + '…';
 
 // 行の挿入で後続全部が変更扱いにならないよう共通部分を除外する。
 // 大きな差分では二次メモリを使わず、変更区間全体を示す。
-export function difference(before, after) {
+export function difference(before, after, { rows = 200, width: widest = 240 } = {}) {
   const lines = (s) => normalizeSpec(s).split('\n');
   const a = lines(before),
     b = lines(after);
@@ -54,13 +56,17 @@ export function difference(before, after) {
     changes.push({
       side: old ? '旧' : '新',
       line: index + 1,
-      text: excerpt(line),
-      truncated: line.length > 240,
+      text: excerpt(line, widest),
+      truncated: line.length > widest,
     });
-    if (changes.length === 200) break;
+    if (changes.length === rows) break;
   }
   return { changes, partial: !dp || i < m || j < n || changes.some((c) => c.truncated) };
 }
+
+// 人が見る画面では、行数と長さで省略しない。版と同じ基準で、行末の空白などの違いは示さない。
+export const fullDifference = (before, after) =>
+  difference(comparable(before), comparable(after), { rows: Infinity, width: Infinity });
 
 function live(project, row) {
   return (
@@ -73,7 +79,8 @@ function live(project, row) {
   );
 }
 
-export function analyze(project, specId, { local = false } = {}) {
+// base は利用者が画面で選んだ比較元 { digest, content }。省略時は直前の版と比べる。
+export function analyze(project, specId, { local = false, base } = {}) {
   // ID、タイトルや語句一致も参照情報。索引を走査する前に全経路で照合する。
   for (const name of [specTool, ...specSources]) requireTool(project, name);
   const records = new Map(project.records.filter((r) => live(project, r)).map((r) => [r.id, r]));
@@ -81,9 +88,12 @@ export function analyze(project, specId, { local = false } = {}) {
   const docs = (project.documents ?? []).filter(valid);
   const spec = docs.find((d) => d.id === specId && d.type === 'SPEC');
   const previous = project.specRevisions?.[specId];
-  if (!spec || !hasRevision(project, spec)) return null;
-  const diff = difference(previous.content, spec.content);
+  if (!spec || (!base && !hasRevision(project, spec))) return null;
+  const diff = difference(base?.content ?? previous.content, spec.content);
   if (!diff.changes.length) return null;
+  // 改訂の ID は今の仕様ごとに変わる。比較元を変えても、同じ対象の修正タスクを二重に作らせない。
+  const own = previous?.projectId === project.id && previous.id === specId && previous.revision;
+  const revision = own || hash([specId, base.digest, textVersion(spec.content)]);
   const plans = (project.plans ?? []).filter(valid);
   const tasks = (project.tasks ?? []).filter(valid);
   const byTask = new Map(tasks.map((t) => [t.id, t]));
@@ -109,7 +119,7 @@ export function analyze(project, specId, { local = false } = {}) {
     ),
   ].slice(0, 40);
   function add(row, kind, reason, certainty, location = '', basis = []) {
-    const key = hash([previous.revision, specId, row.id]);
+    const key = hash([revision, specId, row.id]);
     evidence.add(row).add(records.get(row.id));
     for (const source of basis) if (source) evidence.add(source);
     const existing = tasks.find((t) => t.specChange?.key === key);
@@ -246,7 +256,7 @@ export function analyze(project, specId, { local = false } = {}) {
   const available = plans.filter(direct);
   const version = hash([
     project.id,
-    previous,
+    base ? [revision, base.digest] : previous,
     spec,
     available,
     targets,
@@ -255,12 +265,12 @@ export function analyze(project, specId, { local = false } = {}) {
     settingsRevision(project),
   ]);
   return {
-    ...diff,
+    ...(base ? fullDifference(base.content, spec.content) : diff),
     targets,
     missing,
     version,
     plans: available.map(({ id, title }) => ({ id, title })),
-    revision: previous.revision,
+    revision,
   };
 }
 

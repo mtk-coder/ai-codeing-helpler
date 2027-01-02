@@ -25,6 +25,7 @@ test('8種のタブを登録状況と未保存つきで並べ、切り替えて�
   const diagrams = [{ id: 'UML-1', kind: 'class', title: '会員', content: 'x', revision: 'r1' }];
   const posts = [];
   t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path.startsWith('/api/design?')) assert.fail('開くまで過去の版を読まない');
     if (path.startsWith('/api/ai-settings')) return Response.json({ claudeConfigured: true });
     if (options.method !== 'POST')
       return Response.json({ projectId: 'A', name: '合成', version: '0/0', kinds, diagrams, enabled: true, sources: [] });

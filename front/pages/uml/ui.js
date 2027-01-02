@@ -2,6 +2,7 @@ import { api } from '/static/api/client.js';
 import { el } from '/static/utils/dom.js';
 import { createPreview, createRenderer } from '/static/components/diagram.js';
 import { createFold } from '/static/shared/fold.js';
+import { mountVersions } from '/static/pages/design/versions.js';
 import { guardPresses } from '/static/components/press-guard.js';
 import { resolveScreen, route, screens } from '/static/layouts/routes.js';
 import { mountGenerate } from '/static/pages/uml/generate.js';
@@ -84,7 +85,8 @@ function createEntry(panel, row) {
   const remove = button('', () => erase());
   const actions = el('div', undefined, 'actions');
   actions.append(save, remove);
-  form.append(columns, message, conflict, actions);
+  const past = el('div');
+  form.append(columns, message, conflict, actions, past);
 
   // 保存済みの値を既定値に置くと、共通ナビの未保存の確認にもそのまま使える。
   function commit(saved) {
@@ -92,6 +94,13 @@ function createEntry(panel, row) {
     entry.revision = saved?.revision;
     title.defaultValue = saved?.title ?? '';
     content.defaultValue = (saved?.content ?? '').replace(/\r\n?/g, '\n');
+    // 図は多くなり得るため、過去の版は開いたときに読む。
+    mountVersions(past, saved, {
+      projectId: target,
+      api,
+      current: () => !stopped && nav.projectState === 'ready' && nav.activeProjectId === target,
+      eager: false,
+    });
   }
   function reset(saved) {
     commit(saved);
@@ -214,7 +223,10 @@ function createEntry(panel, row) {
         '保存しました。' + (sent.content.trim() ? '' : '図の本文が空なので、表示は「未登録」のままです。');
     });
   function erase() {
-    if (!confirm(entry.id ? 'この図を削除しますか？' : 'この入力を消しますか？')) return;
+    const question = entry.id
+      ? 'この図を削除しますか？過去の版もすべて消え、元に戻せません。'
+      : 'この入力を消しますか？';
+    if (!confirm(question)) return;
     if (!entry.id) return panel.remove(entry);
     run('削除しています…', async () => {
       await send({ action: 'delete', id: entry.id, revision: entry.revision });

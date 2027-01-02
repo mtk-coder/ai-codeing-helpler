@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyze, difference, summary } from '../../../../app/services/review/spec-change.mjs';
+import {
+  analyze,
+  difference,
+  fullDifference,
+  summary,
+} from '../../../../app/services/review/spec-change.mjs';
 
 test('参照オフなら証跡の収集前に拒否する', () => {
   for (const name of [
@@ -102,4 +107,42 @@ test('出典・承認位置・試験の共通仕様と手動対応。削除、�
   assert.equal(run().targets.find((t) => t.id === change.id).certainty, '未確認');
   spec.projectId = 'q';
   assert.equal(run(), null);
+});
+
+test('画面用の差は行数と長さで省略せず、行末の空白だけの違いを示さない', () => {
+  const lines = (word) => Array.from({ length: 300 }, (_, i) => word + i);
+  const before = ['見出し  ', ...lines('旧'), '末尾'].join('\r\n');
+  const after = ['見出し', ...lines('新'), 'x'.repeat(1000), '末尾', ''].join('\n');
+  assert.equal(difference(before, after).changes.length, 200);
+  const { changes, partial } = fullDifference(before, after);
+  assert.equal(changes.length, 601);
+  assert.equal(partial, false);
+  assert.ok(changes.some((c) => c.text === 'x'.repeat(1000)));
+});
+
+test('比較元を変えても対象の照合値は変わらず、直前の版がなくても比べられる', () => {
+  const specId = 'SPEC-a',
+    specIds = [specId];
+  const spec = { id: specId, title: '仕様', type: 'SPEC', content: '入力必須', specIds };
+  const design = { id: 'DESIGN-a', type: 'DESIGN', title: '設計', specIds };
+  const revision = { projectId: 'p', id: specId, content: '任意', revision: 'v' };
+  const project = {
+    id: 'p',
+    records: [spec, design],
+    documents: [spec, design],
+    links: [],
+    specRevisions: { [specId]: revision },
+  };
+  const base = { digest: 'a'.repeat(64), content: '最初' };
+  const [usual, chosen] = [analyze(project, specId), analyze(project, specId, { base })];
+  assert.equal(chosen.changes[0].text, '最初');
+  assert.equal(chosen.targets[0].key, usual.targets[0].key);
+  assert.notEqual(chosen.version, usual.version);
+  // 直前の本文を消した後も改訂の ID が残り、作ったタスクを見分けられる。
+  delete revision.content;
+  assert.equal(analyze(project, specId), null);
+  assert.equal(analyze(project, specId, { base }).targets[0].key, usual.targets[0].key);
+  delete project.specRevisions;
+  assert.match(analyze(project, specId, { base }).revision, /^[0-9a-f]{64}$/);
+  assert.equal(analyze(project, specId, { base: { ...base, content: '入力必須' } }), null);
 });

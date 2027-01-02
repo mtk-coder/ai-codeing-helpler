@@ -97,6 +97,8 @@ POST /api/design は作成時 16 MiB までとし、更新時は発行済み ID 
 
 `/api/projects/backup` は[案件の控え](../database/README.md#案件の控えを取る)を作る。本文の上限は4096バイト。失敗は理由を付けた409で返し、不完全な控えを完成品の名前で残さない。
 
+控えを作れない原因になる[壊れた過去の版](../features/versions.md#壊れた版を直す)は、`action` が `broken` の POST で `{rows}` として返す。各行の `plan` は直し方で、restore（今の本文で直す）、erase（本文を消す）、renumber（番号を直す）、remove（行ごと消す）。`action` を `mend`、`approved` を true とし、行の `position`、`no`、`digest`、`plan`、`uses` をそのまま渡すと1件を処理し、残りを返す。表示後に変わっていれば何も変えない。
+
 | 操作 | 本文 | 応答 |
 | --- | --- | --- |
 | GET | なし | ホームの記録フォルダ `data` と、戻す手順 `steps` |

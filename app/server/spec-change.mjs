@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { readProjects, updateProjects } from '../storage/projects.mjs';
+import { readWithVersions, updateProjects } from '../storage/projects.mjs';
+import { findVersion } from '../storage/versions.mjs';
 import * as trace from '../core/trace.mjs';
 import { changeTasks, indexTask } from '../services/tasks/plan.mjs';
 import { analyze } from '../services/review/spec-change.mjs';
@@ -11,9 +12,9 @@ function check(ok) {
 
 export function handle({ c, method, url, body }) {
   if (method !== 'POST' || url.pathname !== '/api/spec-change') return;
-  const { action, projectId, specId, version, planId, targetIds, confirmation } = body;
+  const { action, projectId, specId, version, planId, targetIds, confirmation, base } = body;
   check(['analyze', 'preview', 'create'].includes(action));
-  function run(db) {
+  function run(db, sql) {
     const project = db.projects.find((p) => p.id === projectId && projectId === db.activeProjectId);
     check(
       project &&
@@ -21,8 +22,19 @@ export function handle({ c, method, url, body }) {
         typeof specId === 'string' &&
         specId.startsWith('SPEC-'),
     );
-    const result = analyze(project, specId, { local: true });
-    if (!result) throw new Error('比較できる旧版がありません。仕様本文の改訂後に分析できます。');
+    const from = base === undefined ? null : findVersion(sql, projectId, specId, String(base));
+    if (base !== undefined && typeof from?.body !== 'string')
+      throw new Error('選んだ版の本文が残っていません。比較元で別の版を選んでください。');
+    const result = analyze(project, specId, {
+      local: true,
+      ...(from && { base: { digest: from.digest, content: from.body } }),
+    });
+    if (!result)
+      throw new Error(
+        from
+          ? '選んだ版と現在の仕様書に違いはありません。'
+          : '比較できる旧版がありません。比較元で別の版を選ぶか、仕様本文の改訂後に分析してください。',
+      );
     if (action === 'analyze') return { ...result, selectionRevision: db.selectionRevision };
     check(
       db.selectionRevision === body.selectionRevision &&
@@ -46,6 +58,7 @@ export function handle({ c, method, url, body }) {
       version,
       planId,
       targetIds,
+      base ?? null,
     ]);
     if (action === 'preview') {
       const token = randomUUID();
@@ -88,5 +101,5 @@ export function handle({ c, method, url, body }) {
     }
     return { created };
   }
-  return action === 'create' ? updateProjects(c, run) : run(readProjects(c));
+  return action === 'create' ? updateProjects(c, run) : readWithVersions(c, run);
 }
