@@ -8,7 +8,6 @@ import { basename, join } from 'node:path';
 import {
   chmodSync,
   copyFileSync,
-  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -431,7 +430,10 @@ test('文書の手順どおりに戻すと案件と添付がそろい、戻す�
   copyFileSync(join(path, 'projects.sqlite'), join(data, 'projects.sqlite'));
   assert.throws(() => openRegistry(null, home), /復旧手順/);
   again(2);
-  cpSync(path, join(data, basename(path)), { recursive: true });
+  // Node 22 の cpSync は、文字コードが UTF-8 でない Windows では日本語の名前で異常終了する。
+  mkdirSync(join(data, basename(path)));
+  for (const name of readdirSync(path))
+    copyFileSync(join(path, name), join(data, basename(path), name));
   assert.equal(readProjects(openRegistry(null, home)).projects.length, 0);
   again(3);
   copyFileSync(join(path, 'projects.sqlite'), join(data, 'projects.sqlite'));
