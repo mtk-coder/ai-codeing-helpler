@@ -14,6 +14,7 @@ import { findSecrets } from '../../../app/services/projects/backup.mjs';
 import { change } from '../../../app/services/projects/registry.mjs';
 import { sign } from '../../../app/services/projects/signoffs.mjs';
 import { editDiagram } from '../../../app/services/design/uml.mjs';
+import { materialChange } from '../../../app/services/inspection/materials.mjs';
 import { confirmSpecs, checkOverview } from '../../../app/services/design/spec-checks.mjs';
 import { effects } from '../../../app/services/review/conflict-history.mjs';
 import { destination, put, transaction } from '../../../app/storage/sqlite.mjs';
@@ -1264,4 +1265,26 @@ test('直前でない壊れた版を消しても、直前の仕様の写しは�
   assert.equal(view(spec.id).rows[0].previous, undefined);
   erase(spec.id, 1);
   assert.equal(project().specRevisions[spec.id].content, '二');
+});
+
+test('資料を削除すると変更案の確認に使った版も消し、確認は要再確認と理由を示す', (t) => {
+  const { c, create, update, save, edit, list } = prepare(t);
+  const spec = create('SPEC', '仕様', '本文');
+  for (const type of ['DESIGN', 'FLOW']) {
+    const doc = create(type, '受付', 'A', [spec.id]);
+    update(doc.id, { content: '秘密の値' });
+    const materials = { [doc.id]: list(doc.id).at(-1).digest };
+    const run = { id: 'INSPECTION-1', materials, materialsDigest: materialsDigest(materials) };
+    edit((p) => {
+      p.inspections = [run];
+    });
+    update(doc.id, { content: 'B' });
+    save({ action: 'delete', id: doc.id });
+    assert.deepEqual(numbers(list(doc.id)), []);
+    const [project] = readProjects(c).projects;
+    assert.deepEqual(project.inspections, [run], '確認の記録は残す');
+    const [row] = materialChange(project, run).materials;
+    assert.equal(row.missing, true);
+    assert.match(row.label, /読めないか削除された/);
+  }
 });

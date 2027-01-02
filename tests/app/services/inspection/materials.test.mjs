@@ -88,3 +88,28 @@ test('控えのない以前の記録は変更なしとし、壊れた控えは�
   ])
     assert.deepEqual(materialChange(project, broken), { unreadable: true, materials: [] });
 });
+
+test('計画の出典に設計書がなければ、同じ仕様を持つ設計書も控える', () => {
+  const { project, change } = sample();
+  const [plan] = project.plans;
+  project.documents.push(
+    { id: 'DESIGN-c', type: 'DESIGN', title: '別', content: '別の仕様', specIds: ['SPEC-b'] },
+    { id: 'DESIGN-d', type: 'DESIGN', title: '旧', content: '仕様の記録なし' },
+  );
+  const wide = ['DESIGN-a', 'DESIGN-b', 'SPEC-a'];
+  // 仕様書から自動で作った計画は、仕様書だけを出典に持つ。
+  plan.sourceIds = ['SPEC-a'];
+  assert.deepEqual(ids(project, change), wide);
+  // 図だけの出典と、削除した設計書だけの出典も同じ。
+  plan.sourceIds = ['SPEC-a', 'FLOW-a', 'DESIGN-z'];
+  assert.deepEqual(ids(project, change), ['DESIGN-a', 'DESIGN-b', 'FLOW-a', 'SPEC-a']);
+  // 計画のない変更案も、仕様が分かれば控える。
+  project.plans = [];
+  assert.deepEqual(ids(project, { ...change, taskId: undefined }), wide);
+  const run = noteMaterials(project, change);
+  project.documents.find((d) => d.id === 'DESIGN-b').content = '直した設計';
+  assert.deepEqual(
+    materialChange(project, run).materials.map((m) => m.id),
+    ['DESIGN-b'],
+  );
+});

@@ -894,3 +894,61 @@ test('確認後に関係する資料の本文が変わると要再確認とし�
   }
   assert.deepEqual(states(), ['確認済み', '失敗']);
 });
+
+test('後から付けた不適合は、以前の記録だけが控えた資料が変わっても残す', () => {
+  for (const [purpose, name] of [
+    ['review', 'レビュー'],
+    ['security', 'セキュリティ'],
+  ]) {
+    const project = sample();
+    project.inspections = [];
+    const { table, start, judge } = inspector(project, purpose, true);
+    const list = table();
+    project.documents.push({ id: 'DESIGN-b', type: 'DESIGN', specIds: [], content: '別の設計' });
+    const [plan] = project.plans;
+    plan.sourceIds = ['DESIGN-a', 'DESIGN-b'];
+    const first = start(list.id, 'CHANGE-a');
+    plan.sourceIds = ['DESIGN-a'];
+    const second = judge(start(list.id, 'CHANGE-a'), 'pass', 'pass');
+    const row = () => phase(project, name).evidence.find((e) => e.ids[1]?.startsWith('INSPECTION-'));
+    judge(first, 'fail');
+    assert.equal(row().state, '失敗');
+    project.documents.at(-1).content = '直した設計';
+    assert.deepEqual([row().state, row().ids[1]], ['失敗', first.id]);
+    assert.deepEqual(overview(project).lateFailures, [first.id]);
+    judge(second, 'pass');
+    assert.equal(row().state, '確認済み');
+    assert.deepEqual(overview(project).lateFailures, []);
+  }
+});
+
+test('最後の判定の日時が壊れた記録では、以前の同じ判定の日時で前後を決めない', () => {
+  const project = sample();
+  project.inspections = [];
+  const { table, start, judge } = inspector(project, 'review', true);
+  const list = table();
+  const first = start(list.id, 'CHANGE-a');
+  const second = start(list.id, 'CHANGE-a');
+  judge(second, 'pass', 'pass');
+  judge(first, 'fail');
+  judge(second, 'pass');
+  for (const run of [first, second]) {
+    delete run.resolved;
+    delete run.against;
+  }
+  const state = () => phase(project, 'レビュー').evidence[0].state;
+  assert.equal(state(), '確認済み');
+  project.signoffs.at(-1).at = null;
+  assert.equal(state(), '確認済み');
+});
+
+test('控えを読めない不適合の記録では、資料が変わったと言い切らない', () => {
+  const project = sample();
+  project.inspections = [];
+  const { table, start, judge } = inspector(project, 'security');
+  const run = judge(start(table().id, 'CHANGE-a'), 'fail');
+  run.materialsDigest = 'zz';
+  const row = phase(project, 'セキュリティ').evidence.find((e) => e.ids[1] === run.id);
+  assert.equal(row.state, '要再確認');
+  assert.match(row.reason, /不適合の記録あり。確認した資料の控えを読めません/);
+});

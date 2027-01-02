@@ -347,7 +347,7 @@ export function matrix(project, planId = '') {
   const reviewKeys = new Map();
   const runs = new Map();
   const deletedTables = new Set();
-  const { resolves } = judgements(project);
+  const { resolves, overrules } = judgements(project);
   for (const r of list(local(project.inspections)).values()) {
     if (r.purpose !== 'review') continue;
     const target = records.get(r.targetId);
@@ -365,6 +365,7 @@ export function matrix(project, planId = '') {
     )
       continue;
     const state = stale.has(r.targetId) ? '古い結果' : review(basis, r);
+    const change = materialChange(basis, r);
     if (tableChange(basis, r) === 'deleted') deletedTables.add(r.id);
     runs.set(r.id, r);
     if (r.checklistId) reviewKeys.set(r.id, JSON.stringify([r.targetId, r.checklistId]));
@@ -374,7 +375,8 @@ export function matrix(project, planId = '') {
       state,
       [
         '確認対象　' + r.targetTitle + ' ・ ' + r.targetId,
-        ...(materialChange(basis, r)?.materials ?? []).map((m) => '確認後に変わった資料　' + m.label),
+        ...(change?.unreadable ? ['確認した資料の控えを読めません'] : []),
+        ...(change?.materials ?? []).map((m) => '確認後に変わった資料　' + m.label),
         ...r.items.map((i) =>
           [
             i.text,
@@ -390,6 +392,7 @@ export function matrix(project, planId = '') {
       {
         targetId: r.targetId,
         specIds: (r.specIds ?? []).filter((id) => target.specIds?.includes(id)),
+        ...(change?.unreadable && { unreadable: true }),
       },
     );
   }
@@ -457,7 +460,11 @@ export function matrix(project, planId = '') {
           if (i.state === '合格' && !seen.has(key)) passed.add(i.targetId);
           seen.add(key);
           const later = decided.get(key) ?? [];
-          if (i.state === '失敗' ? later.some((id) => resolves(runs.get(id), runs.get(i.id))) : later.length)
+          // 適合の後に付けた不適合は、その記録だけが控えた資料が変わっても解消したとはしない。
+          const beats = (compare) => later.some((id) => compare(runs.get(id), runs.get(i.id)));
+          if (i.state === '要再確認' && !beats(resolves) && beats((run, old) => overrules(old, run)))
+            i.state = '失敗';
+          if (i.state === '失敗' ? beats(resolves) : later.length)
             return false;
           if (['古い結果', '要再確認'].includes(i.state)) return !checked.has(key);
           checked.add(key);

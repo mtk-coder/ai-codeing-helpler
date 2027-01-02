@@ -190,9 +190,10 @@ function summarizeHistory() {
   const open = latest.filter(
     (run) => !run.needsReview && run.items.some((item) => item.status === 'pending'),
   ).length;
-  const failed = latest.filter(
-    (run) => !run.needsReview && run.items.some((item) => item.status === 'fail'),
-  ).length;
+  // 適合の後から以前の記録へ付けた不適合は、サーバーが判定の順を比べて示す。
+  const failed =
+    latest.filter((run) => !run.needsReview && run.items.some((item) => item.status === 'fail'))
+      .length + runs.filter((run) => data.lateFailures?.includes(run.id)).length;
   byId('history-count').textContent = runs.length + '件';
   byId('history-note').textContent = [
     pending.size && '未保存の判定 ' + pending.size + '件',
@@ -754,6 +755,7 @@ async function submit(input, afterSave, growingItems) {
         input,
       );
       run.signoffs = result.signoffs;
+      data.lateFailures = result.lateFailures;
     } else
       await load(
         input.action === 'create' ? result.id : input.action === 'assign' ? undefined : table.value,

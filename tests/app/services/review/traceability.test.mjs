@@ -467,8 +467,68 @@ test('手動登録の変更案は、確認後に関係する資料の本文が�
   const shown = matrix(p, plan.id).targets.filter((row) => row.column === 'review').at(-1);
   assert.match(shown.evidence, /確認後に変わった資料\s仕様書「/);
   assert.doesNotMatch(traceSummary(p, change.taskId).details.join(), new RegExp(spec.id));
-  check('pass');
+  const last = check('pass');
   assert.equal(cell().state, '合格');
   doc.content = before;
   assert.equal(cell().state, '要再確認');
+  // 控えを読めなければ、変わったとは言い切らない。
+  const target = () => matrix(p, plan.id).targets.find((row) => row.id === last.id);
+  assert.equal(target().unreadable, undefined);
+  last.materialsDigest = 'zz';
+  assert.equal(cell().state, '要再確認');
+  assert.equal(target().unreadable, true);
+  assert.match(target().evidence, /確認した資料の控えを読めません/);
+});
+
+test('後から付けた不適合は、以前の記録だけが控えた資料が変わっても、対応表に失敗と残す', (t) => {
+  const { repo, aux } = setup(t);
+  const { project: p, plan, spec } = seed(repo, aux);
+  const change = trace.upsertRecord(p, {
+    id: 'CHANGE-1',
+    title: '在庫',
+    taskId: p.tasks.find((row) => row.planId === plan.id).id,
+    planId: plan.id,
+    specIds: [spec.id],
+    patch: 'diff',
+    digest: digest('diff'),
+    status: 'proposed',
+    approvals: [],
+    blocks: [{ file: 'stock.js' }],
+  });
+  const design = { id: 'DESIGN-x', type: 'DESIGN', title: '別', content: '別の設計', specIds: [] };
+  p.documents.push(design);
+  const edit = (body) => applyInspection(p, body, trace);
+  const items = [{ text: '保存' }];
+  const table = edit({ action: 'create', title: '確認', purpose: 'review', items });
+  const start = () =>
+    edit({
+      action: 'select',
+      purpose: 'review',
+      checklistId: table.id,
+      targetId: change.id,
+      targetHash: digest(JSON.stringify(change)),
+    });
+  const judge = (run, status) =>
+    edit({
+      action: 'record',
+      inspectionId: run.id,
+      itemId: run.items[0].id,
+      status,
+      location: '1行目',
+      reason: '理由',
+    });
+  const live = p.plans.find((row) => row.id === plan.id);
+  live.sourceIds.push(design.id);
+  const first = start();
+  live.sourceIds.pop();
+  const second = start();
+  judge(second, 'pass');
+  judge(first, 'fail');
+  const cell = () => matrix(p, plan.id).rows[0].cells.review;
+  assert.equal(cell().state, '失敗');
+  design.content = '直した設計';
+  assert.equal(cell().state, '失敗');
+  assert.equal(cell().items.find((i) => i.id === first.id).state, '失敗');
+  judge(second, 'pass');
+  assert.equal(cell().state, '合格');
 });

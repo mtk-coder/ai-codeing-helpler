@@ -294,6 +294,27 @@ export function judgements(project) {
   };
 }
 
+// 最新の記録が適合でも、その後に以前の記録へ付けた不適合が残る対象について、その記録の ID を返す。
+// 工程完了チェックと同じ条件で、確認履歴の見出しに数える。
+export function lateFailures(project) {
+  const { overrules } = judgements(project);
+  const groups = Map.groupBy(project.inspections ?? [], (run) =>
+    JSON.stringify([run.purpose, run.targetId, run.checklistId]),
+  );
+  return [...groups.values()].flatMap((runs) => {
+    const last = runs.at(-1);
+    const passed = last.items?.length && last.items.every((item) => item.status === 'pass');
+    if (runs.length < 2 || !passed) return [];
+    const changed = (run) => targetChanged(project, run) || !!tableChange(project, run);
+    if (changed(last) || materialChange(project, last)) return [];
+    const late = runs.findLast(
+      (run) =>
+        run.items?.some((item) => item.status === 'fail') && overrules(run, last) && !changed(run),
+    );
+    return late ? [late.id] : [];
+  });
+}
+
 function stepFor(project, task) {
   if (!task.stepId) return;
   const plan = project.plans?.find((row) => row.id === task.planId);
@@ -410,6 +431,7 @@ export function overview(project) {
         tableChange: change,
       };
     }),
+    lateFailures: lateFailures(project),
   };
 }
 

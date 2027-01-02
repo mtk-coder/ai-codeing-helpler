@@ -124,7 +124,12 @@ function show(row, key) {
           new URLSearchParams({ view: 'history', purpose: 'review', inspectionId: t.id }) +
           location.hash;
         d.append(
-          el('p', '変更案の確認を始めた後に、関係する設計資料の本文が変わりました。'),
+          el(
+            'p',
+            t.unreadable
+              ? '確認を始めた時の設計資料の記録を読めないため、本文が変わったか確かめられません。'
+              : '変更案の確認を始めた後に、関係する設計資料の本文が変わりました。',
+          ),
           link,
         );
       } else if (reason) {

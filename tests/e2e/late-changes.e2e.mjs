@@ -110,6 +110,8 @@ test('適合の後に以前の記録へ付けた不適合を、工程確認か�
     await row.waitFor();
     await fits();
     await row.getByRole('link', { name: '確認履歴で確認' }).press('Enter');
+    const note = page.locator('#history-note');
+    await note.getByText('不適合あり 1件').waitFor();
     const record = page.locator(opened);
     await record.getByText('記録 ' + first.id).waitFor();
     const form = record.locator('form');
@@ -117,6 +119,7 @@ test('適合の後に以前の記録へ付けた不適合を、工程確認か�
     await form.locator('select').selectOption('pass');
     await form.getByRole('button', { name: '結果を保存' }).press('Enter');
     await form.getByText('保存しました。').waitFor();
+    assert.equal(await note.textContent(), '');
     await gate(new RegExp(name + '.*確認済み 1件'));
     assert.equal(await row.count(), 0);
   }

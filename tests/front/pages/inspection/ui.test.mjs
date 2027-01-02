@@ -297,3 +297,42 @@ test('確認後に変わった設計資料を示し、その資料へ移れる�
   assert.match(first.textContent, /設計資料の記録を読めないため/);
   for (const row of [first, second]) assert.match(row.textContent, /再確認用に表と対象を選択/);
 });
+
+test('適合の後から以前の記録へ付けた不適合も見出しに数え、判定を保存するとその場で更新する', async (t) => {
+  const dom = frontPage(
+    t,
+    readFileSync(new URL('pages/inspection/inspection.html', root), 'utf8'),
+    'http://localhost/inspection?purpose=review#abc',
+  );
+  const { document } = dom.window;
+  const run = (id, status, purpose = 'review') => ({
+    id, checklistId: 'A', title: '表', purpose, targetId: 'T', targetTitle: '変更',
+    needsReview: false, targetChange: false, tableChange: null, materialChange: null,
+    items: [{ id: 'I', text: '観点', status, location: 'a', reason: 'b' }],
+  });
+  const data = {
+    projectId: 'p',
+    name: '合成',
+    targets: [{ id: 'T', hash: 'H', title: '変更' }],
+    checklists: [{ id: 'A', title: '表', purpose: 'review', items: [{ id: 'I', text: '観点' }] }],
+    inspections: [run('R1', 'fail'), run('R2', 'pass'), run('R3', 'fail', 'security')],
+    lateFailures: ['R1', 'R3'],
+  };
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/api/projects') return Response.json({ activeProjectId: 'p' });
+    if (!options.body) return Response.json(data);
+    return Response.json({ lateFailures: [] });
+  });
+  const settle = async () => {
+    for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  await import(new URL('pages/inspection/ui.js', root).href + '?late');
+  await settle();
+  const note = document.getElementById('history-note');
+  assert.equal(note.textContent, '不適合あり 1件');
+  const [form] = document.querySelectorAll('#history form');
+  form.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+  await settle();
+  assert.match(form.textContent, /保存しました/);
+  assert.equal(note.textContent, '');
+});

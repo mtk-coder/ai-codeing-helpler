@@ -61,6 +61,7 @@ function activeCases(project, tests) {
   return active.reverse();
 }
 
+const unreadable = '確認した資料の控えを読めません。再確認';
 // 対象・観点表・関係する設計資料が今も確認した時点と同じかを照合し、項目の判定を状態と理由にする。
 function judge(project, run) {
   const items = run.items ?? [];
@@ -68,7 +69,7 @@ function judge(project, run) {
   if (targetChanged(project, run) || tableChange(project, run))
     return [stale, '対象・観点表を再確認'];
   const change = materialChange(project, run);
-  if (change?.unreadable) return [recheck, '確認した資料の控えを読めません。再確認'];
+  if (change?.unreadable) return [recheck, unreadable];
   if (change) return [recheck, '確認後に関係する資料が変更。再確認'];
   if (items.some((i) => i.status === 'fail')) return [failed, '不合格項目あり'];
   if (items.every((i) => i.status === 'pass')) return [ok, '全項目合格'];
@@ -94,13 +95,14 @@ function unresolved(rows, order) {
   return last && (rejected(last) ? last : overruling(rows, last, order));
 }
 // 同じ観点表の記録から、最新の記録の状態を返す。適合の後に以前の有効な記録へ付けた不適合は、そちらを示す。
+// 以前の記録だけが控えた資料が後で変わっても、不適合が解消したとは言えないため残す。
 function latestCheck(project, rows, order) {
   const run = rows.at(-1);
   const [state, reason] = judge(project, run);
   const late =
     state === ok &&
     overruling(
-      rows.filter((old) => rejected(old) && judge(project, old)[0] === failed),
+      rows.filter((old) => rejected(old) && [failed, recheck].includes(judge(project, old)[0])),
       run,
       order,
     );
@@ -124,7 +126,13 @@ function humanChecks(project, rows, targetId, order) {
     if (now.state === stale && rejected(run))
       return { ...now, reason: '不適合の記録後に対象・観点表が変更。再確認' };
     if (now.state === recheck && rejected(run))
-      return { ...now, reason: '不適合の記録後に関係する資料が変更。再確認' };
+      return {
+        ...now,
+        reason:
+          now.reason === unreadable
+            ? '不適合の記録あり。' + unreadable
+            : '不適合の記録後に関係する資料が変更。再確認',
+      };
     if (now.state === unknown && unresolved(runs.slice(0, -1), order))
       return { ...now, state: failed, reason: '不適合の再確認が途中' };
     return now;

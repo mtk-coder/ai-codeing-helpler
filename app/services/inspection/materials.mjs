@@ -34,8 +34,9 @@ function readable(project) {
   return found;
 }
 
-// 同じ仕様を持つ資料すべてには広げない。関係の薄い資料の変更で、確認が古くなりすぎるため。
-function relatedIds(project, change) {
+// 計画の出典に設計書がある場合は、同じ仕様を持つ設計書すべてには広げない。関係の薄い資料の変更で、
+// 確認が古くなりすぎるため。
+function relatedIds(project, change, docs) {
   // AI の変更案は、承認済みの分も含め、ブロックの根拠に挙げた資料だけを使う。
   const blocks = [...list(change.approvals).flatMap((part) => list(part?.blocks)), ...list(change.blocks)];
   const cited = blocks.flatMap((block) =>
@@ -50,9 +51,16 @@ function relatedIds(project, change) {
     (row) => live(project, row) && row.id === (task?.planId ?? change.planId),
   );
   const own = new Set([change.id, task?.id].filter(Boolean));
+  const specIds = [...list(change.specIds), ...list(task?.specIds)];
+  // 仕様書から自動で作った計画は、設計書を出典に持たない。その場合は同じ仕様を持つ設計書で補う。
+  const designs = list(plan?.sourceIds).some((id) => docs.get(id)?.type === 'DESIGN')
+    ? []
+    : [...docs.values()].filter(
+        (doc) => doc.type === 'DESIGN' && list(doc.specIds).some((id) => specIds.includes(id)),
+      );
   return [
-    ...list(change.specIds),
-    ...list(task?.specIds),
+    ...specIds,
+    ...designs.map((doc) => doc.id),
     ...list(plan?.sourceIds),
     ...list(project.traceLinks)
       .filter(
@@ -67,7 +75,7 @@ function relatedIds(project, change) {
 
 export function noteMaterials(project, change) {
   const docs = readable(project);
-  const ids = [...new Set(relatedIds(project, change))].filter((id) => docs.has(id)).sort();
+  const ids = [...new Set(relatedIds(project, change, docs))].filter((id) => docs.has(id)).sort();
   const materials = Object.fromEntries(ids.map((id) => [id, version(docs.get(id))]));
   return { materials, materialsDigest: materialsDigest(materials) };
 }
