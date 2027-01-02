@@ -365,12 +365,31 @@ browserTest('一部だけの検査と再提案では指摘を消さず、工程�
   await scan('note.txt', '2', '  token\n);');
   const earlier = '以前の検査に未確認の指摘か要再確認あり 1件';
   assert.equal(await note(), earlier);
+  assert.match(await at('outcome').innerText(), /今回のほか（全変更案の合計）：指摘あり 1件/);
   assert.match(await (await gate()).innerText(), /失敗 1件、確認済み 1件/);
 
   // 再提案した後に別のファイルだけを検査しても、以前の指摘は残る。
   await propose('second\n', 'second.diff');
   await scan('other.js', '1', 'const a = 1;');
   assert.equal(await note(), earlier);
+  // 検査した場所で残りが分かり、キーボードだけで該当の記録へ移れる。
+  const outcome = page.getByRole('status').and(at('outcome'));
+  const text = await outcome.innerText();
+  assert.match(text, /^今回のほかに、確認が必要な記録が残っています/);
+  assert.match(text, /今回の検査：指摘の候補なし/);
+  assert.match(text, /今回のほか（全変更案の合計）：指摘あり 1件/);
+  assert.ok(await outcome.evaluate((node) => node === node.ownerDocument.activeElement));
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  const reached = page.locator('#results > details[open] > summary:focus');
+  assert.match(await reached.innerText(), /再提案前の変更案に残る指摘/);
+  assert.equal(new URL(page.url()).searchParams.get('view'), 'history');
+  await reached.locator('..').getByRole('button', { name: '確認済みにする' }).click();
+  await at('cancel-confirm').click();
+  await page.goBack();
+  await outcome.getByText('今回の検査').waitFor();
+  await at('target').selectOption('');
+  assert.equal(await outcome.textContent(), '');
   const phase = await gate();
   assert.match(await phase.innerText(), /失敗 1件、確認済み 1件/);
   await phase.getByRole('link', { name: '検査履歴で確認' }).click();
@@ -393,6 +412,136 @@ browserTest('一部だけの検査と再提案では指摘を消さず、工程�
   await page.getByText('記録を確認済みにしました。').waitFor();
   assert.equal(await note(), '');
   assert.match(await (await gate()).innerText(), /セキュリティ\s確認済み 2件/);
+});
+
+browserTest('検査の直後に、今回のほかに残る記録とその開き方がスクロールせずに分かる', async (t) => {
+  const { repo, registry, launch: start } = reviewWorkspace(t);
+  updateProjects(registry, (db) => {
+    change(db, { action: 'create', name: '試験案件', directory: repo });
+    upsertRecord(db.projects[0], {
+      id: 'CHANGE-demo',
+      title: '設定更新',
+      digest: 'a'.repeat(64),
+      status: 'proposed',
+    });
+  });
+  const { url, request } = await start();
+  const { projectId } = await (await request('/api/security')).json();
+  async function post(body) {
+    const response = await request('/api/security', { projectId, ...body });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const tables = [];
+  for (const name of ['表1', '表2'])
+    tables.push((await post({ action: 'create', name, items: ['permission'] })).id);
+  const risky = 'updateUser();';
+  const save = (i) =>
+    post({
+      action: 'inspect',
+      tableId: tables[i % 2],
+      changeId: 'CHANGE-demo',
+      blocks: [{ path: 'file' + i + '.js', startLine: 1, code: risky }],
+    });
+  const page = await reviewPage(t, { viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(15000);
+  const at = (id) => page.locator('#' + id);
+  const outcome = at('outcome');
+  async function enter(code, path = 'sample.js') {
+    await at('table').selectOption(tables[0]);
+    await page.locator('#blocks .path').fill(path);
+    await page.locator('#blocks textarea').fill(code);
+  }
+  async function scan(width, code) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(url.origin + '/security?view=scan' + url.hash);
+    await page.reload();
+    await page.locator('#app-nav[data-project-state=ready]').waitFor();
+    await page.waitForLoadState('networkidle');
+    await at('target').selectOption('CHANGE-demo');
+    await enter(code);
+    await at('inspect').click();
+    await outcome.getByText('今回の検査').waitFor();
+  }
+  // 動かさずに測る。案内の先頭からボタンの下端までが画面内に入る。
+  async function visible(width) {
+    for (const part of [outcome, ...(await at('outcome-actions').locator('button').all())]) {
+      const box = await part.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= width);
+      assert.ok(box.y >= 0 && box.y + box.height <= 800);
+    }
+    assert.ok(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
+      ),
+    );
+  }
+  const note = () => at('results-note').textContent();
+
+  // 表2に残る指摘は見出しでは「最新の検査」のため、案内で「以前の検査」と呼ばない。
+  await save(1);
+  for (const width of [1280, 360]) {
+    await scan(width, 'const a = 1;');
+    await visible(width);
+    assert.equal(await note(), '最新の検査で指摘の候補あり 1件');
+    assert.match(await outcome.innerText(), /今回のほか（全変更案の合計）：指摘あり 1件/);
+    assert.doesNotMatch(await page.locator('main').innerText(), /以前の検査/);
+    await at('outcome-actions').getByRole('button', { name: '残っている記録を開く' }).waitFor();
+  }
+
+  // 複数残っているときは、件数と、開くのが一番新しい1件であることを示す。
+  for (let i = 2; i <= 11; i++) await save(i);
+  const last = await save(13);
+  const others = 12;
+  for (const width of [1280, 360]) {
+    await scan(width, risky);
+    await visible(width);
+    assert.match(
+      await note(),
+      new RegExp('候補あり 2件・以前の検査に未確認の指摘か要再確認あり ' + (others - 1) + '件'),
+    );
+    assert.match(
+      await outcome.innerText(),
+      new RegExp('今回のほか（全変更案の合計）：指摘あり ' + others + '件'),
+    );
+    const name = '残っている' + others + '件のうち、一番新しい記録を開く';
+    if (width === 1280) {
+      await at('outcome-actions').getByRole('button', { name }).click();
+      const entry = page.locator('#results > details:has(> summary:focus)');
+      assert.match(await entry.innerText(), new RegExp(last.id));
+    } else await at('outcome-actions').getByRole('button', { name }).waitFor();
+  }
+
+  // 送信しなかったときは前回の結果を消す。
+  await enter(risky, '../x');
+  await at('inspect').click();
+  await at('message').getByText('相対パスとコードを確認してください').waitFor();
+  assert.equal(await outcome.textContent(), '');
+  assert.equal(await at('outcome-actions').locator('button').count(), 0);
+
+  // 応答待ち中に別のタブへ移って戻っても、結果と案内を示す。
+  const sent = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await page.route('**/api/security', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    sent.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  await enter(risky);
+  await at('inspect').click();
+  await sent.promise;
+  await page.evaluate(() => {
+    for (const hidden of [true, false]) {
+      Object.defineProperty(globalThis.document, 'hidden', { configurable: true, value: hidden });
+      globalThis.document.dispatchEvent(new Event('visibilitychange'));
+    }
+  });
+  release.resolve();
+  await outcome.getByText('今回の検査：指摘の候補 1件').waitFor();
+  await at('message').getByText('検査しました。').waitFor();
+  await visible(360);
 });
 
 async function verifyOnFocus(page) {
