@@ -20,6 +20,7 @@ import { setup } from '../../helpers/review.mjs';
 import { context } from '../../../app/integrations/git.mjs';
 import { change } from '../../../app/services/projects/registry.mjs';
 import { inspectFolder } from '../../../app/storage/backup.mjs';
+import { listVersions, readVersion } from '../../../app/storage/versions.mjs';
 import {
   destination,
   original,
@@ -444,4 +445,46 @@ test('文書の手順どおりに戻すと案件と添付がそろい、戻す�
   const undone = openRegistry(null, home);
   assert.equal(undone.sqlite, current.sqlite);
   assert.deepEqual(readProjects(undone), changed);
+});
+
+test('資料の過去の版も控えに入り、戻した後に読め、続きの番号を付けられる', (t) => {
+  const { c, folder, home } = prepare(t);
+  const edit = (registry, content) =>
+    updateProjects(registry, (db) => {
+      const [p] = db.projects;
+      const doc = { id: 'SPEC-1', type: 'SPEC', title: '受付', specIds: ['SPEC-1'], content };
+      p.records = [{ id: 'SPEC-1', title: '受付', specIds: ['SPEC-1'] }];
+      p.documents = [doc];
+    });
+  const bodies = (registry) =>
+    transaction(registry, (sql, db) =>
+      listVersions(sql, db.projects[0].id, 'SPEC-1').map(
+        ({ no }) => readVersion(sql, db.projects[0].id, 'SPEC-1', no).body,
+      ),
+    );
+  edit(c, 'A');
+  edit(c, 'B');
+  const { path } = backupRegistry(c, folder, { now: () => at });
+  edit(c, 'C');
+  const other = join(home, '別のホーム');
+  mkdirSync(join(other, '.coding-change-review'), { recursive: true });
+  copyFileSync(
+    join(path, 'projects.sqlite'),
+    join(other, '.coding-change-review', 'projects.sqlite'),
+  );
+  const restored = openRegistry(null, other);
+  assert.deepEqual(bodies(restored), ['A', 'B']);
+  edit(restored, 'D');
+  assert.deepEqual(bodies(restored), ['A', 'B', 'D']);
+  assert.deepEqual(bodies(c), ['A', 'B', 'C']);
+
+  // 壊れた版が1つでもあれば完成品にせず、どの資料の第何版かを示す。
+  const sql = new DatabaseSync(c.sqlite);
+  sql.exec("UPDATE versions SET body='書き換え' WHERE no=2");
+  sql.close();
+  assert.throws(
+    () => backupRegistry(c, folder),
+    /「受付」の第2版.*正しく読めません.*控えは作っていません/,
+  );
+  assert.deepEqual(readdirSync(folder), [name]);
 });

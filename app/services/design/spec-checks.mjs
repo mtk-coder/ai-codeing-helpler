@@ -1,6 +1,7 @@
 import { digest } from '../../core/patch.mjs';
+import { textVersion } from '../../core/version.mjs';
 import { history, index, sign } from '../projects/signoffs.mjs';
-import { hasRevision, normalizeSpec } from '../review/spec-change.mjs';
+import { hasRevision } from '../review/spec-change.mjs';
 
 // 設計書ごとに、人が確認した仕様書の版（本文の指紋）を designChecks に残す。
 // 資料の本体に足すと、確認しただけでレビューやテストの結果が古くなるため、分けて保存する。
@@ -10,18 +11,8 @@ const live = (project, row) =>
   !row.deletedAt &&
   (!Object.hasOwn(row, 'projectId') || row.projectId === project.id);
 
-// 名前、改行コード、行末の空白、末尾の空行だけの違いは、仕様の変更として扱わない。
-// 行頭の空白は Markdown の入れ子やコードを表すため、違いとして扱う。
 export const specVersion = (doc) =>
-  typeof doc.content === 'string'
-    ? digest(
-        normalizeSpec(doc.content)
-          .split('\n')
-          .map((line) => line.trimEnd())
-          .join('\n')
-          .trimEnd(),
-      )
-    : null;
+  typeof doc.content === 'string' ? textVersion(doc.content) : null;
 
 // stale: 確認後に仕様が変わった、unrecorded: どの版で確認したか記録がない、
 // ok: 現在の版で確認済み、none: 対応する仕様書がない
@@ -125,7 +116,9 @@ function write(project, designId, versions, db) {
   const confirmedAt = new Date().toISOString();
   for (const [id, version] of Object.entries(versions)) specs[id] = { version, confirmedAt };
   (project.designChecks ??= {})[designId] = { projectId: project.id, specs };
-  if (db) sign(db, project, 'designCheck', designId, { specIds: Object.keys(versions) }, confirmedAt);
+  // 確認し直した後も、以前の確認に使った版を app/storage/versions.mjs が残せるよう、照合値も残す。
+  const detail = { specIds: Object.keys(versions), versions: { ...versions } };
+  if (db) sign(db, project, 'designCheck', designId, detail, confirmedAt);
 }
 
 // 新しく対応付けた仕様書だけ、利用者に見えていた版が今も同じなら記録する。

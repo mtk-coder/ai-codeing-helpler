@@ -4,6 +4,7 @@ import { transaction, put, originals, registry, relocate } from './sqlite.mjs';
 import { isAbsolute, join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { parseJSON } from '../core/json.mjs';
+import { record, snapshot } from './versions.mjs';
 import { locked, save } from './state.mjs';
 
 function validate(c, db) {
@@ -104,6 +105,7 @@ export function updateProjects(c, fn, { initializingGit = false } = {}) {
     const updateRevision = trackSelection(db, initializingGit);
     const before = violations(db);
     const owners = new Map(db.projects.map((p) => [p.id, ownerKeys(p)]));
+    const contents = sql && snapshot(db);
     const result = fn(db);
     if (typeof result?.then === 'function')
       throw new Error('更新処理は同期関数で指定してください。');
@@ -117,6 +119,8 @@ export function updateProjects(c, fn, { initializingGit = false } = {}) {
     protectOriginals(c, db, owners, sql ? (id) => originals(sql, id) : undefined);
     if (sql) {
       checkRegistry(db);
+      // 資料と版は同じトランザクションで確定し、片方だけを残さない。
+      record(sql, contents, db);
       put(sql, c.storeId, db);
     } else save({ ...c, file: join(c.dir, 'projects.json') }, db);
     return result;

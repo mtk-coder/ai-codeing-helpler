@@ -1,4 +1,5 @@
 import { inspectSecrets } from '../../core/secret-text.mjs';
+import { textVersion } from '../../core/version.mjs';
 
 // 画面、控えに同梱する説明、docs/database/README.md で同じ文を使う。
 export const restoreSteps = [
@@ -47,6 +48,13 @@ const areas = {
   signoffs: '日時と名前の記録',
   defaults: '初期設定',
   toolSettings: 'Tool設定',
+  requirements: '要件',
+  requirementLinks: '要件の対応',
+  baselines: '基準の版',
+  phaseDecisions: '工程の判定',
+  changeRequests: '変更要求',
+  decisions: '決定事項',
+  outline: '目的・範囲',
 };
 const limit = 3000;
 const shown = 20;
@@ -70,24 +78,86 @@ function issuedIds(value, field, ids = new Set()) {
   return ids;
 }
 
+const pieceSize = 16 * 1024;
+// 長い本文を、時間を区切れる大きさに分ける。切る位置は改行か空白を優先する。
+// 分け目にある値を見落とさないよう、前の終わりと少し重ねる。
+function* pieces(text) {
+  for (let start = 0; ;) {
+    const end = start + pieceSize;
+    if (end >= text.length) return yield text.slice(start);
+    const back = (from) => {
+      const near = text.slice(from - 1024, from);
+      const at = near.lastIndexOf('\n') + 1 || near.search(/\s\S*$/u) + 1;
+      return at ? from - 1024 + at : from;
+    };
+    const cut = back(end);
+    yield text.slice(start, cut);
+    start = back(cut - 1024);
+  }
+}
+
 // 接続用のキーやログイン情報は登録簿に保存しない。利用者が本文や添付に書いた値だけを調べる。
 // 値は返さず、案件と記録の種類ごとの件数だけを返す。長い記録で画面を止めないよう時間で区切る。
-export function findSecrets(db, attachments, clock = () => performance.now()) {
+// versions は資料の過去の版。時間内に読める分だけを順に受け取る。
+export function findSecrets(
+  db,
+  attachments,
+  { versions = [], clock = () => performance.now() } = {},
+) {
   const until = clock() + limit;
   const rows = new Map();
   const ids = issuedIds(db, '');
   let unread = 0;
   let complete = true;
-  function examine(project, area, raw) {
+  function examine(project, area, raw, split = (text) => [text]) {
     if (clock() > until) return (complete = false);
     // TASK-… は sk- で始まる鍵の候補と形が重なる。前後の値は残して ID だけを除く。
     const text = raw.replace(idInText, (id) => (ids.has(id) ? ' ' : id));
-    const found = keyShape.test(text) ? { stop: true } : inspectSecrets(text);
-    if (!found.stop && !found.cautions.length) return true;
+    let result;
+    for (const part of split(text)) {
+      if (result && clock() > until) {
+        complete = false;
+        break;
+      }
+      const found = keyShape.test(part) ? { stop: true } : inspectSecrets(part);
+      result = found.stop ? 'likely' : found.cautions.length ? 'possible' : (result ?? 'none');
+      if (found.stop) break;
+    }
+    if (result === 'none') return complete;
     const key = JSON.stringify([project, area]);
     if (!rows.has(key)) rows.set(key, { project, area, likely: 0, possible: 0 });
-    rows.get(key)[found.stop ? 'likely' : 'possible']++;
-    return true;
+    rows.get(key)[result]++;
+    return complete;
+  }
+  // 今の本文と同じ版と、同じ名前の繰り返しは、ほかの種類で数えているため除く。
+  function current(project) {
+    // 壊れた欄でも検査を止めない。
+    const rows = [project.documents, project.umlDiagrams]
+      .flatMap((list) => (Array.isArray(list) ? list : []))
+      .filter((row) => row && typeof row === 'object');
+    return {
+      name: project.name,
+      texts: new Set([null, '', ...rows.map((row) => row.title)]),
+      digests: new Map(
+        rows
+          .filter((row) => typeof row.content === 'string')
+          .map((row) => [row.id, textVersion(row.content)]),
+      ),
+    };
+  }
+  function past() {
+    const projects = new Map(db.projects.map((p) => [p.id, current(p)]));
+    for (const { project, item, title, name, digest, body } of versions) {
+      const known = projects.get(project);
+      if (!known) continue;
+      for (const text of [title, name]) {
+        if (known.texts.has(text)) continue;
+        known.texts.add(text);
+        if (!examine(known.name, '資料の過去の版', text)) return;
+      }
+      if (body === null || known.digests.get(item) === digest) continue;
+      if (!examine(known.name, '資料の過去の版', body, pieces)) return;
+    }
   }
   function all() {
     for (const project of db.projects)
@@ -98,6 +168,7 @@ export function findSecrets(db, attachments, clock = () => performance.now()) {
       if (!/\.md$/i.test(item.name)) unread++;
       else if (!examine(item.project, '添付', item.read().toString('utf8'))) return;
     }
+    past();
   }
   all();
   const sorted = [...rows.values()].sort((a, b) => b.likely - a.likely);

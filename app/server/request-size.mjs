@@ -24,7 +24,9 @@ const instructions = rules + '/instructions';
 // action が判明する前にストリームで止める絶対上限。
 export function streamLimit(path) {
   if (path === '/api/implementation/tools') return 128 * 1024;
-  if (path === '/api/nonfunctional') return 128 * 1024;
+  if (['/api/nonfunctional', '/api/baselines', '/api/phase-decisions'].includes(path))
+    return 128 * 1024;
+  if (['/api/requirements', '/api/ledger'].includes(path)) return MiB;
   if (path === '/api/tasks/branches') return MiB;
   if (['/api/uml', '/api/uml/generate', '/api/conflicts', '/api/conflicts/propose'].includes(path))
     return MiB;

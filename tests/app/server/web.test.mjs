@@ -584,3 +584,35 @@ test('ダッシュボードを分離し、作業別のURLを固定表から配�
     assert.equal((await request(path)).status,404);
   }
 });
+
+test('2段目の登録は先に済ませ、ファイルが入るまで404とし、画面の一覧に出さない', async (t) => {
+  const { repo } = setup(t);
+  const { url, request } = await launch(t, repo);
+  const installed = (file) => existsSync(new URL('../../../' + file, import.meta.url));
+  for (const file of [
+    'pages/design/versions.js',
+    'pages/design/baselines.js',
+    'pages/design/requirement-links.js',
+    'pages/tasks/phase-decisions.js',
+    'pages/traceability/requirements.js',
+    'pages/ledger/ui.js',
+    'pages/ledger/ui.css',
+  ])
+    assert.equal(
+      (await fetch(new URL('/static/' + file, url))).status,
+      installed('front/' + file) ? 200 : 404,
+      file,
+    );
+  const page = installed('front/pages/ledger/ledger.html');
+  assert.equal((await fetch(new URL('/ledger', url))).status, page ? 200 : 404);
+  assert.equal(availablePages().includes('/ledger'), page);
+  for (const name of ['baselines', 'phase-decisions', 'requirements', 'ledger']) {
+    if (installed('app/server/' + name + '.mjs')) continue;
+    const response = await request('/api/' + name, {
+      method: 'POST',
+      headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(response.status, 404, name);
+  }
+});
