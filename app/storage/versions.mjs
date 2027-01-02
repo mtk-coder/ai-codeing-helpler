@@ -1,4 +1,4 @@
-import { soundBaseline } from '../core/baselines.mjs';
+import { unsoundBaselines } from '../core/baselines.mjs';
 import { textVersion } from '../core/version.mjs';
 
 // 資料の過去の本文。案件の記録（登録簿の JSON）とは別の表に置き、普段の読み書きを重くしない。
@@ -76,10 +76,14 @@ function readRecords(value, found) {
   }
 }
 
-// 基準の版。照合値は usage が集める。1件でも記録の一部を読めなければ、どの版が失われたか
-// 分からないため、その案件の版をすべて使用中とする。
+// 基準の版。同じ本文の別の資料の版は使わないため、資料の ID と照合値の組で決める。
+// 1件でも記録の一部を読めなければ、どの版が失われたか分からないため、その案件の版を
+// すべて使用中とする。
 function readBaselines(value, found) {
-  if (!Array.isArray(value) || !value.every(soundBaseline)) found.all = true;
+  if (unsoundBaselines(value)) found.all = true;
+  for (const row of Array.isArray(value) ? value : [])
+    for (const item of Array.isArray(row?.items) ? row.items : [])
+      found.pairs.add(item?.id + ' ' + item?.version);
 }
 
 // 確認・承認の記録のうち、仕様書の版を使うのは設計の確認だけ。
@@ -139,6 +143,7 @@ function usage(db, project) {
   const found = {
     all: false,
     digests: new Set(),
+    pairs: new Set(),
     items: new Set(),
     until: new Map(),
     texts: [],
@@ -151,7 +156,7 @@ function usage(db, project) {
   for (const [key, value] of Object.entries(project)) {
     const read = Object.hasOwn(projectFields, key) ? projectFields[key] : undefined;
     if (read === null || value === undefined) continue;
-    collect(value, !read);
+    if (read !== readBaselines) collect(value, !read);
     read?.(value, found);
   }
   for (const [key, value] of Object.entries(db)) if (!registryFields.has(key)) collect(value, true);
@@ -159,12 +164,13 @@ function usage(db, project) {
     found.until.has(item) && !(isTime(saved) && saved > found.until.get(item));
   const used = ({ item, digest, saved }) =>
     found.all ||
-    found.digests.has(digest) ||
+    used.sure({ item, digest }) ||
     found.items.has(item) ||
     before(item, saved) ||
     found.texts.some((text) => text.includes(item));
   // 照合値で確かめられた使用か。違えば、記録を読めないため使用中とみなしているだけ。
-  used.sure = ({ digest }) => found.digests.has(digest);
+  used.sure = ({ item, digest }) =>
+    found.digests.has(digest) || found.pairs.has(item + ' ' + digest);
   return used;
 }
 

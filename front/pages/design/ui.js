@@ -615,7 +615,7 @@ $('editor').onsubmit = (event) => {
   save();
 };
 $('remove').onclick = () => {
-  if (editing && confirm('「' + editing.title + '」を削除しますか？過去の版も消え、元に戻せません。基準の版などの記録に使った版だけは残ります。'))
+  if (editing && confirm('「' + editing.title + '」を削除しますか？過去の版も消え、元に戻せません。基準の版などの記録に使った版は残ります。記録を読めず、どの版を使ったか分からないときは、過去の版をすべて残します。'))
     save(true);
 };
 

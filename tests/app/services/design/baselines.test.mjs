@@ -5,7 +5,9 @@ import { textVersion } from '../../../../app/core/version.mjs';
 import { findSecrets } from '../../../../app/services/projects/backup.mjs';
 import { editNonfunctional } from '../../../../app/services/design/nonfunctional.mjs';
 import {
+  compareFixed,
   createBaseline,
+  fixedItem,
   nonfunctionalText,
   overview,
   reasonLimit,
@@ -207,4 +209,44 @@ test('控えの検査で、アプリが付けた ID と照合値を認証情報�
   const { db, create } = sample();
   create('要件定義', { ids: ['SPEC-1'] });
   assert.deepEqual(findSecrets(db, []).rows, []);
+});
+
+test('版を読めない記録の件数を、読めない記録と一部だけ読めない記録の両方で数える', () => {
+  const { project, view, create } = sample();
+  assert.equal(view().unsound, 0);
+  create('一');
+  create('二');
+  assert.equal(view().unsound, 0);
+  project.baselines[0].fixed = 'x';
+  project.baselines.push(null);
+  assert.deepEqual([view().unreadable, view().unsound], [1, 2]);
+});
+
+test('本文を消す前に、今の入力と同じかと、使い道を確かめられない基準の版の件数を示す', () => {
+  const { project, view, create } = sample();
+  const first = create('一');
+  const erase = (item) => compareFixed(fixedItem(project, first.id, item), { body: 'x' }, []).erase;
+  assert.deepEqual([erase('nonfunctional').same, erase('nonfunctional').unclear], [true, 0]);
+  const { confirmation } = erase('nonfunctional');
+  create('二');
+  Object.assign(project.baselines[1], { items: [], texts: null });
+  project.baselines.push('読めない');
+  assert.equal(erase('nonfunctional').unclear, 2);
+  assert.notEqual(erase('nonfunctional').confirmation, confirmation);
+  editNonfunctional(project, {
+    revision: null,
+    items: { security: { decision: 'needed', target: '管理者だけ' } },
+  });
+  assert.equal(erase('nonfunctional').same, false);
+  // 名前を示せる基準の版は、一部が壊れていても数えない。
+  project.baselines = [{ ...first, fixed: 'x' }];
+  assert.deepEqual([erase('nonfunctional').baselines, erase('nonfunctional').unclear], [['一'], 0]);
+  // 解除した後も、今の入力と同じなら示す。
+  project.nonfunctional = undefined;
+  assert.equal(erase('nonfunctional').same, true);
+  releaseBaseline({}, project, { id: first.id, reason: '不要' });
+  assert.equal(erase('nonfunctional').same, true);
+  assert.equal(view().baselines.length, 1);
+  project.documents.shift();
+  assert.equal(erase('SPEC-1').same, false);
 });

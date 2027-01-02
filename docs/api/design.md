@@ -47,8 +47,8 @@ JSON に projectId と action を指定する。登録と更新は保存後の�
 
 [基準の版](../features/baselines.md)は `/api/baselines` で扱う。projectId が作業中の案件と違えば HTTP 409。JSON は 128 KiB まで。通常起動だけで使える。
 
-- `GET ?projectId=p` は `{materials, baselines, signer, unreadable, titleLimit, reasonLimit}` を返す。本文は含まない。materials は固定できる資料の `rows` と、表示した内容の照合値 `revision`。baselines は新しい順で、items と nonfunctional の各行に state（same、changed、deleted、unknown。解除済みは null）、no、kept（本文が残っているか）を付ける。added は基準の後に追加した資料、others は選ばなかった資料、current は比較の相手、damaged は記録の一部を読めないこと、unreadable は読めない記録の件数。
-- `GET ?projectId=p&id=基準の版のID&item=資料ID` は固定した1件の `{state, no, body, changes, partial}` を返す。非機能要件の item は `nonfunctional`。changes は変更ありのときだけ付く。本文がなければ body は null で、erased と reason を付ける。削除した資料と非機能要件には、消すときに渡す `erase`（`{baselines, uses, confirmation}`）を付ける。
+- `GET ?projectId=p` は `{materials, baselines, signer, unreadable, unsound, titleLimit, reasonLimit}` を返す。本文は含まない。materials は固定できる資料の `rows` と、表示した内容の照合値 `revision`。baselines は新しい順で、items と nonfunctional の各行に state（same、changed、deleted、unknown。解除済みは null）、no、kept（本文が残っているか）を付ける。added は基準の後に追加した資料（damaged なら、固定したか分からない資料）、others は選ばなかった資料、current は比較の相手、damaged は記録の一部を読めないこと、unreadable は一覧に出せない記録の件数、unsound は使う版を読めない記録の件数（unreadable も含む）。
+- `GET ?projectId=p&id=基準の版のID&item=資料ID` は固定した1件の `{state, no, body, changes, partial}` を返す。非機能要件の item は `nonfunctional`。changes は変更ありのときだけ付く。本文がなければ body は null で、erased と reason を付ける。削除した資料と非機能要件には、消すときに渡す `erase`（`{baselines, uses, same, unclear, confirmation}`）を付ける。same は今の非機能要件の入力と同じこと、unclear は同じ本文を使うか分からない、ほかの記録の件数。
 
 | POST の action | 入力 | 動作 |
 | --- | --- | --- |

@@ -332,6 +332,38 @@ test('資料を削除したら使われていない版を消し、基準の版�
   assert.deepEqual(raw(c, 'SELECT COUNT(*) AS n FROM versions')[0].n, 0);
 });
 
+test('基準の版が使うのは固定した資料の版だけで、同じ本文の別の資料の版は残さない', (t) => {
+  const { c, create, update, save, edit, list } = prepare(t);
+  const a = create('DESIGN', '甲', '同じ本文');
+  const b = create('DESIGN', '乙', '同じ本文');
+  update(a.id, { content: '甲の続き' });
+  update(b.id, { content: '乙の続き' });
+  edit((p) => {
+    p.baselines = [baseline({ id: a.id, version: list(a.id)[0].digest })];
+  });
+  const uses = (id) =>
+    transaction(c, (sql, db) => inspectVersions(sql, db, db.projects[0], id)).rows.find(
+      (row) => row.no === 1,
+    ).uses;
+  assert.deepEqual(uses(a.id), [{ name: '基準の版', sure: true }]);
+  assert.deepEqual(uses(b.id), []);
+  save({ action: 'delete', id: b.id });
+  assert.deepEqual(list(b.id), []);
+  save({ action: 'delete', id: a.id });
+  assert.deepEqual(numbers(list(a.id)), [1]);
+});
+
+test('読めない基準の版があれば、削除した資料の版もすべて残す', (t) => {
+  const { create, update, save, edit, list } = prepare(t);
+  const a = create('DESIGN', '甲', '一');
+  update(a.id, { content: '二' });
+  edit((p) => {
+    p.baselines = [{ ...baseline({ id: a.id, version: list(a.id)[0].digest }), fixed: 'x' }];
+  });
+  save({ action: 'delete', id: a.id });
+  assert.deepEqual(numbers(list(a.id)), [1, 2]);
+});
+
 test('案件の登録を解除すると、その案件の版だけをすべて消す', (t) => {
   const { c, home, create } = prepare(t);
   create('SPEC', '受付', 'A');

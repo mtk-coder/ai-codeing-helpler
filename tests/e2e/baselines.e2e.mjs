@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { reviewWorkspace, reviewPage } from '../helpers/review-browser.mjs';
-import { readProjects } from '../../app/storage/projects.mjs';
+import { readProjects, updateProjects } from '../../app/storage/projects.mjs';
 
 const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 
@@ -138,6 +138,13 @@ for (const width of [1280, 360])
 
       await press('「要件定義」を解除');
       await area.locator('textarea').fill('作り直すため');
+      // 別の操作と読み込み直しの後も、書きかけの理由が残る。
+      await press('一覧を読み込み直す');
+      await area.getByText('一覧を最新の内容にしました。').waitFor();
+      await press('＋ 今の資料で基準の版を作る');
+      assert.equal(await area.locator('textarea').inputValue(), '作り直すため');
+      await area.getByRole('button', { name: 'やめる', exact: true }).first().press('Enter');
+      await area.locator('textarea').focus();
       await shot('release');
       await press('解除する');
       await area.getByText('解除しました。').waitFor();
@@ -149,6 +156,30 @@ for (const width of [1280, 360])
       await press('固定する');
       await area.getByText('比較の相手').waitFor();
       assert.equal(await area.locator('.baseline').count(), 2);
+
+      // 一部が壊れた記録は、開かなくても一覧の上で分かる。
+      updateProjects(registry, (db) => {
+        db.projects[0].baselines[1].items.pop();
+      });
+      await page.reload();
+      const notice = area.getByText(
+        /基準の版の記録のうち1件は、どの資料の版を使ったかを読めません/,
+      );
+      await notice.waitFor();
+      assert.ok((await notice.boundingBox()).y < 700);
+      await area.getByText('固定したか分からない 1件').waitFor();
+      await shot('damaged');
+      await audit();
+      await area.locator('summary', { hasText: '変更なし' }).last().press('Enter');
+      await press('非機能要件の固定した本文を見る');
+      await press('非機能要件の固定した本文を消す');
+      await area.getByText(/今の入力は、この本文と同じです/).waitFor();
+      await visible();
+      await shot('erase-nonfunctional');
+      await audit();
+      await press('本文を消す');
+      await area.getByText('固定した本文を消しました').waitFor();
+      await visible();
       assert.equal(problems.length, 0);
     },
   );

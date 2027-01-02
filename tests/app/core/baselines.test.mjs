@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fixedDigest, soundBaseline } from '../../../app/core/baselines.mjs';
+import { fixedDigest, soundBaseline, unsoundBaselines } from '../../../app/core/baselines.mjs';
 
 const version = 'a'.repeat(64);
 const row = (change = {}) => {
@@ -42,4 +42,10 @@ test('固定した資料と版の一覧が、固定した時のままかを確�
     soundBaseline({ items: odd, texts, fixed: fixedDigest({ items: odd, texts }) }),
     false,
   );
+});
+
+test('読めない基準の版の件数は、配列でない記録も1件と数える', () => {
+  assert.equal(unsoundBaselines([]), 0);
+  assert.equal(unsoundBaselines([row(), row({ fixed: 'x' }), null]), 2);
+  for (const value of [null, {}, 'x']) assert.equal(unsoundBaselines(value), 1);
 });

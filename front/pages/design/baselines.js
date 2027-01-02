@@ -35,10 +35,13 @@ const states = {
   deleted: '削除済み',
   unknown: '確かめられない',
   added: '基準の後に追加',
+  unlisted: '固定したか分からない',
   same: '変更なし',
 };
 const step = 20;
 const nonfunctional = 'nonfunctional';
+const nonfunctionalResidue =
+  '同じ値は、今の非機能要件の入力と、ほかの基準の版で固定した非機能要件にも残っていることがあります。';
 
 function status() {
   const node = el('p');
@@ -74,7 +77,10 @@ export async function mountBaselines(root, projectId, api, verify) {
     body,
   );
   const folds = entryFolds();
-  const draft = { open: false, title: '', off: new Set() };
+  // 書きかけの入力。一覧を作り直しても残し、保存したか「やめる」を押したときだけ捨てる。
+  const empty = () => ({ open: false, title: undefined, off: new Set() });
+  const draft = empty();
+  const reasons = new Map();
   let data,
     busy = false;
 
@@ -155,13 +161,24 @@ export async function mountBaselines(root, projectId, api, verify) {
     else body.append(open);
     if (create.disabled)
       body.append(el('p', '資料がまだありません。設計資料を登録すると、基準の版を作れます。'));
+    for (const { id, released } of data.baselines) if (released) reasons.delete(id);
     if (data.unreadable)
       body.append(
         el(
           'p',
           '読めない基準の版の記録が' +
             data.unreadable +
-            '件あります。使っていた本文が分からないため、過去の版を自動では消さずに残しています。',
+            '件あります。消さずに残し、下の表示には含めていません。',
+          'attention',
+        ),
+      );
+    if (data.unsound)
+      body.append(
+        el(
+          'p',
+          '基準の版の記録のうち' +
+            data.unsound +
+            '件は、どの資料の版を使ったかを読めません。必要な版を失わないよう、この案件の古い版を自動で消していません。',
           'attention',
         ),
       );
@@ -174,7 +191,12 @@ export async function mountBaselines(root, projectId, api, verify) {
     };
     more.onclick = () => add()[0].querySelector('summary').focus();
     add();
-    while (notice && !list.querySelector('[data-notice]') && !more.hidden) add();
+    // 結果と書きかけの入力は、続きにあっても見えるようにする。
+    const forms = data.baselines.filter((row) => reasons.has(row.id)).length;
+    const missing = () =>
+      (notice && !list.querySelector('[data-notice]')) ||
+      list.querySelectorAll('textarea').length < forms;
+    while (missing() && !more.hidden) add();
     if (!data.baselines.length) list.append(el('p', '基準の版はまだありません。'));
     body.append(list, more);
   }
@@ -191,7 +213,7 @@ export async function mountBaselines(root, projectId, api, verify) {
     let free = initial;
     for (let n = 2; used.has(free); n++) free = initial + '（' + n + '）';
     name.defaultValue = free;
-    if (draft.title) name.value = draft.title;
+    if (draft.title !== undefined) name.value = draft.title;
     name.oninput = () => (draft.title = name.value);
     const caption = el('label', '名前（例　要件定義、基本設計）');
     caption.append(name);
@@ -232,7 +254,7 @@ export async function mountBaselines(root, projectId, api, verify) {
     actions.append(
       save,
       button('やめる', () => {
-        Object.assign(draft, { open: false, title: '', off: new Set() });
+        Object.assign(draft, empty());
         render();
         body.querySelector('button').focus();
       }),
@@ -260,7 +282,7 @@ export async function mountBaselines(root, projectId, api, verify) {
       const made = await post({ action: 'create', title: name.value, revision, ids }, result);
       if (!made) return fail(result, actions);
       data = made;
-      Object.assign(draft, { open: false, title: '', off: new Set() });
+      Object.assign(draft, empty());
       finish({ id: made.done, text: '今の資料を固定しました。この後の変更は、ここに示します。' });
     };
     return form;
@@ -272,10 +294,12 @@ export async function mountBaselines(root, projectId, api, verify) {
   }
 
   const changesOf = (row) => {
+    // 固定した資料の行が欠けた記録では、後から足した資料と見分けられない。
+    const added = row.damaged ? 'unlisted' : 'added';
     const rows = [
       ...row.items.map((item) => ({ ...item, label: label(item), item: item.id })),
       { ...row.nonfunctional, label: '非機能要件', item: nonfunctional },
-      ...row.added.map((item) => ({ state: 'added', label: label(item), item: item.id })),
+      ...row.added.map((item) => ({ state: added, label: label(item), item: item.id })),
     ];
     return Object.entries(states).map(([state, text]) => ({
       state,
@@ -290,6 +314,7 @@ export async function mountBaselines(root, projectId, api, verify) {
     const groups = changesOf(row);
     const changed = groups.filter(({ state, rows }) => state !== 'same' && rows.length);
     summary.append(el('h3', row.title || '名前なし', 'fold-title'));
+    if (row.damaged) summary.append(el('span', '一部を読めない', 'version-state attention'));
     const badge = row.released ? '解除済み' : row.current ? '比較の相手' : '';
     if (badge) summary.append(el('span', badge, 'version-state'));
     summary.append(el('span', '資料 ' + row.items.length + '件', 'fold-count'));
@@ -320,11 +345,7 @@ export async function mountBaselines(root, projectId, api, verify) {
     }
     if (row.damaged)
       details.append(
-        el(
-          'p',
-          'この記録の一部を読めません。読める分だけを示しています。過去の版は自動では消さずに残しています。',
-          'attention',
-        ),
+        el('p', 'この記録の一部を読めません。読める分だけを示しています。', 'attention'),
       );
     for (const { state, text, rows } of groups) {
       if (!rows.length) continue;
@@ -364,36 +385,45 @@ export async function mountBaselines(root, projectId, api, verify) {
         ),
       );
     if (!row.released) details.append(release(row));
+    if (reasons.has(row.id)) details.open = true;
     return details;
   }
 
   function release(row) {
     const box = el('div');
     const open = button('解除', () => {
-      const form = el('form', undefined, 'baseline-form');
-      form.noValidate = true;
+      reasons.set(row.id, '');
+      box.replaceChildren(form());
+      box.querySelector('textarea').focus();
+    });
+    function form() {
+      const node = el('form', undefined, 'baseline-form');
+      node.noValidate = true;
       const reason = el('textarea');
       reason.rows = 2;
       reason.maxLength = data.reasonLimit;
+      reason.value = reasons.get(row.id);
+      reason.oninput = () => reasons.set(row.id, reason.value);
       const caption = el('label', '解除する理由');
       caption.append(reason);
       const actions = el('div', undefined, 'actions');
       actions.append(
         el('button', '解除する', 'danger'),
         button('やめる', () => {
+          reasons.delete(row.id);
           box.replaceChildren(open);
           open.focus();
         }),
       );
       const result = status();
-      form.append(
+      node.append(
         caption,
         el('p', '比較の対象から外します。記録と固定した本文は残ります。解除は取り消せません。'),
         signerNote(document, data.signer),
         actions,
         result,
       );
-      form.onsubmit = async (event) => {
+      node.onsubmit = async (event) => {
         event.preventDefault();
         if (busy) return;
         if (!reason.value.trim()) {
@@ -403,14 +433,14 @@ export async function mountBaselines(root, projectId, api, verify) {
         const fields = { action: 'release', id: row.id, reason: reason.value };
         const done = await post(fields, result);
         if (!done) return fail(result, actions);
+        reasons.delete(row.id);
         data = done;
         finish({ id: row.id, text: '解除しました。' });
       };
-      box.replaceChildren(form);
-      reason.focus();
-    });
+      return node;
+    }
     open.setAttribute('aria-label', '「' + (row.title || '名前なし') + '」を解除');
-    box.append(open);
+    box.append(reasons.has(row.id) ? form() : open);
     return box;
   }
 
@@ -430,8 +460,9 @@ export async function mountBaselines(root, projectId, api, verify) {
       state.classList.toggle('attention', !['same', null].includes(value));
       lost.textContent = kept ? '' : '本文なし';
     }
-    mark(item.state, item.state === 'added' || item.kept);
-    if (item.state === 'added') return node;
+    const other = ['added', 'unlisted'].includes(item.state);
+    mark(item.state, other || item.kept);
+    if (other) return node;
     numbers.textContent = [
       (item.no ? '第' + item.no + '版' : '版の番号が分かりません') +
         (item.state === 'changed' && item.nowNo ? ' → 現在 第' + item.nowNo + '版' : ''),
@@ -498,7 +529,7 @@ export async function mountBaselines(root, projectId, api, verify) {
     }
 
     // 過去の版の画面に出ない本文にも、誤って書いた値を消す手段を用意する。
-    function question({ baselines, uses, confirmation }) {
+    function question({ baselines, uses, same, unclear, confirmation }) {
       const box = el('div', undefined, 'version-question');
       const title = el('h4', '固定した本文を消しますか？');
       title.tabIndex = -1;
@@ -515,6 +546,31 @@ export async function mountBaselines(root, projectId, api, verify) {
             '消すと、固定した時の内容と、今との差を見られなくなります。',
           'attention',
         ),
+      );
+      if (unclear)
+        box.append(
+          el(
+            'p',
+            '読めない基準の版の記録が、ほかに' +
+              unclear +
+              '件あります。同じ本文を使っていても、ここでは分かりません。',
+            'attention',
+          ),
+        );
+      if (item.item === nonfunctional) {
+        const link = el('a', '非機能要件を開く');
+        link.href = '/design?view=nonfunctional' + document.defaultView.location.hash;
+        const first = el(
+          'p',
+          (same ? '今の入力は、この本文と同じです。' : '') +
+            nonfunctionalResidue +
+            '誤って入れた値を消すときは、先に非機能要件の入力を直してください。直さずに固定すると、同じ値がまた残ります。',
+          'attention',
+        );
+        first.append(' ', link);
+        box.append(first);
+      }
+      box.append(
         el('p', '固定した日時・名前・版の番号は残ります。消した本文は元に戻せません。'),
         el('p', residue),
       );
@@ -534,7 +590,9 @@ export async function mountBaselines(root, projectId, api, verify) {
         open.setAttribute('aria-expanded', 'false');
         mark(item.state, false);
         result.textContent =
-          '固定した本文を消しました。控え、空き領域、取り消しや照合の記録などには残ることがあります。漏れて困る値は、発行元で無効にするか変更してください。';
+          '固定した本文を消しました。' +
+          (item.item === nonfunctional ? nonfunctionalResidue : '') +
+          '控え、空き領域、取り消しや照合の記録などには残ることがあります。漏れて困る値は、発行元で無効にするか変更してください。';
         show(result);
       });
       erase.className = 'danger';

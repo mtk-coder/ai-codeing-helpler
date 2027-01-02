@@ -15,7 +15,14 @@ const base = (id, extra = {}) => ({
   ...extra,
 });
 const view = (baselines = [], extra = {}) => ({
-  ...{ projectId: 'A', signer: '田中', titleLimit: 100, reasonLimit: 1000, unreadable: 0 },
+  ...{
+    projectId: 'A',
+    signer: '田中',
+    titleLimit: 100,
+    reasonLimit: 1000,
+    unreadable: 0,
+    unsound: 0,
+  },
   materials: {
     revision: 'r1',
     rows: [
@@ -159,7 +166,7 @@ const four = () =>
   });
 
 test('変更あり・削除済み・基準の後に追加を件数と一覧で示し、変更なしは分けて閉じる', async (t) => {
-  const { box } = await open(t, view([four(), base('BASE-1')], { unreadable: 1 }));
+  const { box } = await open(t, view([four(), base('BASE-1')], { unreadable: 1, unsound: 1 }));
   const [first, second] = [...box.querySelectorAll('details.baseline')];
   assert.deepEqual([first.open, second.open], [true, false]);
   const head = first.querySelector('summary').textContent;
@@ -263,13 +270,15 @@ test('削除した資料の本文は、使い道と残り得る場所を示し�
   const row = base('BASE-1', { items: [item('DESIGN-1', 'deleted')] });
   const { document, box, state, press } = await open(t, view([row]));
   const uses = [{ name: '工程の判定', sure: true }];
-  const erase = { baselines: ['甲', '乙'], uses, confirmation: 'c1' };
+  const erase = { baselines: ['甲', '乙'], uses, same: false, unclear: 2, confirmation: 'c1' };
   state.detail = { state: 'deleted', no: 1, body: '値', erase };
   await press('設計書「DESIGN-1の名前」の固定した本文を見る');
   await press('設計書「DESIGN-1の名前」の固定した本文を消す');
   const li = () => box.querySelector('li[data-item="DESIGN-1"]');
   assert.match(li().textContent, /「甲」、「乙」で固定した本文です.*工程の判定に使った版です/);
   assert.match(li().textContent, /発行元で無効に/);
+  assert.match(li().textContent, /読めない基準の版の記録が、ほかに2件/);
+  assert.doesNotMatch(li().textContent, /先に.*入力を直して/);
   assert.equal(state.sent.length, 0);
   state.post = () => view([row], { done: 'BASE-1' });
   await press('本文を消す');
@@ -301,4 +310,104 @@ test('資料がなければ作る操作を止め、件数が多ければ分け�
   assert.equal(box.querySelectorAll('details.baseline').length, 20);
   await press('続きを表示（残り 5件）');
   assert.equal(box.querySelectorAll('details.baseline').length, 25);
+});
+
+function write(document, node, value) {
+  node.value = value;
+  node.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
+}
+
+test('書きかけの解除の理由と作る入力は、読み込み直しと別の操作の後も残す', async (t) => {
+  const rows = [base('BASE-2', { current: true }), base('BASE-1')];
+  const { document, box, state, press, button } = await open(t, view(rows));
+  const reasons = () => [...box.querySelectorAll('textarea')].map((node) => node.value);
+  await press('「BASE-2の合意」を解除');
+  write(document, box.querySelector('textarea'), '理由の二');
+  await press('「BASE-1の合意」を解除');
+  write(document, box.querySelectorAll('textarea')[1], '理由の一');
+  state.post = () => failure(409, '表示した後に変わりました。');
+  box.querySelector('textarea').closest('form').requestSubmit();
+  await settle();
+  box.querySelector('[data-reload]').click();
+  await settle();
+  assert.deepEqual(reasons(), ['理由の二', '理由の一']);
+  await press(make);
+  assert.deepEqual(reasons(), ['理由の二', '理由の一']);
+  // 名前を空にしたことも、書きかけとして残す。
+  write(document, box.querySelector('input'), '');
+  box.querySelector('input[value="UML-1"]').click();
+  state.post = () =>
+    view([{ ...rows[0], released: { at, name: null, reason: '理由の二' } }, rows[1]], {
+      done: 'BASE-2',
+    });
+  box.querySelector('textarea').closest('form').requestSubmit();
+  await settle();
+  assert.match(document.activeElement.textContent, /解除しました/);
+  assert.deepEqual(reasons(), ['理由の一']);
+  assert.equal(box.querySelector('input').value, '');
+  assert.equal(box.querySelector('input[value="UML-1"]').checked, false);
+  // やめたときだけ、書きかけを捨てる。
+  box.querySelector('textarea').closest('form').querySelector('button[type=button]').click();
+  assert.equal(document.activeElement, button('「BASE-1の合意」を解除'));
+  await press('やめる');
+  await press('「BASE-1の合意」を解除');
+  assert.deepEqual(reasons(), ['']);
+});
+
+test('続きにある基準の版の書きかけも、読み込み直した後に見える', async (t) => {
+  const rows = Array.from({ length: 25 }, (_, i) => base('BASE-' + i));
+  const { document, box, press } = await open(t, view(rows));
+  await press('続きを表示（残り 5件）');
+  await press('「BASE-24の合意」を解除');
+  write(document, box.querySelector('textarea'), '奥の理由');
+  await press(make);
+  assert.equal(box.querySelector('textarea')?.value, '奥の理由');
+  assert.ok(box.querySelector('textarea').closest('details').open);
+});
+
+test('非機能要件の本文を消す前に、今の入力とほかの基準の版に残ることを案内する', async (t) => {
+  const row = base('BASE-1', { nonfunctional: { state: 'changed', no: 1, kept: true } });
+  const { document, box, state, press } = await open(t, view([row]));
+  const erase = { baselines: ['甲'], uses: [], same: true, unclear: 0, confirmation: 'c1' };
+  const li = () => box.querySelector('li[data-item=nonfunctional]');
+  state.detail = { state: 'changed', no: 1, body: '値', erase };
+  await press('非機能要件の差を見る');
+  await press('非機能要件の固定した本文を消す');
+  assert.match(li().textContent, /今の非機能要件の入力と、ほかの基準の版で固定した非機能要件/);
+  assert.match(li().textContent, /先に非機能要件の入力を直して/);
+  assert.match(li().textContent, /今の入力は、この本文と同じです/);
+  assert.equal(li().querySelector('a').getAttribute('href'), '/design?view=nonfunctional#sample');
+  assert.doesNotMatch(li().textContent, /ほかに\d+件/);
+  await press('やめる');
+  await press('非機能要件の差を見る');
+  state.detail.erase = { ...erase, same: false };
+  await press('非機能要件の差を見る');
+  await press('非機能要件の固定した本文を消す');
+  assert.doesNotMatch(li().textContent, /今の入力は、この本文と同じです/);
+  state.post = () => view([row], { done: 'BASE-1' });
+  await press('本文を消す');
+  assert.match(
+    document.activeElement.textContent,
+    /固定した本文を消しました.*今の非機能要件の入力と、ほかの基準の版/,
+  );
+});
+
+test('一部を読めない記録は、開かなくても件数と、版を自動で消していないことを示す', async (t) => {
+  const row = base('BASE-1', {
+    damaged: true,
+    added: [{ id: 'SEQ-1', type: 'SEQ', title: '図' }],
+  });
+  const { box } = await open(t, view([row], { unsound: 1 }));
+  const notice = box.querySelector('p.attention');
+  assert.equal(notice.closest('details'), null);
+  assert.match(
+    notice.textContent,
+    /^基準の版の記録のうち1件は、どの資料の版を使ったかを読めません。必要な版を失わないよう、この案件の古い版を自動で消していません。$/,
+  );
+  const summary = box.querySelector('details.baseline > summary').textContent;
+  assert.match(summary, /一部を読めない/);
+  // 固定した資料の行が欠けたのかもしれないため、後からの追加と言い切らない。
+  assert.match(summary, /固定したか分からない 1件/);
+  assert.doesNotMatch(box.textContent, /基準の後に追加/);
+  assert.equal(box.querySelector('li[data-item="SEQ-1"] button'), null);
 });

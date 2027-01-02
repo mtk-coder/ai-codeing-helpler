@@ -15,3 +15,6 @@ export const soundBaseline = (row) =>
   Object.keys(row.texts).length > 0 &&
   Object.values(row.texts).every((text) => isDigest(text?.version)) &&
   row.fixed === fixedDigest(row);
+// 使う版を読めない記録の件数。1件でもあれば、その案件の古い版を自動で消さない。
+export const unsoundBaselines = (value) =>
+  Array.isArray(value) ? value.filter((row) => !soundBaseline(row)).length : 1;

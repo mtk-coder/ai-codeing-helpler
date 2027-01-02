@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { fixedDigest, soundBaseline } from '../../core/baselines.mjs';
+import { fixedDigest, soundBaseline, unsoundBaselines } from '../../core/baselines.mjs';
 import { digest } from '../../core/patch.mjs';
 import { comparable, textVersion } from '../../core/version.mjs';
 import { readName } from '../projects/signoffs.mjs';
@@ -165,6 +165,8 @@ export function overview(db, project, find) {
     // 既定の比較の相手は、解除していない最新のもの。
     baselines: baselines.map((row) => ({ ...row, current: row === current })),
     unreadable: rows.length - baselines.length,
+    // 1件でもあれば、その案件の古い版は自動で消えない（storage/versions.mjs）。
+    unsound: unsoundBaselines(rows),
   };
 }
 
@@ -241,8 +243,15 @@ export function fixedItem(project, id, item) {
   const all = gather(project);
   const open = !released(row);
   const until = text(row.at) ?? undefined;
-  const same = (test) => saved(project).filter((other) => usable(other) && test(other));
-  const titles = (rows) => rows.map((other) => text(other.title) ?? '');
+  // 同じ本文を使う基準の版の名前と、使うかどうかを読めない、ほかの記録の件数。
+  const users = (test) => {
+    const rows = saved(project);
+    const same = rows.filter((other) => usable(other) && test(other));
+    return {
+      baselines: same.map((other) => text(other.title) ?? ''),
+      unclear: unsoundBaselines(rows.filter((other) => !same.includes(other))),
+    };
+  };
   if (item === 'nonfunctional') {
     const version = text(row.texts?.nonfunctional?.version);
     return {
@@ -250,7 +259,8 @@ export function fixedItem(project, id, item) {
       state: open ? nonfunctionalState(project, row) : null,
       content: open ? nonfunctionalText(project) : null,
       present: false,
-      baselines: titles(same((other) => other.texts?.nonfunctional?.version === version)),
+      same: nonfunctionalState(project, row) === 'same',
+      ...users((other) => other.texts?.nonfunctional?.version === version),
     };
   }
   const found = row.items.find((other) => text(other?.id) !== null && other.id === item);
@@ -261,16 +271,15 @@ export function fixedItem(project, id, item) {
     state: open ? stateOf(all, found) : null,
     content: (open && all.rows.get(item)?.body) ?? null,
     present: !all.gone(item),
-    baselines: titles(
-      same((other) => other.items.some((o) => o?.id === item && o.version === version)),
-    ),
+    same: false,
+    ...users((other) => other.items.some((o) => o?.id === item && o.version === version)),
   };
 }
 
 // 固定した本文と、今までの差。version は読み出した版で、なければ undefined。
 // 今ある資料の本文は「過去の版」で消すため、ここから消せるのは資料の一覧にないものだけ。
 export function compareFixed(fixed, version, uses) {
-  const { state, content, baselines } = fixed;
+  const { state, content, baselines, same, unclear } = fixed;
   const body = version?.body ?? null;
   const view = { state, no: version?.no ?? null, body };
   if (body === null)
@@ -280,7 +289,10 @@ export function compareFixed(fixed, version, uses) {
     view.erase = {
       baselines,
       uses: uses.filter((use) => use.name !== '基準の版'),
-      confirmation: digest(JSON.stringify([fixed.item, fixed.version, baselines, uses])),
+      ...{ same, unclear },
+      confirmation: digest(
+        JSON.stringify([fixed.item, fixed.version, baselines, uses, same, unclear]),
+      ),
     };
   return view;
 }
