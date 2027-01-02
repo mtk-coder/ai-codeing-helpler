@@ -119,6 +119,25 @@ test('不足、未確認、別案件、設定オフと切替を区別する', ()
   assert.throws(read, /作業案件/);
 });
 
+test('以前の検査の指摘を、別のファイルの新しい検査で消さない', () => {
+  const project = sample();
+  const [clean] = project.security.results;
+  const finding = { path: 'a.js', line: 3, item: 'secretLog' };
+  const scanned = (path) => [{ path, startLine: 1, endLine: 9 }];
+  const old = { ...clean, id: 'SEC-old', findings: [finding], scanned: scanned('a.js') };
+  project.security.results = [old, { ...clean, scanned: scanned('b.js') }];
+  assert.equal(gateTool(project).status, 'failed');
+  assert.match(
+    gateTool(project).details.join('\n'),
+    /失敗 以前の検査：指摘候補 1件を確認 CHANGE-a SEC-old 検査履歴で確認 \/security\?view=history/,
+  );
+  assert.match(gateSummary(project), /セキュリティ\s失敗 1件、確認済み 1件/);
+  project.security.results.push({ ...clean, id: 'SEC-new', scanned: scanned('a.js') });
+  assert.equal(gateTool(project).status, 'passed');
+  project.security.results = [{ ...old, scanned: undefined }, clean];
+  assert.equal(gateTool(project).status, 'failed');
+});
+
 test('別案件の実行だけでは合格せず、有効な失敗を別案件の成功で消さない', () => {
   const project = sample();
   const row = project.testCases[0];
