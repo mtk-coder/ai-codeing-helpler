@@ -221,11 +221,18 @@ export function phaseGate(project, { shared = false } = {}) {
       else record(unknown, '実行状態不明');
     }
   }
+  // 非機能要件の行と並んでも、何がないのかと解消先が分かるようにする。
+  const [spec] = phases;
+  if (!spec.evidence.length)
+    Object.assign(add(spec.phase, missing, '仕様書が未登録'), {
+      href: spec.href,
+      action: spec.action,
+    });
   for (const p of phases) {
     if (!p.evidence.length)
       add(
         p.phase,
-        ['仕様', '設計', '実装計画', 'タスク'].includes(p.phase) ? missing : unknown,
+        ['設計', '実装計画', 'タスク'].includes(p.phase) ? missing : unknown,
         '対象なし',
       );
     if (p.phase === '仕様' && !shared)
@@ -242,11 +249,16 @@ export function phaseGate(project, { shared = false } = {}) {
   return phases;
 }
 
+// 入力の状況が AI へ伝わらないよう、案件によらず同じ文にする。
+const excluded =
+  '対象外　非機能要件はこの結果に含みません。タスク画面の工程確認で確認してください';
+
 // 相談では自由入力・識別子を一切含めない。
 export function gateSummary(project) {
-  return phaseGate(project, { shared: true })
-    .map((p) => p.phase + '　' + p.counts.join('、'))
-    .join('\n');
+  return [
+    ...phaseGate(project, { shared: true }).map((p) => p.phase + '　' + p.counts.join('、')),
+    excluded,
+  ].join('\n');
 }
 
 export function gateTool(project) {
@@ -262,5 +274,6 @@ export function gateTool(project) {
       [p.phase, e.state, e.reason, ...e.ids, e.action ?? p.action, e.href ?? p.href].join(' '),
     ),
   );
-  return { name: 'check_phase_gate', status, details };
+  // 判定は変えず、見ていない範囲だけを伝える。
+  return { name: 'check_phase_gate', status, details: [...details, excluded] };
 }

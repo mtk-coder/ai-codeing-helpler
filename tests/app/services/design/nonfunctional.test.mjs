@@ -28,6 +28,9 @@ test('6分類の説明と記入例があり、例を値として返さない', (
   for (const row of categories)
     for (const text of [row.description, row.targetExample, row.reasonExample])
       assert.ok(text.trim());
+  const about = (key) => categories.find((row) => row.key === key).description;
+  assert.match(about('availability'), /災害/);
+  assert.match(about('security'), /外からの不正な利用/);
   const project = { id: 'P' };
   for (const row of readNonfunctional(project).items)
     assert.deepEqual([row.decision, row.target, row.reason, row.state], ['', '', '', '未入力']);
@@ -85,6 +88,16 @@ test('別のタブで保存された版と、不正な入力は何も変えず�
   ])
     assert.throws(() => editNonfunctional(project, { revision, items: bad }));
   assert.deepEqual(project, before);
+  // 隠れている欄が原因でも直せるよう、分類と欄の名前を示す。
+  const long = 'あ'.repeat(textLimit + 1);
+  for (const [row, message] of [
+    [{ decision: 'unneeded', target: long }, /「運用・保守性」の目標値は1000文字以内/],
+    [{ decision: 'needed', reason: long }, /「運用・保守性」の不要の理由は1000文字以内/],
+  ])
+    assert.throws(
+      () => editNonfunctional(project, { revision, items: { operation: row } }),
+      message,
+    );
   edit(project, { security: { decision: 'needed', target: 'あ'.repeat(textLimit) } });
   assert.notEqual(project.nonfunctional.revision, revision);
 });

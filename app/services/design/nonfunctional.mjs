@@ -8,7 +8,7 @@ export const categories = [
     key: 'availability',
     name: '可用性',
     description:
-      '使えなくなると困る度合いを決めます。使える時間帯、止まったときに何時間で戻すか、いつの時点のデータまで戻せればよいかなどです。',
+      '使えなくなると困る度合いを決めます。使える時間帯、止まったときに何時間で戻すか、いつの時点のデータまで戻せればよいか、災害のときにどうするかなどです。',
     targetExample:
       '平日8時から20時まで使える。止まったら4時間以内に再開し、前日の夜の時点までデータを戻せる。',
     reasonExample: '試作で、止まっても業務に影響しないため。',
@@ -41,7 +41,7 @@ export const categories = [
     key: 'security',
     name: 'セキュリティ',
     description:
-      '情報の守り方を決めます。誰が何を見たり変えたりできるか、特に守る情報、操作の記録を残す期間などです。',
+      '情報の守り方を決めます。誰が何を見たり変えたりできるか、外からの不正な利用をどう防ぐか、特に守る情報、操作の記録を残す期間などです。',
     targetExample: '顧客の連絡先は管理者だけが見られる。誰がいつ変更したかの記録を1年間残す。',
     reasonExample: '公開済みの情報だけを表示し、入力も保存もしないため。',
   },
@@ -104,9 +104,16 @@ export function editNonfunctional(project, input) {
       target: row.target ?? old.target,
       reason: row.reason ?? old.reason,
     };
-    for (const entry of [value.target, value.reason])
+    // 判断によっては欄が隠れているため、どの分類のどの欄かを示す。
+    const { name } = categories.find((category) => category.key === key);
+    for (const [label, entry] of [
+      ['目標値', value.target],
+      ['不要の理由', value.reason],
+    ])
       if (typeof entry !== 'string' || !entry.isWellFormed() || entry.length > textLimit)
-        throw new Error('目標値と理由は、それぞれ' + textLimit + '文字以内で入力してください。');
+        throw new Error(
+          '「' + name + '」の' + label + 'は' + textLimit + '文字以内で入力してください。',
+        );
     next.set(key, value);
   }
   project.nonfunctional = { revision: randomUUID(), items: Object.fromEntries(next) };

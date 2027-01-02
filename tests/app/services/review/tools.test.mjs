@@ -16,6 +16,8 @@ test('全 Tool の独立した設定と実行条件を検査し、任意コマ�
   const optional = ['analyze_spec_change', 'check_traceability', 'check_phase_gate', 'suggest_next_task'];
   assert.deepEqual(new Set(optionalTools), new Set(optional));
   assert.equal(catalog.length, 16);
+  const gate = catalog.find((tool) => tool.name === 'check_phase_gate');
+  assert.match(gate.detail, /非機能要件は含みません/);
   for (const tool of catalog) {
     const initial = settings(db);
     assert.deepEqual(initial.disabled, []);

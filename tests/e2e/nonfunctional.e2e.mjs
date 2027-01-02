@@ -39,6 +39,8 @@ test('工程確認から非機能要件へ移り、キーボードで入力・�
   };
   await check();
   await spec.getByText('非機能要件は未入力').waitFor();
+  const missing = spec.locator('li', { hasText: '仕様書が未登録' });
+  assert.equal(await missing.getByRole('link', { name: '仕様を確認' }).count(), 1);
   await spec.getByRole('link', { name: '非機能要件を入力' }).click();
   await page.getByText('まだ入力していません').waitFor();
   assert.ok(page.url().includes('view=nonfunctional'));
