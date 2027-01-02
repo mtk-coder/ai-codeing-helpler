@@ -106,6 +106,9 @@ main .actions,
 #outcome strong {
   color: #ffcb91;
 }
+#outcome-actions {
+  scroll-margin-bottom: 16px;
+}
 #outcome-actions:empty {
   display: none;
 }

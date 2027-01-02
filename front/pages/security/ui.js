@@ -24,6 +24,8 @@ let draft;
 let confirming;
 // この画面で直前に検査した記録の ID。件数は保持せず、読み込むたびに数え直す。
 let inspected;
+// 送信した検査。応答待ち中に画面を離れても、戻った後の読み込みで結果を受け取る。
+let submitted;
 
 function option(id, title) {
   const node = el('option', title);
@@ -155,7 +157,15 @@ function clearOutcome() {
 
 const isUnresolved = (row) => ['stale', 'found', 'carried'].includes(row.standing);
 
-// 検査した場所に、今回の結果と、以前の検査から残る記録を分けて示す。判定はサーバーの値を使う。
+// 対象の変更や送信前の入力エラーでは、前回の結果を今回のものとして残さない。
+function forgetOutcome() {
+  if (inspected) message.textContent = '';
+  inspected = undefined;
+  clearOutcome();
+}
+
+// 検査した場所に、今回の結果と、ほかに残る記録（全変更案の合計）を分けて示す。判定はサーバーの値を使う。
+// 履歴の見出しの「以前の検査」とは分け方が違うため、同じ言葉を使わない。
 function showOutcome(results) {
   clearOutcome();
   const result = results.find((row) => row.id === inspected);
@@ -181,24 +191,29 @@ function showOutcome(results) {
     button.onclick = () => openEntry(id);
     byId('outcome-actions').append(button);
   };
-  if (isUnresolved(result)) link('今回の記録を検査履歴で見る', result.id);
+  if (isUnresolved(result)) link('今回の記録を開く', result.id);
   if (rest.length) {
     byId('outcome').classList.add('remaining');
-    lines.unshift(el('strong', '以前の検査の指摘・要再確認が残っています'));
+    lines.unshift(el('strong', '今回のほかに、確認が必要な記録が残っています'));
     lines.push(
       el(
         'p',
-        '以前の検査：' +
-          [found && '指摘が残る記録 ' + found + '件', stale && '要再確認の記録 ' + stale + '件']
+        '今回のほか（全変更案の合計）：' +
+          [found && '指摘あり ' + found + '件', stale && '要再確認 ' + stale + '件']
             .filter(Boolean)
             .join('・'),
       ),
       el(
         'p',
-        '次にすること：検査履歴で記録の場所を確かめます。問題が残っていれば、コードを直して検査し直します。直し終わっているか、問題がなければ「確認済みにする」を押します。ボタンがない記録は、先に現在の変更案を検査し直してください。',
+        '次にすること：記録を開き、問題があれば直して検査し直します。なければ「確認済みにする」を押します。',
       ),
     );
-    link('残っている記録を検査履歴で見る', rest.at(-1).id);
+    link(
+      rest.length > 1
+        ? '残っている' + rest.length + '件のうち、一番新しい記録を開く'
+        : '残っている記録を開く',
+      rest.at(-1).id,
+    );
   }
   byId('outcome').append(...lines);
   return rest.length;
@@ -297,7 +312,7 @@ function clear(keepDraft = false) {
   if (deleteDialog.open) deleteDialog.close();
   if (confirmDialog.open) confirmDialog.close();
   confirming = undefined;
-  if (!keepDraft) draft = inspected = undefined;
+  if (!keepDraft) draft = inspected = submitted = undefined;
   clearOutcome();
   ++revision;
   busy = false;
@@ -388,7 +403,7 @@ async function refresh(body) {
   byId('retry').hidden = byId('choose').hidden = true;
   message.textContent = body ? '処理中…' : '読み込み中…';
   clearOutcome();
-  if (body?.action === 'inspect') inspected = undefined;
+  if (body?.action === 'inspect') inspected = submitted = undefined;
   let changeId = target.value;
   try {
     let tableId = table.value;
@@ -411,14 +426,30 @@ async function refresh(body) {
       }
     }
     if (body) {
-      const result = await api(endpoint, {
+      const response = api(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...body, projectId: id }),
       });
+      if (body.action === 'inspect')
+        submitted = {
+          tableId,
+          changeId,
+          done: response.then(
+            (row) => row.id,
+            () => undefined,
+          ),
+        };
+      const result = await response;
       if (!current(version, id)) return;
       if (body.action === 'create') tableId = result.id;
-      if (body.action === 'inspect') inspected = result.id;
+    }
+    const inspection = submitted;
+    if (inspection) {
+      const resultId = await inspection.done;
+      if (!current(version, id)) return;
+      inspected = resultId;
+      ({ tableId, changeId } = inspection);
     }
     let data = await api(endpoint, { cache: 'no-store' });
     if (!current(version, id)) return;
@@ -453,10 +484,9 @@ async function refresh(body) {
         target.append(option(row.id, row.title + ' ／ ' + row.id));
     }
     target.value = changeId;
-    if (!target.value) {
-      target.value = '';
-      resetBlocks();
-    }
+    if (!target.value) target.value = '';
+    // 応答待ち中に離れた場合は、変更案を選び直しても入力欄が残っていない。
+    if (!target.value || !blocks.children.length) resetBlocks();
     showTarget();
     const results = byId('results');
     results.replaceChildren();
@@ -474,23 +504,30 @@ async function refresh(body) {
     ]
       .filter(Boolean)
       .join('・');
-    if (body?.action === 'inspect') byId('results-fold').open = true;
+    if (inspection) byId('results-fold').open = true;
     for (const [i, result] of data.results.slice().reverse().entries())
       results.append(historyEntry(result, i === 0));
     if (!data.results.length) results.append(el('p', '検査履歴はありません。'));
     resyncRequested = false;
     workspace.hidden = workspace.disabled = false;
     const remaining = showOutcome(data.results);
-    message.textContent = !body
-      ? ''
-      : body.action === 'inspect'
-        ? '検査しました。' + (remaining ? '以前の検査の指摘・要再確認が残っています。' : '')
+    submitted = undefined;
+    message.textContent = inspection
+      ? inspected
+        ? '検査しました。' + (remaining ? '今回のほかに、確認が必要な記録が残っています。' : '')
+        : '検査の結果を確認できません。検査履歴に記録がなければ、もう一度検査してください。'
+      : !body
+        ? ''
         : body.action === 'delete'
           ? '観点表を削除しました。'
           : body.action === 'confirm'
             ? '記録を確認済みにしました。'
             : '観点表を保存しました。';
-    if (body) byId(body.action === 'inspect' ? 'outcome' : 'message').focus();
+    if (inspected && inspection) {
+      byId('outcome').focus();
+      // 案内の下のボタンまで、スクロールせずに見えるようにする。
+      byId('outcome-actions').scrollIntoView?.({ block: 'nearest' });
+    } else if (body || inspection) message.focus();
   } catch (error) {
     if (!current(version, id)) return;
     clear();
@@ -509,9 +546,7 @@ async function refresh(body) {
 
 table.onchange = edit;
 target.onchange = () => {
-  if (inspected) message.textContent = '';
-  inspected = undefined;
-  clearOutcome();
+  forgetOutcome();
   resetBlocks();
   showTarget();
 };
@@ -553,7 +588,9 @@ byId('accept-confirm').onclick = () => {
 };
 byId('inspection').onsubmit = (event) => event.preventDefault();
 byId('inspect').onclick = () => {
-  if (byId('inspect').disabled || busy || !byId('inspection').reportValidity()) return;
+  if (byId('inspect').disabled || busy) return;
+  forgetOutcome();
+  if (!byId('inspection').reportValidity()) return;
   const input = Array.from(blocks.children, (block) => ({
     path: block.querySelector('.path').value,
     startLine: block.querySelector('.line').valueAsNumber,

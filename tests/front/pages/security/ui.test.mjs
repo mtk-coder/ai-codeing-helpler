@@ -56,7 +56,7 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
     if (path === '/api/projects')
       return Response.json({ activeProjectId: active, projects: [project] });
     if (!options.body) return Response.json(data);
-    if (reply) return Response.json(reply());
+    if (reply) return Response.json(await reply());
     return Response.json({ error: marker }, { status: 409 });
   });
   const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -356,6 +356,12 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
     await tick();
     assert.equal(document.activeElement, outcome);
   }
+  async function inspectAgain(path) {
+    document.querySelector('textarea').value = marker;
+    document.querySelector('.path').value = path;
+    id('inspect').click();
+    await tick();
+  }
   await inspect([], 'ok', []);
   assert.equal(outcome.textContent, '今回の検査：指摘の候補なし');
   assert.equal(actions.children.length, 0);
@@ -367,11 +373,13 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
   assert.match(outcome.textContent, /^今回の検査：指摘の候補なし（要再確認）$/);
   await inspect(earlier, 'ok', []);
   assert.equal(outcome.getAttribute('role'), 'status');
-  assert.match(outcome.textContent, /^以前の検査の指摘・要再確認が残っています/);
+  assert.match(outcome.textContent, /^今回のほかに、確認が必要な記録が残っています/);
   assert.match(outcome.textContent, /今回の検査：指摘の候補なし/);
-  assert.match(outcome.textContent, /以前の検査：指摘が残る記録 3件・要再確認の記録 1件/);
+  assert.match(outcome.textContent, /今回のほか（全変更案の合計）：指摘あり 3件・要再確認 1件/);
   assert.match(outcome.textContent, /次にすること.*確認済みにする/);
-  assert.match(id('message').textContent, /残っています/);
+  assert.match(id('message').textContent, /今回のほかに、確認が必要な記録が残っています/);
+  assert.doesNotMatch(outcome.textContent + id('message').textContent, /以前の検査/);
+  assert.equal(actions.textContent, '残っている4件のうち、一番新しい記録を開く');
   // 見出しの件数の合計と、案内の件数の合計は同じになる。
   const total = (text) => [...text.matchAll(/(\d+)件/g)].reduce((sum, [, n]) => sum + +n, 0);
   assert.equal(total(id('results-note').textContent), total(outcome.textContent));
@@ -397,7 +405,7 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
   // 変更案や案件を切り替えた後は、以前の対象の件数を残さない。
   await inspect(earlier, 'ok', []);
   await show();
-  assert.match(outcome.textContent, /指摘が残る記録 3件/);
+  assert.match(outcome.textContent, /指摘あり 3件/);
   id('target').value = '';
   id('target').onchange();
   assert.equal(outcome.textContent + id('message').textContent, '');
@@ -409,5 +417,65 @@ test('検査の入力制限、二重送信防止、エラー非開示と異な�
   assert.equal(outcome.textContent, '');
   assert.equal(actions.children.length, 0);
   await show();
+  assert.equal(outcome.textContent, '');
+
+  // 入力の誤りで送信しなかったときは、前回の結果を今回のものとして残さない。
+  for (const wrong of ['../x', '']) {
+    await inspect(earlier, 'ok', []);
+    await inspectAgain(wrong);
+    assert.equal(outcome.textContent, '');
+    assert.equal(actions.children.length, 0);
+    assert.doesNotMatch(id('message').textContent, /検査しました/);
+  }
+
+  // 応答待ち中に別のタブへ移っても、戻った後に結果と案内を示す。
+  const hide = (hidden) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+    document.dispatchEvent(new window.Event('visibilitychange'));
+  };
+  const leave = async (respond, back) => {
+    data.results = earlier;
+    await show();
+    enterDraft();
+    const pending = Promise.withResolvers();
+    reply = () => pending.promise;
+    const sent = requests.filter((r) => r.options.body).length;
+    id('inspect').click();
+    await tick();
+    assert.equal(requests.filter((r) => r.options.body).length, sent + 1);
+    hide(true);
+    if (back) hide(false);
+    await tick();
+    respond(pending);
+    await tick();
+    if (!back) hide(false);
+    await tick();
+  };
+  const saved = (pending) => {
+    const result = { ...row, id: 'SEC-late', standing: 'ok', latest: true, findings: [] };
+    data.results = [...earlier, result];
+    pending.resolve(result);
+  };
+  for (const back of [true, false]) {
+    await leave(saved, back);
+    assert.match(outcome.textContent, /今回の検査：指摘の候補なし/);
+    assert.match(outcome.textContent, /指摘あり 3件・要再確認 1件/);
+    assert.match(id('message').textContent, /^検査しました。/);
+    assert.equal(document.activeElement, outcome);
+    assert.equal(id('target').value, 'CHANGE-1');
+    assert.equal(document.querySelectorAll('textarea').length, 1);
+    assert.equal(document.querySelector('textarea').value, '');
+    await leave((pending) => pending.reject(new Error(marker)), back);
+    assert.equal(outcome.textContent, '');
+    assert.match(id('message').textContent, /検査の結果を確認できません/);
+    await show();
+    assert.equal(id('message').textContent, '');
+  }
+  // 応答待ち中に案件を切り替えたら、元の案件の結果は示さない。
+  await leave((pending) => {
+    publish('switching');
+    publish('ready');
+    saved(pending);
+  }, true);
   assert.equal(outcome.textContent, '');
 });
