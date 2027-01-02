@@ -5,6 +5,7 @@ import { git, gitRoot } from '../integrations/git.mjs';
 import { candidate, selectGit, selection } from '../services/projects/git-selection.mjs';
 import { randomUUID } from 'node:crypto';
 import { destination, original, originals } from '../storage/sqlite.mjs';
+import { versionBatch } from '../storage/versions.mjs';
 import { backupRegistry, moveRegistry, readProjects, updateProjects } from '../storage/projects.mjs';
 import { digest } from '../core/patch.mjs';
 import { related } from '../core/trace.mjs';
@@ -77,6 +78,14 @@ const listAttachments = (sql, db) =>
   db.projects.flatMap((p) =>
     originals(sql, p.id).map((item) => ({ item, project: p.name, name: item.name })),
   );
+function* pastVersions(read) {
+  for (let after = 0; ;) {
+    const rows = read((sql) => versionBatch(sql, after));
+    if (!rows.length) return;
+    yield* rows;
+    after = rows.at(-1).position;
+  }
+}
 // 作成前の確認では控えを作らず、置き場所、大きさ、認証情報らしい値の有無を示す。
 function previewBackup(c, folder) {
   const target = inspectFolder(c, folder);
@@ -95,6 +104,7 @@ function previewBackup(c, folder) {
   const secrets = findSecrets(
     db,
     items.map((row) => ({ ...row, read: () => readSource(c, (sql) => original(sql, row.item)) })),
+    { versions: pastVersions((fn) => readSource(c, fn)) },
   );
   const choice = { folder: target.folder, confirmation: randomUUID() };
   backups.set(c, choice);
@@ -140,6 +150,7 @@ async function backup(c, method, body, pick) {
         findSecrets(
           db,
           listAttachments(sql, db).map((row) => ({ ...row, read: () => original(sql, row.item) })),
+          { versions: pastVersions((fn) => fn(sql)) },
         ),
     });
     return { ...result, secrets: inspected };

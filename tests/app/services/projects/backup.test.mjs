@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { findSecrets, restoreGuide, restoreSteps } from '../../../../app/services/projects/backup.mjs';
 import { createId } from '../../../../app/core/trace.mjs';
 import { digest } from '../../../../app/core/patch.mjs';
+import { textVersion } from '../../../../app/core/version.mjs';
 import { checkText } from '../../../../app/integrations/claude.mjs';
 
 const project = (fields) => ({ id: 'P', name: '案件A', records: [], links: [], ...fields });
@@ -136,7 +137,7 @@ test('ハッシュ値や普通の説明は知らせず、時間切れは一部�
   assert.deepEqual(findSecrets(db, []), { rows: [], more: 0, unread: 0, complete: true });
   let time = 0;
   const clock = () => (time += 5000);
-  assert.equal(findSecrets(db, [], clock).complete, false);
+  assert.equal(findSecrets(db, [], { clock }).complete, false);
 });
 
 test('画面・同梱の説明・文書の戻す手順が同じ', () => {
@@ -151,4 +152,90 @@ test('画面・同梱の説明・文書の戻す手順が同じ', () => {
   }
   assert.match(restoreGuide, /案件の内容/);
   assert.match(restoreGuide, /案件が0件.*起動できない.*手順3からやり直す/);
+});
+
+test('2段目の記録も、種類の名前を付けて知らせる', () => {
+  for (const [key, area] of [
+    ['requirements', '要件'],
+    ['requirementLinks', '要件の対応'],
+    ['baselines', '基準の版'],
+    ['phaseDecisions', '工程の判定'],
+    ['changeRequests', '変更要求'],
+    ['decisions', '決定事項'],
+    ['outline', '目的・範囲'],
+  ])
+    assert.deepEqual(
+      findSecrets({ projects: [project({ [key]: [{ text: 'password: hunter2X9z' }] })] }, []).rows,
+      [{ project: '案件A', area, likely: 1, possible: 0 }],
+    );
+});
+
+test('資料の過去の版に残る値も知らせ、今の本文と同じ版は二重に数えない', () => {
+  const value = 'password: hunter2X9z';
+  const row = (item, body, more) => ({
+    project: 'P',
+    item,
+    title: '受付',
+    name: null,
+    digest: textVersion(body ?? ''),
+    body,
+    ...more,
+  });
+  const db = {
+    projects: [project({ documents: [{ id: 'SPEC-1', title: '受付', content: value + '  \n' }] })],
+  };
+  const check = (versions, options) => findSecrets(db, [], { versions, ...options });
+  assert.deepEqual(check([row('SPEC-1', value), row('SPEC-1', null), row('SPEC-2', '保存する')]), {
+    rows: [{ project: '案件A', area: '仕様書・設計書など', likely: 1, possible: 0 }],
+    more: 0,
+    unread: 0,
+    complete: true,
+  });
+  const found = check([
+    row('SPEC-1', '前の本文\n' + value),
+    row('SPEC-2', '別の資料\n' + value),
+    // 名前を直した後も、前の版には古い名前が残る。同じ名前は1回だけ数える。
+    row('SPEC-1', value, { title: value }),
+    row('SPEC-1', '保存する', { title: value }),
+    row('SPEC-3', '保存する', { name: 'ghp_' + 'a1B2'.repeat(9) }),
+  ]);
+  assert.deepEqual(
+    found.rows.find((r) => r.area === '資料の過去の版'),
+    { project: '案件A', area: '資料の過去の版', likely: 4, possible: 0 },
+  );
+  // 時間切れなら、残りの版を読まない。
+  let read = 0;
+  function* many() {
+    for (;;) yield row('SPEC-2', '本文' + read++);
+  }
+  let time = 0;
+  assert.equal(check(many(), { clock: () => (time += 100) }).complete, false);
+  assert.ok(read < 40);
+});
+
+test('長い過去の版は分けて調べ、途中で時間を区切り、分け目にある値も見落とさない', () => {
+  const inspect = (body, options) =>
+    findSecrets({ projects: [project({})] }, [], {
+      versions: [{ project: 'P', item: 'SPEC-1', title: '', name: null, digest: '', body }],
+      ...options,
+    });
+  // 1件の長い版の途中でも、時間が来たら止める。
+  let time = 0;
+  const clock = () => (time += 500);
+  assert.equal(inspect('保存する。\n'.repeat(40000), { clock }).complete, false);
+  // 改行のある本文と、1行が長い本文。
+  for (const filler of ['保存する。\n', '保存する。'])
+    for (let at = 16200; at < 16420; at += 7) {
+      const text = filler.repeat(4000);
+      const body = text.slice(0, at) + '\npassword:\nhunter2X9z\n' + text.slice(at);
+      const { rows, complete } = inspect(body);
+      assert.deepEqual([rows[0]?.likely, complete], [1, true], at + filler);
+    }
+  // 何か所にあっても、1つの版は1件と数える。ID を途中で切って鍵と間違えない。
+  assert.equal(inspect('password: hunter2X9z\n保存する。\n'.repeat(3000)).rows[0].likely, 1);
+  const id = createId('TASK');
+  const tasks = { projects: [project({ tasks: [{ id }] })] };
+  const body = ('対象は' + id + '。').repeat(3000);
+  const versions = [{ project: 'P', item: 'SPEC-1', title: '', name: null, digest: '', body }];
+  assert.deepEqual(findSecrets(tasks, [], { versions }).rows, []);
 });

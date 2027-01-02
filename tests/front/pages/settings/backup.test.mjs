@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { frontPage, root } from '../../../helpers/front.mjs';
+import { versionLimits } from '../../../../app/storage/versions.mjs';
 
 const secrets = { rows: [], more: 0, unread: 0, complete: true };
 
@@ -112,4 +113,15 @@ test('控えに入るもの・入らないもの・暗号化しないことを�
   const names = [...html.matchAll(/<button id="(?:choose-store|backup-choose)"[^>]*>([^<]+)/g)];
   assert.equal(names.length, 2);
   assert.notEqual(names[0][1], names[1][1]);
+});
+
+test('過去の版を自動で消す目安が、画面・文書・実装で同じ', () => {
+  const { versions, bytes } = versionLimits;
+  const limits = new RegExp('資料で' + versions + '版、または案件の合計で' + bytes / 1024 ** 2 + 'MB');
+  for (const path of [
+    'front/pages/settings/settings.html',
+    'docs/features/versions.md',
+    'docs/requirements/基本機能.md',
+  ])
+    assert.match(readFileSync(new URL('../' + path, root), 'utf8'), limits, path);
 });

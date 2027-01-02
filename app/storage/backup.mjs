@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { regular } from './attachments.mjs';
 import { connect, transaction, verify } from './sqlite.mjs';
+import { VersionError, verifyVersions } from './versions.mjs';
 
 const database = 'projects.sqlite';
 const unfinished = '未完成の控え-';
@@ -232,11 +233,18 @@ function check(c, file, validate, inspect) {
   try {
     sql = connect(file);
     const db = verify(sql, c.storeId, validate);
+    verifyVersions(sql);
     const attachments = sql.prepare('SELECT COUNT(*) AS n FROM originals').get().n;
     const result = { projects: db.projects.length, attachments };
     return inspect ? { ...result, inspected: inspect(db, sql) } : result;
   } catch (cause) {
     // 容量不足や装置の取り外しは、壊れているとは言わず、その理由を示す。
+    if (cause instanceof VersionError)
+      throw new BackupError(
+        cause.message +
+          '今の資料には影響しません。docs/database/README.md の停止・復旧を確認してください。',
+        { cause },
+      );
     if (cause.code && ![11, 26].includes(cause.errcode & 0xff)) throw cause;
     throw new BackupError(
       '作った控えを開いて確かめたところ、正しく読めませんでした。元の記録も壊れていないか、アプリを起動し直して確かめてください。',

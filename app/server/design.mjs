@@ -4,12 +4,12 @@ import { generateSpec, registerOnce } from '../services/tasks/materials.mjs';
 import { createRequire } from 'node:module';
 import { createPlan, editDocument } from '../services/design/catalog.mjs';
 import { readName } from '../services/projects/signoffs.mjs';
-import { normalizeSpec } from '../services/review/spec-change.mjs';
 import {
   checkOverview,
   confirmSpecs,
   designChecks,
   recordNew,
+  specVersion,
 } from '../services/design/spec-checks.mjs';
 
 const require = createRequire(import.meta.url);
@@ -113,7 +113,7 @@ export function saveDocument(project, body, trace, db) {
   if (previous?.type === 'SPEC') {
     if (body.action === 'delete') {
       if (project.specRevisions) delete project.specRevisions[doc.id];
-    } else if (normalizeSpec(previous.content) !== normalizeSpec(doc.content)) {
+    } else if (specVersion(previous) !== specVersion(doc)) {
       (project.specRevisions ??= {})[doc.id] = {
         projectId: project.id,
         id: doc.id,

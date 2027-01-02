@@ -53,3 +53,17 @@ test('更新の加算は各対象の発行済みIDだけで、観点表は同一
   assert.equal(streamLimit('/api/inspection'), 32 * mb);
   assert.equal(streamLimit('/api/ai-rules/instructions'), mb);
 });
+
+test('2段目の記録は、入力の大きさに合わせた上限だけを受け取る', () => {
+  const kb = 1024;
+  for (const [path, size] of [
+    ['/api/requirements', kb * kb],
+    ['/api/ledger', kb * kb],
+    ['/api/baselines', 128 * kb],
+    ['/api/phase-decisions', 128 * kb],
+    ['/api/unknown', 4096],
+  ]) {
+    assert.equal(streamLimit(path), size, path);
+    assert.equal(jsonLimit({}, path, { action: 'update' }, size + 1), size, path);
+  }
+});
