@@ -7,6 +7,7 @@ export const screens = new Map([
     {
       documents: '設計資料',
       nonfunctional: '非機能要件',
+      baselines: '基準の版',
       plans: '実装計画',
       originals: '原本管理',
     },

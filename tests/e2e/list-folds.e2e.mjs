@@ -68,6 +68,10 @@ const lists = {
   '/tasks?view=pause': ['確認済みの項目 2件', '残作業 2件'],
   '/design?view=documents': ['設計資料 4件', '原本の一覧 2件', '仕様変更の影響'],
   '/design?view=nonfunctional': ['分類ごとの条件 入力済み 0 / 6件'],
+  '/design?view=baselines': [
+    click('#baselines .primary'),
+    '固定する資料 4 / 4件を選択',
+  ],
   '/design?view=plans': ['実装計画 2件', '工程と依存関係 2工程'],
   ...Object.fromEntries(
     Object.keys(screens.get('/uml')).map((key) => [

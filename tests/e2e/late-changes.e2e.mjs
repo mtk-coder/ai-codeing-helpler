@@ -1,5 +1,6 @@
 import { browserTest as test } from '../helpers/browser-test.mjs';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { reviewPage, reviewWorkspace, taskRecords } from '../helpers/review-browser.mjs';
 import { updateProjects } from '../../app/storage/projects.mjs';
 import { digest } from '../../app/core/patch.mjs';
@@ -83,18 +84,24 @@ async function open(t) {
     await page.locator('#check-phase').press('Enter');
     await page.locator('#phase-results summary', { hasText: counts }).press('Enter');
   };
+  const shot = (name) =>
+    process.env.LATE_SHOTS &&
+    page.screenshot({
+      path: join(process.env.LATE_SHOTS, name + '-' + page.viewportSize().width + '.png'),
+      fullPage: true,
+    });
   const fits = async () =>
     assert.ok(
       await page.evaluate(
         () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
       ),
     );
-  return { page, go, gate, fits, table, start, judge, edit };
+  return { page, go, gate, fits, shot, table, start, judge, edit };
 }
 const opened = '#history section[aria-current] details[open]';
 
 test('適合の後に以前の記録へ付けた不適合を、工程確認から開いて改められる', async (t) => {
-  const { page, gate, fits, table, start, judge } = await open(t);
+  const { page, gate, fits, shot, table, start, judge } = await open(t);
   const rows = page.locator('#phase-results li');
   for (const [width, purpose, name] of [
     [1280, 'security', 'セキュリティ'],
@@ -109,9 +116,11 @@ test('適合の後に以前の記録へ付けた不適合を、工程確認か�
     const row = rows.filter({ hasText: '適合の後に以前の記録へ不適合' });
     await row.waitFor();
     await fits();
+    await shot('gate-late-' + purpose);
     await row.getByRole('link', { name: '確認履歴で確認' }).press('Enter');
     const note = page.locator('#history-note');
     await note.getByText('不適合あり 1件').waitFor();
+    await shot('history-late-' + purpose);
     const record = page.locator(opened);
     await record.getByText('記録 ' + first.id).waitFor();
     const form = record.locator('form');
@@ -126,7 +135,7 @@ test('適合の後に以前の記録へ付けた不適合を、工程確認か�
 });
 
 test('確認後に変わった設計書を示し、確認し直すと解消する', async (t) => {
-  const { page, go, gate, fits, table, start, judge, edit } = await open(t);
+  const { page, go, gate, fits, shot, table, start, judge, edit } = await open(t);
   const list = await table('review');
   await judge(await start(list), 'pass');
   for (const width of [1280, 360]) {
@@ -140,7 +149,9 @@ test('確認後に変わった設計書を示し、確認し直すと解消す�
       .first()
       .waitFor();
     await fits();
+    await shot('trace-materials');
     await gate(/レビュー\s要再確認 1件/);
+    await shot('gate-materials');
     await page
       .locator('#phase-results li', { hasText: '資料が変更。再確認：設計書「受付画面の設計」' })
       .getByRole('link', { name: '確認履歴で確認' })
@@ -151,6 +162,7 @@ test('確認後に変わった設計書を示し、確認し直すと解消す�
     assert.match(await link.getAttribute('href'), /^\/design\?view=documents&document=DESIGN-a#/);
     assert.ok(await record.locator('form select').isDisabled());
     await fits();
+    await shot('history-materials');
     await record.getByRole('button', { name: '再確認用に表と対象を選択' }).press('Enter');
     await page.locator('#start:enabled').press('Enter');
     const form = page.locator('#history form').first();
