@@ -235,6 +235,38 @@ export function retiredRuns(project, rows) {
   return retired;
 }
 
+const outcome = ({ status, location, reason }) =>
+  digest(JSON.stringify([status, location, reason]));
+
+// 適合と判定した時点で付いていた、同じ対象・観点表のほかの記録の不適合を控える。
+// 以前の記録も後から判定し直せるため、確認を始めた順だけでは、どちらの判定が新しいか分からない。
+function noteOutcome(project, run, item) {
+  const others = project.inspections.filter(
+    (row) =>
+      row !== run &&
+      row.targetId === run.targetId &&
+      row.checklistId === run.checklistId &&
+      row.purpose === run.purpose,
+  );
+  // 同じ内容の不適合を付け直した場合も、解消していない判定に戻す。
+  for (const row of others) delete row.resolved?.[item.id]?.[run.id];
+  delete run.resolved?.[item.id];
+  if (item.status !== 'pass') return;
+  const failures = others.flatMap((row) => {
+    const old = row.items.find((entry) => entry.id === item.id);
+    return old?.status === 'fail' ? [[row.id, outcome(old)]] : [];
+  });
+  if (failures.length) (run.resolved ??= {})[item.id] = Object.fromEntries(failures);
+}
+
+// 以前の記録の不適合が、すべて後の記録の適合より前に付いたと分かるか。分からない場合は解消としない。
+export function resolves(run, earlier) {
+  return earlier.items.every(
+    (item) =>
+      item.status !== 'fail' || run.resolved?.[item.id]?.[earlier.id] === outcome(item),
+  );
+}
+
 function stepFor(project, task) {
   if (!task.stepId) return;
   const plan = project.plans?.find((row) => row.id === task.planId);
@@ -430,6 +462,7 @@ export function applyInspection(project, input, trace) {
     const location = required(input.location, '該当箇所');
     const reason = required(input.reason, '確認理由');
     Object.assign(item, { status: input.status, location, reason });
+    noteOutcome(project, run, item);
     return run;
   }
   const table = find(project.checklists, input.checklistId, '観点表');

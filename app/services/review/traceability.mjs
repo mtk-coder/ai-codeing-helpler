@@ -1,5 +1,5 @@
 import { trackedFiles } from '../../core/ai-results.mjs';
-import { needsReview, tableChange } from '../inspection/checklists.mjs';
+import { needsReview, resolves, tableChange } from '../inspection/checklists.mjs';
 import { reviewCase, replacementKey, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
 import { absent } from '../../core/new-file.mjs';
@@ -340,6 +340,7 @@ export function matrix(project, planId = '') {
     }
   }
   const reviewKeys = new Map();
+  const runs = new Map();
   const deletedTables = new Set();
   for (const r of list(local(project.inspections)).values()) {
     if (r.purpose !== 'review') continue;
@@ -359,6 +360,7 @@ export function matrix(project, planId = '') {
       continue;
     const state = stale.has(r.targetId) ? '古い結果' : review(basis, r);
     if (tableChange(basis, r) === 'deleted') deletedTables.add(r.id);
+    runs.set(r.id, r);
     if (r.checklistId) reviewKeys.set(r.id, JSON.stringify([r.targetId, r.checklistId]));
     add(
       'review',
@@ -433,10 +435,11 @@ export function matrix(project, planId = '') {
         column === 'test' ? items.filter((i) => !i.automatic || !replaced.has(i.id)) : items;
       if (column === 'review') {
         // 同じ要件・対象・観点表を再確認した場合だけ、旧版と以前の判定を履歴に戻す。
-        // 始めただけや途中の確認では、以前の不適合を外さない。
+        // 始めただけや途中の確認では、以前の不適合を外さない。適合より後に付いたか、前後が分からない
+        // 不適合も残す。
         // 削除した観点表の記録は、以後に別の表の最新の記録が合格した場合も戻す（工程完了チェックと同じ条件）。
         const checked = new Set();
-        const decided = new Set();
+        const decided = new Map();
         const seen = new Set();
         const passed = new Set();
         counted = items.toReversed().filter((i) => {
@@ -446,10 +449,12 @@ export function matrix(project, planId = '') {
           if (!key) return true;
           if (i.state === '合格' && !seen.has(key)) passed.add(i.targetId);
           seen.add(key);
-          if (decided.has(key)) return false;
+          const later = decided.get(key) ?? [];
+          if (i.state === '失敗' ? later.some((id) => resolves(runs.get(id), runs.get(i.id))) : later.length)
+            return false;
           if (i.state === '古い結果') return !checked.has(key);
           checked.add(key);
-          if (['合格', '失敗'].includes(i.state)) decided.add(key);
+          if (['合格', '失敗'].includes(i.state)) decided.set(key, [...later, i.id]);
           return true;
         });
       }
