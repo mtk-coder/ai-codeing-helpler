@@ -133,12 +133,14 @@ test('Codex隔離準備中の無効化と接続の変更は入力送信前に拒
   let session = 'one',
     calls = 0;
   let before = () => {};
+  let during = () => {};
   const connection = {
     ticket: () => session,
     async send(reserve) {
       before();
       const { payload, validate } = reserve();
       calls++;
+      during();
       assert.match(payload.text, /観点その2/);
       assert.throws(() => validate('{"findings":[{}],"findings":[]}'));
       return { result: { status: 'success', text: validate('{"findings":[]}') } };
@@ -174,10 +176,20 @@ test('Codex隔離準備中の無効化と接続の変更は入力送信前に拒
   session = 'two';
   await assert.rejects(run('send', old));
   assert.deepEqual(await run('send', await prepare()), { findings: [] });
+  // AIの処理中に変わった場合は、送信前に断った場合と区別できるように伝える。
+  const ticket = await prepare();
+  during = () => {
+    session = 'three';
+  };
+  await assert.rejects(run('send', ticket), /^Error: AIへの送信は済んでいます/);
+  during = () => {};
   before = () =>
     updateProjects(c, (db) => {
       db.projects[0].defaults.draftCheck = false;
     });
-  await assert.rejects(run('send', await prepare()));
-  assert.equal(calls, 1);
+  await assert.rejects(
+    run('send', await prepare()),
+    (error) => !error.message.includes('送信は済んでいます'),
+  );
+  assert.equal(calls, 2);
 });
