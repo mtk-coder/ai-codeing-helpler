@@ -1,5 +1,5 @@
 import { api } from '../../api/client.js';
-import { bindFold, entryFolds } from '../../shared/fold.js';
+import { bindFold, entryFolds, reveal } from '../../shared/fold.js';
 
 const post = (data) => ({
   method: 'POST',
@@ -117,7 +117,8 @@ export async function start(doc, request) {
     workspace = get('workspace'),
     status = get('status'),
     results = get('results');
-  const dialog = doc.querySelector('main dialog');
+  const main = doc.querySelector('main');
+  const dialog = main.querySelector('dialog');
   bindFold(get('results-fold'), 'knowledge-results');
   const folds = entryFolds();
   const { category, sourceId } = record.elements;
@@ -127,6 +128,14 @@ export async function start(doc, request) {
     acknowledge = get('acknowledge');
   // ナビの再照合で破棄する表示処理と、サーバーに届いた登録の状態を分ける。
   let registration;
+  // 観点表への追加を送信した後の状態。応答と画面の再照合のどちらが先でも、両方を終えてから結果を示す。
+  let adding;
+  // 保存前の照合だけを行っている操作。画面の再照合で中断したら interrupted に移し、照合後に示す。
+  let attempt;
+  let interrupted;
+  // 画面を離れる前のフォーカスと、上部に示した保存結果。再照合の後に戻す。
+  let leave;
+  let said = '';
   let projectId,
     revision = 0,
     verifying = false,
@@ -154,7 +163,32 @@ export async function start(doc, request) {
   function stop(message) {
     if (retired) return;
     retired = true;
+    attempt = interrupted = undefined;
     clear(message);
+  }
+  // 入力を残せない停止では、保存の状態だけを短く示す。案件が変わった場合には使わない。
+  function outcomeNote() {
+    if (adding?.result) return '観点は追加済みです。';
+    if (adding) return '観点を追加できたかは、再読み込みして事例の「追加済み」で確認してください。';
+    return (attempt ?? interrupted)?.unsaved ?? '';
+  }
+  // 利用者が押した操作の結果を、操作した場所に示して読めるようにする。
+  function tell(element, text) {
+    const target = element.isConnected ? element : status;
+    target.textContent = text;
+    if (target === status) said = text;
+    reveal(target);
+    target.tabIndex = -1;
+    target.focus();
+  }
+  function announce() {
+    if (!interrupted || busy || verifying || !aligned()) return;
+    const { message, unsaved, next, reason } = interrupted;
+    interrupted = undefined;
+    tell(
+      message,
+      unsaved + (reason ?? '画面を離れたため中断しました。') + '入力は残しています。' + next,
+    );
   }
   get('retry').onclick = () => doc.defaultView.location.reload();
   get('projects').href = '/projects' + doc.defaultView.location.hash;
@@ -184,7 +218,7 @@ export async function start(doc, request) {
       data = await request('/api/projects', { cache: 'no-store' });
     } catch {
       if (version === revision && !registration)
-        stop('プロジェクトを確認できません。再読み込みしてください。');
+        stop('プロジェクトを確認できません。再読み込みしてください。' + outcomeNote());
       return;
     }
     if (version !== revision || !aligned()) return;
@@ -201,7 +235,7 @@ export async function start(doc, request) {
   }
   function lock() {
     const disabled = retired || nav.projectState !== 'ready' || verifying;
-    workspace.inert = disabled || busy || !!registration?.sending;
+    workspace.inert = disabled || busy || !!registration?.sending || !!adding;
     record.inert = search.inert = !!registration;
     record.querySelector('button').disabled = !!registration;
     // 結果不明のときも、一覧と出典はキーボードで読めるようにする。
@@ -217,19 +251,56 @@ export async function start(doc, request) {
     verifying = true;
     lock();
     try {
-      if (await current(version)) status.textContent = '';
+      if (await current(version)) status.textContent = said;
     } finally {
       if (version === revision) {
         verifying = false;
         lock();
       }
     }
+    if (version === revision && !retired) await settle();
+  }
+  // 再照合を終えた後に、離れている間に中断した操作か、届いた保存結果を示す。
+  async function settle() {
+    if (adding) return settleAdding();
+    announce();
+    // 照合中は入力欄を無効にするため、離れる前の入力位置に戻す。
+    if (doc.activeElement === doc.body && leave?.isConnected) leave.focus({ preventScroll: true });
+    leave = undefined;
+  }
+  async function settleAdding() {
+    if (!adding?.done || verifying || (adding.left && busy) || !aligned()) return;
+    const version = revision;
+    if (adding.error?.status === 403) return stop(adding.error.message);
+    // ここで再照合に追い越された場合は、次の照合の後に示す。
+    if (!(await current(version)) || version !== revision || !adding) return;
+    const { message, showItem, list, result, error, left } = adding;
+    adding = undefined;
+    lock();
+    let text =
+      error instanceof TypeError
+        ? '追加の結果を受け取れませんでした。もう一度「追加内容を確認」を押してください。追加済みなら重複しません。'
+        : error?.message;
+    if (result) {
+      const { created, item } = result;
+      showItem(list, item);
+      text =
+        (created ? '追加しました。' : '登録済みです。既存の出典を保持しました。') +
+        item.id +
+        ' / 出典 ' +
+        (item.sourceKnowledgeId ?? 'なし');
+    }
+    if (left) tell(message, text);
+    else message.textContent = text;
   }
   // ナビによる切替は再読み込みを伴う。旧ページの処理は再開しない。
-  async function run(work, message = status) {
-    if (registration || busy || verifying || !aligned()) return;
+  // 保存する操作は unsaved と next を渡し、保存前に中断したときの案内に使う。
+  async function run(work, message = status, guide) {
+    if (registration || (adding && guide) || busy || verifying || !aligned()) return;
     const version = revision;
+    said = '';
     busy = true;
+    attempt = guide && { message, ...guide };
     const previousFocus = doc.activeElement;
     lock();
     status.textContent = '読み込み中…';
@@ -237,6 +308,7 @@ export async function start(doc, request) {
       const project = await current(version);
       if (project && version === revision && aligned()) {
         status.textContent = '';
+        attempt = undefined;
         await work(version);
       }
     } catch (error) {
@@ -247,6 +319,7 @@ export async function start(doc, request) {
     } finally {
       if (version === revision) {
         busy = false;
+        attempt = undefined;
         lock();
       }
       if (
@@ -262,7 +335,7 @@ export async function start(doc, request) {
     }
   }
   function confirm(entry, list, value, message, showItem) {
-    if (registration || busy || verifying || dialog.open || !aligned()) return;
+    if (registration || adding || busy || verifying || dialog.open || !aligned()) return;
     dialog.querySelector('p').textContent = [
       entry.title,
       entry.id,
@@ -273,25 +346,35 @@ export async function start(doc, request) {
     dialog.querySelector('.primary').onclick = () => {
       if (!dialog.open) return;
       dialog.close();
-      return run(async (version) => {
-        const { created, item } = await request(
-          '/api/inspection',
-          post({
-            action: 'addItem',
-            projectId,
-            checklistId: list.id,
-            text: value,
-            sourceKnowledgeId: entry.id,
-          }),
-        );
-        if (!(await current(version))) return;
-        showItem(list, item);
-        message.textContent =
-          (created ? '追加しました。' : '登録済みです。既存の出典を保持しました。') +
-          item.id +
-          ' / 出典 ' +
-          (item.sourceKnowledgeId ?? 'なし');
-      }, message);
+      return run(
+        async () => {
+          const sent = { message, showItem, list };
+          adding = sent;
+          lock();
+          message.textContent = '追加しています…';
+          try {
+            sent.result = await request(
+              '/api/inspection',
+              post({
+                action: 'addItem',
+                projectId,
+                checklistId: list.id,
+                text: value,
+                sourceKnowledgeId: entry.id,
+              }),
+            );
+          } catch (error) {
+            sent.error = error;
+          }
+          sent.done = true;
+          await settleAdding();
+        },
+        message,
+        {
+          unsaved: '観点表に追加していません。',
+          next: 'もう一度「追加内容を確認」を押してください。',
+        },
+      );
     };
     dialog.showModal();
   }
@@ -411,6 +494,12 @@ export async function start(doc, request) {
     if (!registration || registration.sending || !aligned()) return;
     const version = revision;
     const outcome = get('outcome');
+    // 登録を押した結果だけにフォーカスを移す。後の再照合では読んでいる位置を奪わない。
+    const report = (text) => {
+      if (registration.told) outcome.textContent = text;
+      else tell(outcome, text);
+      registration.told = true;
+    };
     recovery.hidden = false;
     recover.hidden = acknowledge.hidden = true;
     outcome.textContent = '保存結果を確認しています…';
@@ -427,14 +516,18 @@ export async function start(doc, request) {
     if (version !== revision || !aligned()) return;
     if (!entries) {
       get('count').textContent = '';
-      outcome.textContent = '保存結果を取得できません。再登録せず、保存結果を再取得してください。';
       recover.hidden = false;
+      report(
+        registration.saved
+          ? '事例は登録済みです。一覧を取得できません。再登録せず、保存結果を再取得してください。'
+          : '保存結果を取得できません。再登録せず、保存結果を再取得してください。',
+      );
       return;
     }
     needsRefresh = false;
     if (registration.saved) {
       finishRegistration(true);
-      status.textContent = '登録しました。';
+      tell(status, '登録しました。');
       return;
     }
     const { input } = registration;
@@ -444,20 +537,21 @@ export async function start(doc, request) {
       ),
     );
     registration.matched = matches.length > 0;
-    outcome.textContent =
-      '登録の応答を受け取れませんでした。' +
-      (matches.length
-        ? '同じ内容の事例が ' +
-          matches.length +
-          ' 件あります。最新の一致候補：' +
-          matches[0].id +
-          '（' +
-          matches[0].title +
-          '）。確認後は入力を消去します。'
-        : '同じ内容の事例は見つかりません。確認後に入力を編集できます。') +
-      '一覧を確認してください。自動で再送しません。';
     acknowledge.hidden = false;
     lock();
+    report(
+      '登録の応答を受け取れませんでした。' +
+        (matches.length
+          ? '同じ内容の事例が ' +
+            matches.length +
+            ' 件あります。最新の一致候補：' +
+            matches[0].id +
+            '（' +
+            matches[0].title +
+            '）。確認後は入力を消去します。'
+          : '同じ内容の事例は見つかりません。確認後に入力を編集できます。') +
+        '一覧を確認してください。自動で再送しません。',
+    );
   }
   recover.onclick = () => {
     if (!recover.hidden) return reconcile();
@@ -469,32 +563,48 @@ export async function start(doc, request) {
   };
   record.onsubmit = (event) => {
     event.preventDefault();
-    if (registration) return;
+    if (registration || adding) return;
     const error = record.querySelector('[role=alert]');
     error.textContent = '';
-    return run(async () => {
-      const input = Object.fromEntries(new doc.defaultView.FormData(record));
-      registration = { input, sending: true };
-      lock();
-      status.textContent = '事例を登録しています…';
-      try {
-        await request('/api/knowledge', post({ ...input, projectId }));
-        registration.saved = true;
-      } catch (e) {
-        if ([400, 403, 409, 413].includes(e.status)) {
-          finishRegistration(false);
-          throw e;
+    const guide = {
+      unsaved: '登録していません。',
+      next: '内容を確認し、もう一度「登録する」を押してください。',
+    };
+    return run(
+      async (version) => {
+        const input = Object.fromEntries(new doc.defaultView.FormData(record));
+        registration = { input, sending: true };
+        lock();
+        status.textContent = '事例を登録しています…';
+        try {
+          await request('/api/knowledge', post({ ...input, projectId }));
+          registration.saved = true;
+        } catch (e) {
+          if ([400, 403, 409, 413].includes(e.status)) {
+            finishRegistration(false);
+            if (version === revision) throw e;
+            if (e.status === 403) return stop(e.message);
+            // 画面を離れた後に拒否された場合も、再照合を終えてから理由を示す。
+            interrupted = { ...guide, message: error, reason: e.message };
+            return announce();
+          }
         }
-      }
-      registration.sending = false;
-      await reconcile();
-    }, error);
+        registration.sending = false;
+        await reconcile();
+      },
+      error,
+      guide,
+    );
   };
-  function synchronize() {
+  async function synchronize() {
     if (retired) return;
     // 再照合のたびに前の照合や保存処理の応答を無効にする。
     revision++;
-    if (busy) needsRefresh = true;
+    if (main.contains(doc.activeElement)) leave = doc.activeElement;
+    if (adding) adding.left = true;
+    else if (attempt) interrupted = attempt;
+    else if (busy && !registration) needsRefresh = true;
+    attempt = undefined;
     busy = verifying = false;
     lock();
     if (!nav.projectState || nav.projectState === 'loading') {
@@ -503,7 +613,8 @@ export async function start(doc, request) {
       return;
     }
     if (nav.projectState !== 'ready' || nav.activeProjectId === undefined) {
-      clear('作業対象が未確定です。再読み込みしてください。');
+      clear('作業対象が未確定です。再読み込みしてください。' + outcomeNote());
+      interrupted = undefined;
       needsRefresh = true;
       return;
     }
@@ -519,7 +630,9 @@ export async function start(doc, request) {
     }
     if (!needsRefresh) return verify();
     needsRefresh = false;
-    return run(refresh);
+    const version = revision;
+    await run(refresh);
+    if (version === revision && !retired) await settle();
   }
   doc.addEventListener('ach:project-state', synchronize);
   await synchronize();

@@ -231,7 +231,7 @@ test('別タブのプロジェクト切替とコピー直前の通信失敗で�
     db.projects[0].aiRules.rules[0].text = '変更された規約';
   });
   await resume();
-  await $('notice')
+  await $('withdrawal')
     .getByText(/内容が変わりました/)
     .waitFor();
   assert.ok(await $('record').isDisabled());

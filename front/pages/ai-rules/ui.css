@@ -70,6 +70,23 @@
 #instructions p {
   color: var(--muted);
 }
+/* 取り下げの案内は操作欄の間に場所を取り、離れた位置を見ている間も画面の端に留まる。 */
+#instructions #withdrawn:not([hidden]) {
+  position: sticky;
+  z-index: 10;
+  top: 1rem;
+  bottom: 1rem;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 0.8rem 1rem;
+  border: 1px solid #ffc391;
+  border-radius: 8px;
+  background: var(--panel);
+}
+#instructions #withdrawal {
+  margin: 0 0 0.6rem;
+  color: var(--text);
+}
 @media (max-width: 600px) {
   #instructions {
     padding: 20px 12px;
