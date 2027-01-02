@@ -1,3 +1,4 @@
+import { soundBaseline } from '../core/baselines.mjs';
 import { textVersion } from '../core/version.mjs';
 
 // 資料の過去の本文。案件の記録（登録簿の JSON）とは別の表に置き、普段の読み書きを重くしない。
@@ -75,6 +76,12 @@ function readRecords(value, found) {
   }
 }
 
+// 基準の版。照合値は usage が集める。1件でも記録の一部を読めなければ、どの版が失われたか
+// 分からないため、その案件の版をすべて使用中とする。
+function readBaselines(value, found) {
+  if (!Array.isArray(value) || !value.every(soundBaseline)) found.all = true;
+}
+
 // 確認・承認の記録のうち、仕様書の版を使うのは設計の確認だけ。
 const versionless = new Set(['inspectStart', 'inspect', 'approve', 'reject', 'securityConfirm']);
 function readSignoffs(value, found) {
@@ -105,7 +112,7 @@ function readSignoffs(value, found) {
 // 欄を足すときは、ここへも足す。版を決めずに資料だけを書く記録には、専用の読み方を作る。
 // ここにない欄は、後のアプリが足した記録かもしれないため、使っているとみなして調べる。
 export const projectFields = {
-  baselines: readRecords,
+  baselines: readBaselines,
   phaseDecisions: readRecords,
   changeRequests: readRecords,
   designChecks: readChecks,
@@ -260,12 +267,14 @@ function writer(sql) {
     move.run(free(project, item), project, item, maxNo);
     return last.get(project, item).no + 1;
   }
+  function append(project, item, title, content, saved = null, name = null) {
+    const no = next(project, item, last.get(project, item));
+    insert.run(project, item, no, title, textVersion(content), saved, name, content);
+  }
   // 今の版と同じ内容なら増やさない。元の内容に戻した場合は、新しい番号で残す。
-  function add(project, item, title, content, saved = null, name = null) {
-    const digest = textVersion(content);
-    const latest = last.get(project, item);
-    if (latest?.digest === digest) return;
-    insert.run(project, item, next(project, item, latest), title, digest, saved, name, content);
+  function add(project, item, title, content, saved, name) {
+    if (last.get(project, item)?.digest !== textVersion(content))
+      append(project, item, title, content, saved, name);
   }
   // 記録していない変更に追いつく。いつ誰が保存したか分からないため、日時と名前は残さない。
   function follow(project, item, { title, content, revised }) {
@@ -276,7 +285,7 @@ function writer(sql) {
     if (revised !== null && textVersion(revised) !== current) add(project, item, title, revised);
     add(project, item, title, content);
   }
-  return { add, follow, free, last };
+  return { add, append, follow, free, last };
 }
 
 // 利用者が削除した資料の版を消す。設計の確認に使った版も、画面で確かめた上での削除なので残さない。
@@ -327,6 +336,25 @@ export function record(sql, before, db) {
     }
     if (changed) attempt(sql, () => trim(sql, db, project, saved));
   }
+}
+
+// 基準の版が使う本文を、後から読めるように残す。登録簿の保存と同じトランザクションで呼ぶ。
+// 今の本文の版がないか、消されているか、壊れていれば、新しい番号で足す。
+// texts は資料以外の記録を文章にしたもの。この処理のほかでは、自動で消さない。
+export function keepVersions(sql, project, ids, texts) {
+  sql.exec(schema);
+  const { append, follow } = writer(sql);
+  const { rows } = materials(project);
+  function keep(item, title, content, ...signed) {
+    const found = findVersion(sql, project.id, item, textVersion(content));
+    if (typeof found?.body !== 'string') append(project.id, item, title, content, ...signed);
+  }
+  for (const item of ids) {
+    const row = rows.get(item);
+    follow(project.id, item, row);
+    keep(item, row.title, row.content);
+  }
+  for (const { item, title, content, at, name } of texts) keep(item, title, content, at, name);
 }
 
 // 起動時に表を用意し、版がない資料と、以前のアプリで変えたり消したりした資料に合わせる。
@@ -528,15 +556,42 @@ export function findVersion(sql, project, item, digest, until = '9') {
   return rows[0] && { ...rows[0], body: null };
 }
 
+// 案件の版を本文なしで一度に読み、照合値から探す関数を返す。多くの版を並べる画面で使う。
+// 選び方は findVersion と同じ。本文が壊れているかは、開くまで調べない。
+export function versionIndex(sql, project) {
+  const index = new Map();
+  const key = (item, digest) => item + ' ' + digest;
+  if (sql && prepared(sql))
+    for (const row of sql
+      .prepare(
+        'SELECT item,no,digest,saved,body IS NOT NULL AS kept FROM versions WHERE project=? AND ' +
+          validNo +
+          ' ORDER BY no DESC',
+      )
+      .iterate(project)) {
+      const rows = index.get(key(row.item, row.digest));
+      if (rows) rows.push(row);
+      else index.set(key(row.item, row.digest), [row]);
+    }
+  return (item, digest, until = '9') => {
+    const all = index.get(key(item, digest)) ?? [];
+    const kept = all.filter((row) => row.kept);
+    const rows = kept.length ? kept : all;
+    const found = rows.find((row) => !((row.saved ?? '') > until)) ?? rows[0];
+    return found && { no: found.no, kept: !!found.kept };
+  };
+}
+
 const changed =
   '表示した後に過去の版が変わりました。最新の一覧を確かめてから、やり直してください。';
 const sameUses = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // 本文だけを消す。番号、日時、名前、照合値は残す。最新の版は、今の資料と同じ本文なので消さない。
 // 壊れた最新の版は、今の資料の本文で直す。
+// 削除した資料と、資料以外の記録を文章にしたものには今の本文がないため、最新の版も消せる。
 export function eraseVersion(sql, db, project, item, { no, digest, uses }) {
   const current = contentOf(project, item);
-  if (!current || !prepared(sql)) throw new VersionError(changed);
-  writer(sql).follow(project.id, item, current);
+  if (!prepared(sql)) throw new VersionError(changed);
+  if (current) writer(sql).follow(project.id, item, current);
   const { rows } = inspectVersions(sql, db, project, item);
   const row = rows.find((r) => r.no === no && r.digest === digest);
   // 確かめている間に確認や合意に使われた版を、知らせずに消さない。
@@ -546,7 +601,7 @@ export function eraseVersion(sql, db, project, item, { no, digest, uses }) {
       .prepare('UPDATE versions SET body=?,erased=?,reason=? WHERE project=? AND item=? AND no=?')
       .run(...values, project.id, item, no);
   const broken = row.state === 'broken';
-  if (row === rows.at(-1)) {
+  if (current && row === rows.at(-1)) {
     if (!broken || current.content === null)
       throw new VersionError(
         '最新の版の本文は消せません。先に資料の本文を直して保存してください。',

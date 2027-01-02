@@ -1,0 +1,286 @@
+import { randomUUID } from 'node:crypto';
+import { fixedDigest, soundBaseline } from '../../core/baselines.mjs';
+import { digest } from '../../core/patch.mjs';
+import { comparable, textVersion } from '../../core/version.mjs';
+import { readName } from '../projects/signoffs.mjs';
+import { fullDifference } from '../review/spec-change.mjs';
+import { readNonfunctional } from './nonfunctional.mjs';
+
+// 合意した時点の資料の組。資料の ID と本文の照合値だけを案件の baselines に置き、本文は
+// versions の表に残す。資料・records には触れず、レビューやテストの結果を古くしない。
+export const titleLimit = 100;
+export const reasonLimit = 1000;
+
+const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+const list = (value) => (Array.isArray(value) ? value : []);
+const text = (value) => (typeof value === 'string' ? value : null);
+const typeOf = (id) => id.split('-')[0];
+
+// readable が false の一覧にない資料は、削除したかどうかが分からない。
+function gather(project) {
+  const rows = new Map();
+  const whole = {};
+  for (const field of ['documents', 'umlDiagrams']) {
+    const all = list(project[field]);
+    const known = all.filter((row) => typeof row?.id === 'string');
+    whole[field] =
+      known.length === all.length &&
+      (project[field] === undefined || Array.isArray(project[field]));
+    for (const { id, title, kind, content } of known) {
+      const body = text(content);
+      // 本文のない図は、画面では未登録として扱う。
+      const empty = field === 'umlDiagrams' && body !== null && !body.trim();
+      rows.set(id, {
+        ...{ id, type: typeOf(id), title: text(title) ?? '', body, empty },
+        ...(field === 'umlDiagrams' ? { kind } : {}),
+        version: body === null ? null : textVersion(body),
+      });
+    }
+  }
+  return {
+    rows,
+    shown: [...rows.values()].filter((row) => !row.empty),
+    gone: (id) => !rows.has(id) && whole[typeOf(id) === 'UML' ? 'umlDiagrams' : 'documents'],
+  };
+}
+
+// 画面に出ている欄だけを使う。判断を変えた後に残る、隠れた入力は含めない。
+const decisions = { needed: '必要', unneeded: '不要', undecided: '未定' };
+const entries = (project) =>
+  readNonfunctional(project).items.map(({ key, name, decision, target, reason }) => {
+    const value = { needed: target, unneeded: reason }[decision] ?? '';
+    return { key, name, decision, value: value.trim() ? comparable(value) : '' };
+  });
+export const nonfunctionalText = (project) =>
+  entries(project)
+    .map(({ name, decision, value }) =>
+      [
+        name + '　' + (decisions[decision] ?? '未入力'),
+        ...(value ? [decision === 'needed' ? '目標値' : '不要の理由', value] : []),
+      ].join('\n'),
+    )
+    .join('\n\n');
+// 分類の名前や文の形をアプリの更新で変えても「変更あり」にしないよう、入力だけで比べる。
+const nonfunctionalValue = (project) =>
+  digest(
+    JSON.stringify(
+      entries(project)
+        .filter((row) => row.decision)
+        .map(({ key, decision, value }) => [key, decision, value]),
+    ),
+  );
+const nonfunctional = { item: 'NONFUNCTIONAL', title: '非機能要件' };
+
+const revisionOf = (project, { shown }) =>
+  digest(
+    JSON.stringify([
+      shown.map(({ id, title, version }) => [id, title, version]),
+      nonfunctionalValue(project),
+    ]),
+  );
+
+// 読めない記録も捨てずに残す。記録が使う版を、読めるようになるまで消さないため。
+const saved = ({ baselines }) =>
+  Array.isArray(baselines) ? baselines : baselines === undefined ? [] : [baselines];
+const usable = (row) => isRecord(row) && text(row.id) !== null && Array.isArray(row.items);
+const released = (row) => row.released !== undefined;
+const signed = (row) => ({
+  at: text(row?.at),
+  ...(row?.name === null || text(row?.name) !== null ? { name: row.name } : {}),
+});
+const now = (row) => ({
+  title: row.title,
+  type: row.type,
+  ...(row.kind ? { kind: row.kind } : {}),
+});
+
+function stateOf({ rows, gone }, { id, version }) {
+  const current = rows.get(id);
+  if (!current) return gone(id) ? 'deleted' : 'unknown';
+  if (current.version === null || !/^[0-9a-f]{64}$/.test(version)) return 'unknown';
+  return current.version === version ? 'same' : 'changed';
+}
+function nonfunctionalState(project, row) {
+  const fixed = text(row.texts?.nonfunctional?.value);
+  if (!fixed) return 'unknown';
+  return fixed === nonfunctionalValue(project) ? 'same' : 'changed';
+}
+
+function describe(project, all, row, find) {
+  const open = !released(row);
+  const until = text(row.at) ?? undefined;
+  const version = (item, value) => find(item, value, until) ?? { no: null, kept: false };
+  const fixed = row.items.filter((item) => text(item?.id) !== null);
+  const items = fixed.map((item) => {
+    const current = all.rows.get(item.id);
+    const title = text(item.title) ?? '';
+    return {
+      ...{ id: item.id, type: typeOf(item.id), title },
+      ...(current?.kind ? { kind: current.kind } : {}),
+      ...(current && current.title !== title ? { renamed: current.title } : {}),
+      state: open ? stateOf(all, item) : null,
+      ...version(item.id, item.version),
+      nowNo: (current?.version && find(item.id, current.version)?.no) ?? null,
+    };
+  });
+  const used = new Set(fixed.map((item) => item.id));
+  const others = new Set(list(row.otherIds));
+  const rest = all.shown.filter(({ id }) => open && !used.has(id));
+  const pick = (test) => rest.filter(test).map((other) => ({ id: other.id, ...now(other) }));
+  return {
+    id: row.id,
+    title: text(row.title) ?? '',
+    ...signed(row),
+    damaged: !soundBaseline(row),
+    released: open ? null : { ...signed(row.released), reason: text(row.released?.reason) ?? '' },
+    items,
+    nonfunctional: {
+      state: open ? nonfunctionalState(project, row) : null,
+      ...version(nonfunctional.item, row.texts?.nonfunctional?.version),
+    },
+    // 固定した時に選ばなかった資料は、後から足した資料と分ける。
+    added: pick(({ id }) => !others.has(id)),
+    others: pick(({ id }) => others.has(id)),
+  };
+}
+
+// 画面用の一覧。find(資料の ID, 照合値, 日時) は版の番号と、本文が残っているかを返す。
+export function overview(db, project, find) {
+  const all = gather(project);
+  const rows = saved(project);
+  const baselines = rows
+    .filter(usable)
+    .map((row) => describe(project, all, row, find))
+    .reverse();
+  const current = baselines.find((row) => !row.released);
+  return {
+    projectId: project.id,
+    signer: readName(db),
+    titleLimit,
+    reasonLimit,
+    materials: {
+      revision: revisionOf(project, all),
+      rows: all.shown.map((row) => ({ id: row.id, ...now(row), readable: row.version !== null })),
+    },
+    // 既定の比較の相手は、解除していない最新のもの。
+    baselines: baselines.map((row) => ({ ...row, current: row === current })),
+    unreadable: rows.length - baselines.length,
+  };
+}
+
+// keep(資料の ID, 文章) は、今の本文を版として残す。失敗したら案件の記録も保存しない。
+export function createBaseline(db, project, { title, revision, ids }, keep) {
+  if (
+    typeof title !== 'string' ||
+    !title.trim() ||
+    title.trim().length > titleLimit ||
+    !title.isWellFormed() ||
+    /[\p{Cc}\p{Zl}\p{Zp}]/u.test(title.trim())
+  )
+    throw new Error('基準の版の名前は' + titleLimit + '文字以内の1行で入力してください。');
+  const all = gather(project);
+  if (revision !== revisionOf(project, all))
+    throw new Error(
+      '表示した後に資料または非機能要件が変わりました。一覧を読み込み直して、内容を確かめてください。',
+    );
+  const wanted = new Set(Array.isArray(ids) ? ids : []);
+  const picked = all.shown.filter((row) => wanted.has(row.id) && row.version !== null);
+  if (!picked.length || picked.length !== ids.length)
+    throw new Error('固定する資料を1件以上、一覧から選んでください。');
+  const at = new Date().toISOString();
+  const name = readName(db);
+  const content = nonfunctionalText(project);
+  keep(
+    picked.map((row) => row.id),
+    [{ ...nonfunctional, content, at, name }],
+  );
+  const fixed = {
+    items: picked.map(({ id, title, version }) => ({ id, title, version })),
+    texts: {
+      nonfunctional: { version: textVersion(content), value: nonfunctionalValue(project) },
+    },
+  };
+  const row = {
+    id: 'BASE-' + randomUUID(),
+    title: title.trim(),
+    ...fixed,
+    fixed: fixedDigest(fixed),
+    otherIds: all.shown.filter((other) => !picked.includes(other)).map((other) => other.id),
+    at,
+    name,
+  };
+  project.baselines = [...saved(project), row];
+  return row;
+}
+
+function select(project, id) {
+  const row = saved(project).find((item) => usable(item) && item.id === id);
+  if (!row) throw new Error('基準の版が見つかりません。一覧を読み込み直してください。');
+  return row;
+}
+
+// 記録は消さず、比較の対象から外す。固定した本文も残す。
+export function releaseBaseline(db, project, { id, reason }) {
+  const row = select(project, id);
+  if (released(row))
+    throw new Error('この基準の版は、すでに解除されています。一覧を読み込み直してください。');
+  if (
+    typeof reason !== 'string' ||
+    !reason.trim() ||
+    reason.trim().length > reasonLimit ||
+    !reason.isWellFormed()
+  )
+    throw new Error('解除する理由を' + reasonLimit + '文字以内で入力してください。');
+  row.released = { reason: reason.trim(), at: new Date().toISOString(), name: readName(db) };
+  return row;
+}
+
+// 固定した1件と、今の内容。item は資料の ID か 'nonfunctional'。
+export function fixedItem(project, id, item) {
+  const row = select(project, id);
+  const all = gather(project);
+  const open = !released(row);
+  const until = text(row.at) ?? undefined;
+  const same = (test) => saved(project).filter((other) => usable(other) && test(other));
+  const titles = (rows) => rows.map((other) => text(other.title) ?? '');
+  if (item === 'nonfunctional') {
+    const version = text(row.texts?.nonfunctional?.version);
+    return {
+      ...{ item: nonfunctional.item, version, until },
+      state: open ? nonfunctionalState(project, row) : null,
+      content: open ? nonfunctionalText(project) : null,
+      present: false,
+      baselines: titles(same((other) => other.texts?.nonfunctional?.version === version)),
+    };
+  }
+  const found = row.items.find((other) => text(other?.id) !== null && other.id === item);
+  if (!found) throw new Error('この基準の版に、その資料はありません。');
+  const version = text(found.version);
+  return {
+    ...{ item, version, until },
+    state: open ? stateOf(all, found) : null,
+    content: (open && all.rows.get(item)?.body) ?? null,
+    present: !all.gone(item),
+    baselines: titles(
+      same((other) => other.items.some((o) => o?.id === item && o.version === version)),
+    ),
+  };
+}
+
+// 固定した本文と、今までの差。version は読み出した版で、なければ undefined。
+// 今ある資料の本文は「過去の版」で消すため、ここから消せるのは資料の一覧にないものだけ。
+export function compareFixed(fixed, version, uses) {
+  const { state, content, baselines } = fixed;
+  const body = version?.body ?? null;
+  const view = { state, no: version?.no ?? null, body };
+  if (body === null)
+    return { ...view, erased: version?.erased ?? null, reason: version?.reason ?? null };
+  if (state === 'changed' && content !== null) Object.assign(view, fullDifference(body, content));
+  if (!fixed.present)
+    view.erase = {
+      baselines,
+      uses: uses.filter((use) => use.name !== '基準の版'),
+      confirmation: digest(JSON.stringify([fixed.item, fixed.version, baselines, uses])),
+    };
+  return view;
+}

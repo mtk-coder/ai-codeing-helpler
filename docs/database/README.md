@@ -71,6 +71,8 @@
 
 UML の図は案件の JSON に `umlDiagrams` 配列（id、kind、title、content、revision）として加える。欄がない既存の案件は「未登録」と扱い、表や user_version の変更と移行は不要。
 
+基準の版は案件の JSON に `baselines` 配列として足し、固定した本文は `versions` 表の版を照合値で指す。非機能要件を文章に直したものは、同じ表に `NONFUNCTIONAL` という ID で置く。[項目](../features/baselines.md#保存と利用範囲)を参照。欄がない既存の案件は「まだない」と扱い、表や user_version の変更と移行は不要。以前のアプリもこの欄を残したまま同じ DB を使える。
+
 非機能要件は案件の JSON に `nonfunctional`（revision と、分類ごとの decision、target、reason）として加える。資料や変更案の記録とは分ける。欄がない既存の案件は「未入力」と扱い、表の変更と移行は不要。
 
 矛盾の修正は案件の JSON に `conflictFixes`（照合 ID ごとの選択と入力、直した依頼文、未反映の修正案、反映の記録と元に戻した日時。反映の記録には、直前と直後の文の照合値（SHA-256）と位置を含み、全文は複製しない）として加える。意味照合の結果には、依頼文の控え `request` と引用の位置 `places` を加える。欄がない既存の結果は「特定できない」と扱い、表の変更と移行は不要。

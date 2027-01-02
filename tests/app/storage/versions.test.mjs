@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setup } from '../../helpers/review.mjs';
 import * as trace from '../../../app/core/trace.mjs';
+import { fixedDigest } from '../../../app/core/baselines.mjs';
 import { textVersion } from '../../../app/core/version.mjs';
 import { saveDocument } from '../../../app/server/design.mjs';
 import { findSecrets } from '../../../app/services/projects/backup.mjs';
@@ -40,6 +41,12 @@ import {
 } from '../../../app/storage/projects.mjs';
 
 const module = (path) => new URL('../../../app/' + path, import.meta.url).href;
+
+// 基準の版の記録のうち、資料の版を指す部分。
+function baseline(...items) {
+  const texts = { nonfunctional: { version: textVersion('非機能'), value: textVersion('値') } };
+  return { id: 'BASE-1', items, texts, fixed: fixedDigest({ items, texts }) };
+}
 
 function prepare(t) {
   const { repo, aux } = setup(t);
@@ -300,7 +307,7 @@ test('資料を削除したら使われていない版を消し、基準の版�
   const [first] = list(spec.id);
   // 後の版のアプリが足す記録の形。照合値がどの深さにあっても使用中とする。
   edit((p) => {
-    p.baselines = [{ id: 'BASE-1', items: [{ id: spec.id, version: first.digest }] }];
+    p.baselines = [baseline({ id: spec.id, version: first.digest })];
   });
   const owner = readProjects(c).projects[0].id;
   raw(
@@ -485,7 +492,7 @@ test('使用中の版と最新の版は、上限を超えていても選ばな�
   const restB = ['b0', 'b1', 'b2', 'b3', 'b4'];
   const checks = (version) => ({ D: { projectId: 'P', specs: { [a.id]: { version } } } });
   edit((p) => {
-    p.baselines = [{ items: [{ id: a.id, version: digests[0] }] }];
+    p.baselines = [baseline({ id: a.id, version: digests[0] })];
     p.phaseDecisions = [{ materials: { [a.id]: digests[1] } }];
     p.changeRequests = [{ specId: a.id, before: digests[2], after: null }];
     p.designChecks = checks(digests[3]);
@@ -515,7 +522,7 @@ test('使用中の版と最新の版は、上限を超えていても選ばな�
     );
     assert.deepEqual(
       change((p) => {
-        p.baselines = [{ items: [{ id: a.id, version }] }];
+        p.changeRequests = [{ items: [{ id: a.id, version }] }];
       }),
       restB,
     );
@@ -664,7 +671,7 @@ test('確認や固定に使った版の参照が読めなければ、その資�
   // どの仕様書の確認か分からなければ、その案件の版を消さない。
   for (const design of [null, 'x', [], {}, { specs: null }, { specs: 'x' }, { specs: [] }])
     assert.deepEqual(choose('designChecks', { 'DESIGN-1': design }), []);
-  for (const key of ['baselines', 'phaseDecisions', 'changeRequests']) {
+  for (const key of ['phaseDecisions', 'changeRequests']) {
     for (const record of [
       { items: [{ id: a.id, version: digest }] },
       { version: 1, materials: { [a.id]: digest } },
@@ -685,6 +692,53 @@ test('確認や固定に使った版の参照が読めなければ、その資�
       assert.deepEqual(choose(key, [record]), free, JSON.stringify(record));
     assert.deepEqual(choose(key, [null]), []);
     assert.deepEqual(choose(key, ['zz']), []);
+  }
+});
+
+test('基準の版が使う版は消さず、一部でも壊れていれば、その案件の版を1つも消さない', (t) => {
+  const { c, create, update, list } = prepare(t);
+  const a = create('SPEC', '甲', 'a0');
+  const b = create('DESIGN', '乙', 'b0');
+  for (const n of [1, 2]) {
+    update(a.id, { content: 'a' + n });
+    update(b.id, { content: 'b' + n });
+  }
+  const items = [
+    { id: a.id, title: '甲', version: list(a.id)[0].digest },
+    { id: b.id, title: '乙', version: list(b.id)[1].digest },
+  ];
+  const sound = baseline(...items);
+  const choose = (value) => {
+    const db = readProjects(c);
+    db.projects[0].baselines = value;
+    const { rows } = transaction(c, (sql) =>
+      expendable(sql, db, db.projects[0], { versions: 0, bytes: 0 }),
+    );
+    return rows.map((r) => (r.item === a.id ? 'a' : 'b') + r.no).sort();
+  };
+  assert.deepEqual(choose([]), ['a1', 'a2', 'b1', 'b2']);
+  assert.deepEqual(choose([sound]), ['a2', 'b1']);
+  // 解除しても、固定した本文は残す。
+  assert.deepEqual(choose([{ ...sound, released: { reason: '不要' } }]), ['a2', 'b1']);
+  const other = list(a.id)[1].digest;
+  const { version } = items[0];
+  for (const row of [
+    // 片方だけが壊れても、もう片方だけを守って終わりにしない。
+    ...[null, '', 'zz', 12, {}, version.slice(1), version.toUpperCase(), other].map((value) => ({
+      ...sound,
+      items: [{ ...items[0], version: value }, items[1]],
+    })),
+    { ...sound, items: [items[1]] },
+    { ...sound, items: [{ ...items[0], id: 'SPEC-x' }, items[1]] },
+    ...[null, undefined, 'x', {}, [null]].map((value) => ({ ...sound, items: value })),
+    { ...sound, texts: null },
+    { ...sound, fixed: undefined },
+    null,
+    'x',
+    [],
+  ]) {
+    assert.deepEqual(choose([row]), [], JSON.stringify(row));
+    assert.deepEqual(choose([sound, row]), [], JSON.stringify(row));
   }
 });
 
@@ -1020,7 +1074,7 @@ test('版の使い道を、確かめられたものと分からないものに�
   assert.deepEqual(uses(1, other.id), [], '同じ本文の別の資料には示さない');
   const item = { id: spec.id, version: digest };
   edit((p) => {
-    p.baselines = [{ id: 'BASE-1', items: [item] }];
+    p.baselines = [baseline(item)];
     p.phaseDecisions = [{ id: 'GATE-1', items: [item] }];
     p.changeRequests = [{ id: 'CR-1', before: digest, item: spec.id }];
     p.later = { item: spec.id };

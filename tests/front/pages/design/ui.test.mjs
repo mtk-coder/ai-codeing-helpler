@@ -395,7 +395,7 @@ test('資料を開くと過去の版を読み、削除の前に過去の版も�
   globalThis.confirm = (text) => (asked.push(text), false);
   t.after(() => delete globalThis.confirm);
   get('remove').click();
-  assert.deepEqual(asked, ['「<img>」を削除しますか？過去の版もすべて消え、元に戻せません。']);
+  assert.deepEqual(asked, ['「<img>」を削除しますか？過去の版も消え、元に戻せません。基準の版などの記録に使った版だけは残ります。']);
   assert.equal(state.posts.length, 0);
   get('plans').click();
   assert.equal(get('versions').childElementCount, 0);

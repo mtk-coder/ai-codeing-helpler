@@ -224,7 +224,7 @@ function createEntry(panel, row) {
     });
   function erase() {
     const question = entry.id
-      ? 'この図を削除しますか？過去の版もすべて消え、元に戻せません。'
+      ? 'この図を削除しますか？過去の版も消え、元に戻せません。基準の版などの記録に使った版だけは残ります。'
       : 'この入力を消しますか？';
     if (!confirm(question)) return;
     if (!entry.id) return panel.remove(entry);
