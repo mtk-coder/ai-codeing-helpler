@@ -165,3 +165,54 @@ main input {
 .revision-lines [data-side="旧"] {
   color: #ffb3ab;
 }
+
+/* 引数なしの /design は、資料と計画の画面のまま変えない。 */
+body:not([data-view='nonfunctional']) #nonfunctional {
+  display: none;
+}
+.nonfunctional-items {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 16px 0;
+}
+.nonfunctional-items fieldset {
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.nonfunctional-items legend {
+  color: var(--accent);
+  font-weight: 700;
+}
+.nonfunctional-state,
+.nonfunctional-example {
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 400;
+}
+.nonfunctional-state.attention {
+  color: #ffd08a;
+}
+.nonfunctional-items label {
+  display: block;
+  margin-top: 12px;
+}
+.nonfunctional-items :is(select, textarea) {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  padding: 10px;
+  border: 1px solid;
+  font: inherit;
+  resize: vertical;
+}
+.nonfunctional-error {
+  color: #ffb3ab;
+}
+@media (max-width: 720px) {
+  .nonfunctional-items {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

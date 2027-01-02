@@ -3,6 +3,7 @@ import { buttonRow, showGeneration } from '/static/utils/dom.js';
 import { api } from '/static/api/client.js';
 import { bindFold, createFold, savedFold } from '/static/shared/fold.js';
 import { mountImpact } from '/static/pages/design/spec-change.js';
+import { mountNonfunctional } from '/static/pages/design/nonfunctional.js';
 
 const $ = (id) => document.getElementById(id);
 const types = new Map([...$('type').options].map((o) => [o.value, o.text]));
@@ -506,6 +507,8 @@ async function load(version) {
       openItem(planning ? plans[0] : documents[0], false);
       loaded = true;
       checkDraft?.refresh();
+      if (new URLSearchParams(location.search).get('view') === 'nonfunctional')
+        mountNonfunctional($('nonfunctional'), target, api, verifyProject);
     }
     $('project').textContent = project.name;
     $('workspace').hidden = false;

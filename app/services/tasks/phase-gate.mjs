@@ -2,6 +2,7 @@ import { needsReview } from '../inspection/checklists.mjs';
 import { owned, standings } from '../security/standing.mjs';
 import { current, replacementKey, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
+import { nonfunctionalEvidence } from '../design/nonfunctional.mjs';
 
 const labels = ['失敗', '古い結果', '不足', '未確認', '確認済み'];
 const [failed, stale, missing, unknown, ok] = labels;
@@ -63,7 +64,8 @@ function activeCases(project, tests) {
   return active.reverse();
 }
 
-export function phaseGate(project) {
+// 非機能要件は画面だけに示す。AI へ渡す集計（shared）には加えない。
+export function phaseGate(project, { shared = false } = {}) {
   const local = (rows) => owned(project, rows);
   const records = local(project.records);
   const indexed = new Set(records.map((r) => r.id));
@@ -226,6 +228,12 @@ export function phaseGate(project) {
         ['仕様', '設計', '実装計画', 'タスク'].includes(p.phase) ? missing : unknown,
         '対象なし',
       );
+    if (p.phase === '仕様' && !shared)
+      for (const { state, reason } of nonfunctionalEvidence(project))
+        Object.assign(add(p.phase, state, reason), {
+          href: '/design?view=nonfunctional',
+          action: '非機能要件を入力',
+        });
     p.counts = labels.flatMap((state) => {
       const count = p.evidence.filter((e) => e.state === state).length;
       return count ? [state + ' ' + count + '件'] : [];
@@ -236,13 +244,13 @@ export function phaseGate(project) {
 
 // 相談では自由入力・識別子を一切含めない。
 export function gateSummary(project) {
-  return phaseGate(project)
+  return phaseGate(project, { shared: true })
     .map((p) => p.phase + '　' + p.counts.join('、'))
     .join('\n');
 }
 
 export function gateTool(project) {
-  const phases = phaseGate(project);
+  const phases = phaseGate(project, { shared: true });
   const states = phases.flatMap((p) => p.evidence.map((e) => e.state));
   const status = states.includes(failed)
     ? 'failed'

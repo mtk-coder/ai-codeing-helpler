@@ -2,7 +2,15 @@
 export const screens = new Map([
   ['/projects', { manage: '案件管理', materials: '資料の初期設定', trace: '関連情報' }],
   ['/tasks', { list: 'タスク一覧・編集', branches: 'Branch Tree', pause: '中断・再開' }],
-  ['/design', { documents: '設計資料', plans: '実装計画', originals: '原本管理' }],
+  [
+    '/design',
+    {
+      documents: '設計資料',
+      nonfunctional: '非機能要件',
+      plans: '実装計画',
+      originals: '原本管理',
+    },
+  ],
   [
     '/uml',
     {
