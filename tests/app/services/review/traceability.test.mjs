@@ -324,6 +324,16 @@ test('観点の追加・変更・削除と再確認を区別し、旧合格を�
   const cell = () => matrix(p, plan.id).rows[0].cells.review;
   check();
   assert.equal(cell().state, '合格');
+  // 同じ表で確認し直して適合すれば、以前の不適合を履歴に残して外す。途中の確認では外さない。
+  check(table.id, 'fail');
+  const again = check();
+  assert.equal(cell().state, '合格');
+  assert.equal(cell().items.length, 3);
+  for (const status of ['pending', 'fail']) {
+    again.items[0].status = status;
+    assert.equal(cell().state, '失敗');
+  }
+  p.inspections.splice(1);
   update([...table.items, { text: '取消' }]);
   assert.equal(cell().state, '古い結果');
   check();

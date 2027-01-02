@@ -432,9 +432,11 @@ export function matrix(project, planId = '') {
       let counted =
         column === 'test' ? items.filter((i) => !i.automatic || !replaced.has(i.id)) : items;
       if (column === 'review') {
-        // 同じ要件・対象・観点表を再確認した場合だけ旧版を履歴に戻す。
+        // 同じ要件・対象・観点表を再確認した場合だけ、旧版と以前の判定を履歴に戻す。
+        // 始めただけや途中の確認では、以前の不適合を外さない。
         // 削除した観点表の記録は、以後に別の表の最新の記録が合格した場合も戻す（工程完了チェックと同じ条件）。
         const checked = new Set();
+        const decided = new Set();
         const seen = new Set();
         const passed = new Set();
         counted = items.toReversed().filter((i) => {
@@ -444,8 +446,10 @@ export function matrix(project, planId = '') {
           if (!key) return true;
           if (i.state === '合格' && !seen.has(key)) passed.add(i.targetId);
           seen.add(key);
+          if (decided.has(key)) return false;
           if (i.state === '古い結果') return !checked.has(key);
           checked.add(key);
+          if (['合格', '失敗'].includes(i.state)) decided.add(key);
           return true;
         });
       }
