@@ -104,6 +104,13 @@ test('分析を待つ間に閉じても結果と失敗を開いて示し、省�
     fold.querySelector('summary .fold-note').textContent,
     '未確認 1件・差分は一部省略',
   );
+  assert.doesNotMatch(root.textContent, /だけを調べ/);
+  const limits = ['先頭200行', '先頭40語'];
+  await analyze(() =>
+    pending.resolve({ changes: [], missing: [], targets: [], plans: [], partial: false, limits }),
+  );
+  assert.equal(fold.querySelector('summary .fold-note').textContent, '対象は一部の行から検索');
+  assert.match(root.textContent, /先頭200行・先頭40語だけを調べ.*漏れ/);
   await analyze(() => pending.reject(new Error('作業対象を再確認してください。')));
   assert.ok(root.textContent.includes('作業対象を再確認してください。'));
 });
@@ -174,4 +181,69 @@ test('分析中の仕様切替後に応答を表示しない', async (t) => {
   pending.resolve({ changes: [], missing: [], targets: [] });
   await done;
   assert.equal(root.textContent, '');
+});
+
+test('比較元に過去の版を選び、確認した版から開いたときは最初からその版と比べる', async (t) => {
+  const dom = new JSDOM('<div></div>');
+  globalThis.document = dom.window.document;
+  t.after(() => {
+    dom.window.close();
+    delete globalThis.document;
+  });
+  const root = dom.window.document.querySelector('div');
+  const sent = [];
+  const api = async (path, { body }) => {
+    sent.push(JSON.parse(body));
+    return {
+      version: 'v',
+      selectionRevision: 1,
+      changes: Array.from({ length: 301 }, (_, i) => ({ side: '新', line: i + 1, text: '行' })),
+      missing: [],
+      targets: [{ id: 'DESIGN-1', kind: '設計', certainty: '確定', title: '確認欄' }],
+      plans: [{ id: 'PLAN-1', title: '計画' }],
+    };
+  };
+  const doc = { id: 'SPEC-a', type: 'SPEC' };
+  const row = (no, digest, state = 'kept') => ({ no, digest, state, saved: null, name: null });
+  const rows = [row(1, 'a'), row(2, 'b', 'erased'), row(3, 'c'), row(4, 'd')];
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+  const select = () => root.querySelector('select');
+  const names = () => [...select().options].map((o) => o.textContent.split(' ')[0]);
+  const press = (text) => [...root.querySelectorAll('button')].find((b) => b.textContent === text).click();
+
+  const bases = mountImpact(root, doc, 'A', api, () => true);
+  assert.deepEqual(names(), ['直前の版']);
+  bases(rows);
+  assert.deepEqual(names(), ['直前の版', '第3版', '第1版']);
+  press('影響を分析');
+  await settle();
+  assert.equal('base' in sent.at(-1), false);
+  assert.equal(root.querySelectorAll('.revision-lines > div').length, 300);
+  press('続きを表示（残り 1行）');
+  assert.equal(root.querySelectorAll('.revision-lines > div').length, 301);
+  // 比較元を変えたら、前の比較の結果から作成へ進ませない。
+  select().value = 'a';
+  select().onchange();
+  assert.equal(root.querySelector('input'), null);
+  assert.match(root.querySelector('[role=status]').textContent, /比較元を変えました/);
+  press('影響を分析');
+  await settle();
+  assert.equal(sent.at(-1).base, 'a');
+  const input = root.querySelector('input');
+  input.checked = true;
+  input.onchange();
+  press('選択を確認');
+  await settle();
+  assert.deepEqual([sent.at(-1).action, sent.at(-1).base], ['preview', 'a']);
+
+  const from = { analyze: true, back() {}, base: { digest: 'c', no: 3 } };
+  const update = mountImpact(root, doc, 'A', api, () => true, from);
+  assert.equal(sent.at(-1).base, 'c');
+  assert.match(select().selectedOptions[0].textContent, /第3版.*設計書を確認した版/);
+  update(rows);
+  assert.equal(select().value, 'c');
+  // 選んだ版の本文が消えても、黙って別の版と比べない。
+  update([row(3, 'c', 'erased'), row(4, 'd')]);
+  assert.equal(select().value, 'c');
+  assert.doesNotThrow(() => mountImpact(root, { type: 'DESIGN' }, 'A', api, () => true)([]));
 });

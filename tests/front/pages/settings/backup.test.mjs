@@ -10,10 +10,13 @@ test('確認してから作り、結果・失敗・取消をその場に示す',
   const dom = frontPage(t, readFileSync(new URL('pages/settings/settings.html', root), 'utf8'));
   const byId = (id) => dom.window.document.getElementById(id);
   const sent = [];
-  let reply;
+  let reply,
+    broken = [];
   t.mock.method(globalThis, 'fetch', async (path, options) => {
     if (!options.body) return Response.json({ data: 'C:\\home', steps: ['終了する', '戻す'] });
-    sent.push(JSON.parse(options.body));
+    const body = JSON.parse(options.body);
+    if (body.action === 'broken') return Response.json({ rows: broken });
+    sent.push(body);
     during = [byId('backup-status').textContent, dom.window.document.activeElement.id];
     const { status = 200, ...data } = reply;
     return Response.json(data, { status });
@@ -90,6 +93,48 @@ test('確認してから作り、結果・失敗・取消をその場に示す',
   byId('backup-folder').value = 'D:\\別';
   byId('backup-folder').oninput();
   assert.ok(byId('backup-check').hidden, '場所を変えたら確認し直す');
+
+  // 壊れた版で失敗したら、その場で1件ずつ直せる。失敗の理由も消さない。
+  const row = (no, plan, uses = []) => ({ position: no, no: String(no), title: '<img>', digest: 'd', odd: false, projectName: 'A', plan, uses });
+  broken = [
+    { ...row(1, 'erase', [{ name: '設計書の確認', sure: true }]), previous: true },
+    row(2, 'restore'),
+    { ...row(0, 'renumber'), odd: true, to: 3 },
+  ];
+  const box = dom.window.document.querySelector('.broken-versions');
+  assert.ok(box.hidden);
+  reply = preview;
+  await press('backup-choose');
+  reply = { status: 409, error: '第1版の本文を正しく読めません。' };
+  await press('backup-create');
+  assert.match(byId('backup-status').textContent, /第1版/);
+  assert.equal(box.hidden, false);
+  assert.match(box.textContent, /壊れた過去の版\s3件.*案件「A」の資料「<img>」\s第1版設計書の確認に使った版/);
+  assert.match(box.textContent, /番号を読めない版前後の版の並びから、元の番号は第3版です/);
+  assert.equal(box.querySelector('img'), null);
+  const asked = [];
+  globalThis.confirm = (text) => (asked.push(text), false);
+  t.after(() => delete globalThis.confirm);
+  const fix = async (n) => {
+    box.querySelectorAll('button')[n].click();
+    for (let i = 0; i < 20 && byId('backup-choose').disabled; i++)
+      await new Promise((resolve) => setImmediate(resolve));
+  };
+  const count = sent.length;
+  await fix(0);
+  assert.match(asked[0], /第1版：本文を消す\n設計書の確認に使った版.*直前の版と比べられなくなります.*元に戻せません/);
+  assert.equal(sent.length, count, '取り消したら何も送らない');
+  globalThis.confirm = () => true;
+  reply = { plan: 'erase', rows: [row(2, 'restore')] };
+  await fix(0);
+  const { position, no, digest, plan, uses } = broken[0];
+  assert.deepEqual(sent.at(-1), { action: 'mend', approved: true, position, no, digest, plan, uses, previous: true });
+  assert.match(byId('backup-status').textContent, /本文を消しました.*残りは 1 件/);
+  assert.equal(dom.window.document.activeElement, byId('backup-status'));
+  reply = { plan: 'restore', rows: [] };
+  await fix(0);
+  assert.match(byId('backup-status').textContent, /なくなりました。もう一度、控えを作ってください/);
+  assert.ok(box.hidden);
 
   assert.equal(size(10), '10 バイト');
   assert.equal(size(500 * 1024 ** 3), '500 GB');

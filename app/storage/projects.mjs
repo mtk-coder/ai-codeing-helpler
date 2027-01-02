@@ -42,6 +42,10 @@ export function readProjects(c) {
   return validate(c, db);
 }
 
+// 資料の過去の版も合わせて読む。Git ごとの旧登録簿には版がないため、sql を渡さない。
+export const readWithVersions = (c, fn) =>
+  c.sqlite ? transaction(c, (sql, db) => fn(validate(c, db), sql)) : fn(readProjects(c));
+
 // 選択先の変更だけを数える。更新処理から渡された世代は保存しない。
 function trackSelection(db, initializingGit) {
   const { activeProjectId, selectionRevision } = db;
@@ -106,7 +110,7 @@ export function updateProjects(c, fn, { initializingGit = false } = {}) {
     const before = violations(db);
     const owners = new Map(db.projects.map((p) => [p.id, ownerKeys(p)]));
     const contents = sql && snapshot(db);
-    const result = fn(db);
+    const result = fn(db, sql);
     if (typeof result?.then === 'function')
       throw new Error('更新処理は同期関数で指定してください。');
     updateRevision();

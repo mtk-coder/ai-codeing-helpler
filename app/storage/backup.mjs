@@ -242,7 +242,7 @@ function check(c, file, validate, inspect) {
     if (cause instanceof VersionError)
       throw new BackupError(
         cause.message +
-          '今の資料には影響しません。docs/database/README.md の停止・復旧を確認してください。',
+          '今の資料には影響しません。下の「壊れた過去の版」で直すか消してから、控えを作り直してください。',
         { cause },
       );
     if (cause.code && ![11, 26].includes(cause.errcode & 0xff)) throw cause;

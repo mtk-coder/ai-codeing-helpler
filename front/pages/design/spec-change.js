@@ -1,4 +1,5 @@
 import { createFold, reveal } from '../../shared/fold.js';
+import { showLines, versionTitle } from './versions.js';
 
 function node(tag, text) {
   const el = document.createElement(tag);
@@ -16,9 +17,10 @@ const discarded =
   '分析中に作業案件を確認したため、結果を表示していません。もう一度「影響を分析」を押してください。';
 
 // from は、要再確認の設計書から開いたときの戻り先。変更がある仕様だけを続けて分析する。
+// from.base は設計書を確認した版。返す関数へ過去の版を渡すと、比較元に選べるようになる。
 export function mountImpact(root, doc, projectId, api, current, from) {
   root.replaceChildren();
-  if (doc?.type !== 'SPEC') return;
+  if (doc?.type !== 'SPEC') return () => {};
   const fold = createFold('design-impact', '仕様変更の影響', { heading: 'span', initial: false });
   const panel = fold.element;
   const controls = node('div', '');
@@ -32,6 +34,41 @@ export function mountImpact(root, doc, projectId, api, current, from) {
   };
   const active = () => panel.parentNode === root && current();
   let busy = false;
+  // 比較元。空なら直前の版、ほかは過去の版の照合値。
+  const base = node('select', '');
+  const chosen = () => (base.value ? { base: base.value } : {});
+  function options(rows) {
+    const value = base.options.length ? base.value : (from?.base?.digest ?? '');
+    const choices = [['', '直前の版']];
+    const seen = new Set();
+    for (const row of rows.slice(0, -1).toReversed()) {
+      if (row.state !== 'kept' || seen.has(row.digest) || row.digest === rows.at(-1).digest)
+        continue;
+      seen.add(row.digest);
+      const checked = row.digest === from?.base?.digest ? '（設計書を確認した版）' : '';
+      choices.push([row.digest, versionTitle(row) + checked]);
+    }
+    // 一覧を読む前や、選んだ後に本文が消えた場合も、黙って別の版に変えない。
+    if (value && !seen.has(value)) {
+      const old = [...base.options].find((option) => option.value === value)?.textContent;
+      choices.push([value, old ?? '第' + from.base.no + '版（設計書を確認した版）']);
+    }
+    base.replaceChildren(
+      ...choices.map(([digest, text]) => {
+        const option = node('option', text);
+        option.value = digest;
+        return option;
+      }),
+    );
+    base.value = value;
+  }
+  options([]);
+  base.onchange = () => {
+    if (!output.childElementCount) return;
+    output.replaceChildren();
+    fold.count.textContent = fold.note.textContent = '';
+    status.textContent = '比較元を変えました。「影響を分析」を押してください。';
+  };
   async function send(action, data, show, pending) {
     if (!active() || busy) return;
     busy = true;
@@ -72,26 +109,39 @@ export function mountImpact(root, doc, projectId, api, current, from) {
       fail(error);
     }
   }
-  function render({ changes, targets, missing, plans, partial, version, selectionRevision }) {
+  function render(result, compared) {
+    const {
+      changes,
+      targets,
+      missing,
+      plans,
+      partial,
+      limits = [],
+      version,
+      selectionRevision,
+    } = result;
     const changed = createFold('design-impact-lines', '変更した行', { heading: 'strong' });
     changed.count.textContent = changes.length + '行';
-    const lines = node('div', '');
-    lines.className = 'revision-lines';
-    changed.element.append(lines);
-    for (const c of changes) {
-      const line = node('div', c.side + ' ' + c.line + '行　' + c.text);
-      line.dataset.side = c.side;
-      lines.append(line);
-    }
+    showLines(changed.element, changes);
     output.replaceChildren(changed.element);
     fold.count.textContent = '見直す対象 ' + targets.length + '件';
     fold.note.textContent = [
       missing.length && '未確認 ' + missing.length + '件',
       partial && '差分は一部省略',
+      limits.length && '対象は一部の行から検索',
     ]
       .filter(Boolean)
       .join('・');
     if (partial) output.append(node('p', '長い差分は変更区間で表示、または一部省略しています。'));
+    if (limits.length)
+      output.append(
+        node(
+          'p',
+          '見直す対象の一部は、変わった行にある語句で探します。今回は' +
+            limits.join('・') +
+            'だけを調べたため、漏れがあるかもしれません。出典や手動で対応付けた対象は、すべて調べています。',
+        ),
+      );
     output.append(
       node(
         'p',
@@ -114,7 +164,13 @@ export function mountImpact(root, doc, projectId, api, current, from) {
       plan.append(option);
     }
     const preview = button('選択を確認', () => {
-      const data = { version, selectionRevision, planId: plan.value, targetIds: [...selected] };
+      const data = {
+        ...compared,
+        version,
+        selectionRevision,
+        planId: plan.value,
+        targetIds: [...selected],
+      };
       send('preview', data, (result) => {
         confirm.replaceChildren(
           node('h4', '修正タスクの作成'),
@@ -178,14 +234,25 @@ export function mountImpact(root, doc, projectId, api, current, from) {
     reset();
     output.append(label, preview, confirm);
   }
+  function analyze() {
+    const compared = chosen();
+    return send('analyze', compared, (result) => render(result, compared), '分析しています。');
+  }
+  const source = node('label', '比較元');
+  source.append(base);
   controls.append(
-    node('p', '直前と現在の保存本文を比較します。下書きは含みません。分析だけでは変更しません。'),
-    button('影響を分析', () => send('analyze', {}, render, '分析しています。')),
+    node(
+      'p',
+      '比較元の版と現在の保存本文を比較します。下書きは含みません。分析だけでは変更しません。',
+    ),
+    source,
+    button('影響を分析', analyze),
   );
   if (from) controls.append(button('設計書に戻る', from.back));
   panel.append(controls, status, output);
   root.append(panel);
-  if (!from) return;
+  if (!from) return options;
   panel.open = true;
-  if (from.analyze) send('analyze', {}, render, '分析しています。');
+  if (from.analyze) analyze();
+  return options;
 }

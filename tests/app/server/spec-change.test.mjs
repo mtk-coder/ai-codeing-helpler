@@ -140,3 +140,59 @@ test('実HTTPで旧版、選択確認、版・案件・設定・対象照合、�
   await run('create', pending, 409);
   assert.equal(readProjects(registry).projects[0].tasks.filter((t) => t.specChange).length, 1);
 });
+
+test('比較元に選んだ版から現在までを比べ、比較元を変えても同じ対象のタスクを二重に作らない', async (t) => {
+  const { repo, launch, registry } = reviewWorkspace(t);
+  const { request } = await launch();
+  const post = async (path, data, status = 200) => {
+    const r = await request('/api/' + path, data);
+    const json = await r.json();
+    assert.equal(r.status, status, json.error);
+    return json;
+  };
+  const { activeProjectId: projectId } = await post('projects', {
+    action: 'create',
+    directory: repo,
+    name: '合成',
+  });
+  const save = (body) => post('design', { projectId, ...body });
+  const spec = await save({ action: 'create', type: 'SPEC', title: '受付', content: '一' });
+  await save({
+    action: 'create',
+    type: 'DESIGN',
+    title: '画面',
+    content: '欄',
+    sourceIds: [spec.id],
+  });
+  for (const content of ['二', '三']) await save({ action: 'update', id: spec.id, content });
+  const query = new URLSearchParams({ projectId, id: spec.id, versions: 1 });
+  const { rows } = await (await request('/api/design?' + query)).json();
+  const base = rows[0].digest;
+  const run = (action, data = {}, status) =>
+    post('spec-change', { projectId, specId: spec.id, action, ...data }, status);
+  const texts = (result) => result.changes.map((c) => c.text);
+  assert.deepEqual(texts(await run('analyze')), ['二', '三']);
+  const chosen = await run('analyze', { base });
+  assert.deepEqual(texts(chosen), ['一', '三']);
+  const data = {
+    version: chosen.version,
+    selectionRevision: chosen.selectionRevision,
+    planId: chosen.plans[0].id,
+    targetIds: [chosen.targets[0].id],
+  };
+  // 分析した比較元と違う比較元では、作成へ進めない。
+  await run('preview', data, 409);
+  const { confirmation } = await run('preview', { ...data, base });
+  const approved = { ...data, confirmation, approved: true };
+  await run('create', approved, 409);
+  const again = await run('preview', { ...data, base });
+  await run('create', { ...approved, confirmation: again.confirmation, base });
+  for (const choice of [{}, { base }])
+    assert.ok((await run('analyze', choice)).targets[0].existing, '作成済みと示す');
+  const tasks = readProjects(registry).projects[0].tasks.filter((row) => row.specChange);
+  assert.equal(tasks.length, 1);
+  assert.equal(JSON.stringify(tasks).includes(base), false, 'タスクに版の照合値を足さない');
+  for (const bad of ['0'.repeat(64), '', 1, null])
+    assert.match((await run('analyze', { base: bad }, 409)).error, /本文が残っていません/);
+  assert.match((await run('analyze', { base: rows[2].digest }, 409)).error, /違いはありません/);
+});
