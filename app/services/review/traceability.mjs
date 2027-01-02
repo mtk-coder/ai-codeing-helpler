@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackedFiles } from '../../core/ai-results.mjs';
-import { needsReview, resolves, tableChange } from '../inspection/checklists.mjs';
+import { judgements, tableChange, targetChanged } from '../inspection/checklists.mjs';
+import { materialChange } from '../inspection/materials.mjs';
 import { reviewCase, replacementKey, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
 import { absent } from '../../core/new-file.mjs';
@@ -127,7 +128,7 @@ function implementation(change) {
     : '古い結果';
 }
 function review(project, run) {
-  if (needsReview(project, run)) return '古い結果';
+  if (targetChanged(project, run)) return '古い結果';
   if (run.checklistId) {
     const table = project.checklists?.find(
       (t) => t.id === run.checklistId && t.purpose === 'review',
@@ -140,6 +141,7 @@ function review(project, run) {
     )
       return '古い結果';
   }
+  if (materialChange(project, run)) return '要再確認';
   if (run.items.some((i) => i.status === 'fail')) return '失敗';
   if (!run.checklistId) return '未実施';
   const passed = run.items.filter((i) => i.status === 'pass' && i.reason && i.location).length;
@@ -345,6 +347,7 @@ export function matrix(project, planId = '') {
   const reviewKeys = new Map();
   const runs = new Map();
   const deletedTables = new Set();
+  const { resolves } = judgements(project);
   for (const r of list(local(project.inspections)).values()) {
     if (r.purpose !== 'review') continue;
     const target = records.get(r.targetId);
@@ -371,6 +374,7 @@ export function matrix(project, planId = '') {
       state,
       [
         '確認対象　' + r.targetTitle + ' ・ ' + r.targetId,
+        ...(materialChange(basis, r)?.materials ?? []).map((m) => '確認後に変わった資料　' + m.label),
         ...r.items.map((i) =>
           [
             i.text,
@@ -455,7 +459,7 @@ export function matrix(project, planId = '') {
           const later = decided.get(key) ?? [];
           if (i.state === '失敗' ? later.some((id) => resolves(runs.get(id), runs.get(i.id))) : later.length)
             return false;
-          if (i.state === '古い結果') return !checked.has(key);
+          if (['古い結果', '要再確認'].includes(i.state)) return !checked.has(key);
           checked.add(key);
           if (['合格', '失敗'].includes(i.state)) decided.set(key, [...later, i.id]);
           return true;

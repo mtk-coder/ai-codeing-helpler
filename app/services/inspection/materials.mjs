@@ -1,0 +1,82 @@
+import { materialsDigest, soundMaterials, textVersion } from '../../core/version.mjs';
+
+// 変更案を人が確認した時の、関係する設計資料の版。確認記録の materials に控え、後の変更を見分ける。
+// 本文は写さず、資料の ID と照合値だけを残す。AI や外部へ送る結果には含めない。
+const kinds = {
+  SPEC: '仕様書',
+  DESIGN: '設計書',
+  FLOW: 'フロー図',
+  SEQ: 'シーケンス図',
+  CLASS: 'クラス図',
+};
+const list = (value) => (Array.isArray(value) ? value : []);
+const live = (project, row) =>
+  !!row &&
+  !row.deleted &&
+  !row.deletedAt &&
+  (!Object.hasOwn(row, 'projectId') || row.projectId === project.id);
+
+function versions(project) {
+  const found = new Map();
+  for (const doc of list(project.documents))
+    if (live(project, doc) && Object.hasOwn(kinds, doc.type) && typeof doc.content === 'string')
+      found.set(doc.id, doc);
+  return found;
+}
+
+// 同じ仕様を持つ資料すべてには広げない。関係の薄い資料の変更で、確認が古くなりすぎるため。
+function relatedIds(project, change) {
+  // AI の変更案は、承認済みの分も含め、ブロックの根拠に挙げた資料だけを使う。
+  const blocks = [...list(change.approvals).flatMap((part) => list(part?.blocks)), ...list(change.blocks)];
+  const cited = blocks.flatMap((block) =>
+    list(block?.chat?.references)
+      .filter((row) => ['spec', 'design'].includes(row.kind))
+      .map((row) => row.sourceId),
+  );
+  if (cited.length) return cited;
+  // 根拠の記録がない変更案は、仕様、計画の出典、人が直接結び付けた資料を使う。
+  const task = list(project.tasks).find((row) => live(project, row) && row.id === change.taskId);
+  const plan = list(project.plans).find(
+    (row) => live(project, row) && row.id === (task?.planId ?? change.planId),
+  );
+  const own = new Set([change.id, task?.id].filter(Boolean));
+  return [
+    ...list(change.specIds),
+    ...list(task?.specIds),
+    ...list(plan?.sourceIds),
+    ...list(project.traceLinks)
+      .filter(
+        (row) => live(project, row) && row.column === 'implementation' && own.has(row.targetId),
+      )
+      .map((row) => row.specId),
+    ...list(project.links).flatMap((row) =>
+      !live(project, row) ? [] : own.has(row.fromId) ? row.toId : own.has(row.toId) ? row.fromId : [],
+    ),
+  ];
+}
+
+export function noteMaterials(project, change) {
+  const docs = versions(project);
+  const ids = [...new Set(relatedIds(project, change))].filter((id) => docs.has(id)).sort();
+  const materials = Object.fromEntries(ids.map((id) => [id, textVersion(docs.get(id).content)]));
+  return { materials, materialsDigest: materialsDigest(materials) };
+}
+
+// 確認を始めた後に本文が変わった資料を返す。変更がないか、控えのない以前の記録なら null。
+// 控えが壊れていれば、変わっていないと確かめられないため、変更があったものとして扱う。
+export function materialChange(project, run) {
+  if (run.materials === undefined && run.materialsDigest === undefined) return null;
+  if (!soundMaterials(run)) return { unreadable: true, materials: [] };
+  const docs = versions(project);
+  const materials = Object.entries(run.materials).flatMap(([id, version]) => {
+    const doc = docs.get(id);
+    if (doc && textVersion(doc.content) === version) return [];
+    const name = kinds[id.split('-')[0]] ?? '資料';
+    return [
+      doc
+        ? { id, label: kinds[doc.type] + '「' + (doc.title ?? id) + '」' }
+        : { id, label: '読めないか削除された' + name + '（' + id + '）', missing: true },
+    ];
+  });
+  return materials.length ? { materials } : null;
+}

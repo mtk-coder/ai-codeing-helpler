@@ -68,7 +68,7 @@ export function history(project, kind, targetId, known = [], find = index(projec
   return rows.reverse().sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
 }
 
-const outcome = ({ status, location, reason }) =>
+export const outcome = ({ status, location, reason }) =>
   digest(JSON.stringify([status, location, reason]));
 export const checkSignoffs = {
   start: (db, project, run, at) => sign(db, project, 'inspectStart', run.id, {}, at),
@@ -78,6 +78,27 @@ export const checkSignoffs = {
     return sign(db, project, 'inspect', run.id, detail, at);
   },
 };
+
+// 適合と不適合のどちらを後に判定したかを返す関数を作る。記録は判定した順に足すため、並びで比べる。
+// 最後の判定の記録が今の内容と合わない項目は、前後が分からないとして undefined を返す。
+export function judgedOrder(project) {
+  let last;
+  function position(run, item) {
+    if (!last) {
+      last = new Map();
+      for (const [no, row] of (Array.isArray(project.signoffs) ? project.signoffs : []).entries())
+        if (valid(row) && row.kind === 'inspect')
+          last.set(JSON.stringify([row.targetId, row.itemId]), { no, outcome: row.outcome });
+    }
+    const row = last.get(JSON.stringify([run.id, item.id]));
+    return row?.outcome === outcome(item) ? row.no : undefined;
+  }
+  return ([run, item], [otherRun, otherItem]) => {
+    const a = position(run, item);
+    const b = position(otherRun, otherItem);
+    return a === undefined || b === undefined ? undefined : a - b;
+  };
+}
 
 export function runSignoffs(find, run) {
   const [started] = find('inspectStart', run.id);

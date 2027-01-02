@@ -8,3 +8,12 @@ export function textVersion(text) {
   while (lines.length > 1 && !lines.at(-1)) lines.pop();
   return digest(lines.join('\n'));
 }
+
+// 工程の判定が使う資料の版（資料の ID ごとの照合値）。materialsDigest と合わなければ、一部が
+// 欠けたか変わっている。どの版が失われたかは分からないため、読み手は全体を読めないものとして扱う。
+export const materialsDigest = (materials) => digest(JSON.stringify(materials));
+export const soundMaterials = (row) =>
+  !!row?.materials &&
+  typeof row.materials === 'object' &&
+  Object.values(row.materials).every((value) => /^[0-9a-f]{64}$/.test(value)) &&
+  row.materialsDigest === materialsDigest(row.materials);

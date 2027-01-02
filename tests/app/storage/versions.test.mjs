@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setup } from '../../helpers/review.mjs';
 import * as trace from '../../../app/core/trace.mjs';
-import { textVersion } from '../../../app/core/version.mjs';
+import { materialsDigest, textVersion } from '../../../app/core/version.mjs';
 import { saveDocument } from '../../../app/server/design.mjs';
 import { findSecrets } from '../../../app/services/projects/backup.mjs';
 import { change } from '../../../app/services/projects/registry.mjs';
@@ -921,4 +921,47 @@ test('版の番号がおかしくても起動と保存は続け、控えで資�
     assert.equal(raw(c, 'SELECT COUNT(*) AS n FROM versions')[0].n, 0);
     backupRegistry(c, folder);
   }
+});
+
+test('変更案の確認で控えた版は自動で消さず、控えが一部でも壊れていれば案件の版を消さない', (t) => {
+  const { c, create, update, edit, list } = prepare(t);
+  const a = create('SPEC', '甲', 'a0');
+  const b = create('SPEC', '乙', 'b0');
+  for (const n of [1, 2]) {
+    update(a.id, { content: 'a' + n });
+    update(b.id, { content: 'b' + n });
+  }
+  const materials = { [a.id]: list(a.id)[0].digest };
+  const sound = { id: 'INSPECTION-1', materials, materialsDigest: materialsDigest(materials) };
+  const choose = (inspections) => {
+    const db = readProjects(c);
+    db.projects[0].inspections = inspections;
+    const { rows } = transaction(c, (sql) =>
+      expendable(sql, db, db.projects[0], { versions: 0, bytes: 0 }),
+    );
+    return rows.map((r) => (r.item === a.id ? 'a' : 'b') + r.no).sort();
+  };
+  const old = { id: 'INSPECTION-0', targetHash: 'x', items: [] };
+  assert.deepEqual(choose(undefined), ['a1', 'a2', 'b1', 'b2']);
+  assert.deepEqual(choose([old]), ['a1', 'a2', 'b1', 'b2']);
+  assert.deepEqual(choose([old, sound]), ['a2', 'b1', 'b2']);
+  for (const broken of [
+    null,
+    'x',
+    { ...sound, materials: {} },
+    { ...sound, materials: null },
+    { ...sound, materials: { [a.id]: 'zz' } },
+    { ...sound, materialsDigest: undefined },
+    { id: 'INSPECTION-1', materialsDigest: sound.materialsDigest },
+  ])
+    assert.deepEqual(choose([old, sound, broken]), [], JSON.stringify(broken));
+  for (const broken of [null, 'x', 1, {}]) assert.deepEqual(choose(broken), []);
+  // 実際の保存でも、上限を超えたときに残る。
+  edit((p) => {
+    p.inspections = [sound];
+  });
+  for (let i = 3; i < versionLimits.versions + 3; i++) update(a.id, { content: 'a' + i });
+  const rows = list(a.id);
+  assert.ok(rows[0].bytes > 0);
+  assert.equal(rows[1].reason, 'limit');
 });

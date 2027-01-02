@@ -1,4 +1,5 @@
-import { needsReview, retiredRuns, tableChange } from '../inspection/checklists.mjs';
+import { judgements, retiredRuns, tableChange, targetChanged } from '../inspection/checklists.mjs';
+import { materialChange } from '../inspection/materials.mjs';
 import { owned, standings } from '../security/standing.mjs';
 import { current, replacementKey, selectionConditions } from '../testing/current.mjs';
 import { digest } from '../../core/patch.mjs';
@@ -17,11 +18,6 @@ const routes = {
   セキュリティ: ['/security?view=scan', '再検査'],
   テスト: ['/testing?step=results', '結果を確認'],
 };
-
-// 同じ対象・観点表の再検査だけで旧結果を置き換える。別の表の失敗は残す。
-function latest(rows, key) {
-  return [...new Map(rows.map((row) => [key(row), row])).values()];
-}
 
 function selectionState(project, change) {
   const receipt = change.lastTest;
@@ -65,12 +61,15 @@ function activeCases(project, tests) {
   return active.reverse();
 }
 
-// 対象と観点表が今も確認した時点と同じかを照合し、項目の判定を状態と理由にする。
+// 対象・観点表・関係する設計資料が今も確認した時点と同じかを照合し、項目の判定を状態と理由にする。
 function judge(project, run) {
   const items = run.items ?? [];
   if (!run.targetHash || !items.length) return [unknown, '照合根拠なし'];
-  if (needsReview(project, run) || tableChange(project, run))
+  if (targetChanged(project, run) || tableChange(project, run))
     return [stale, '対象・観点表を再確認'];
+  const change = materialChange(project, run);
+  if (change?.unreadable) return [recheck, '確認した資料の控えを読めません。再確認'];
+  if (change) return [recheck, '確認後に関係する資料が変更。再確認'];
   if (items.some((i) => i.status === 'fail')) return [failed, '不合格項目あり'];
   if (items.every((i) => i.status === 'pass')) return [ok, '全項目合格'];
   return [unknown, '未判定項目あり'];
@@ -84,24 +83,51 @@ const decided = (run) =>
 const historyOf = (run) =>
   '/inspection?view=history&purpose=' + run.purpose + '&inspectionId=' + encodeURIComponent(run.id);
 
+// 記録 run の適合より後に、同じ変更案・観点表の別の記録へ付けた不適合。前後が分からなければ示さない。
+const overruling = (rows, run, { overrules }) =>
+  rows.findLast(
+    (old) => old !== run && old.targetId === run.targetId && rejected(old) && overrules(old, run),
+  );
+// 最後に判定を終えた記録から見て、まだ残っている不適合の記録を返す。
+function unresolved(rows, order) {
+  const last = rows.findLast(decided);
+  return last && (rejected(last) ? last : overruling(rows, last, order));
+}
+// 同じ観点表の記録から、最新の記録の状態を返す。適合の後に以前の有効な記録へ付けた不適合は、そちらを示す。
+function latestCheck(project, rows, order) {
+  const run = rows.at(-1);
+  const [state, reason] = judge(project, run);
+  const late =
+    state === ok &&
+    overruling(
+      rows.filter((old) => judge(project, old)[0] === failed),
+      run,
+      order,
+    );
+  return late
+    ? { run: late, state: failed, reason: '適合の後に以前の記録へ不適合' }
+    : { run, state, reason };
+}
+
 // 観点表ごとに、いま有効な人の確認を返す。不適合は、対象を直しただけや確認を始めただけでは消さない。
 // rows には、再提案前の変更案の記録も古い順に含める。
-function humanChecks(project, rows, targetId) {
+function humanChecks(project, rows, targetId, order) {
   const groups = Map.groupBy(rows, (run) => run.checklistId);
   const results = [...groups.values()].flatMap((runs) => {
     const run = runs.at(-1);
     if (run.targetId !== targetId) {
-      const last = runs.findLast(decided);
+      const left = unresolved(runs, order);
       const reason = '再提案前の変更案に不適合の記録。現在の変更案で確認';
-      return last && rejected(last) ? { run: last, state: failed, reason } : [];
+      return left ? { run: left, state: failed, reason } : [];
     }
-    const [state, reason] = judge(project, run);
-    if (state === stale && rejected(run))
-      return { run, state, reason: '不適合の記録後に対象・観点表が変更。再確認' };
-    const before = runs.slice(0, -1).findLast(decided);
-    if (state === unknown && before && rejected(before))
-      return { run, state: failed, reason: '不適合の再確認が途中' };
-    return { run, state, reason };
+    const now = latestCheck(project, runs, order);
+    if (now.state === stale && rejected(run))
+      return { ...now, reason: '不適合の記録後に対象・観点表が変更。再確認' };
+    if (now.state === recheck && rejected(run))
+      return { ...now, reason: '不適合の記録後に関係する資料が変更。再確認' };
+    if (now.state === unknown && unresolved(runs.slice(0, -1), order))
+      return { ...now, state: failed, reason: '不適合の再確認が途中' };
+    return now;
   });
   const retired = retiredRuns(project, rows);
   return results.filter(({ run }) => !retired.has(run));
@@ -136,6 +162,13 @@ export function phaseGate(project, { shared = false } = {}) {
   const specs = documents.filter((d) => d.type === 'SPEC');
   const designs = documents.filter((d) => d.type === 'DESIGN');
   const reviews = local(project.inspections).filter((r) => r.purpose === 'review');
+  const order = judgements(project);
+  // 変わった資料の名前と ID は画面だけに示す。AI へ渡す集計には、変わった事実だけを含める。
+  const changed = (run, state) =>
+    shared || state !== recheck ? [] : (materialChange(basis, run)?.materials ?? []);
+  const named = (reason, rows) =>
+    rows.length ? reason + '：' + rows.map((row) => row.label).join('、') : reason;
+  const idsOf = (rows) => rows.map((row) => row.id);
   const { check } = designChecks(project);
   for (const doc of [...specs, ...designs]) {
     const name = doc.type === 'SPEC' ? '仕様' : '設計';
@@ -168,6 +201,7 @@ export function phaseGate(project, { shared = false } = {}) {
       basis,
       reviews.filter((r) => r.targetId === doc.id),
       doc.id,
+      order,
     ))
       Object.assign(add('設計', state, '設計レビュー：' + reason, doc.id, run.id), {
         href: historyOf(run),
@@ -235,10 +269,18 @@ export function phaseGate(project, { shared = false } = {}) {
       add('実装', selectionState(project, change), '直近の選択範囲の試験', id);
     const reviewed = reviews.filter((r) => r.targetId === id);
     const retired = retiredRuns(basis, reviewed);
-    const runs = latest(reviewed, (r) => r.checklistId);
-    if (!runs.length) add('レビュー', missing, '変更案の確認履歴なし', id);
-    for (const run of runs)
-      if (!retired.has(run)) add('レビュー', ...judge(basis, run), id, run.id);
+    const groups = [...Map.groupBy(reviewed, (r) => r.checklistId).values()];
+    if (!groups.length) add('レビュー', missing, '変更案の確認履歴なし', id);
+    // 同じ観点表の再確認だけで旧結果を置き換える。別の表の失敗は残す。
+    for (const rows of groups) {
+      if (retired.has(rows.at(-1))) continue;
+      const { run, state, reason } = latestCheck(basis, rows, order);
+      const docs = changed(run, state);
+      const row = add('レビュー', state, named(reason, docs), id, run.id, ...idsOf(docs));
+      // 示した記録が最新でない場合と資料だけが変わった場合は、表を選ぶ画面では理由が分からない。
+      if (run !== rows.at(-1) || state === recheck)
+        Object.assign(row, { href: historyOf(run), action: '確認履歴で確認' });
+    }
     const results = scans.filter((r) => r.change?.id === id);
     if (!results.some((r) => r.result.changeId === id))
       add('セキュリティ', missing, '自動検査の履歴なし', id);
@@ -263,8 +305,8 @@ export function phaseGate(project, { shared = false } = {}) {
       else if (standing === 'ok' && newest) record(ok, '指摘候補なし');
     }
     // 人の確認は自動検査と別の根拠。どちらか一方の結果で、もう一方の不足や指摘を隠さない。
-    const human = (state, reason, run) =>
-      Object.assign(add('セキュリティ', state, '人の確認：' + reason, id, run?.id), {
+    const human = (state, reason, run, docs = []) =>
+      Object.assign(add('セキュリティ', state, named(reason, docs), id, run?.id, ...idsOf(docs)), {
         ...(run?.targetId === id
           ? { href: historyOf(run), action: '確認履歴で確認' }
           : {
@@ -272,14 +314,15 @@ export function phaseGate(project, { shared = false } = {}) {
               action: '観点表で確認',
             }),
       });
-    if (!manual.some((r) => r.targetId === id)) human(unknown, '変更案の記録なし');
+    if (!manual.some((r) => r.targetId === id)) human(unknown, '人の確認：変更案の記録なし');
     const earlier = new Set(replaced.filter((r) => successor(r) === id).map((r) => r.id));
     for (const { run, state, reason } of humanChecks(
       basis,
       manual.filter((r) => r.targetId === id || earlier.has(r.targetId)),
       id,
+      order,
     ))
-      human(state, reason, run);
+      human(state, '人の確認：' + reason, run, changed(run, state));
     const tests = cases.filter((t) => t.changeId === id);
     if (!tests.length) add('テスト', missing, 'ケースなし', id);
     for (const { test, state } of activeCases(basis, tests)) {

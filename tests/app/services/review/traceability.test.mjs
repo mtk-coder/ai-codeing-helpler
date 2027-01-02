@@ -4,6 +4,7 @@ import { matrix, traceSummary } from '../../../../app/services/review/traceabili
 import { digest } from '../../../../app/core/patch.mjs';
 import { handle } from '../../../../app/server/testing.mjs';
 import { applyInspection } from '../../../../app/services/inspection/checklists.mjs';
+import { checkSignoffs } from '../../../../app/services/projects/signoffs.mjs';
 import { specVersion } from '../../../../app/services/design/spec-checks.mjs';
 import * as trace from '../../../../app/core/trace.mjs';
 import { setup } from '../../../helpers/review.mjs';
@@ -343,6 +344,13 @@ test('観点の追加・変更・削除と再確認を区別し、旧合格を�
   // 判定の前後が分からない以前の記録は、判定し直すまで不適合を残す。
   delete last.resolved;
   assert.equal(cell().state, '失敗');
+  // 判定の日時が残っていれば、判定し直さなくても前後が分かる。
+  const sign = (run) => checkSignoffs.record({}, p, run, run.items[0].id);
+  for (const run of [p.inspections[1], last]) sign(run);
+  assert.equal(cell().state, '合格');
+  sign(p.inspections[1]);
+  assert.equal(cell().state, '失敗');
+  delete p.signoffs;
   judge(last, 'pass');
   assert.equal(cell().state, '合格');
   judge(last, 'fail');
@@ -413,4 +421,54 @@ test('仕様ごとに設計書の要再確認を示し、版の記録がない�
   delete p.designChecks;
   assert.equal(cell(spec.id, 'detail').state, '版の記録なし');
   assert.equal(cell(spec.id, 'detail').missing, false);
+});
+
+test('手動登録の変更案は、確認後に関係する資料の本文が変わるとレビューを要再確認とする', (t) => {
+  const { repo, aux } = setup(t);
+  const { project: p, plan, spec } = seed(repo, aux);
+  const change = trace.upsertRecord(p, {
+    id: 'CHANGE-1',
+    title: '在庫',
+    taskId: p.tasks.find((row) => row.planId === plan.id).id,
+    planId: plan.id,
+    specIds: [spec.id],
+    patch: 'diff',
+    digest: digest('diff'),
+    status: 'proposed',
+    approvals: [],
+    blocks: [{ file: 'stock.js' }],
+  });
+  const edit = (body) => applyInspection(p, body, trace);
+  const items = [{ text: '保存' }];
+  const table = edit({ action: 'create', title: '確認', purpose: 'review', items });
+  const check = (status) => {
+    const run = edit({
+      action: 'select',
+      purpose: 'review',
+      checklistId: table.id,
+      targetId: change.id,
+      targetHash: digest(JSON.stringify(change)),
+    });
+    const itemId = run.items[0].id;
+    const record = { action: 'record', inspectionId: run.id, itemId, status };
+    return edit({ ...record, location: '1行目', reason: '理由' });
+  };
+  const cell = () => matrix(p, plan.id).rows[0].cells.review;
+  check('fail');
+  check('pass');
+  assert.equal(cell().state, '合格');
+  const doc = p.documents.find((d) => d.id === spec.id);
+  const before = doc.content;
+  doc.content += ' \r\n';
+  assert.equal(cell().state, '合格');
+  doc.content = '変わった仕様';
+  assert.equal(cell().state, '要再確認');
+  assert.equal(cell().missing, true);
+  const shown = matrix(p, plan.id).targets.filter((row) => row.column === 'review').at(-1);
+  assert.match(shown.evidence, /確認後に変わった資料\s仕様書「/);
+  assert.doesNotMatch(traceSummary(p, change.taskId).details.join(), new RegExp(spec.id));
+  check('pass');
+  assert.equal(cell().state, '合格');
+  doc.content = before;
+  assert.equal(cell().state, '要再確認');
 });

@@ -1,4 +1,4 @@
-import { textVersion } from '../core/version.mjs';
+import { soundMaterials, textVersion } from '../core/version.mjs';
 
 // 資料の過去の本文。案件の記録（登録簿の JSON）とは別の表に置き、普段の読み書きを重くしない。
 // 以前のアプリは、この表を無視して同じデータベースを使える。
@@ -74,6 +74,18 @@ function readRecords(value, found) {
   }
 }
 
+// 観点表の確認。変更案の確認は、関係する資料の版を控える。控えを1件でも読めなければ、どの版が
+// 失われたか分からないため、その案件の版をすべて使用中とする。控えのない記録は版を使わない。
+function readInspections(value, found) {
+  if (!Array.isArray(value)) return (found.all = true);
+  for (const row of value) {
+    if (!isRecord(row)) return (found.all = true);
+    if (!Object.hasOwn(row, 'materials') && !Object.hasOwn(row, 'materialsDigest')) continue;
+    if (!soundMaterials(row)) return (found.all = true);
+    for (const version of Object.values(row.materials)) found.digests.add(version);
+  }
+}
+
 // 確認・承認の記録のうち、仕様書の版を使うのは設計の確認だけ。
 const versionless = new Set(['inspectStart', 'inspect', 'approve', 'reject', 'securityConfirm']);
 function readSignoffs(value, found) {
@@ -109,10 +121,11 @@ export const projectFields = {
   changeRequests: readRecords,
   designChecks: readChecks,
   signoffs: readSignoffs,
+  inspections: readInspections,
   ...Object.fromEntries(
     (
       'id name directory language framework defaults records links documents umlDiagrams plans tasks ' +
-      'aiRules aiResults registrations conflictFixes checklists inspections testCases security ' +
+      'aiRules aiResults registrations conflictFixes checklists testCases security ' +
       'toolSettings nonfunctional specRevisions draftUndos impacts localBranchLinks branchPlans ' +
       'githubIssueProgress retiredIds retiredChecklistIds traceLinks ' +
       'requirements requirementLinks decisions outline'
