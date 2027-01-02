@@ -274,6 +274,38 @@ test('記号を含む名前は、案内どおりに \\ を付けて除外に書�
   assert.doesNotMatch((await preview(app, selected)).body.error, /記号/);
 });
 
+test('退避の件数を出す設定でも名前のない原因を示さず、# で始まるファイルでは止まる', async (t) => {
+  const app = await start(t, (root) => {
+    commit(root, '.');
+    put(root, 'kept.txt');
+    git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'stash', '-qu');
+    for (const key of ['showStash', 'branch', 'aheadBehind']) git(root, 'config', 'status.' + key, 'true');
+  });
+  await analyze(app, selected);
+  const now = async () => (await app.ok('/api/state')).unsettled;
+  // 退避があるだけでは止まらない。
+  assert.equal(await now(), '');
+  assert.equal((await preview(app, selected)).status, 200);
+  put(app.root, 'memo.txt');
+  for (const text of [await now(), (await preview(app, selected)).body.error]) {
+    assert.match(text, /Git に未登録（1 件）\n・「memo\.txt」/);
+    assert.doesNotMatch(text, /「」|編集後に未ステージ（/);
+  }
+  rmSync(join(app.root, 'memo.txt'));
+  for (const name of ['#memo', '# stash 1']) {
+    put(app.root, name);
+    assert.ok((await now()).includes('Git に未登録（1 件）\n・「' + name + '」'));
+    const stopped = await preview(app, selected);
+    assert.equal(stopped.status, 409);
+    assert.ok(stopped.body.error.includes('・「' + name + '」'));
+    rmSync(join(app.root, name));
+  }
+  put(app.root, '# stash 1', 'first\n');
+  commit(app.root, '# stash 1');
+  put(app.root, '# stash 1');
+  assert.match(await now(), /^編集後に未ステージ（1 件）\n・「# stash 1」/);
+});
+
 test('状態の取得は今も止まる原因だけを返し、競合を解消済みと扱わない', async (t) => {
   const app = await start(t);
   const now = async () => (await app.ok('/api/state')).unsettled;

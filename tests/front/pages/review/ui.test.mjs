@@ -477,6 +477,61 @@ test('用途と案件が一致する紐付けだけ使い、今回の手動指�
   assert.match(get('manual-note').textContent,/差分.*理由/);
 });
 
+test('窓に戻って外れた AI 結果だけを案内し、選び直し・取込済み・別の案件では残さない',async t=>{
+  const {root,data,get,notify}=implementationPage(t);
+  data.changes=[];
+  data.instructions=['first','second'].map(id=>({id,taskId:'task',ai:'Claude',policy:{allowedPaths:['a.js'],deniedPaths:[],maxFiles:1,maxLines:1}}));
+  data.aiResults=['R1','R2'].map(resultId=>({resultId,ai:'Claude',taskId:'task',instructionId:'second',analysisId:'a.js'}));
+  t.mock.method(globalThis,'fetch',async path=>Response.json(
+    path==='/api/implementation'?structuredClone(data):{activeProjectId:data.projectId,gitRoot:'/repo',plan:null,summary:{}}));
+  await import(new URL('pages/review/ui.js?reselect',root));
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const back=async()=>{notify('loading');notify('ready',data.projectId);await tick();};
+  const text=()=>get('reselect').textContent;
+  const choose=id=>{get('ai-result').value=id;get('ai-result').onchange();};
+  await tick();
+  get('instruction').value='second';get('instruction').onchange();
+  await back();
+  assert.equal(text(),'');
+  choose('R1');
+  await back();
+  assert.equal(get('ai-result').value,'');
+  assert.equal(get('import-result').disabled,true);
+  assert.match(text(),/選択が外れました.*手順4.*「Claude R1」を選び直してください/);
+  assert.doesNotMatch(text(),/手順3/);
+  assert.equal(get('result-note').textContent,text());
+  await back();
+  assert.match(text(),/R1/);
+  // 別の結果を選んでもよい。
+  choose('R2');
+  assert.equal(text()+get('result-note').textContent,'');
+  // 読み込みで指示が最初の行に戻ると、手順3から案内する。
+  await get('load-project').onclick();
+  assert.equal(get('instruction').value,'first');
+  assert.match(text(),/手順3.*「Claude second」.*手順4.*「Claude R2」/);
+  get('instruction').value='second';get('instruction').onchange();
+  assert.doesNotMatch(text(),/手順3/);
+  choose('R1');
+  // 別の画面で再分析されたら、選べない結果を選ぶようには案内しない。
+  data.impacts={task:{...data.impacts.task,id:'newer'}};
+  await back();
+  assert.match(text(),/選択が外れました.*取り込めません/);
+  assert.doesNotMatch(text(),/選び直してください/);
+  assert.match(get('result-note').textContent,/取込可能な結果がありません/);
+  data.impacts={task:{...data.impacts.task,id:'a.js'}};
+  await back();
+  assert.match(text(),/R1」を選び直してください/);
+  data.changes=[{id:'C',taskId:'task',resultId:'R1',status:'applied',instruction:{},checklist:{},approvals:[],blocks:[],patch:'',impact:data.impacts.task}];
+  await back();
+  assert.equal(text(),'');
+  choose('R2');
+  notify('switching');
+  assert.equal(text(),'');
+  data.projectId='PROJECT-2';
+  await back();
+  assert.equal(text(),'');
+});
+
 test('工程の送信前照合中に切替が始まれば旧工程を再表示せず、承認も送信しない',async t=>{
   const {root,data,get,notify}=implementationPage(t);
   const target={activeProjectId:data.projectId,gitRoot:'/repo'};

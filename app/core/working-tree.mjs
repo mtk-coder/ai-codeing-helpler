@@ -25,12 +25,14 @@ function visible(path) {
 
 // git status --porcelain=v2 -z の出力。v1 では、サブモジュールの中の変更を区別できない。
 // 改名とコピー（種類 2）は、次の項目に元の名前が続く。
+// 種類が # の項目は、利用者の Git 設定で加わる見出し。# で始まる名前のファイルは、先頭に別の種類が付く。
 export function parseStatus(text) {
   const entries = [];
   const fields = text.split('\0');
   for (let i = 0; i < fields.length; i++) {
     if (!fields[i]) continue;
     const [type, state, sub] = fields[i].split(' ', 3);
+    if (type === '#') continue;
     // 競合の解決は別の操作になるため、ほかのファイルを原因として示さない。
     if (type === 'u') return [];
     if (type === '?') {

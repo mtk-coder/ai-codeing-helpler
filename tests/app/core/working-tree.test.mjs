@@ -34,6 +34,21 @@ test('状態を未登録・編集後・ステージ済みに分け、改名の�
   assert.deepEqual(rows('UU note.txt', '?? a.txt'), []);
 });
 
+test('Git の設定で加わる見出し行を読み飛ばし、# で始まる名前のファイルは見落とさない', () => {
+  assert.deepEqual(
+    raw('# branch.oid ' + hash, '# stash 1', '? #memo', '? # stash 2', line(' M # edit'), line('R  #to'), '# from', line(' M z')),
+    [
+      { kind: 'untracked', path: '#memo' },
+      { kind: 'untracked', path: '# stash 2' },
+      { kind: 'edited', path: '# edit' },
+      { kind: 'staged', path: '#to' },
+      { kind: 'edited', path: 'z' },
+    ],
+  );
+  assert.deepEqual(raw('# stash 1'), []);
+  assert.deepEqual(raw('# stash 1', line('UU note.txt')), []);
+});
+
 test('状態に合った直し方だけを示し、元に戻すと編集が消えることを伝える', () => {
   const untracked = unsettledText(rows('?? .claude/settings.json'));
   assert.match(untracked, /Git に未登録（1 件）\n・「\.claude\/settings\.json」/);

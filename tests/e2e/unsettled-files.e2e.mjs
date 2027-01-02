@@ -279,3 +279,88 @@ for (const width of [360, 1280])
     assert.equal(readFileSync(join(root, 'note.txt'), 'utf8'), 'updated\n');
     assert.deepEqual(errors, []);
   });
+
+for (const [width, height] of [
+  [360, 800],
+  [1280, 720],
+])
+  test(`窓に戻って外れた AI 結果を、どこで選び直すか示し、選び直すと消す ${width}px`, async (t) => {
+    const { page, $, put, shot, back, errors, url, root, ...app } = await open(t, width);
+    await page.setViewportSize({ width, height });
+    await app.impact({ targets: [{ file: 'note.txt' }] });
+    const extra = { targetPaths: ['note.txt'] };
+    const { comparisonId } = await app.send(extra, propose('note.txt'));
+    const { resultId } = await app.send(
+      { ...extra, comparisonId, candidateId: 'C1' },
+      generated(['note.txt', edit.patch]),
+    );
+    const { instructionId } = app.project().aiResults.find((row) => row.resultId === resultId);
+    await page.goto(url.origin + '/review?view=proposal&taskId=TASK-a' + url.hash);
+    await $('instruction').selectOption(instructionId);
+    await $('checklist').selectOption('CHECKLIST-a');
+    const notice = $('reselect');
+    const choose = async () => {
+      await $('ai-result').selectOption(resultId);
+      assert.equal(await notice.innerText(), '');
+      assert.equal(await $('result-note').innerText(), '');
+      assert.ok(await $('import-result').isEnabled());
+    };
+    // 全文が見えていて、上に固定した欄や別の要素に隠れていないこと。
+    const visible = async (name) => {
+      await notice.getByText('選び直してください', { exact: false }).waitFor();
+      await page.waitForTimeout(200);
+      const state = await notice.evaluate((node) => {
+        const { top, bottom, left, right } = node.getBoundingClientRect();
+        const { innerHeight, innerWidth } = node.ownerDocument.defaultView;
+        const hit = (y) => node.contains(node.ownerDocument.elementFromPoint(left + 2, y));
+        return { top, bottom, inside: top >= 0 && bottom <= innerHeight && left >= 0 && right <= innerWidth,
+          hit: hit(top + 4) && hit(bottom - 4) };
+      });
+      assert.ok(state.inside && state.hit, name + ' ' + JSON.stringify(state));
+      await shot(name);
+    };
+    await choose();
+    put('memo.txt');
+    for (let i = 0; i < 6; i++) put('.claude/commands/' + i + '.md');
+    put('local.txt');
+    await $('import-result').click();
+    await $('impl-message').getByText('・「local.txt」', { exact: false }).waitFor();
+    await page.locator('#impl-message:focus').waitFor();
+    // 止まる原因が多く案内が長いままでも、選び直しは画面内に出る。
+    await back();
+    await visible('reselect-top');
+    const text = await notice.innerText();
+    assert.match(text, /選択が外れました/);
+    assert.match(text, /「変更案の登録」の手順4「この指示の AI 成功結果」/);
+    assert.ok(text.includes(resultId));
+    assert.equal(await $('ai-result').inputValue(), '');
+    assert.equal(await $('instruction').inputValue(), instructionId);
+    assert.ok(await $('import-result').isDisabled());
+    rmSync(join(root, 'memo.txt'));
+    rmSync(join(root, '.claude'), { recursive: true });
+    git(root, 'restore', '--', 'local.txt');
+    // 選び直すまでは、もう一度窓を移っても残す。下の操作欄から戻った場合も見える。
+    await $('import-result').scrollIntoViewIfNeeded();
+    await back();
+    await $('impl-message').getByText('止まる原因のファイルはなくなりました', { exact: false }).waitFor();
+    await visible('reselect-resolved');
+    assert.ok((await $('result-note').innerText()).includes('選択が外れました'));
+    await choose();
+    // 選択したまま下の操作欄で窓を移っても、戻ったときに見える。
+    await $('import-result').scrollIntoViewIfNeeded();
+    await back();
+    await visible('reselect-bottom');
+    // 読み込みのボタンで指示の選択も変わる場合は、指示から選び直せる。
+    await choose();
+    await $('load-project').click();
+    await visible('reselect-reload');
+    await $('instruction').selectOption(instructionId);
+    await choose();
+    await $('checklist').selectOption('CHECKLIST-a');
+    await $('import-result').click();
+    await $('ai-review').locator('input[type=checkbox]').waitFor();
+    await back();
+    await $('impl-message').getByText('タスクと承認先を確認してください。', { exact: true }).waitFor();
+    assert.equal(await notice.innerText(), '');
+    assert.deepEqual(errors, []);
+  });
