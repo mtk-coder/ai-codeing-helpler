@@ -8,7 +8,8 @@ import { settings, requireTool, requireAvailable, testsFor } from '../services/r
 import { parseResponse, expectedTargets } from '../services/review/ai-result.mjs';
 import { overview as inspectionOverview, renewInspections } from '../services/inspection/checklists.mjs';
 import { validatePolicy } from '../core/ai-rules.mjs';
-import { statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { absent } from '../core/new-file.mjs';
 import { context, assertBase, git, snapshot, unsettledCaution } from '../integrations/git.mjs';
@@ -487,6 +488,13 @@ function approve(c, project, task, body, tools) {
     record.expectedTargets = nextTargets;
   }
   git(c.root, ['apply', '--index', '--whitespace=nowarn', '-'], accepted);
+  // core.autocrlf=input では、承認した CRLF の内容を Git が LF で書く。改行だけの違いなら実際の版を残す。
+  for (const [i, path] of (record.expectedTargets ? record.targetPaths : []).entries()) {
+    if (record.expectedTargets[i] === absent) continue;
+    const raw = readFileSync(join(c.root, path));
+    if (digest(raw.toString('utf8').replace(/\r?\n/g, '\r\n')) === record.expectedTargets[i])
+      record.expectedTargets[i] = digest(raw);
+  }
   delete record.blockedReason;
   const appliedAt = new Date().toISOString();
   const approval = { approval: record.approvals.length, digest: record.digest };

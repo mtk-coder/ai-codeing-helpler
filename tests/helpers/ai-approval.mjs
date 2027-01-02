@@ -11,7 +11,7 @@ import { start } from './implementation-context.mjs';
 import { git } from './review.mjs';
 
 const projectId = 'PROJECT-a';
-const from = Array.from({ length: 40 }, (_, i) => 'line' + i + '\n').join('');
+export const from = Array.from({ length: 40 }, (_, i) => 'line' + i + '\n').join('');
 export const to = from
   .replace('line1\n', 'top\n')
   .replace('line20\n', 'middle\n')
@@ -20,18 +20,21 @@ const evidenceIds = ['E1', 'E2', 'E3', 'E4'];
 
 // 実際の比較・生成・登録を通した変更案に、レビュー、人のセキュリティ確認、自動検査、テストをそろえる。
 // autocrlf の案件では、Git が作業ツリーを CRLF で書く状態を再現する。
-export async function prepare(t, { autocrlf = false, disk = '\n' } = {}) {
+export async function prepare(
+  t,
+  { autocrlf = false, disk = '\n', before = from, after = to, reasons = ['先頭', '中央', '末尾'] } = {},
+) {
   let patch;
   const app = await start(t, (root) => {
     const file = join(root, 'note.txt');
     const write = (text) => writeFileSync(file, text.replaceAll('\n', disk));
     git(root, 'config', 'core.autocrlf', String(autocrlf));
-    write(from);
+    write(before);
     git(root, 'add', 'note.txt');
     git(root, '-c', 'user.name=Test', '-c', 'user.email=t@example.test', 'commit', '-qm', 'base');
-    write(to);
+    write(after);
     patch = git(root, 'diff', '--', 'note.txt');
-    write(from);
+    write(before);
     git(root, 'add', 'note.txt');
   });
   const edit = (run) => updateProjects(app.c, (db) => void run(db.projects[0]));
@@ -57,7 +60,7 @@ export async function prepare(t, { autocrlf = false, disk = '\n' } = {}) {
     ...clear,
     candidates: clear.candidates.map((c) => ({ ...c, evidenceIds })),
   });
-  const generate = answer(patch, ['先頭', '中央', '末尾']);
+  const generate = answer(patch, reasons);
   for (const block of generate.blocks)
     Object.assign(block, { evidenceIds, checks: evidenceIds.map(() => block.checks[0]) });
   const made = await app.send(
@@ -66,7 +69,7 @@ export async function prepare(t, { autocrlf = false, disk = '\n' } = {}) {
   );
   const { status, body: change } = await app.take(made.resultId);
   assert.equal(status, 200, JSON.stringify(change));
-  assert.equal(change.blocks.length, 3);
+  assert.equal(change.blocks.length, reasons.length);
   const tables = {};
   for (const purpose of ['review', 'security', 'test'])
     tables[purpose] = await post('/api/inspection', {

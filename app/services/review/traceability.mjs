@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { trackedFiles } from '../../core/ai-results.mjs';
 import { needsReview, resolves, tableChange } from '../inspection/checklists.mjs';
 import { reviewCase, replacementKey, selectionConditions } from '../testing/current.mjs';
@@ -50,10 +52,11 @@ function outdated(project, r, docs) {
       const expected = r.expectedTargets.filter((value) => value !== absent);
       return (
         applied.length > 0 &&
-        // Git が改行を変換する案件では、保存した版は CRLF、読み取る本文は LF になる。
+        // Git が改行を変換する案件では、読み取る本文は LF、承認した版と実際のファイルは CRLF になる。
         trackedFiles(project, applied).some(
-          ({ text }, i) =>
-            ![text, text.replace(/\r?\n/g, '\r\n')].some((value) => digest(value) === expected[i]),
+          ({ path, text }, i) =>
+            digest(text) !== expected[i] &&
+            digest(readFileSync(join(project.directory, path))) !== expected[i],
         )
       );
     } catch {
