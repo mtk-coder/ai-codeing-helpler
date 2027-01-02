@@ -107,6 +107,11 @@ function humanChecks(project, rows, targetId) {
   return results.filter(({ run }) => !retired.has(run));
 }
 
+// 根拠の作り方の番号。工程の判定（phase-decisions.mjs）に残し、後で今の根拠と比べられるかを見分ける。
+// 根拠の行を足す・なくす、状態や対象 ID の決め方を変えるときは、1つ増やす。文言だけなら増やさない。
+export const evidenceMethod = 1;
+
+// kind は、承認の操作で変わる行の印。工程の判定を、承認だけで「変更あり」にしないために使う。
 // 非機能要件は画面だけに示す。AI へ渡す集計（shared）には加えない。
 export function phaseGate(project, { shared = false } = {}) {
   const local = (rows) => owned(project, rows);
@@ -220,7 +225,10 @@ export function phaseGate(project, { shared = false } = {}) {
   for (const change of changes) {
     const id = change.id;
     if (change.status === 'proposed')
-      add('実装', missing, change.approvals?.length ? '部分承認・残差分あり' : '未承認', id);
+      Object.assign(
+        add('実装', missing, change.approvals?.length ? '部分承認・残差分あり' : '未承認', id),
+        { kind: 'approval' },
+      );
     else if (
       change.status === 'applied' &&
       change.digest &&
@@ -229,10 +237,12 @@ export function phaseGate(project, { shared = false } = {}) {
       typeof change.patch === 'string' &&
       digest(change.patch) === change.digest
     )
-      add('実装', ok, '最終承認の差分と一致', id);
+      Object.assign(add('実装', ok, '最終承認の差分と一致', id), { kind: 'approval' });
     else add('実装', unknown, '承認記録を確認', id);
     if (change.lastTest && local([change.lastTest]).length)
-      add('実装', selectionState(project, change), '直近の選択範囲の試験', id);
+      Object.assign(add('実装', selectionState(project, change), '直近の選択範囲の試験', id), {
+        kind: 'trial',
+      });
     const reviewed = reviews.filter((r) => r.targetId === id);
     const retired = retiredRuns(basis, reviewed);
     const runs = latest(reviewed, (r) => r.checklistId);
@@ -328,8 +338,7 @@ export function phaseGate(project, { shared = false } = {}) {
 }
 
 // 入力の状況が AI へ伝わらないよう、案件によらず同じ文にする。
-const excluded =
-  '対象外　非機能要件はこの結果に含みません。タスク画面の工程確認で確認してください';
+const excluded = '対象外　非機能要件はこの結果に含みません。タスク画面の工程確認で確認してください';
 
 // 相談では自由入力・識別子を一切含めない。
 export function gateSummary(project) {

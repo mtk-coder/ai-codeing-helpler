@@ -12,6 +12,7 @@ import {
   taskTabs,
 } from '/static/shared/task-status.js';
 import { branchPanel } from './branches.js';
+import { phaseDecisions } from './phase-decisions.js';
 
 const $ = (id) => document.getElementById(id);
 const option = (value, label) => Object.assign(el('option', label), { value });
@@ -27,6 +28,13 @@ let busy = false,
   dirty = false,
   edited = false;
 const discard = () => !dirty || confirm('保存していない入力を破棄しますか？');
+// 工程の判定の書きかけは、画面を離れるときだけ失われる。
+function leave() {
+  if (!dirty && !phases.dirty()) return true;
+  if (!confirm('保存していない入力を破棄しますか？')) return false;
+  phases.discard();
+  return true;
+}
 const nav = $('app-nav').dataset;
 const target = new URLSearchParams(location.search);
 let automatic = new Map();
@@ -100,9 +108,13 @@ function matches() {
   return nav.projectState === 'ready' && nav.activeProjectId === projectId;
 }
 const branches = branchPanel();
+// 工程の判定の結果は、ページの先頭ではなく、操作した工程のところに示す。
+const phases = phaseDecisions($('phase-results'), api, (operation) =>
+  run(async (version) => operation(() => current(version), projectId), true),
+);
 function stop(message) {
   $('phase-gate').hidden = true;
-  $('phase-results').replaceChildren();
+  phases.clear();
   branches.reset();
   // 切替前の非同期処理が finally まで進んでも操作を再開させない。
   revision++;
@@ -135,17 +147,18 @@ function notify(text, error = false) {
   $('message').classList.toggle('error', error);
   $('message').textContent = text;
 }
-async function run(operation) {
+// quiet は、表示中の根拠と先頭の案内を残す操作に付ける。
+async function run(operation, quiet = operation === recheck) {
   if (busy || !matches() || (operation !== load && !verified)) return;
   if (!$('recovery').hidden && ![recover, confirmResult, recheck].includes(operation)) return;
   const version = revision;
   busy = true;
   $('phase-gate').inert = true;
-  if (operation !== recheck) $('phase-results').replaceChildren();
+  if (!quiet) phases.clear(projectId);
   $('workspace').inert = true;
   $('recovery').inert = true;
   $('refresh').disabled = true;
-  if (operation !== recheck) notify('読み込み中…');
+  if (!quiet) notify('読み込み中…');
   let focus;
   try {
     focus = await operation(version);
@@ -219,7 +232,7 @@ document.addEventListener('ach:before-leave', (event) => {
     event.preventDefault();
     return;
   }
-  if (!discard() || !branches.discard()) event.preventDefault();
+  if (!leave() || !branches.discard()) event.preventDefault();
 });
 
 function showChecklists(taskId, rows) {
@@ -732,7 +745,7 @@ $('refresh').onclick = () => {
     sync();
     return;
   }
-  if (discard() && branches.discard()) location.reload();
+  if (leave() && branches.discard()) location.reload();
 };
 $('generate').onclick = () => {
   if (discard()) save('generate', {}, '工程を反映しました。');
@@ -801,31 +814,10 @@ $('pause').onsubmit = (event) => {
 $('resume').onclick = () => {
   if (discard()) save('resume', { taskId: selected.id }, '作業を再開しました。');
 };
-$('check-phase').onclick = () => run(async (version) => {
-  const query = new URLSearchParams({ projectId, phaseGate: '1' });
-  const data = await api('/api/tasks?' + query, { cache: 'no-store' });
-  if (!(await current(version)) || data.projectId !== projectId) return;
+$('check-phase').onclick = () => {
   notify('');
-  const results = $('phase-results');
-  if (!data.phases) {
-    results.append('工程確認はオフです。', Object.assign(el('a', 'Tool設定'), {
-      href: '/settings?view=tools' + location.hash,
-    }));
-    return;
-  }
-  for (const { phase, counts, evidence, href, action } of data.phases) {
-    const group = el('details', undefined, 'fold');
-    const summary = el('summary', phase + '　' + counts.join('、'));
-    const list = el('ul');
-    for (const { state, reason, ids, href: to, action: label } of evidence) {
-      const item = el('li', [state, reason, ...ids].join('　'));
-      if (to) item.append('　', Object.assign(el('a', label), { href: to + location.hash }));
-      list.append(item);
-    }
-    group.append(summary, list, Object.assign(el('a', action), { href: href + location.hash }));
-    results.append(group);
-  }
-});
+  phases.check();
+};
 async function recheck(version) {
   await current(version);
 }

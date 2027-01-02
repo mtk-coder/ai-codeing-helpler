@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setup } from '../../helpers/review.mjs';
 import * as trace from '../../../app/core/trace.mjs';
-import { textVersion } from '../../../app/core/version.mjs';
+import { materialsDigest, textVersion } from '../../../app/core/version.mjs';
 import { saveDocument } from '../../../app/server/design.mjs';
 import { findSecrets } from '../../../app/services/projects/backup.mjs';
 import { change } from '../../../app/services/projects/registry.mjs';
@@ -19,6 +19,7 @@ import { effects } from '../../../app/services/review/conflict-history.mjs';
 import { destination, put, transaction } from '../../../app/storage/sqlite.mjs';
 import {
   expendable,
+  keepEvidence,
   listVersions,
   projectFields,
   readVersion,
@@ -35,6 +36,15 @@ import {
 } from '../../../app/storage/projects.mjs';
 
 const module = (path) => new URL('../../../app/' + path, import.meta.url).href;
+
+// 工程の判定の記録のうち、資料の版を指す部分。
+const decision = (materials) => ({
+  id: 'GATE-1',
+  phase: 'design',
+  result: 'done',
+  materials,
+  materialsDigest: materialsDigest(materials),
+});
 
 function prepare(t) {
   const { repo, aux } = setup(t);
@@ -481,7 +491,7 @@ test('使用中の版と最新の版は、上限を超えていても選ばな�
   const checks = (version) => ({ D: { projectId: 'P', specs: { [a.id]: { version } } } });
   edit((p) => {
     p.baselines = [{ items: [{ id: a.id, version: digests[0] }] }];
-    p.phaseDecisions = [{ materials: { [a.id]: digests[1] } }];
+    p.phaseDecisions = [decision({ [a.id]: digests[1] })];
     p.changeRequests = [{ specId: a.id, before: digests[2], after: null }];
     p.designChecks = checks(digests[3]);
   });
@@ -659,7 +669,7 @@ test('確認や固定に使った版の参照が読めなければ、その資�
   // どの仕様書の確認か分からなければ、その案件の版を消さない。
   for (const design of [null, 'x', [], {}, { specs: null }, { specs: 'x' }, { specs: [] }])
     assert.deepEqual(choose('designChecks', { 'DESIGN-1': design }), []);
-  for (const key of ['baselines', 'phaseDecisions', 'changeRequests']) {
+  for (const key of ['baselines', 'changeRequests']) {
     for (const record of [
       { items: [{ id: a.id, version: digest }] },
       { version: 1, materials: { [a.id]: digest } },
@@ -681,6 +691,83 @@ test('確認や固定に使った版の参照が読めなければ、その資�
     assert.deepEqual(choose(key, [null]), []);
     assert.deepEqual(choose(key, ['zz']), []);
   }
+});
+
+test('工程の判定が使う版は消さず、一部でも壊れていれば、その案件の版を1つも消さない', (t) => {
+  const { c, home, create, update, edit, save, list, body } = prepare(t);
+  const a = create('SPEC', '甲', 'a0');
+  const b = create('DESIGN', '乙', 'b0');
+  for (const n of [1, 2]) {
+    update(a.id, { content: 'a' + n });
+    update(b.id, { content: 'b' + n });
+  }
+  const first = { [a.id]: list(a.id)[0].digest, [b.id]: list(b.id)[1].digest };
+  const choose = (value) => {
+    const db = readProjects(c);
+    db.projects[0].phaseDecisions = value;
+    const { rows } = transaction(c, (sql) =>
+      expendable(sql, db, db.projects[0], { versions: 0, bytes: 0 }),
+    );
+    return rows.map((r) => (r.item === a.id ? 'a' : 'b') + r.no).sort();
+  };
+  assert.deepEqual(choose([]), ['a1', 'a2', 'b1', 'b2']);
+  assert.deepEqual(choose([decision(first)]), ['a2', 'b1']);
+  // 製造やテストの判定は、資料の版を使わない。
+  assert.deepEqual(choose([decision({}), decision(first)]), ['a2', 'b1']);
+  const other = list(a.id)[1].digest;
+  const broken = [
+    // 片方だけが壊れても、もう片方だけを守って終わりにしない。
+    ...[null, '', 'zz', 12, {}, first[a.id].slice(1), first[a.id].toUpperCase(), other].map(
+      (version) => ({ ...decision(first), materials: { ...first, [a.id]: version } }),
+    ),
+    { ...decision(first), materials: { [b.id]: first[b.id] } },
+    { ...decision(first), materials: { 'SPEC-x': first[a.id], [b.id]: first[b.id] } },
+    ...[null, undefined, 'x', [], 1].map((materials) => ({ ...decision(first), materials })),
+    ...[null, undefined, 'x', first[a.id]].map((value) => ({
+      ...decision(first),
+      materialsDigest: value,
+    })),
+    null,
+    'x',
+    [],
+  ];
+  for (const row of broken) {
+    assert.deepEqual(choose([row]), [], JSON.stringify(row));
+    assert.deepEqual(choose([decision(first), row]), [], JSON.stringify(row));
+  }
+  // 資料を削除しても、判定が使う版だけは本文ごと残り、次の起動でも消えない。
+  edit((p) => void (p.phaseDecisions = [decision(first)]));
+  save({ action: 'delete', id: b.id });
+  assert.deepEqual(numbers(list(b.id)), [2]);
+  openRegistry(null, home);
+  assert.equal(body(b.id, 2), 'b1');
+  assert.equal(body(a.id, 1), 'a0');
+});
+
+test('判定の根拠を登録簿と同じ保存で残し、失敗したら両方とも残さない', (t) => {
+  const { c, home, create, old, list, body, project } = prepare(t);
+  const spec = create('SPEC', '受付', 'A');
+  // 以前のアプリで直した後に、次の起動を待たず判定しても、見た版を後から読める。
+  old((p) => void (p.documents[0].content = 'B'));
+  const row = { id: 'GATE-1', title: '工程の判定の根拠', body: '{}', at: null, name: '田中' };
+  assert.throws(
+    () =>
+      updateProjects(c, (db, sql) => {
+        keepEvidence(sql, db.projects[0], row);
+        db.projects[0].phaseDecisions = [{}];
+        throw new Error('中断');
+      }),
+    /中断/,
+  );
+  assert.deepEqual([list('GATE-1'), project().phaseDecisions], [[], undefined]);
+  updateProjects(c, (db, sql) => keepEvidence(sql, db.projects[0], row));
+  assert.deepEqual([body('GATE-1', 1), list('GATE-1')[0].name], ['{}', '田中']);
+  assert.equal(body(spec.id, 2), 'B');
+  openRegistry(null, home);
+  assert.equal(list('GATE-1').length, 1);
+  assert.equal(transaction(c, verifyVersions), 3);
+  updateProjects(c, (db) => change(db, { action: 'remove', id: db.projects[0].id }));
+  assert.equal(transaction(c, verifyVersions), 0);
 });
 
 test('仕様書を確認し直しても、以前の確認に使った版は消さない', (t) => {

@@ -1,0 +1,334 @@
+import { el } from '/static/utils/dom.js';
+import { signedText, signerNote } from '/static/shared/signoff.js';
+
+const shownChanges = 10;
+const badges = { done: 'done', conditional: 'conditional', rejected: 'rejected' };
+
+// 工程完了チェックの根拠と、人が残す工程の判定。
+// run は二重の操作を防いで処理を行い、返した ID の要素へキーボードの位置を戻す。
+export function phaseDecisions(root, api, run) {
+  // 書きかけの判定。根拠を確認し直しても、画面のほかの操作をしても失わない。
+  const drafts = new Map();
+  let data;
+  const hash = () => document.defaultView.location.hash;
+  const draftKey = (phase) => JSON.stringify([data.projectId, phase.key]);
+  const written = (draft) => draft.result !== 'done' || draft.reason.trim() !== '';
+  const link = (text, href) => Object.assign(el('a', text), { href: href + hash() });
+
+  function button(text, onclick, className) {
+    const node = el('button', text, className);
+    node.type = 'button';
+    node.onclick = onclick;
+    return node;
+  }
+
+  function gate({ phase, counts, evidence, href, action }) {
+    const group = el('details', undefined, 'fold');
+    const list = el('ul');
+    for (const { state, reason, ids, href: to, action: label } of evidence) {
+      const item = el('li', [state, reason, ...ids].join('　'));
+      if (to) item.append('　', link(label, to));
+      list.append(item);
+    }
+    group.append(el('summary', phase + '　' + counts.join('、')), list, link(action, href));
+    return group;
+  }
+
+  function changeList(changes) {
+    const fill = (rows) => {
+      const list = el('ul');
+      for (const { label, text, href, action } of rows) {
+        const item = el('li', label + '：' + text);
+        if (href) item.append('　', link(action, href));
+        list.append(item);
+      }
+      return list;
+    };
+    const box = el('div', undefined, 'phase-changes');
+    box.append(
+      el('p', '判定後に変更あり ' + changes.length + '件', 'attention'),
+      fill(changes.slice(0, shownChanges)),
+    );
+    if (changes.length > shownChanges) {
+      const rest = el('details', undefined, 'fold');
+      const more = changes.slice(shownChanges);
+      rest.append(el('summary', 'ほかの変更 ' + more.length + '件'), fill(more));
+      box.append(rest);
+    }
+    return box;
+  }
+
+  // 判定した時の根拠は、押したときだけ読む。
+  function past(decision) {
+    const box = el('div');
+    const status = el('p', undefined, 'hint');
+    status.setAttribute('role', 'status');
+    const open = button('その時の根拠を見る', async () => {
+      if (open.disabled) return;
+      status.textContent = '読み込み中…';
+      try {
+        const query = new URLSearchParams({ projectId: data.projectId, id: decision.id });
+        const { rows } = await api('/api/phase-decisions?' + query, { cache: 'no-store' });
+        const list = el('ul');
+        for (const { phase, state, reason, targets } of rows)
+          list.append(el('li', [phase, state, reason, ...targets].join('　')));
+        list.tabIndex = -1;
+        box.replaceChildren(list);
+        list.focus();
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    });
+    box.append(open, status);
+    return box;
+  }
+
+  function history(decisions) {
+    const fold = el('details', undefined, 'fold');
+    fold.append(el('summary', 'これまでの判定 ' + decisions.length + '件'));
+    const list = el('ul');
+    for (const decision of decisions) {
+      const item = el('li', decision.label + '　' + signedText(decision));
+      if (decision.reason) item.append(el('p', '理由：' + decision.reason, 'phase-reason'));
+      if (decision.counts.length) item.append(el('p', decision.counts.join('／'), 'hint'));
+      item.append(past(decision));
+      list.append(item);
+    }
+    fold.append(list);
+    return fold;
+  }
+
+  function form(phase, close) {
+    const draft = drafts.get(draftKey(phase));
+    const box = el('form', undefined, 'phase-form');
+    box.autocomplete = 'off';
+    box.id = 'phase-form-' + phase.key;
+    const choices = el('fieldset');
+    choices.append(el('legend', phase.name + 'の判定'));
+    for (const { value, label } of data.results) {
+      const caption = el('label');
+      const radio = el('input');
+      Object.assign(radio, { type: 'radio', name: box.id + '-result', value });
+      radio.checked = draft.result === value;
+      radio.onchange = () => {
+        draft.result = value;
+      };
+      caption.append(radio, ' ' + label);
+      choices.append(caption);
+    }
+    box.append(choices);
+    if (phase.undecided.length)
+      box.append(
+        el(
+          'p',
+          '前の工程が完了していません：' +
+            phase.undecided.join('、') +
+            '。このまま判定もできます。',
+          'attention',
+        ),
+      );
+    const note = el(
+      'p',
+      phase.reasonRequired
+        ? '確認済みでない根拠があります。理由を書いてください。'
+        : '根拠はすべて確認済みです。理由は空でも記録できます。',
+      phase.reasonRequired ? 'attention' : 'hint',
+    );
+    note.id = box.id + '-note';
+    const reason = el('textarea');
+    Object.assign(reason, { id: box.id + '-reason', rows: 3, maxLength: data.reasonLimit });
+    reason.value = draft.reason;
+    reason.required = phase.reasonRequired;
+    reason.setAttribute('aria-describedby', note.id);
+    reason.oninput = () => {
+      draft.reason = reason.value;
+    };
+    const caption = el('label', '理由' + (phase.reasonRequired ? '（必須）' : '（任意）'));
+    caption.htmlFor = reason.id;
+    const save = el('button', '判定を記録', 'primary');
+    save.id = 'phase-save-' + phase.key;
+    const actions = el('div', undefined, 'actions');
+    actions.append(save, button('取りやめる', close));
+    const problem = el('div', undefined, 'phase-problem');
+    problem.setAttribute('role', 'alert');
+    box.append(note, caption, reason, signerNote(document, data.signer), actions, problem);
+
+    function failed(text) {
+      const retry = button('根拠を確認し直す', () => check(phase.key));
+      retry.id = 'phase-retry-' + phase.key;
+      problem.replaceChildren(el('p', text), retry);
+      problem.scrollIntoView?.({ block: 'nearest' });
+      return retry.id;
+    }
+    box.onsubmit = (event) => {
+      event.preventDefault();
+      if (phase.reasonRequired && !reason.value.trim()) {
+        problem.replaceChildren(el('p', '理由を書いてください。'));
+        reason.focus();
+        return;
+      }
+      problem.replaceChildren(el('p', '記録しています…'));
+      const { projectId } = data;
+      const key = draftKey(phase);
+      run(async (current) => {
+        try {
+          const next = await api('/api/phase-decisions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              projectId,
+              phase: phase.key,
+              result: draft.result,
+              reason: draft.reason,
+              shown: phase.shown,
+            }),
+          });
+          drafts.delete(key);
+          if (!(await current())) return;
+          render(next, { [phase.key]: '判定を記録しました。' });
+          return reach(phase.key);
+        } catch (error) {
+          if (!(await current().catch(() => false))) return;
+          return failed(
+            [400, 409, 413].includes(error.status)
+              ? '記録していません。' + error.message
+              : '記録できたか確認できません。根拠を確認し直して、判定が残っているかを確かめてください。',
+          );
+        }
+      });
+    };
+    return box;
+  }
+
+  // 結果を、操作した工程のところに見えるように示す。
+  function reach(key) {
+    const section = document.getElementById('phase-' + key);
+    section?.querySelector('.phase-status')?.scrollIntoView?.({ block: 'nearest' });
+    return 'phase-decide-' + key;
+  }
+
+  function section(phase, message) {
+    const box = el('div', undefined, 'phase-decision');
+    box.id = 'phase-' + phase.key;
+    const title = el('h3', phase.name);
+    title.id = box.id + '-title';
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-labelledby', title.id);
+    const [latest] = phase.decisions;
+    const line = el('p', undefined, 'phase-latest');
+    line.append(
+      el('strong', latest?.label ?? '未判定', 'phase-badge ' + (badges[latest?.result] ?? '')),
+    );
+    if (latest) line.append(' ' + signedText(latest));
+    box.append(title, line);
+    if (latest?.reason) box.append(el('p', '理由：' + latest.reason, 'phase-reason'));
+    if (phase.changes.length) box.append(changeList(phase.changes));
+    for (const text of phase.notes) box.append(el('p', text, 'hint'));
+    if (phase.gate) box.append(...phase.gate.map(gate));
+    if (phase.decisions.length) box.append(history(phase.decisions));
+    if (!phase.gate) return box;
+
+    const status = el('p', message, 'phase-status');
+    status.setAttribute('role', 'status');
+    const place = el('div');
+    const open = button(latest ? '判定し直す' : '判定する', () => {
+      if (drafts.has(draftKey(phase))) return close();
+      drafts.set(draftKey(phase), { result: 'done', reason: '' });
+      status.textContent = '';
+      show();
+      place.querySelector('input').focus();
+    });
+    open.id = 'phase-decide-' + phase.key;
+    open.setAttribute('aria-label', phase.name + 'を' + open.textContent);
+    function show() {
+      const draft = drafts.has(draftKey(phase));
+      open.setAttribute('aria-expanded', String(draft));
+      place.replaceChildren(...(draft ? [form(phase, close)] : []));
+    }
+    function close() {
+      const draft = drafts.get(draftKey(phase));
+      if (written(draft) && !document.defaultView.confirm('書きかけの判定を破棄しますか？')) return;
+      drafts.delete(draftKey(phase));
+      show();
+      open.focus();
+    }
+    box.append(open, status, place);
+    show();
+    return box;
+  }
+
+  function render(next, messages = {}) {
+    data = next;
+    root.replaceChildren();
+    if (data.phases.every((phase) => !phase.gate))
+      root.append(
+        el('span', '工程確認はオフです。'),
+        link('Tool設定', '/settings?view=tools'),
+        ...(data.phases.some((phase) => phase.decisions.length)
+          ? [el('p', '今の根拠を調べないため、判定後の変更は分かりません。', 'hint')]
+          : []),
+      );
+    if (data.unreadable)
+      root.append(
+        el(
+          'p',
+          '読めない判定の記録が' +
+            data.unreadable +
+            '件あります。消さずに残し、下の表示には含めていません。',
+          'attention',
+        ),
+      );
+    for (const phase of data.phases)
+      if (phase.gate || phase.decisions.length) root.append(section(phase, messages[phase.key]));
+  }
+
+  // key があれば、確認し直した後にその工程の入力へ戻る。
+  function check(key) {
+    return run(async (current, projectId) => {
+      // 以前の根拠を、確認した結果と見誤らないようにする。入力の途中なら残す。
+      if (!key) root.replaceChildren(el('p', '確認しています…', 'hint'));
+      try {
+        const query = new URLSearchParams({ projectId });
+        const next = await api('/api/phase-decisions?' + query, { cache: 'no-store' });
+        if (!(await current()) || next.projectId !== projectId) return;
+        render(next);
+        if (!key) return;
+        if (document.getElementById('phase-form-' + key)) {
+          const status = document.querySelector('#phase-' + key + ' .phase-status');
+          status.textContent = '根拠を確認し直しました。上の根拠を見てから記録してください。';
+          status.scrollIntoView?.({ block: 'nearest' });
+          return 'phase-save-' + key;
+        }
+        return reach(key);
+      } catch (error) {
+        if (!(await current().catch(() => false))) return;
+        const problem = el('p', '根拠を確認できませんでした。' + error.message, 'attention');
+        problem.setAttribute('role', 'alert');
+        root.querySelector('#phase-check-problem')?.remove();
+        problem.id = 'phase-check-problem';
+        if (key && data) {
+          document.querySelector('#phase-form-' + key + ' .phase-problem')?.append(problem);
+          return 'phase-retry-' + key;
+        }
+        root.replaceChildren(problem);
+      }
+    });
+  }
+
+  return {
+    check: () => check(),
+    // 別の操作で一覧を閉じても、書きかけが残っていることを示す。
+    clear(projectId) {
+      root.replaceChildren();
+      const left = [...drafts].some(
+        ([key, draft]) => JSON.parse(key)[0] === projectId && written(draft),
+      );
+      if (left)
+        root.append(
+          el('p', '書きかけの判定を残しています。「工程確認」を押すと続きを書けます。', 'hint'),
+        );
+    },
+    dirty: () => [...drafts.values()].some(written),
+    discard: () => drafts.clear(),
+  };
+}
