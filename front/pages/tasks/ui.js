@@ -817,8 +817,11 @@ $('check-phase').onclick = () => run(async (version) => {
     const group = el('details', undefined, 'fold');
     const summary = el('summary', phase + '　' + counts.join('、'));
     const list = el('ul');
-    for (const { state, reason, ids } of evidence)
-      list.append(el('li', [state, reason, ...ids].join('　')));
+    for (const { state, reason, ids, href: to, action: label } of evidence) {
+      const item = el('li', [state, reason, ...ids].join('　'));
+      if (to) item.append('　', Object.assign(el('a', label), { href: to + location.hash }));
+      list.append(item);
+    }
     group.append(summary, list, Object.assign(el('a', action), { href: href + location.hash }));
     results.append(group);
   }

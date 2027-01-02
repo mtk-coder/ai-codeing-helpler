@@ -94,6 +94,14 @@ main .actions,
 #inspect {
   margin-top: 16px;
 }
+#confirm-unchecked {
+  color: #ffcb91;
+}
+#confirm-places {
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 760px) {
   .columns {
     grid-template-columns: 100%;

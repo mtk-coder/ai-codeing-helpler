@@ -78,14 +78,18 @@ export function inspectable(change) {
   return change.status === undefined || change.status === 'proposed' || change.status === 'applied';
 }
 
-export function needsRecheck(result, change, table, cache = new Map()) {
-  if (!change || !result.changeDigest || !inspectable(change)) return true;
-  if (
+export function needsRecheck(result, change, table, cache) {
+  return (
     !table ||
     !isDeepStrictEqual(result.table.items, table.items) ||
-    !isDeepStrictEqual(result.specIds, change.specIds)
-  )
-    return true;
+    changeMoved(result, change, cache)
+  );
+}
+
+// 保存時から変更案の内容か条件が変わったか。承認だけが進んだ場合は変わっていないとみなす。
+export function changeMoved(result, change, cache = new Map()) {
+  if (!change || !result.changeDigest || !inspectable(change)) return true;
+  if (!isDeepStrictEqual(result.specIds, change.specIds)) return true;
   if (!cache.has(change)) {
     const valid = typeof change.patch !== 'string' || digest(change.patch) === change.digest;
     cache.set(change, valid ? inspectionContext(change) : null);

@@ -116,7 +116,7 @@ test('閉じた一覧の見出しに、確認や対応が必要なことを残�
   await at('results-count').getByText('3件').waitFor();
   assert.equal(
     await at('results-note').textContent(),
-    '要再確認 1件・以前の検査に未確認の指摘か要再確認あり 1件',
+    '要再確認 1件',
   );
 
   // 入力とエラーは一覧の外に残り、未保存の有無は閉じた見出しでも分かる。
@@ -198,12 +198,16 @@ test('閉じた一覧の見出しに、確認や対応が必要なことを残�
 test('別のファイルだけを検査しても、以前の指摘と要再確認を見出しに残す', async (t) => {
   const { open, page, at, note, change } = await opened(t);
   const earlier = (count) => '以前の検査に未確認の指摘か要再確認あり ' + count + '件';
-  async function scan(changeId) {
+  async function scan(changeId, files = { 'other.js': 'const a = 1;' }) {
     await open('/security?view=scan', 'security-results');
     await at('table').selectOption({ index: 1 });
     await at('target').selectOption(changeId);
-    await page.locator('#blocks .path').fill('other.js');
-    await page.locator('#blocks textarea').fill('const a = 1;');
+    for (const [i, [path, code]] of Object.entries(files).entries()) {
+      if (i) await at('add').click();
+      await page.locator('#blocks .path').nth(i).fill(path);
+      await page.locator('#blocks .line').nth(i).fill(path === 'log.js' ? '9' : '1');
+      await page.locator('#blocks textarea').nth(i).fill(code);
+    }
     await at('inspect').click();
     await page.getByText('検査しました。').waitFor();
     await open('/security?view=history', 'security-results');
@@ -230,6 +234,35 @@ test('別のファイルだけを検査しても、以前の指摘と要再確�
   await note(at('results-fold'), '要再確認 1件・' + earlier(1));
   await scan('CHANGE-0');
   await note(at('results-fold'), new RegExp('^' + earlier(2) + '$'));
+
+  // 工程完了チェックも同じ2件を残す。
+  const gate = async () => {
+    await open('/tasks?view=list');
+    await at('check-phase').click();
+    const row = page.locator('#phase-gate details', { hasText: 'セキュリティ' }).first();
+    await row.waitFor();
+    return row.locator(':scope > summary').innerText();
+  };
+  assert.match(await gate(), /失敗 1件、古い結果 1件、確認済み 2件/);
+
+  // 以前のファイルを検査し直すと、その結果だけが外れる。
+  await scan('CHANGE-0', { 'app.js': 'const a = 1;', 'log.js': 'const b = 1;' });
+  await note(at('results-fold'), new RegExp('^' + earlier(1) + '$'));
+  // 検査では外せない指摘は、内容を見て確認済みにできる。
+  await at('results-fold').locator(':scope > summary').click();
+  const entry = page.locator('#results > details', { hasText: /候補 2 件（解決は未確認）/ });
+  if (!(await entry.evaluate((el) => el.open))) await entry.locator(':scope > summary').click();
+  await entry.getByRole('button', { name: '確認済みにする' }).click();
+  await at('accept-confirm').click();
+  await page.getByText('記録を確認済みにしました。').waitFor();
+  assert.equal(await at('results-note').textContent(), '');
+  await page.setViewportSize({ width: 320, height: 800 });
+  assert.ok(
+    await page.evaluate(
+      () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
+    ),
+  );
+  assert.doesNotMatch(await gate(), /失敗|古い結果/);
 });
 
 test('頼んだ操作の結果と入力の不足は、閉じた一覧を開いて示す', async (t) => {
