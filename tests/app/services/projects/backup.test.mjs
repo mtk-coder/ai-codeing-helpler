@@ -105,6 +105,16 @@ test('アプリが発行した ID は数えず、本文に書かれた本物の�
   assert.equal(attached('対象 ' + id + '\n' + key), 1);
 });
 
+test('非機能要件に書いた値も、種類の名前を付けて知らせる', () => {
+  const nonfunctional = {
+    revision: '00000000-0000-4000-8000-000000000000',
+    items: { security: { decision: 'set', target: 'password: hunter2X9z', reason: '' } },
+  };
+  assert.deepEqual(findSecrets({ projects: [project({ nonfunctional })] }, []).rows, [
+    { project: '案件A', area: '非機能要件', likely: 1, possible: 0 },
+  ]);
+});
+
 test('ハッシュ値や普通の説明は知らせず、時間切れは一部だけと示す', () => {
   const db = {
     projects: [project({ documents: [{ content: '保存する。', digest: 'a1'.repeat(32) }] })],
