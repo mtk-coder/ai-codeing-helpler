@@ -316,15 +316,41 @@ test('AIチェックの直後に接続が切れても、届いた結果を捨て
   assert.match(s.box.textContent, /不足機能の可能性/);
 });
 
-test('AIチェック中に別の資料を開くと、前の資料の案内を出さない', async (t) => {
-  const send = Promise.withResolvers();
-  const s = await proposal(t, { send });
-  s.check.reset();
-  send.resolve();
-  await tick();
-  assert.equal(s.notice().hidden, true);
-  assert.doesNotMatch(s.box.textContent, /不足機能/);
-});
+for (const editable of [true, false])
+  for (const [name, before] of [
+    ['すぐ開く', () => {}],
+    [
+      '入力の通知が先に届く',
+      (s) => s.editor.dispatchEvent(new s.doc.defaultView.Event('input', { bubbles: true })),
+    ],
+  ])
+    test(
+      'AIチェック中に別の資料を開くと、前の資料の内容を含まない案内だけを出す：' +
+        (editable ? '設計書・' : '規約・観点表・') +
+        name,
+      async (t) => {
+        const send = Promise.withResolvers();
+        const s = await proposal(t, { editable, send });
+        before(s);
+        s.check.reset();
+        s.check.reset();
+        s.editor.value = '別の資料';
+        send.resolve();
+        await tick();
+        assert.equal(s.notice().hidden, false);
+        assert.match(
+          s.notice().textContent,
+          /結果を表示していません.*済んでいる可能性.*もう一度送信/s,
+        );
+        assert.doesNotMatch(s.notice().textContent, /甲|乙/);
+        assert.doesNotMatch(s.box.textContent, /不足機能/);
+        assert.equal(s.editor.value, '別の資料');
+        assert.equal(s.posts(), 3);
+        s.button('案内を閉じる').click();
+        s.check.reset();
+        assert.equal(s.notice().hidden, true);
+      },
+    );
 
 test('元に戻す確認に案件の再確認が重なっても、終わるのを待って元に戻す', async (t) => {
   const s = await proposal(t);

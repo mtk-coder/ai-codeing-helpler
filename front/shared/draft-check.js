@@ -186,6 +186,8 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
   let subject = 0;
   // 読み込み直した後の案内は資料によらないため、資料を開いても残す。
   let pinned = false;
+  // 送信済みと示している間は、その文を持つ。続けて届く操作で案内を失わない。
+  let told = '';
   const nav = document.getElementById('app-nav');
   function ready() {
     return nav.dataset.projectState === 'ready' && nav.dataset.activeProjectId === projectId();
@@ -199,6 +201,7 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
   box.after(notice);
   function clearNotice() {
     pinned = false;
+    told = '';
     notice.hidden = true;
     notice.replaceChildren();
   }
@@ -236,10 +239,12 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
       '控えを閉じる',
     );
   }
+  const possible = 'AIへの送信は済んでいる可能性があります。';
   function unseen(answered, focus) {
+    told = answered ? 'AIへの送信は済んでいます。' : possible;
     announce(
       '案件・設定・下書き・送信先のAIのいずれかが変わったため、AIチェックの結果を表示していません。' +
-        (answered ? 'AIへの送信は済んでいます。' : 'AIへの送信は済んでいる可能性があります。'),
+        told,
       [
         node(
           'p',
@@ -295,11 +300,23 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
     clearTimeout(timer);
     timer = setTimeout(refresh, 3000);
   }
-  // 別の資料を開くなど、画面側が対象を変えたときは控えも片付ける。
+  // 資料によらない案内。別の資料を開いても残し、資料の名前や文案は示さない。
+  function pin(reason) {
+    announce(reason, [node('p', '「送信内容を確認」からやり直すと、もう一度送信します。')]);
+    pinned = true;
+  }
+  // 保存や別の資料を開くなど、画面側が対象を変えたときは控えを片付け、送信済みの案内だけを残す。
   function discard() {
     subject++;
-    if (!pinned) clearNotice();
+    const sent = told || (sending && possible);
     reset();
+    if (pinned) return;
+    clearNotice();
+    if (sent)
+      pin(
+        '保存や資料の切替などの操作をしたため、前に送信したAIチェックの結果を表示していません。' +
+          sent,
+      );
   }
   function invalidate(event) {
     if (!box.contains(event.target)) interrupt();
@@ -454,11 +471,10 @@ export function mountCheck(anchor, projectId, supported, read, editor) {
     }
   };
   if (markSent(false)) {
-    announce(
-      '結果を受け取る前に案件が変わったか、画面を離れたため、前に送信したAIチェックの結果を表示していません。AIへの送信は済んでいる可能性があります。',
-      [node('p', '「送信内容を確認」からやり直すと、もう一度送信します。')],
+    pin(
+      '結果を受け取る前に案件が変わったか、画面を離れたため、前に送信したAIチェックの結果を表示していません。' +
+        possible,
     );
-    pinned = true;
   }
   refresh();
   return {

@@ -593,6 +593,86 @@ for (const [path, kind] of [
     },
   );
 
+for (const [path, kind, actions] of [
+  [
+    '/design',
+    '設計書',
+    {
+      保存: (page) => page.click('#save'),
+      別の資料: (page) => page.locator('#list button').filter({ hasText: '別の資料' }).click(),
+    },
+  ],
+  [
+    '/ai-rules.html',
+    '規約',
+    {
+      保存: (page) => page.click('#save'),
+      種類の変更: (page) => page.selectOption('#kind', 'TEMPLATE'),
+    },
+  ],
+  [
+    '/inspection',
+    '観点表',
+    {
+      項目の追加: (page) => page.click('#add'),
+      用途の変更: (page) => page.selectOption('#purpose', 'security'),
+      新しい表: (page) => page.click('#new'),
+    },
+  ],
+])
+  for (const [name, act] of Object.entries(actions))
+    test(
+      'AIチェック中の操作で結果を出せないときは送信済みと示す：' + kind + '・' + name,
+      async (t) => {
+        const { c, page, go, calls } = await fixture(t);
+        updateProjects(c, (db) => {
+          db.projects[0].defaults.draftCheck = true;
+          const task = { id: 'TASK-A', title: '合成タスク', planId: 'P', stepId: 'S' };
+          db.projects[0].plans = [{ id: 'P', title: '計画', steps: [{ id: 'S', title: '工程' }] }];
+          db.projects[0].tasks = [task];
+          db.projects[0].records.push({ ...task });
+        });
+        // 未保存の入力を破棄するかの確認には「はい」と答える。
+        page.on('dialog', (dialog) => dialog.accept());
+        await go(path);
+        if (path === '/inspection') await page.selectOption('#task', 'TASK-A');
+        if (path === '/design') {
+          await page.fill('#title', '別の資料');
+          await page.fill('#content', '別の本文');
+          await page.click('#save');
+          await page.locator('#status').filter({ hasText: '保存しました' }).waitFor();
+          await page.click('#add');
+        }
+        await page.fill('#title', '合成');
+        const body =
+          { '/design': '#content', '/ai-rules.html': '#text' }[path] ?? '#items textarea';
+        await page.locator(body).first().fill('項目1/項目2');
+        const box = page.locator('.draft-check');
+        const notice = page.locator('.draft-notice');
+        await box.locator('select').selectOption('Claude');
+        await box.getByText('送信内容を確認').click();
+        await box.getByText('承認して送信').waitFor();
+        const held = await holdCheck(page, '**/api/draft-check', sends);
+        await box.getByText('承認して送信').click();
+        await held.arrived;
+        await act(page);
+        const message = notice.getByText(/結果を表示していません.*済んでいる可能性/);
+        await message.waitFor();
+        await held.release();
+        // 応答が届いた後の処理を終えても、案内だけが残る。
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => globalThis.requestAnimationFrame(() => setTimeout(resolve))),
+        );
+        await message.waitFor();
+        assert.doesNotMatch(await notice.textContent(), /項目1/);
+        assert.equal(await page.getByText('不足機能の可能性').count(), 0);
+        assert.equal(calls.length, 1);
+        await notice.getByText('案内を閉じる').click();
+        assert.equal(await notice.isVisible(), false);
+      },
+    );
+
 test('AIチェック中に案件が切り替わると、読み込み直した画面で送信済みと示す', async (t) => {
   const { c, page, go, calls } = await fixture(t);
   updateProjects(c, (db) => {
