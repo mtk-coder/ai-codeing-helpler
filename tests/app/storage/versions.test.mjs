@@ -18,9 +18,14 @@ import { confirmSpecs, checkOverview } from '../../../app/services/design/spec-c
 import { effects } from '../../../app/services/review/conflict-history.mjs';
 import { destination, put, transaction } from '../../../app/storage/sqlite.mjs';
 import {
+  brokenVersions,
+  eraseVersion,
   expendable,
+  findVersion,
+  inspectVersions,
   keepEvidence,
   listVersions,
+  mendVersion,
   projectFields,
   readVersion,
   verifyVersions,
@@ -1001,11 +1006,302 @@ test('版の番号がおかしくても起動と保存は続け、控えで資�
     mkdirSync(folder);
     assert.throws(
       () => backupRegistry(c, folder),
-      /資料「画面」の過去の版の番号を正しく読めません.*停止・復旧.*控えは作っていません/,
+      /資料「画面」の過去の版の番号を正しく読めません.*壊れた過去の版.*控えは作っていません/,
     );
     assert.deepEqual(readdirSync(folder), []);
     save({ action: 'delete', id: doc.id });
     assert.equal(raw(c, 'SELECT COUNT(*) AS n FROM versions')[0].n, 0);
     backupRegistry(c, folder);
   }
+});
+
+// 画面と同じ手順で、表示した行をそのまま渡して操作する。
+function screen(t) {
+  const made = prepare(t);
+  const { c, home } = made;
+  const view = (id) => transaction(c, (sql, db) => inspectVersions(sql, db, db.projects[0], id));
+  const erase = (id, no, change = {}) => {
+    const row = view(id).rows.find((r) => r.no === no);
+    return updateProjects(c, (db, sql) =>
+      eraseVersion(sql, db, db.projects[0], id, { ...row, ...change }),
+    );
+  };
+  const broken = () => transaction(c, brokenVersions);
+  const mend = (row) => updateProjects(c, (db, sql) => mendVersion(sql, db, row));
+  let count = 0;
+  const backup = () => {
+    const folder = join(home, '控え' + count++);
+    mkdirSync(folder);
+    return backupRegistry(c, folder);
+  };
+  return { ...made, view, erase, broken, mend, backup };
+}
+
+test('過去の版の本文だけを消し、番号・日時・理由を残す。最新の版と、表示と違う版は消さない', (t) => {
+  const { create, update, view, erase, body, project } = screen(t);
+  const spec = create('SPEC', '受付', '秘密の値');
+  update(spec.id, { content: '二' });
+  const first = view(spec.id).rows[0];
+  assert.equal(first.state, 'kept');
+  assert.equal(first.previous, true);
+  assert.equal('body' in first, false);
+  assert.throws(() => erase(spec.id, 2), /最新の版の本文は消せません/);
+  for (const change of [
+    { digest: '0'.repeat(64) },
+    { uses: [{ name: '別', sure: true }] },
+    { no: 9 },
+  ])
+    assert.throws(() => erase(spec.id, 1, change), /表示した後に過去の版が変わりました/);
+  const { revision } = project().specRevisions[spec.id];
+  assert.equal(body(spec.id, 1), '秘密の値');
+
+  assert.equal(erase(spec.id, 1), 'erased');
+  const { rows, recorded } = view(spec.id);
+  assert.equal(recorded, true);
+  const [{ erased, reason, state, ...left }] = rows;
+  assert.ok(Date.parse(erased));
+  assert.deepEqual([reason, state], ['user', 'erased']);
+  for (const key of ['no', 'title', 'digest', 'saved', 'name']) assert.equal(left[key], first[key]);
+  assert.equal(body(spec.id, 1), null);
+  assert.throws(() => erase(spec.id, 1), /変わりました/);
+  // 直前の仕様として案件の記録に残る写しも消し、改訂の ID は残す。
+  assert.equal(JSON.stringify(project().specRevisions).includes('秘密'), false);
+  assert.equal(project().specRevisions[spec.id].revision, revision);
+  // 消した本文を、次の保存で作り直さない。
+  update(spec.id, { content: '三' });
+  assert.deepEqual(kept(view(spec.id).rows), [2, 3]);
+});
+
+test('同じ内容の版が残る間は直前の仕様を残し、照合値からは読める版を選ぶ', (t) => {
+  const { c, create, update, erase, project } = screen(t);
+  const spec = create('SPEC', '受付', '甲');
+  for (const content of ['乙', '甲', '丙']) update(spec.id, { content });
+  const find = (until) =>
+    transaction(c, (sql) => findVersion(sql, project().id, spec.id, textVersion('甲'), until));
+  assert.equal(find().no, 3);
+  raw(c, "UPDATE versions SET saved='2027-01-01T00:00:00.000Z' WHERE no=1");
+  const noon = '2027-01-01T12:00:00.000Z';
+  assert.equal(find(noon).no, 1);
+  erase(spec.id, 1);
+  assert.equal(project().specRevisions[spec.id].content, '甲');
+  assert.equal(find(noon).no, 3);
+  erase(spec.id, 3);
+  assert.equal('content' in project().specRevisions[spec.id], false);
+  assert.equal(find().body, null);
+});
+
+test('版の使い道を、確かめられたものと分からないものに分けて示す', (t) => {
+  const { create, update, edit, view } = screen(t);
+  const spec = create('SPEC', '受付', '一');
+  const other = create('DESIGN', '画面', '一');
+  update(spec.id, { content: '二' });
+  const { digest } = view(spec.id).rows[0];
+  const uses = (no, id = spec.id) => view(id).rows[no - 1].uses;
+  const use = (name, sure = true) => ({ name, sure });
+  assert.deepEqual(uses(1), []);
+  edit((p, db) => {
+    sign(db, p, 'designCheck', other.id, { specIds: [spec.id], versions: { [spec.id]: digest } });
+  });
+  assert.deepEqual(uses(1), [use('設計書の確認')]);
+  assert.deepEqual(uses(2), []);
+  assert.deepEqual(uses(1, other.id), [], '同じ本文の別の資料には示さない');
+  const item = { id: spec.id, version: digest };
+  edit((p) => {
+    p.baselines = [{ id: 'BASE-1', items: [item] }];
+    p.phaseDecisions = [decision({ [spec.id]: digest })];
+    p.changeRequests = [{ id: 'CR-1', before: digest, item: spec.id }];
+    p.later = { item: spec.id };
+  });
+  const all = ['設計書の確認', '基準の版', '工程の判定', '変更要求'].map((name) => use(name));
+  assert.deepEqual(uses(1), [...all, use('ほかの記録', false)]);
+  assert.deepEqual(uses(2), [use('ほかの記録', false)]);
+});
+
+test('今の本文が版に残っていなければ知らせ、表がなくても読める', (t) => {
+  const { c, create, old, view, broken } = screen(t);
+  const doc = create('DESIGN', '画面', 'A');
+  old((p) => {
+    p.documents[0].content = 'B';
+  });
+  assert.equal(view(doc.id).recorded, false);
+  raw(c, 'DROP TABLE versions');
+  assert.deepEqual(view(doc.id), { rows: [], odd: 0, recorded: false });
+  assert.deepEqual(broken(), []);
+});
+
+test('壊れた版は本文を消すか今の本文で直し、控えを作れるようにする', (t) => {
+  const { c, create, update, view, erase, body, backup } = screen(t);
+  const doc = create('DESIGN', '画面', 'A');
+  update(doc.id, { content: 'B' });
+  raw(c, "UPDATE versions SET body='壊れた'");
+  assert.throws(backup, /第1版.*壊れた過去の版/);
+  const states = view(doc.id).rows.map((r) => r.state);
+  assert.deepEqual(states, ['broken', 'broken']);
+  assert.equal(erase(doc.id, 1), 'erased');
+  assert.equal(view(doc.id).rows[0].reason, 'broken');
+  assert.throws(backup, /第2版/);
+  assert.equal(erase(doc.id, 2), 'restored');
+  assert.equal(body(doc.id, 2), 'B');
+  assert.equal(view(doc.id).rows[1].erased, null);
+  backup();
+});
+
+test('控えの画面から、壊れ方ごとに直し、どの壊れ方でも控えを作れるようにする', (t) => {
+  const { c, home, create, update, broken, mend, list, body, project, backup } = screen(t);
+  const a = create('DESIGN', '甲', 'a1');
+  const b = create('DESIGN', '乙', 'b1');
+  for (const n of [2, 3]) {
+    update(a.id, { content: 'a' + n });
+    update(b.id, { content: 'b' + n });
+  }
+  const at = (id, no) => " WHERE item='" + id + "' AND no=" + no;
+  raw(c, 'UPDATE versions SET no=0' + at(a.id, 2));
+  raw(c, "UPDATE versions SET body='x'" + at(a.id, 1));
+  raw(c, "UPDATE versions SET digest='x'" + at(a.id, 3));
+  raw(c, 'UPDATE versions SET no=-5' + at(b.id, 3));
+  raw(c, "UPDATE versions SET body='x'" + at(b.id, 2));
+  assert.throws(backup, /壊れた過去の版/);
+  const plans = broken().map((r) => r.title + r.no + ' ' + r.plan);
+  assert.deepEqual(plans.sort(), [
+    '乙-5 remove',
+    '乙2 erase',
+    '甲0 renumber',
+    '甲1 erase',
+    '甲3 erase',
+  ]);
+  const [row] = broken();
+  assert.equal(row.projectName, '合成案件');
+  for (const change of [
+    { no: '8' },
+    { digest: 'y' },
+    { plan: 'other' },
+    { uses: null },
+    { position: 99 },
+  ])
+    assert.throws(() => mend({ ...row, ...change }), /変わりました/);
+  for (let i = 0; i < 20 && broken().length; i++) mend(broken()[0]);
+  assert.deepEqual(broken(), []);
+  for (const doc of [a, b]) {
+    const rows = list(doc.id);
+    assert.deepEqual(
+      numbers(rows),
+      rows.map((_, i) => i + 1),
+    );
+    const now = project().documents.find((d) => d.id === doc.id).content;
+    assert.equal(body(doc.id, rows.length), now, '今の本文が最新の版に残る');
+  }
+  assert.equal(body(a.id, 2), 'a2', '番号を直した版の本文は失わない');
+  backup();
+  openRegistry(null, home);
+  assert.deepEqual(broken(), []);
+});
+
+test('最新の版の本文が壊れていれば、控えの画面から今の本文で直す', (t) => {
+  const { c, create, broken, mend, body, backup } = screen(t);
+  const doc = create('DESIGN', '甲', '今の本文');
+  raw(c, "UPDATE versions SET body='x'");
+  const [row] = broken();
+  assert.equal(row.plan, 'restore');
+  mend(row);
+  assert.equal(body(doc.id, 1), '今の本文');
+  backup();
+});
+
+test('番号が上限ちょうどに壊れても、何度でも保存でき、元の番号へ戻す', (t) => {
+  for (const no of [1, 2]) {
+    const { c, home, create, update, list, body } = screen(t);
+    const doc = create('DESIGN', '画面', 'A');
+    update(doc.id, { content: 'B' });
+    raw(c, 'UPDATE versions SET no=1000000000 WHERE no=' + no);
+    for (const content of ['C', 'D', 'E']) update(doc.id, { content });
+    openRegistry(null, home);
+    const rows = list(doc.id);
+    assert.deepEqual(
+      numbers(rows),
+      rows.map((_, i) => i + 1),
+    );
+    assert.equal(body(doc.id, no), 'AB'[no - 1]);
+    assert.equal(body(doc.id, rows.length), 'E');
+  }
+});
+
+test('番号が2つ以上壊れても、どの順で直しても元の番号に戻し、中身を入れ替えない', (t) => {
+  for (const pick of [(rows) => rows[0], (rows) => rows.at(-1)])
+    for (const [second, third] of [
+      [0, -1],
+      [-1, 0],
+      [-1, 1000000000],
+    ]) {
+      const { c, create, update, broken, mend, list, body, backup } = screen(t);
+      const doc = create('DESIGN', '画面', '本文1');
+      for (const n of [2, 3, 4]) update(doc.id, { content: '本文' + n });
+      raw(c, 'UPDATE versions SET no=' + second + ' WHERE no=2');
+      raw(c, 'UPDATE versions SET no=' + third + ' WHERE no=3');
+      // 上限ちょうどの番号は、次の保存で直る。
+      if (third > 0) update(doc.id, { content: '本文5' });
+      else
+        assert.deepEqual(
+          broken().map((row) => [row.plan, row.to]),
+          [
+            ['renumber', 2],
+            ['renumber', 3],
+          ],
+        );
+      for (let rows = broken(); rows.length; rows = broken()) mend(pick(rows));
+      for (const { no } of list(doc.id)) assert.equal(body(doc.id, no), '本文' + Math.min(no, 5));
+      assert.deepEqual(numbers(list(doc.id)).slice(0, 4), [1, 2, 3, 4]);
+      backup();
+    }
+});
+
+test('番号を1つに決められない版は、元の番号に直すと言わない', (t) => {
+  const { c, create, update, broken, mend, list, body, backup } = screen(t);
+  const doc = create('DESIGN', '画面', '本文1');
+  for (const n of [2, 3, 4]) update(doc.id, { content: '本文' + n });
+  // 空いている番号は2と3だが、残っているのは1つだけ。
+  raw(c, 'DELETE FROM versions WHERE no=2');
+  raw(c, 'UPDATE versions SET no=0 WHERE no=3');
+  const [row] = broken();
+  assert.deepEqual([row.plan, row.to], ['remove', undefined]);
+  mend(row);
+  assert.deepEqual(numbers(list(doc.id)), [1, 4]);
+  assert.equal(body(doc.id, 4), '本文4');
+  backup();
+});
+
+test('壊れた直前の版を消すと、案件の記録に残る写しも消す', (t) => {
+  for (const column of ['body', 'digest', 'no'])
+    for (const place of ['資料', '控え']) {
+      const { c, create, update, view, erase, broken, mend, project, backup } = screen(t);
+      const spec = create('SPEC', '受付', '最初');
+      for (const content of ['秘密の値', '今']) update(spec.id, { content });
+      const { revision } = project().specRevisions[spec.id];
+      raw(c, 'UPDATE versions SET ' + column + "='" + (column === 'no' ? 0 : 'x') + "' WHERE no=2");
+      if (column === 'no') {
+        // 番号も本文も読めなければ、番号を直してから本文を消す。
+        raw(c, "UPDATE versions SET body='x' WHERE no=0");
+        assert.equal(broken()[0].plan, 'renumber');
+        mend(broken()[0]);
+      }
+      assert.equal(view(spec.id).rows[1].previous, true, '消す前に知らせる');
+      assert.equal(broken()[0].previous, true, '消す前に知らせる');
+      if (place === '資料') erase(spec.id, 2);
+      else mend(broken()[0]);
+      assert.deepEqual(
+        project().specRevisions[spec.id],
+        { projectId: project().id, id: spec.id, revision },
+        column + place,
+      );
+      backup();
+    }
+});
+
+test('直前でない壊れた版を消しても、直前の仕様の写しは残す', (t) => {
+  const { c, create, update, view, erase, project } = screen(t);
+  const spec = create('SPEC', '受付', '一');
+  for (const content of ['二', '三']) update(spec.id, { content });
+  raw(c, "UPDATE versions SET body='x' WHERE no=1");
+  assert.equal(view(spec.id).rows[0].previous, undefined);
+  erase(spec.id, 1);
+  assert.equal(project().specRevisions[spec.id].content, '二');
 });

@@ -64,7 +64,7 @@ export function designChecks(project) {
 const designVersion = (design) => digest(JSON.stringify(design.content ?? null));
 
 // 画面用に、仕様書ごとの前回の確認とこれまでの確認へ、日時と名前を付ける。
-function withSignoffs(project, design, result, find) {
+function withSignoffs(project, design, result, find, confirmed) {
   const saved = project.designChecks?.[design.id];
   const specs = Object.entries(saved?.projectId === project.id ? (saved.specs ?? {}) : {});
   const rows = history(project, 'designCheck', design.id, [], find);
@@ -83,19 +83,29 @@ function withSignoffs(project, design, result, find) {
     ...result,
     specs: result.specs.map((spec) => {
       const row = rows.find((r) => r.at === spec.checkedAt && r.specIds?.includes(spec.id));
-      return { ...spec, ...(row && 'name' in row ? { checkedBy: row.name } : {}) };
+      return {
+        ...spec,
+        ...(row && 'name' in row ? { checkedBy: row.name } : {}),
+        ...(spec.state === 'stale' ? { confirmed: confirmed(spec.id, saved.specs[spec.id]) } : {}),
+      };
     }),
     history: rows.map((row) => ({
       at: row.at,
       name: row.name,
-      specs: (row.specIds ?? []).map((id) => titles.get(id) ?? id),
+      specs: (row.specIds ?? []).map((id) => titles.get(id) ?? '削除した仕様書'),
     })),
   };
 }
 
-export function checkOverview(project) {
+// 確認した後に仕様が変わっていれば、確認した版の番号と、その本文が残っているかを付ける。
+// findVersion は過去の版を照合値から探す。渡さなければ、本文は残っていないものとして扱う。
+export function checkOverview(project, findVersion = () => undefined) {
   const { documents, versions, check } = designChecks(project);
   const find = index(project);
+  const confirmed = (id, { version, confirmedAt }) => {
+    const row = findVersion(id, version, confirmedAt);
+    return { digest: version, no: row?.no ?? null, kept: typeof row?.body === 'string' };
+  };
   return {
     specs: Object.fromEntries(versions),
     designs: Object.fromEntries(
@@ -103,7 +113,10 @@ export function checkOverview(project) {
         .filter((doc) => doc.type === 'DESIGN')
         .map((doc) => [
           doc.id,
-          { version: designVersion(doc), ...withSignoffs(project, doc, check(doc), find) },
+          {
+            version: designVersion(doc),
+            ...withSignoffs(project, doc, check(doc), find, confirmed),
+          },
         ]),
     ),
   };

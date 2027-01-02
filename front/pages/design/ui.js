@@ -3,6 +3,7 @@ import { buttonRow, showGeneration } from '/static/utils/dom.js';
 import { api } from '/static/api/client.js';
 import { bindFold, createFold, savedFold } from '/static/shared/fold.js';
 import { mountImpact } from '/static/pages/design/spec-change.js';
+import { mountVersions } from '/static/pages/design/versions.js';
 import { mountNonfunctional } from '/static/pages/design/nonfunctional.js';
 import { badges, mountDesignCheck, tell } from '/static/pages/design/design-check.js';
 
@@ -267,12 +268,13 @@ function edited() {
 }
 
 // 変更内容は仕様書の既存の差分表示で確かめ、見ていた設計書へ戻れるようにする。
-function openSpec({ id, changed }) {
+function openSpec({ id, changed, confirmed }) {
   const design = editing.id;
   const spec = documents.find((d) => d.id === id);
   if (edited() && !confirm('保存していない入力は失われます。仕様書を開きますか？')) return;
   const back = () => openItem(documents.find((d) => d.id === design));
-  openItem(spec, false, { analyze: changed, back });
+  const base = confirmed?.kept ? confirmed : undefined;
+  openItem(spec, false, { analyze: changed || !!base, base, back });
   $('spec-change').querySelector('summary').focus();
 }
 
@@ -351,7 +353,19 @@ function openItem(item, focus = true, from = undefined) {
   editing = item;
   keepAddress(item);
   showCheck();
-  mountImpact($('spec-change'), planning ? null : item, target, api, matchesNav, from);
+  const shown = planning ? null : item;
+  const setBases = mountImpact($('spec-change'), shown, target, api, matchesNav, from);
+  mountVersions($('versions'), shown, {
+    projectId: target,
+    api,
+    current: matchesNav,
+    onRows: setBases,
+    // 消した版で確認した設計書があれば、差の示し方も変わる。
+    onErased: (result) => {
+      ({ designChecks } = result);
+      renderList();
+    },
+  });
   $('error').textContent = $('status').textContent = '';
   $('heading').textContent = planning
     ? (item?.title ?? '実装計画の作成')
@@ -600,7 +614,8 @@ $('editor').onsubmit = (event) => {
   save();
 };
 $('remove').onclick = () => {
-  if (editing && confirm('「' + editing.title + '」を削除しますか？')) save(true);
+  if (editing && confirm('「' + editing.title + '」を削除しますか？過去の版もすべて消え、元に戻せません。'))
+    save(true);
 };
 
 async function load(version) {

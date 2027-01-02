@@ -42,6 +42,10 @@ export function readProjects(c) {
   return validate(c, db);
 }
 
+// 資料の過去の版も合わせて読む。Git ごとの旧登録簿には版がないため、sql を渡さない。
+export const readWithVersions = (c, fn) =>
+  c.sqlite ? transaction(c, (sql, db) => fn(validate(c, db), sql)) : fn(readProjects(c));
+
 // 選択先の変更だけを数える。更新処理から渡された世代は保存しない。
 function trackSelection(db, initializingGit) {
   const { activeProjectId, selectionRevision } = db;

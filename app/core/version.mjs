@@ -3,11 +3,12 @@ import { digest } from './patch.mjs';
 // 資料の「同じ版か」を決める計算。画面の確認と、残した版の照合で同じ値を使う。
 // 改行コード、行末の空白、末尾の空行だけの違いは、変更として扱わない。
 // 行頭の空白は Markdown の入れ子やコードを表すため、違いとして扱う。
-export function textVersion(text) {
+export function comparable(text) {
   const lines = text.split(/\r\n?|\n/).map((line) => line.trimEnd());
   while (lines.length > 1 && !lines.at(-1)) lines.pop();
-  return digest(lines.join('\n'));
+  return lines.join('\n');
 }
+export const textVersion = (text) => digest(comparable(text));
 
 // 工程の判定が使う資料の版（資料の ID ごとの照合値）。materialsDigest と合わなければ、一部が
 // 欠けたか変わっている。どの版が失われたかは分からないため、読み手は全体を読めないものとして扱う。

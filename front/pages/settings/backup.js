@@ -1,5 +1,6 @@
 import { api } from '/static/api/client.js';
 import { bindFold } from '/static/shared/fold.js';
+import { usedText } from '/static/pages/design/versions.js';
 
 const path = '/api/projects/backup';
 const byId = (id) => document.getElementById(id);
@@ -72,7 +73,13 @@ function say(text, state = '') {
   status.dataset.state = state;
 }
 function busy(value) {
-  for (const control of [folder, choose, byId('backup-create'), byId('backup-cancel')])
+  for (const control of [
+    folder,
+    choose,
+    byId('backup-create'),
+    byId('backup-cancel'),
+    ...broken.querySelectorAll('button'),
+  ])
     control.disabled = value;
 }
 async function send(body) {
@@ -83,7 +90,7 @@ async function send(body) {
   });
 }
 // 押したボタンは処理中に使えなくなるため、終わったら結果か次の操作へ焦点を移す。
-async function run(text, action) {
+async function run(text, action, failed) {
   busy(true);
   result.hidden = true;
   say(text, 'busy');
@@ -94,11 +101,90 @@ async function run(text, action) {
   } catch (error) {
     check.hidden = true;
     say(error.message, 'error');
+    await failed?.();
   }
   busy(false);
   next.focus();
   // すでに焦点がある案内では、focus だけでは画面が動かない。確認欄が消えて位置がずれても見せる。
   next.scrollIntoView?.({ block: 'nearest' });
+}
+// 壊れた過去の版があると控えを作れない。1件ずつ確かめて直すか消し、行き止まりにしない。
+const broken = document.createElement('div');
+broken.className = 'broken-versions';
+broken.hidden = true;
+status.after(broken);
+const repairs = {
+  restore: ['今の本文で直す', '今の資料と同じ内容の版です。今の本文を入れ直します。'],
+  renumber: ['番号を直す', (row) => '前後の版の並びから、元の番号は第' + row.to + '版です。その番号に直します。'],
+  erase: ['本文を消す', '本文を読めません。番号と日時を残して本文を消します。元に戻せません。'],
+  remove: ['この版を消す', '番号を読めず、元の番号も分かりません。この版を一覧からも消します。元に戻せません。'],
+};
+const repaired = {
+  restore: '今の本文で直しました。',
+  renumber: '番号を直しました。',
+  erase: '壊れた版の本文を消しました。',
+  remove: '壊れた版を消しました。',
+};
+function line(tag, text, className) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+function showBroken(rows) {
+  broken.hidden = !rows.length;
+  const list = document.createElement('ul');
+  broken.replaceChildren(
+    line('h3', '壊れた過去の版　' + rows.length + '件'),
+    line('p', '今の資料には影響しませんが、残っていると控えを作れません。1件ずつ確かめてください。'),
+    list,
+  );
+  for (const row of rows) {
+    const item = document.createElement('li');
+    const name = row.odd ? '番号を読めない版' : '第' + row.no + '版';
+    const [action, text] = repairs[row.plan];
+    const guide =
+      (row.previous ? '「仕様変更の影響」と、相談の「仕様変更」で、直前の版と比べられなくなります。' : '') +
+      (typeof text === 'function' ? text(row) : text);
+    const used = usedText(row.uses);
+    const fix = line('button', action);
+    fix.type = 'button';
+    fix.setAttribute('aria-label', '「' + row.title + '」の' + name + '：' + action);
+    fix.onclick = () => {
+      const question = '「' + row.title + '」の' + name + '：' + action + '\n' + used + guide;
+      if (['erase', 'remove'].includes(row.plan) && !confirm(question)) return;
+      run('処理しています…', async () => {
+        const { position, no, digest, plan, uses, to, previous } = row;
+        const shown = { position, no, digest, plan, uses, to, previous };
+        const data = await send({ action: 'mend', approved: true, ...shown });
+        showBroken(data.rows);
+        say(
+          repaired[data.plan] +
+            (data.rows.length
+              ? '残りは ' + data.rows.length + ' 件です。'
+              : '壊れた過去の版はなくなりました。もう一度、控えを作ってください。'),
+          'done',
+        );
+      }, findBroken);
+    };
+    item.append(
+      line(
+        'strong',
+        (row.projectName ? '案件「' + row.projectName + '」の' : '') + '資料「' + row.title + '」　' + name,
+      ),
+      ...(used ? [line('p', used, 'attention')] : []),
+      line('p', guide),
+      fix,
+    );
+    list.append(item);
+  }
+}
+async function findBroken() {
+  try {
+    showBroken((await send({ action: 'broken' })).rows);
+  } catch {
+    // 一覧を読めないときは、先に示した失敗の理由だけを残す。
+  }
 }
 function cancelled() {
   check.hidden = true;
@@ -150,8 +236,9 @@ byId('backup-create').onclick = () =>
     ]);
     notes(byId('backup-made-notes'), secretNotes(data.secrets));
     result.hidden = false;
+    broken.hidden = true;
     say('控えができました。開いて、壊れていないことを確かめました。', 'done');
-  });
+  }, findBroken);
 byId('backup-cancel').onclick = () =>
   run('取り消し中…', async () => {
     await send({ action: 'cancel' });

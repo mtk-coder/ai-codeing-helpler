@@ -5,7 +5,7 @@ import { git, gitRoot } from '../integrations/git.mjs';
 import { candidate, selectGit, selection } from '../services/projects/git-selection.mjs';
 import { randomUUID } from 'node:crypto';
 import { destination, original, originals } from '../storage/sqlite.mjs';
-import { versionBatch } from '../storage/versions.mjs';
+import { brokenVersions, mendVersion, versionBatch } from '../storage/versions.mjs';
 import { backupRegistry, moveRegistry, readProjects, updateProjects } from '../storage/projects.mjs';
 import { digest } from '../core/patch.mjs';
 import { related } from '../core/trace.mjs';
@@ -120,6 +120,15 @@ function previewBackup(c, folder) {
 async function backup(c, method, body, pick) {
   if (!c.sqlite) throw new Error('通常起動でのみ控えを作れます。');
   if (method === 'GET') return { data: c.dir, steps: restoreSteps };
+  // 壊れた過去の版があると控えを作れない。一覧から1件ずつ、利用者が確かめて直すか消す。
+  if (body?.action === 'broken') return { rows: readSource(c, brokenVersions) };
+  if (body?.action === 'mend') {
+    if (body.approved !== true) throw new Error('直す版を確認してください。');
+    return updateProjects(c, (db, sql) => ({
+      plan: mendVersion(sql, db, body),
+      rows: brokenVersions(sql, db),
+    }));
+  }
   const choice = backups.get(c);
   backups.delete(c);
   if (body?.action === 'cancel') return { cancelled: true };

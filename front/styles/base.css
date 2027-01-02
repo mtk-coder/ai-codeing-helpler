@@ -30,3 +30,65 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 .signer a {
   margin-inline-start: 0.5em;
 }
+
+/* 資料の過去の版と、版の間で変わった行 */
+.revision-lines {
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.revision-lines [data-side] {
+  border-left: 3px solid currentColor;
+  padding: 5px 10px;
+  color: var(--accent);
+}
+.revision-lines [data-side="旧"] {
+  color: #ffb3ab;
+}
+.versions {
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  overflow-wrap: anywhere;
+}
+.versions ul {
+  list-style: none;
+  padding: 0;
+}
+.versions li {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.versions small {
+  display: block;
+  color: var(--muted);
+}
+.version-state {
+  color: var(--accent);
+  font-size: 0.9rem;
+}
+.versions .attention,
+.broken-versions .attention,
+button.danger {
+  color: #ffb3ab;
+}
+.version-question {
+  margin: 10px 0;
+  padding: 4px 12px 12px;
+  border-left: 3px solid #ffb3ab;
+}
+.version-question button {
+  margin: 6px 8px 0 0;
+}
+.versions pre {
+  max-height: 24rem;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #0c121a;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

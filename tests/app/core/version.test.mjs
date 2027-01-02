@@ -2,7 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { digest } from '../../../app/core/patch.mjs';
-import { materialsDigest, textVersion, unsoundDecisions } from '../../../app/core/version.mjs';
+import {
+  comparable,
+  materialsDigest,
+  textVersion,
+  unsoundDecisions,
+} from '../../../app/core/version.mjs';
 
 test('改行コード、行末の空白、末尾の空行だけの違いは同じ版とし、ほかの変更は見落とさない', () => {
   const base = textVersion('受付\n  必須\n\n保存');
@@ -22,6 +27,7 @@ test('改行コード、行末の空白、末尾の空行だけの違いは同�
   // 以前に designChecks へ保存した照合値と同じ計算を保つ。
   assert.equal(base, digest('受付\n  必須\n\n保存'));
   assert.equal(textVersion('\n \n'), digest(''));
+  assert.equal(comparable('受付 \r\n  必須\r\n\r\n'), '受付\n  必須');
 });
 
 test('空行が続く本文でも、時間が本文の長さに比例する', () => {

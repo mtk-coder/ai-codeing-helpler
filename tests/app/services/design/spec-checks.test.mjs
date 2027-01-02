@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import * as trace from '../../../../app/core/trace.mjs';
 import { handle } from '../../../../app/server/design.mjs';
 import { digest } from '../../../../app/core/patch.mjs';
-import { specVersion } from '../../../../app/services/design/spec-checks.mjs';
+import { checkOverview, specVersion } from '../../../../app/services/design/spec-checks.mjs';
 
 function workspace() {
   const project = { id: 'P', name: '合成', records: [], links: [], documents: [], plans: [] };
   const db = { activeProjectId: 'P', selectionRevision: 1, projects: [project] };
   const storage = {
-    readProjects: () => structuredClone(db),
+    readWithVersions: (_, fn) => fn(structuredClone(db)),
     updateProjects: (_, fn) => fn(db),
   };
   const url = new URL('http://localhost/api/design?projectId=P');
@@ -219,4 +219,25 @@ test('途中に空行が非常に多い仕様書も、同じ照合値を短い�
   assert.ok(performance.now() - started < 5000);
   assert.equal(version, digest(content));
   assert.equal(specVersion({ content: '\n \n\n' }), digest(''));
+});
+
+test('要再確認には確認した版の番号と本文の有無を付け、削除した仕様書はIDでなく言葉で示す', () => {
+  const { project, post, state, create, design, confirm } = workspace();
+  const spec = create('SPEC', '受付');
+  const doc = design('受付画面', [spec.id]);
+  const before = specVersion(spec);
+  assert.equal('confirmed' in state(doc.id).specs[0], false);
+  post({ action: 'update', id: spec.id, content: '一' });
+  // 過去の版を読めなければ、本文は残っていないものとして扱う。
+  const missing = { digest: before, no: null, kept: false };
+  assert.deepEqual(state(doc.id).specs[0].confirmed, missing);
+  const asked = [];
+  const find = (...args) => (asked.push(args), { no: 3, body: '' });
+  const [shown] = checkOverview(project, find).designs[doc.id].specs;
+  assert.deepEqual(shown.confirmed, { digest: before, no: 3, kept: true });
+  assert.deepEqual(asked, [[spec.id, before, shown.checkedAt]]);
+  confirm(doc.id);
+  assert.equal('confirmed' in state(doc.id).specs[0], false);
+  project.documents = project.documents.filter((d) => d.id !== spec.id);
+  for (const row of state(doc.id).history) assert.deepEqual(row.specs, ['削除した仕様書']);
 });
