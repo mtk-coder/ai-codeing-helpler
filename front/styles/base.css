@@ -18,3 +18,14 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 .draft-check textarea{display:block;width:100%;min-height:5em;resize:vertical}
 .draft-check textarea[aria-invalid=true]{outline:2px solid #ffb49f}
 .draft-check strong{display:block;margin-top:1em;color:var(--accent)}
+
+/* 確認・承認の記録に残す名前と、過去の記録の一覧 */
+.signer,
+.signed {
+  color: var(--muted);
+  font-size: 0.94rem;
+  overflow-wrap: anywhere;
+}
+.signer a {
+  margin-inline-start: 0.5em;
+}

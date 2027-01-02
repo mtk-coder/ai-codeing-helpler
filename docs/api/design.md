@@ -16,6 +16,7 @@
 ## GET /api/design
 
 - `?projectId=p` でプロジェクトの `{documents, plans, designChecks}` を返す。`designChecks.specs` は仕様書の ID ごとの本文の版、`designChecks.designs` は設計書の ID ごとの `{version, state, specs}`。state は ok、stale（要再確認）、unrecorded（版の記録なし）、none（対応する仕様書なし）。specs の各行は `{id, title, state, version, checkedAt, changed, missed}` で、changed は差分で示せる直前の版があること、missed は差分に出ない変更があることを示す。
+  - 設計書ごとの `history` は、これまでの確認の `{at, name, specs}` を新しい順に返す。specs の各行の `checkedBy` は前回の確認の[名前](../features/signoffs.md)で、記録がなければ付けない。`signer` は今の表示名。
 - `?projectId=p&id=対象ID` で資料または計画を1件返す。別プロジェクトの資料は指定できない。
 
 ## POST /api/design

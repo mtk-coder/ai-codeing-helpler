@@ -19,6 +19,7 @@ test('対象外のルートを通過し、指定プロジェクトだけを返�
     documents: [],
     plans: [],
     designChecks: { specs: {}, designs: {} },
+    signer: null,
   });
   assert.throws(() => get('?projectId=x'), /プロジェクト/);
   assert.throws(() => get('?projectId=p&id=x'), /見つかりません/);

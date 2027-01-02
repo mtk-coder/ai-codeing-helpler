@@ -592,3 +592,37 @@ test('最新の変更案と承認記録が一致する場合だけ全承認と�
   notify('switching');
   assert.equal(state(),'unknown');
 });
+
+test('却下を記録した場所に結果を示し、承認と却下の日時と名前を履歴に出す',async t=>{
+  const {root,data,get}=implementationPage(t);
+  const change=data.changes[0];
+  const at='2027-01-02T03:04:05.000Z';
+  Object.assign(change,{id:'CHANGE-1',digest:'abc',blocks:[{id:'b',file:'a.js',itemId:'i',reason:'変更'}],
+    checklist:{items:[{id:'i',text:'確認'}]},approvals:[{appliedAt:at,blocks:[{reason:'以前の分'}]}]});
+  data.signer=null;
+  const plan={title:'計画',steps:['新','旧'].map((title,i)=>({id:'s'+i,title,position:i+1,status:'applied',appliedAt:at})),
+    signoffs:{s0:{at,name:'田中'},s1:{at:'2020-01-01T00:00:00.000Z',name:'別の承認'}}};
+  const posts=[];
+  t.mock.method(globalThis,'fetch',async(path,options)=>{
+    if(path.endsWith('/reject')){
+      posts.push(JSON.parse(options.body));
+      return Response.json({id:'CHANGE-1',signoffs:{approvals:[{at}],rejections:[{at,name:null,digest:'abc'}]}});
+    }
+    return Response.json(path==='/api/implementation'?data:{activeProjectId:data.projectId,gitRoot:'/repo',plan,summary:{}});
+  });
+  await import(new URL('pages/review/ui.js?reject',root));
+  await new Promise(resolve=>setImmediate(resolve));
+  const panel=get('ai-review');
+  assert.match(panel.textContent,/承認・適用済み 2027.*名前の記録なし：以前の分/);
+  assert.match(panel.textContent,/名前なしで記録します/);
+  const flow=get('flow').textContent;
+  assert.match(flow,/承認・適用した日時2027.*名前 田中.*名前の記録なし/);
+  assert.doesNotMatch(flow,/別の承認/);
+  const button=[...panel.querySelectorAll('button')].find(b=>b.textContent==='却下として記録');
+  await button.onclick();
+  assert.deepEqual(posts,[{projectId:'PROJECT-1',taskId:'task',changeId:'CHANGE-1',digest:'abc',selectionRevision:0,gitRoot:'/repo'}]);
+  assert.match(get('impl-message').textContent,/却下として記録しました/);
+  assert.equal(get('reject-state').ownerDocument.activeElement,get('reject-state'));
+  assert.match(panel.textContent,/却下の記録 2027.*名前なし.*却下として記録済み/s);
+  assert.ok(panel.querySelector('input'),'後から承認もできる');
+});

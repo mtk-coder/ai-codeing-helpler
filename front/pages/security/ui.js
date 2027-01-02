@@ -1,5 +1,6 @@
 import { api } from '/static/api/client.js';
 import { bindFold, entryFolds, reveal } from '/static/shared/fold.js';
+import { signedList, signedText, signerNote } from '/static/shared/signoff.js';
 import { el } from '/static/utils/dom.js';
 
 const byId = (id) => document.getElementById(id);
@@ -146,6 +147,7 @@ function askConfirm(result) {
       unchecked.join('、') +
       '。残っているファイルは、先に検査してください。名前変更や削除で検査できない場合だけ、移した先も含めて問題がないことを自分で確かめてから進めてください。'
     : '';
+  byId('confirm-signer').replaceChildren(signerNote(document, state.signer));
   confirmDialog.showModal();
 }
 
@@ -271,6 +273,10 @@ function historyEntry(result, open) {
       el('p', '検査したファイルの記録がない以前の形式です。検査し直しても、この記録は残ります。'),
     );
   }
+  const confirmed = (result.confirmations ?? []).map(signedText);
+  if (confirmed.length) entry.append(el('p', '確認済みにした日時：' + confirmed[0]));
+  if (confirmed.length > 1)
+    entry.append(signedList(document, '確認済みにしたすべての記録', confirmed));
   if (result.confirmable) {
     const button = el('button', '確認済みにする');
     button.type = 'button';

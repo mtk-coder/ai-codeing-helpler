@@ -120,3 +120,33 @@
     margin-bottom: 0.5rem;
   }
 }
+
+#profile-settings {
+  margin: 2rem 0;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+#profile-settings ul {
+  margin: 0.4rem 0;
+  padding-inline-start: 1.4rem;
+}
+#profile label {
+  display: block;
+}
+#display-name {
+  display: block;
+  box-sizing: border-box;
+  width: min(100%, 24rem);
+  margin-block: 0.4rem 0.8rem;
+  padding: 0.6rem;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+}
+#name-status[data-state='error'] {
+  color: #ffb49f;
+}
+#name-status[data-state='done'] {
+  color: var(--accent);
+}

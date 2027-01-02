@@ -17,6 +17,7 @@ const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.mi
 // 開閉を付けない一覧と理由。新しい一覧は、開閉を付けるか、ここに理由を書いて追加する。
 const exemptions = {
   '.screen-links': '画面内の短いメニュー',
+  '#profile-settings ul': '表示名の扱いを先に読んでもらう短い説明',
   '.task-tabs': '完了と未完了を切り替えるタブ',
   '.metrics': '件数だけを常に示す集計',
   '.stage-counts': '件数だけを常に示す集計',

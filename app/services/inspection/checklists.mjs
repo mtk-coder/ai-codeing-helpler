@@ -193,6 +193,27 @@ export function tableChange(project, run) {
 const judgedTableChange = (project, run) =>
   judged.includes(run.purpose) ? tableChange(project, run) : null;
 
+// 削除した観点表では再確認できない。以後に別の表で全項目が適合すれば、その記録を外して行き止まりを防ぐ。
+// rows は同じ対象の記録を古い順に並べたもの。表を変更しただけの記録は、同じ表で確認できるため残す。
+export function retiredRuns(project, rows) {
+  const retired = new Set();
+  const tables = new Set();
+  let passed = false;
+  for (const run of rows.toReversed()) {
+    const change = tableChange(project, run);
+    if (passed && change === 'deleted') retired.add(run);
+    // 適合は、表ごとの最新の記録だけで判断する。
+    if (!tables.has(run.checklistId))
+      passed ||=
+        !change &&
+        !!run.items?.length &&
+        run.items.every((item) => item.status === 'pass') &&
+        !needsReview(project, run);
+    tables.add(run.checklistId);
+  }
+  return retired;
+}
+
 function stepFor(project, task) {
   if (!task.stepId) return;
   const plan = project.plans?.find((row) => row.id === task.planId);

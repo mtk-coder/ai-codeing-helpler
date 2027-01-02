@@ -11,6 +11,7 @@ const types = new Map([...$('type').options].map((o) => [o.value, o.text]));
 let documents = [],
   plans = [],
   designChecks,
+  signer,
   editing,
   planning = new URLSearchParams(location.search).get('view') === 'plans',
   steps = [],
@@ -253,6 +254,7 @@ function showCheck() {
   mountDesignCheck($('design-check'), planning ? null : checkOf(editing), {
     openSpec,
     confirm: confirmDesign,
+    signer,
   });
 }
 
@@ -529,7 +531,7 @@ async function save(remove = false) {
         cache: 'no-store',
       });
       if (!(await verifyProject()) || !matchesNav()) return;
-      ({ documents, plans, designChecks } = latest);
+      ({ documents, plans, designChecks, signer } = latest);
     } else if (planning) plans.push(result);
     else if (remove) documents = documents.filter((d) => d !== editing);
     else if (editing) documents[documents.indexOf(editing)] = result;
@@ -610,7 +612,7 @@ async function load(version) {
         cache: 'no-store',
       });
       if (!(await verifyProject(version)) || !matchesNav(version)) return;
-      ({ documents, plans, designChecks } = data);
+      ({ documents, plans, designChecks, signer } = data);
       const wanted = planning ? null : new URLSearchParams(location.search).get('document');
       const found = documents.find((d) => d.id === wanted);
       openItem(wanted ? found : planning ? plans[0] : documents[0], false);
