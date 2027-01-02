@@ -13,7 +13,7 @@ import {streamLimit,jsonLimit} from './request-size.mjs';
 
 // ルート名は固定し、未導入の機能だけをスキップする。
 const handlers=new Map([['projects',projects],['related',projects]]);
-for(const name of ['security','inspection','tasks','design','uml','spec-change','implementation','knowledge','ai-rules','ai-settings','draft-check','consistency','testing','traceability','github','conflicts','nonfunctional','baselines','phase-decisions','requirements','ledger']){
+for(const name of ['security','inspection','tasks','design','uml','spec-change','implementation','knowledge','ai-rules','ai-settings','draft-check','consistency','testing','traceability','github','conflicts','nonfunctional','baselines','phase-decisions','requirements','ledger','display-name']){
  const file=new URL('./'+name+'.mjs',import.meta.url);
  if(existsSync(file))handlers.set(name,async args=>(await import(file.href)).handle(args));
 }
@@ -38,6 +38,9 @@ const pages = new Map([
   ['/static/shared/draft-undo.js', ['shared/draft-undo.js','text/javascript']],
   ['/static/shared/draft-check.js', ['shared/draft-check.js','text/javascript']],
   ['/shared/chat-approval.js', ['shared/chat-approval.js','text/javascript']],
+  // 共通部品は /shared/ と /static/ の両方から相対パスで読まれる。
+  ['/shared/signoff.js', ['shared/signoff.js','text/javascript']],
+  ['/static/shared/signoff.js', ['shared/signoff.js','text/javascript']],
   ['/shared/attachments.js', ['shared/attachments.js','text/javascript']],
   ['/static/pages/projects/setup.js', ['pages/projects/setup.js','text/javascript']],
   ['/static/pages/projects/git-selection.js', ['pages/projects/git-selection.js','text/javascript']],
@@ -52,6 +55,7 @@ const pages = new Map([
   ['/static/pages/ai-rules/ui.css', ['pages/ai-rules/ui.css', 'text/css']],
   ['/static/pages/settings/ui.js', ['pages/settings/ui.js','text/javascript']],
   ['/static/pages/settings/backup.js', ['pages/settings/backup.js','text/javascript']],
+  ['/static/pages/settings/profile.js', ['pages/settings/profile.js','text/javascript']],
   ['/static/pages/settings/ui.css', ['pages/settings/ui.css','text/css']],
   ['/settings', ['pages/settings/settings.html', 'text/html']],
   ['/static/layouts/routes.js', ['layouts/routes.js', 'text/javascript']],

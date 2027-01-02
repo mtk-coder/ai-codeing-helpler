@@ -1,5 +1,6 @@
 import { digest } from '../../core/patch.mjs';
 import { textVersion } from '../../core/version.mjs';
+import { history, index, sign } from '../projects/signoffs.mjs';
 import { hasRevision } from '../review/spec-change.mjs';
 
 // 設計書ごとに、人が確認した仕様書の版（本文の指紋）を designChecks に残す。
@@ -62,29 +63,65 @@ export function designChecks(project) {
 
 const designVersion = (design) => digest(JSON.stringify(design.content ?? null));
 
+// 画面用に、仕様書ごとの前回の確認とこれまでの確認へ、日時と名前を付ける。
+function withSignoffs(project, design, result, find) {
+  const saved = project.designChecks?.[design.id];
+  const specs = Object.entries(saved?.projectId === project.id ? (saved.specs ?? {}) : {});
+  const rows = history(project, 'designCheck', design.id, [], find);
+  for (const [id, record] of specs) {
+    if (!record) continue;
+    const confirmedAt = typeof record.confirmedAt === 'string' ? record.confirmedAt : null;
+    if (rows.some((row) => row.at === confirmedAt && row.specIds?.includes(id))) continue;
+    // 名前の記録がない以前の確認。同じ時にまとめて確認した仕様書は1件にする。
+    const same = rows.find((row) => row.at === confirmedAt && !('name' in row));
+    if (same) same.specIds.push(id);
+    else rows.push({ at: confirmedAt, specIds: [id] });
+  }
+  rows.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
+  const titles = new Map((project.documents ?? []).map((doc) => [doc.id, doc.title]));
+  return {
+    ...result,
+    specs: result.specs.map((spec) => {
+      const row = rows.find((r) => r.at === spec.checkedAt && r.specIds?.includes(spec.id));
+      return { ...spec, ...(row && 'name' in row ? { checkedBy: row.name } : {}) };
+    }),
+    history: rows.map((row) => ({
+      at: row.at,
+      name: row.name,
+      specs: (row.specIds ?? []).map((id) => titles.get(id) ?? id),
+    })),
+  };
+}
+
 export function checkOverview(project) {
   const { documents, versions, check } = designChecks(project);
+  const find = index(project);
   return {
     specs: Object.fromEntries(versions),
     designs: Object.fromEntries(
       documents
         .filter((doc) => doc.type === 'DESIGN')
-        .map((doc) => [doc.id, { version: designVersion(doc), ...check(doc) }]),
+        .map((doc) => [
+          doc.id,
+          { version: designVersion(doc), ...withSignoffs(project, doc, check(doc), find) },
+        ]),
     ),
   };
 }
 
-function write(project, designId, versions) {
+// db は表示名を読むために受け取る。写しでの試算など、渡されなければ名前は残さない。
+function write(project, designId, versions, db) {
   const saved = project.designChecks?.[designId];
   const specs = saved?.projectId === project.id ? { ...saved.specs } : {};
   const confirmedAt = new Date().toISOString();
   for (const [id, version] of Object.entries(versions)) specs[id] = { version, confirmedAt };
   (project.designChecks ??= {})[designId] = { projectId: project.id, specs };
+  if (db) sign(db, project, 'designCheck', designId, { specIds: Object.keys(versions) }, confirmedAt);
 }
 
 // 新しく対応付けた仕様書だけ、利用者に見えていた版が今も同じなら記録する。
 // 外した対応の記録も残し、付け直しただけで要再確認が消えないようにする。
-export function recordNew(project, design, before, shown) {
+export function recordNew(project, design, before, shown, db) {
   const { versions, tracked } = designChecks(project);
   const saved = project.designChecks?.[design.id];
   const added = tracked(design).filter(
@@ -95,10 +132,10 @@ export function recordNew(project, design, before, shown) {
       !(saved?.projectId === project.id && saved.specs?.[id]),
   );
   if (added.length)
-    write(project, design.id, Object.fromEntries(added.map((id) => [id, versions.get(id)])));
+    write(project, design.id, Object.fromEntries(added.map((id) => [id, versions.get(id)])), db);
 }
 
-export function confirmSpecs(project, { id, version, specs }) {
+export function confirmSpecs(project, { id, version, specs }, db) {
   const { documents, versions, tracked } = designChecks(project);
   const design = documents.find((doc) => doc.id === id && doc.type === 'DESIGN');
   if (!design) throw new Error('確認する設計書が見つかりません。');
@@ -115,5 +152,5 @@ export function confirmSpecs(project, { id, version, specs }) {
     throw new Error(
       '表示した後に仕様書または設計書が変わりました。再読み込みして内容を見直してください。',
     );
-  write(project, id, specs);
+  write(project, id, specs, db);
 }

@@ -94,7 +94,7 @@ test('部分承認は表示時の選択世代を保持し、送信前と保留�
   const page = await reviewPage(t);
   page.setDefaultTimeout(15000);
   const check = page.locator('#ai-review input').first();
-  const button = page.locator('#ai-review button');
+  const button = page.locator('#ai-review button.primary');
   const submit = async () => {
     await check.check();
     await button.click();

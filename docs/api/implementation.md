@@ -77,6 +77,9 @@
 ## API
 
 GET /api/implementation はアクティブプロジェクトのタスク、指示、実装観点表、影響分析、変更案を返す。
+
+`signoffs` は変更案の ID ごとの `{approvals, rejections}` で、各行に日時 `at` と[名前](../features/signoffs.md) `name` を持つ。approvals は変更案の承認と同じ順、rejections は新しい順。名前の記録がない承認は `name` を付けない。`signer` は今の表示名。変更案の本体には足さない。
+
 同じ登録簿から取得した projectId、gitRoot、selectionRevision を表示した変更案と一緒に保持する。部分承認ではこの3項目を POST /api/implementation/apply の JSON 直下に送る。送信前の確認で値を差し替えない。選択世代は 0 以上の安全な整数で、文字列は受け付けない。登録簿のロック内で案件・操作先・世代を照合し、欠落・不正・不一致は Git や承認履歴を変更せず HTTP 409 で拒否する。別案件を選んで元に戻った場合も、再表示してから承認する。
 以下の POST には projectId と taskId が必要。共通サーバーの認証と同一オリジン制約を使用する。
 
@@ -87,6 +90,7 @@ GET /api/implementation はアクティブプロジェクトのタスク、指�
 | /api/implementation/propose | instructionId, checklistId, patch, annotations に {itemId, reason} を差分順に指定 | 最大512 KiBのパッチを検査し CHANGE を登録 |
 | /api/implementation/propose | instructionId, resultId と利用者が選んだ checklistId, itemId | 保存済み成功結果を参照し CHANGE を登録。patch、annotations 等との併用不可 |
 | /api/implementation/apply | gitRoot, selectionRevision, changeId, digest, blockIds, approved が true | 承認した差分のファイル別増減を規約と照合し CHANGE を更新 |
+| /api/implementation/reject | selectionRevision, changeId, digest | 却下した日時と名前だけを記録する。CHANGE とファイルは変えない。承認待ちでない場合、差分が違う場合、同じ内容を記録済みの場合は 409 |
 
 実装支援は読み込んだ承認先と `GET /api/projects`・`GET /api/state` の Git ルートも照合する。送信直前の再取得では表示時の案件・ルート・選択世代を置き換えない。往復後は再表示してブロックを選び直す。取込時の版や根拠を確認できず保留になった AI 案では、適用済みの履歴と Git 状態を確認し、残りだけを再分析して新しい結果で提案する。
 

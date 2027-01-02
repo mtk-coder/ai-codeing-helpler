@@ -359,3 +359,45 @@ test('許可した新規ファイルは全体を1ブロックで示し、許可�
     assert.equal(f.container.querySelector('img'), null);
   }
 });
+
+test('却下は日時と名前だけを記録し、変更案と承認の操作を残す', async () => {
+  const f = fixture();
+  const at = '2027-01-02T03:04:05.000Z';
+  f.model.signer = '田中';
+  f.change.approvals.push({ appliedAt: at, blocks: [] });
+  f.model.signoffs = {
+    change: { approvals: [{ at, name: null }], rejections: [{ at, name: '佐藤', digest: 'old' }] },
+  };
+  const posts = [];
+  f.mount({
+    api: async (path, options) => {
+      if (!options.body) return f.api(path, options);
+      posts.push({ path, body: options.body });
+      f.model.signoffs.change.rejections.unshift({ at, name: '田中', digest: f.change.digest });
+      return { id: 'change', resultId: 'r', signoffs: f.model.signoffs.change };
+    },
+  });
+  const press = () => [...f.container.querySelectorAll('button')].find((b) => /却下/.test(b.textContent));
+  await f.wait(press);
+  const text = () => f.container.textContent;
+  assert.match(text(), /却下の記録 2027.*名前 佐藤（以前の内容）.*承認・適用済み 2027.*名前なし/);
+  assert.match(text(), /「田中」の名前で記録します.*本人確認はしていません/);
+  // 表示名だけが変わっても、操作の対象は変わっていない。
+  f.model.signer = '山田';
+  press().click();
+  await f.wait(() => text().includes('却下として記録しました'));
+  assert.deepEqual(posts, [
+    {
+      path: '/api/implementation/reject',
+      body: {
+        projectId: 'p', taskId: 't', changeId: 'change', digest: f.change.digest, selectionRevision: 0,
+      },
+    },
+  ]);
+  assert.match(f.container.ownerDocument.activeElement.textContent, /却下として記録しました/);
+  assert.equal(press(), undefined, '同じ内容を二重に記録しない');
+  assert.equal(f.inputs().length, 2);
+  assert.equal(f.events.length, 0);
+  f.inputs()[0].click();
+  assert.equal(f.button().disabled, false, '却下の後でも承認できる');
+});

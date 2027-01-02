@@ -45,6 +45,7 @@ const areas = {
   inspections: '観点表',
   testCases: 'テスト',
   security: 'セキュリティ検査',
+  signoffs: '日時と名前の記録',
   defaults: '初期設定',
   toolSettings: 'Tool設定',
   requirements: '要件',

@@ -31,6 +31,8 @@ test('実HTTPで控えを作り、別のホームへ手順どおりに戻して�
     directory: root,
     name: '合成案件',
   });
+  // 表示名と、確認の記録に残した日時・名前も控えに入る。
+  await post(a, '/api/display-name', { displayName: '記録者' });
   // 認証情報のない仕様書だけなら、自動で付く ID があっても何も知らせない。
   const plain = { action: 'create', projectId, type: 'SPEC', title: '一覧', sourceIds: [] };
   await post(a, '/api/design', { ...plain, content: '一覧を保存する。画面に件数を表示する。' });
@@ -48,6 +50,17 @@ test('実HTTPで控えを作り、別のホームへ手順どおりに戻して�
   const bytes = Buffer.from('添付の原本');
   const item = await post(a, attachment + '&action=upload&name=long.md', bytes);
 
+  const table = { action: 'create', projectId, title: '表', purpose: 'review', items: [{ text: '観点' }] };
+  const { id: checklistId } = await post(a, '/api/inspection', table);
+  const { targets } = await post(a, '/api/inspection');
+  await post(a, '/api/inspection', {
+    action: 'select',
+    projectId,
+    checklistId,
+    purpose: 'review',
+    targetId: targets[0].id,
+    targetHash: targets[0].hash,
+  });
   const info = await post(a, api);
   assert.equal(info.data, join(home, '.coding-change-review'));
   assert.ok(info.steps.length >= 5);
@@ -94,6 +107,9 @@ test('実HTTPで控えを作り、別のホームへ手順どおりに戻して�
   const response = await restored.request(attachment + '&action=download&id=' + item.id);
   assert.ok(Buffer.from(await response.arrayBuffer()).equals(bytes));
   assert.deepEqual(readProjects(openRegistry(null, other)), before);
+  assert.equal((await post(restored, '/api/display-name')).displayName, '記録者');
+  const [signed] = before.projects[0].signoffs;
+  assert.deepEqual([signed.kind, signed.name], ['inspectStart', '記録者']);
   // 作業フォルダの場所が違っても、指定し直して続けられる。
   const moved = join(other, '作業');
   mkdirSync(moved);
