@@ -12,18 +12,22 @@ const skip =
     (path) => !existsSync(new URL(path, app)),
   ) && '実装支援・共通基盤・AI規約の統合後に実行';
 
-// 人が行うセキュリティの確認も、承認だけが進む間はレビューと同じく維持する。
+// どの用途でも、承認だけが進む間は人の確認を維持する。
 for (const [partial, replace, purpose = 'review'] of [
   [true, false],
   [false, false],
   [true, true],
   [true, false, 'security'],
   [false, false, 'security'],
+  [true, false, 'test'],
+  [false, false, 'test'],
+  [true, false, 'implementation'],
+  [false, false, 'implementation'],
 ]) {
   test(
-    (purpose === 'security' ? '人のセキュリティ確認 ' : '') +
+    (purpose === 'review' ? '' : '用途 ' + purpose + ' の') +
       (replace ? '部分承認後の別ファイル再提案' : partial ? '部分承認後の全承認' : '一括承認') +
-      'でレビュー結果と履歴を維持する',
+      'で確認結果と履歴を維持する',
     { skip },
     async (t) => {
       const { handle } = await import(new URL('server/implementation.mjs', app));
@@ -132,6 +136,8 @@ for (const [partial, replace, purpose = 'review'] of [
         delete db.projects[0].inspections.at(-1).reviewBasis;
       });
       inspect({ ...results[1], inspectionId: legacy.id });
+      // 照合用の情報がないまま、以前の版で承認が進んだ記録。
+      const lost = start(change.id);
       const history = inspect().inspections;
       const approve = (record, blocks) =>
         implement('apply', {
@@ -146,7 +152,8 @@ for (const [partial, replace, purpose = 'review'] of [
         const rows = inspect().inspections;
         assert.equal(rows[0].needsReview, true);
         assert.equal(rows[1].needsReview, false);
-        assert.equal(rows[2].needsReview, partial);
+        assert.equal(rows[2].needsReview, false, '更新後に承認した記録は維持する');
+        assert.equal(rows[3].needsReview, partial, '照合できない記録は有効に戻さない');
         assert.deepEqual(
           rows.map((x) => x.items),
           history.map((x) => x.items),
@@ -157,6 +164,9 @@ for (const [partial, replace, purpose = 'review'] of [
       if (partial) {
         current = await approve(change, [change.blocks[0]]);
         assert.notEqual(current.digest, change.digest);
+        updateProjects(c, (db) => {
+          delete db.projects[0].inspections.find((r) => r.id === lost.id).reviewBasis;
+        });
         verify();
       }
       if (replace) {

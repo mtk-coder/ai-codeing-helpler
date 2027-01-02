@@ -427,7 +427,7 @@ async function sendImplementation(action,data){
   return result;
 }
 // 採用しないと判断したことだけを残す。変更案もファイルも変えず、後から承認もできる。
-function rejection(change,signed){
+function rejection(change,signed,ids){
   const box=el('div',undefined,'rejection');
   const state=el('p');
   state.id='reject-state';
@@ -444,13 +444,14 @@ function rejection(change,signed){
     if(approvalLocked||!button.isConnected)return '対象を再確認してください。';
     const result=await sendImplementation('reject',{changeId:change.id,digest:change.digest});
     project.signoffs={...project.signoffs,[result.id]:result.signoffs};
-    showChange(change);
+    // 変更案は変わらないため、選んだブロックも残す。
+    showChange(change,ids);
     return {text:'却下として記録しました。',focus:'reject-state'};
   },'impl-message');
   box.append(button);
   return box;
 }
-function showChange(change){
+function showChange(change,chosen=new Set()){
   describeChange(change);
   const panel=$('ai-review');panel.replaceChildren();
   if(approvalLocked){
@@ -510,13 +511,13 @@ function showChange(change){
   const button=el('button','選択分を承認してステージ','primary');
   const count=el('p');
   count.setAttribute('role','status');
-  button.disabled=true;
-  const ids=new Set();
+  const ids=new Set(change.blocks.map(b=>b.id).filter(id=>chosen.has(id)));
+  button.disabled=!ids.size;
   const updateCount=()=>{count.textContent=change.blocks.length+' ブロック中 '+ids.size+' 件を選択'+(ids.size?'':'。承認するブロックを1件以上選択してください。');};
   updateCount();
   for(const [index,block] of change.blocks.entries()){
     const label=el('label');
-    const input=el('input');input.type='checkbox';
+    const input=el('input');input.type='checkbox';input.checked=ids.has(block.id);
     input.onchange=()=>{
       if(input.checked)ids.add(block.id);else ids.delete(block.id);
       updateCount();
@@ -554,7 +555,7 @@ function showChange(change){
     showChange(result);
     return result.status==='applied'?'すべて適用しました':'選択分を適用しました。残りは承認待ちです。';
   },'impl-message');
-  panel.append(count,signerNote(document,project.signer),button,rejection(change,signed));
+  panel.append(count,signerNote(document,project.signer),button,rejection(change,signed,ids));
 }
 function showResults(){
   const rows=(project.aiResults??[]).filter(r=>r.taskId===taskId()&&r.instructionId===$('instruction').value);

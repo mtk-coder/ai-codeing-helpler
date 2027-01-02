@@ -384,6 +384,7 @@ test('却下は日時と名前だけを記録し、変更案と承認の操作�
   assert.match(text(), /「田中」の名前で記録します.*本人確認はしていません/);
   // 表示名だけが変わっても、操作の対象は変わっていない。
   f.model.signer = '山田';
+  f.inputs()[1].click();
   press().click();
   await f.wait(() => text().includes('却下として記録しました'));
   assert.deepEqual(posts, [
@@ -398,6 +399,13 @@ test('却下は日時と名前だけを記録し、変更案と承認の操作�
   assert.equal(press(), undefined, '同じ内容を二重に記録しない');
   assert.equal(f.inputs().length, 2);
   assert.equal(f.events.length, 0);
-  f.inputs()[0].click();
+  assert.deepEqual(
+    [...f.inputs()].map((i) => i.checked),
+    [false, true],
+    '選んだブロックを残す',
+  );
+  assert.match(text(), /2 ブロック中 1 件を選択/);
   assert.equal(f.button().disabled, false, '却下の後でも承認できる');
+  f.inputs()[1].click();
+  assert.equal(f.button().disabled, true);
 });

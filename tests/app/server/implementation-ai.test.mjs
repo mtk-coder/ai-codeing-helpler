@@ -6,6 +6,7 @@ import { readProjects, updateProjects } from '../../../app/storage/projects.mjs'
 import { launch, git } from '../../helpers/review.mjs';
 import * as aiResults from '../../../app/core/ai-results.mjs';
 import { aiFixture } from '../../helpers/implementation.mjs';
+import { applyInspection, overview } from '../../../app/services/inspection/checklists.mjs';
 
 test('AI 結果を明示取込し、未変更の送信対象も照合して連続部分承認する', async (t) => {
   const { tools, call, approval, repo, file, other, from, to, save, result } = await aiFixture(t);
@@ -129,6 +130,32 @@ test('Codex の保存結果は同じ案件・選択範囲・対象版・指示�
   assert.equal(change.resultId, row.resultId);
   await assert.rejects(save(), /取込済み/);
   assert.deepEqual(state(), base);
+});
+
+test('実装観点の変更で承認が止まり、戻して承認しても、レビューの結果を維持する', async (t) => {
+  const { tools, call, approval, save, project } = await aiFixture(t);
+  const change = await save();
+  const inspect = (body) => applyInspection(project, body, tools);
+  const purpose = 'review';
+  const table = inspect({ action: 'create', title: '確認', purpose, items: [{ text: '範囲' }] });
+  const { hash } = overview(project).targets.find((row) => row.id === change.id);
+  const target = { purpose, checklistId: table.id, targetId: change.id, targetHash: hash };
+  inspect({ action: 'select', ...target });
+  const kept = () => assert.equal(overview(project).inspections[0].needsReview, false);
+  kept();
+  const [item] = project.checklists[0].items;
+  const { text } = item;
+  item.text = '別の観点';
+  await assert.rejects(call('apply', approval(change)), /変更されました/);
+  assert.match(change.blockedReason, /変更されました/);
+  kept();
+  item.text = text;
+  for (const status of ['proposed', 'applied']) {
+    await call('apply', approval(change));
+    assert.equal(change.status, status);
+    assert.ok(!('blockedReason' in change));
+    kept();
+  }
 });
 
 test('AI 指示版の照合不能・変更は初回も部分適用後も提案を変更せず拒否する', async (t) => {

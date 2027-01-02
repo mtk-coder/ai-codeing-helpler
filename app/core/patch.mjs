@@ -17,3 +17,11 @@ export function normalizePatch(raw) {
   }
   return p;
 }
+
+// 承認の操作が変更案に書く欄を除く。適用後のファイルの照合値、承認を止めた理由、直前の試験結果は、
+// 差分・対象・説明・検証条件ではない。結果の照合に含めると、承認を進めるだけで結果が古くなる。
+export function withoutApprovalMarks(change) {
+  const content = { ...change };
+  for (const key of ['expectedTargets', 'blockedReason', 'lastTest']) delete content[key];
+  return content;
+}
